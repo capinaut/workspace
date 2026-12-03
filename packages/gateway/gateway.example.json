@@ -1,0 +1,18 @@
+{
+  "data_dir": "~/.capinaut/gateway",
+  "research_folder": "~/research",
+  "providers": [
+    {
+      "id": "ceewire",
+      "url": "https://mcp.ceewire.com/mcp",
+      "auth": { "type": "bearer", "key_env": "CEEWIRE_API_KEY" }
+    },
+    {
+      "id": "capinaut-edgar",
+      "command": "capinaut-edgar",
+      "args": ["serve", "--stdio"],
+      "env": { "CAPINAUT_EDGAR_IDENTITY": "Your Name you@example.com" }
+    }
+  ],
+  "http": { "host": "127.0.0.1", "port": 8765 }
+}

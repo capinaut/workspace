@@ -1,0 +1,473 @@
+// The gateway core: serves the protocol tools to one harness, routes each call
+// to the upstream that owns its ids or fans out to all of them, merges results,
+// records every call in the provenance log, and dispatches workspace tools
+// (calc). Transport-agnostic: server.ts binds it to stdio or HTTP.
+import { Ajv2020 } from "ajv/dist/2020.js";
+import addFormatsModule from "ajv-formats";
+import type { ValidateFunction } from "ajv";
+import type { GatewayConfig } from "./config.ts";
+import { decodeFanoutCursor, encodeFanoutCursor, namespace, namespaceIds, parseNamespaced } from "./ids.ts";
+import { collectSources, sha256, type ProvenanceSink, type SourceEntry } from "./provenance.ts";
+import {
+  GATEWAY_META,
+  PROTOCOL_TOOLS,
+  PROTOCOL_VERSION,
+  capabilityOf,
+  errorResult,
+  okResult,
+  protocolError,
+  type Json,
+  type ProtocolError,
+  type ToolDef,
+  type ToolResult,
+} from "./protocol.ts";
+import type { Redactor } from "./secrets.ts";
+import type { Upstream, UpstreamResult } from "./upstream.ts";
+
+export const GATEWAY_PROVIDER_ID = "capinaut-gateway";
+/** Capabilities the gateway can serve tools for (screening and statements have no tools yet). */
+const SERVABLE_CAPABILITIES = ["prices", "estimates", "events"];
+
+/** A workspace tool the gateway offers next to the protocol tools (calc, plugin tools). */
+export type WorkspaceTool = {
+  def: ToolDef;
+  handle(args: Json): Promise<{ result: ToolResult; extra?: Json }>;
+};
+
+export type GatewayError = { provider: string; error: ProtocolError["error"] };
+
+type Discovery = {
+  at: number;
+  complete: boolean;
+  byProvider: Map<string, UpstreamResult>;
+  /** Gateway region id -> owning provider and its own region id. */
+  regions: Map<string, { provider: string; region: string }>;
+  /** Provider's declared id (source.provider) -> gateway provider id. */
+  declared: Map<string, string>;
+};
+
+type Routed = { provider: string; args: Json; cursor?: "namespaced" };
+type Plan =
+  | { kind: "route"; route: Routed }
+  | { kind: "fanout"; routes: Routed[]; merge: (parts: { provider: string; data: Json }[], args: Json) => Json }
+  | { kind: "error"; error: ProtocolError };
+
+const addFormats = addFormatsModule as unknown as (ajv: Ajv2020) => void;
+
+export class Gateway {
+  readonly config: GatewayConfig;
+  #upstreams: Map<string, Upstream>;
+  #order: string[];
+  #provenance: ProvenanceSink;
+  #redactor: Redactor;
+  #workspace: Map<string, WorkspaceTool>;
+  #discovery: Discovery | null = null;
+  #discovering: Promise<Discovery> | null = null;
+  #validators = new Map<string, ValidateFunction>();
+
+  constructor(opts: { config: GatewayConfig; upstreams: Upstream[]; provenance: ProvenanceSink; redactor: Redactor; workspaceTools?: WorkspaceTool[] }) {
+    this.config = opts.config;
+    this.#upstreams = new Map(opts.upstreams.map((u) => [u.id, u]));
+    this.#order = opts.upstreams.map((u) => u.id);
+    this.#provenance = opts.provenance;
+    this.#redactor = opts.redactor;
+    this.#workspace = new Map((opts.workspaceTools ?? []).map((t) => [t.def.name, t]));
+    const ajv = new Ajv2020({ allErrors: true, strict: false });
+    addFormats(ajv);
+    for (const t of [...PROTOCOL_TOOLS, ...[...this.#workspace.values()].map((w) => w.def)]) {
+      this.#validators.set(t.name, ajv.compile(t.inputSchema));
+    }
+  }
+
+  // --- discovery -------------------------------------------------------------
+
+  /** Upstream describe_provider answers, cached for discovery_ttl_seconds (15 s after a failure). */
+  async discover(force = false): Promise<Discovery> {
+    const d = this.#discovery;
+    const ttl = (d?.complete ? this.config.discovery_ttl_seconds : Math.min(15, this.config.discovery_ttl_seconds)) * 1000;
+    if (!force && d && Date.now() - d.at < ttl) return d;
+    this.#discovering ??= (async () => {
+      const results = await Promise.all(this.#order.map(async (id) => [id, await this.#upstreams.get(id)!.call("describe_provider", {})] as const));
+      const byProvider = new Map(results);
+      const count = new Map<string, number>();
+      const declared = new Map<string, string>();
+      for (const [id, r] of byProvider) {
+        if (!r.ok) continue;
+        for (const region of r.data.regions ?? []) count.set(region.id, (count.get(region.id) ?? 0) + 1);
+        const own = r.data.provider?.id;
+        if (typeof own === "string" && !declared.has(own)) declared.set(own, id);
+      }
+      const regions = new Map<string, { provider: string; region: string }>();
+      for (const [id, r] of byProvider) {
+        if (!r.ok) continue;
+        for (const region of r.data.regions ?? []) {
+          const gid = (count.get(region.id) ?? 0) > 1 ? namespace(id, region.id) : region.id;
+          regions.set(gid, { provider: id, region: region.id });
+        }
+      }
+      const disc: Discovery = { at: Date.now(), complete: results.every(([, r]) => r.ok), byProvider, regions, declared };
+      this.#discovery = disc;
+      return disc;
+    })().finally(() => {
+      this.#discovering = null;
+    });
+    return this.#discovering;
+  }
+
+  /** Capabilities declared by at least one reachable upstream and servable by the gateway. */
+  #capabilities(d: Discovery): string[] {
+    const caps = new Set<string>();
+    for (const r of d.byProvider.values()) if (r.ok) for (const c of r.data.capabilities ?? []) caps.add(c);
+    return SERVABLE_CAPABILITIES.filter((c) => caps.has(c));
+  }
+
+  #providersWith(d: Discovery, capability: string): string[] {
+    return this.#order.filter((id) => {
+      const r = d.byProvider.get(id);
+      return r?.ok && (r.data.capabilities ?? []).includes(capability);
+    });
+  }
+
+  /** The gateway provider id for a provider's own declared id (as in `source.provider`). */
+  async providerForDeclared(declared: string): Promise<string | undefined> {
+    const d = await this.discover();
+    return d.declared.get(declared) ?? (this.#upstreams.has(declared) ? declared : undefined);
+  }
+
+  // --- tools/list --------------------------------------------------------------
+
+  async listTools(): Promise<ToolDef[]> {
+    const d = await this.discover();
+    const caps = this.#capabilities(d);
+    const protocol = PROTOCOL_TOOLS.filter((t) => {
+      const cap = capabilityOf(t.name);
+      return !cap || caps.includes(cap);
+    });
+    return [...protocol, ...[...this.#workspace.values()].map((w) => w.def)].map(({ name, description, annotations, inputSchema, outputSchema, _meta }) => ({
+      name,
+      description,
+      annotations,
+      inputSchema,
+      ...(outputSchema ? { outputSchema } : {}),
+      ...(_meta ? { _meta } : {}),
+    }));
+  }
+
+  // --- tools/call --------------------------------------------------------------
+
+  async callTool(name: string, rawArgs: Json | undefined): Promise<ToolResult> {
+    const args = rawArgs ?? {};
+    const result = await this.#call(name, args);
+    // Backstop: nothing leaves the gateway carrying a key.
+    return this.#redactor.redactDeep(result);
+  }
+
+  async #call(name: string, args: Json): Promise<ToolResult> {
+    const validate = this.#validators.get(name);
+    if (!validate) {
+      const err = protocolError("invalid_argument", `unknown tool ${name}`);
+      await this.#log(name, args, [], {}, "error", err, [], [{ error: err }]);
+      return errorResult(err);
+    }
+    if (!validate(args)) {
+      const detail = (validate.errors ?? []).slice(0, 3).map((e) => `${e.instancePath || "/"} ${e.message}`).join("; ");
+      const err = protocolError("invalid_argument", `invalid arguments for ${name}: ${detail}`);
+      await this.#log(name, args, [], {}, "error", err, [], [{ error: err }]);
+      return errorResult(err);
+    }
+
+    const workspace = this.#workspace.get(name);
+    if (workspace) {
+      let out: { result: ToolResult; extra?: Json };
+      try {
+        out = await workspace.handle(args);
+      } catch (e) {
+        out = { result: errorResult(protocolError("internal", `${name} failed: ${(e as Error).message}`)) };
+      }
+      const payload = out.result.isError ? out.result._meta?.["dev.capinaut/error"] : out.result.structuredContent;
+      await this.#log(name, args, [], {}, out.result.isError ? "error" : "ok", payload, [], out.result.isError ? [{ error: payload }] : [], out.extra);
+      return out.result;
+    }
+
+    if (name === "describe_provider") return this.#describe(args);
+
+    const d = await this.discover();
+    const cap = capabilityOf(name);
+    if (cap && !this.#capabilities(d).includes(cap)) {
+      const err = protocolError("unsupported_capability", `no configured provider offers the ${cap} capability`, { capability: cap });
+      await this.#log(name, args, [], {}, "error", err, [], [{ error: err }]);
+      return errorResult(err);
+    }
+
+    const plan = this.#plan(name, args, d);
+    if (plan.kind === "error") {
+      await this.#log(name, args, [], {}, "error", plan.error, [], [{ error: plan.error }]);
+      return errorResult(plan.error);
+    }
+    if (plan.kind === "route") return this.#routed(name, args, plan.route);
+    return this.#fanout(name, args, plan.routes, plan.merge);
+  }
+
+  async #routed(name: string, args: Json, route: Routed): Promise<ToolResult> {
+    const upstream = this.#upstreams.get(route.provider)!;
+    const r = await upstream.call(name, route.args);
+    const upstreamArgs = { [route.provider]: route.args };
+    if (!r.ok) {
+      await this.#log(name, args, [route.provider], upstreamArgs, "error", r.error, [], [{ provider: route.provider, error: r.error }]);
+      return errorResult(r.error, { [GATEWAY_META]: { provider: route.provider } });
+    }
+    const data = namespaceIds(r.data, route.provider);
+    if (typeof data.next_cursor === "string") data.next_cursor = namespace(route.provider, data.next_cursor);
+    data.gateway_provider = route.provider;
+    await this.#log(name, args, [route.provider], upstreamArgs, "ok", data, collectSources(r.data, route.provider));
+    return okResult(data);
+  }
+
+  async #fanout(name: string, args: Json, routes: Routed[], merge: (parts: { provider: string; data: Json }[], args: Json) => Json): Promise<ToolResult> {
+    const results = await Promise.all(routes.map(async (route) => ({ route, r: await this.#upstreams.get(route.provider)!.call(name, route.args) })));
+    const upstreamArgs = Object.fromEntries(routes.map((r) => [r.provider, r.args]));
+    const providers = routes.map((r) => r.provider);
+    const errors: GatewayError[] = [];
+    const parts: { provider: string; data: Json }[] = [];
+    const sources: SourceEntry[] = [];
+    for (const { route, r } of results) {
+      if (r.ok) {
+        parts.push({ provider: route.provider, data: r.data });
+        sources.push(...collectSources(r.data, route.provider));
+      } else errors.push({ provider: route.provider, error: r.error.error });
+    }
+    if (parts.length === 0) {
+      const err = combineErrors(errors);
+      await this.#log(name, args, providers, upstreamArgs, "error", err, [], errors);
+      return errorResult(err, { [GATEWAY_META]: { providers } });
+    }
+    const data = merge(parts, args);
+    if (errors.length) data.gateway_errors = errors;
+    await this.#log(name, args, providers, upstreamArgs, errors.length ? "partial" : "ok", data, sources, errors);
+    return okResult(data);
+  }
+
+  async #describe(args: Json): Promise<ToolResult> {
+    const d = await this.discover();
+    const upstream: Json[] = [];
+    const errors: GatewayError[] = [];
+    const regions: Json[] = [];
+    const sizes: number[] = [];
+    for (const id of this.#order) {
+      const r = d.byProvider.get(id)!;
+      if (!r.ok) {
+        upstream.push({ id, status: "error", error: r.error.error });
+        errors.push({ provider: id, error: r.error.error });
+        continue;
+      }
+      upstream.push({
+        id,
+        status: "ok",
+        declared_id: r.data.provider?.id,
+        name: r.data.provider?.name,
+        protocol_version: r.data.protocol_version,
+        capabilities: r.data.capabilities ?? [],
+        authentication: r.data.authentication?.type,
+      });
+      const max = r.data.limits?.max_page_size;
+      if (Number.isInteger(max)) sizes.push(max);
+    }
+    for (const [gid, { provider, region }] of d.regions) {
+      const r = d.byProvider.get(provider)!;
+      if (!r.ok) continue;
+      const own = (r.data.regions as Json[]).find((x) => x.id === region)!;
+      regions.push({ ...own, id: gid, gateway_provider: provider });
+    }
+    const providers = [...this.#order];
+    if (regions.length === 0) {
+      const err = errors.length ? combineErrors(errors) : protocolError("internal", "no upstream provider declared a Region");
+      await this.#log("describe_provider", args, providers, {}, "error", err, [], errors);
+      return errorResult(err);
+    }
+    const data: Json = {
+      protocol_version: PROTOCOL_VERSION,
+      provider: { id: GATEWAY_PROVIDER_ID, name: "Capinaut gateway" },
+      regions,
+      capabilities: this.#capabilities(d),
+      authentication: { type: "none" },
+      licence: { summary: "The gateway serves data from the upstream providers listed in `upstream`; each element keeps its own source block and licence." },
+      privacy: {
+        baseline_accepted: true,
+        logging: "Every call and result hash is recorded in a provenance log on this machine only. Upstream providers apply their own declared privacy terms.",
+      },
+      ...(sizes.length === upstream.filter((u) => u.status === "ok").length && sizes.length ? { limits: { max_page_size: Math.min(...sizes) } } : {}),
+      upstream,
+      ...(errors.length ? { gateway_errors: errors } : {}),
+    };
+    await this.#log("describe_provider", args, providers, {}, errors.length ? "partial" : "ok", data, []);
+    return okResult(data);
+  }
+
+  // --- routing -----------------------------------------------------------------
+
+  #unwrap(value: string, what: string): { provider: string; id: string } | ProtocolError {
+    const p = parseNamespaced(value);
+    if (!p) return protocolError("not_found", `${what} "${value}" is not a gateway id; ids from the gateway look like <provider>:<id>`);
+    if (!this.#upstreams.has(p.provider)) return protocolError("not_found", `${what} "${value}" names provider "${p.provider}", which is not configured`);
+    return p;
+  }
+
+  /** Un-namespaces a routed call's cursor; it must belong to the same provider. */
+  #cursorFor(provider: string, cursor: unknown): string | undefined | ProtocolError {
+    if (cursor === undefined) return undefined;
+    const p = parseNamespaced(cursor);
+    if (!p || p.provider !== provider) return protocolError("invalid_argument", `cursor does not belong to provider ${provider}; pass next_cursor back unchanged`);
+    return p.id;
+  }
+
+  #plan(name: string, args: Json, d: Discovery): Plan {
+    const byId = (key: "issuer_id" | "listing_id" | "document_id"): Plan => {
+      const p = this.#unwrap(args[key], key);
+      if ("error" in p) return { kind: "error", error: p };
+      const cursor = this.#cursorFor(p.provider, args.cursor);
+      if (typeof cursor === "object") return { kind: "error", error: cursor };
+      return { kind: "route", route: { provider: p.provider, args: { ...args, [key]: p.id, ...(cursor !== undefined ? { cursor } : {}) } } };
+    };
+
+    switch (name) {
+      case "get_issuer":
+      case "list_filings":
+      case "list_concepts":
+      case "get_facts":
+      case "get_estimates":
+        return byId("issuer_id");
+      case "get_prices":
+        return byId("listing_id");
+      case "read_document":
+        return byId("document_id");
+      case "get_fx": {
+        const provider = this.config.routing.fx ?? this.#providersWith(d, "prices")[0];
+        if (!provider) return { kind: "error", error: protocolError("unsupported_capability", "no configured provider offers get_fx", { capability: "prices" }) };
+        return { kind: "route", route: { provider, args } };
+      }
+      case "list_events": {
+        const target = d.regions.get(args.region);
+        if (!target) {
+          const known = [...d.regions.keys()].join(", ") || "none";
+          return { kind: "error", error: protocolError("not_found", `unknown region "${args.region}" (known: ${known})`) };
+        }
+        const cursor = this.#cursorFor(target.provider, args.cursor);
+        if (typeof cursor === "object") return { kind: "error", error: cursor };
+        return { kind: "route", route: { provider: target.provider, args: { ...args, region: target.region, ...(cursor !== undefined ? { cursor } : {}) } } };
+      }
+      case "resolve":
+        return { kind: "fanout", routes: this.#order.map((provider) => ({ provider, args })), merge: mergeResolve };
+      case "search_documents":
+        return this.#planSearch(args);
+      default:
+        return { kind: "error", error: protocolError("invalid_argument", `the gateway does not route ${name}`) };
+    }
+  }
+
+  #planSearch(args: Json): Plan {
+    const { cursor, ...rest } = args;
+    // Which providers, with which provider-scoped ids.
+    let targets: Map<string, Json>;
+    if (rest.issuer_id !== undefined) {
+      const p = this.#unwrap(rest.issuer_id, "issuer_id");
+      if ("error" in p) return { kind: "error", error: p };
+      targets = new Map([[p.provider, { ...rest, issuer_id: p.id }]]);
+    } else targets = new Map(this.#order.map((id) => [id, { ...rest }]));
+    if (rest.document_ids !== undefined) {
+      const grouped = new Map<string, string[]>();
+      for (const value of rest.document_ids as string[]) {
+        const p = this.#unwrap(value, "document_id");
+        if ("error" in p) return { kind: "error", error: p };
+        (grouped.get(p.provider) ?? grouped.set(p.provider, []).get(p.provider)!).push(p.id);
+      }
+      for (const id of [...targets.keys()]) {
+        const ids = grouped.get(id);
+        if (!ids) targets.delete(id);
+        else targets.get(id)!.document_ids = ids;
+      }
+      if (targets.size === 0) return { kind: "error", error: protocolError("invalid_argument", "document_ids belong to a different provider than issuer_id") };
+    }
+    // Paging: a composite cursor names the providers that still have pages.
+    if (cursor !== undefined) {
+      const cursors = decodeFanoutCursor(cursor);
+      if (!cursors) return { kind: "error", error: protocolError("invalid_argument", "cursor is not a gateway search cursor; pass next_cursor back unchanged") };
+      for (const id of [...targets.keys()]) {
+        if (cursors[id] === undefined) targets.delete(id);
+        else targets.get(id)!.cursor = cursors[id];
+      }
+      if (targets.size === 0) return { kind: "error", error: protocolError("invalid_argument", "cursor does not match this search") };
+    }
+    const routes = [...targets].map(([provider, a]) => ({ provider, args: a }));
+    return { kind: "fanout", routes, merge: mergeSearch };
+  }
+
+  // --- provenance --------------------------------------------------------------
+
+  async #log(
+    tool: string,
+    args: Json,
+    providers: string[],
+    upstreamArgs: Record<string, Json>,
+    outcome: "ok" | "partial" | "error",
+    returned: unknown,
+    sources: SourceEntry[],
+    errors: { provider?: string; error: unknown }[] = [],
+    extra?: Json,
+  ): Promise<void> {
+    try {
+      await this.#provenance.record({
+        tool,
+        providers,
+        arguments: args,
+        ...(Object.keys(upstreamArgs).length ? { upstream_arguments: upstreamArgs } : {}),
+        outcome,
+        result_sha256: sha256(this.#redactor.redactDeep(returned)),
+        sources,
+        errors: errors.map((e) => ({ ...(e.provider ? { provider: e.provider } : {}), error: (e.error as Json)?.error ?? (e.error as Json) })),
+        ...(extra ? { extra } : {}),
+      });
+    } catch (e) {
+      // A result that cannot be recorded is not served: provenance is mandatory.
+      throw new Error(`provenance log write failed: ${(e as Error).message}`);
+    }
+  }
+
+  async close(): Promise<void> {
+    await Promise.all([...this.#upstreams.values()].map((u) => u.close()));
+  }
+}
+
+// --- merging -------------------------------------------------------------------
+
+/** resolve: every provider's matches, tagged, by score (ties keep provider order). */
+function mergeResolve(parts: { provider: string; data: Json }[], args: Json): Json {
+  const all = parts.flatMap(({ provider, data }) =>
+    (data.matches ?? []).map((m: Json, i: number) => ({ m: { ...namespaceIds(m, provider), gateway_provider: provider }, score: typeof m.score === "number" ? m.score : -1, i })),
+  );
+  const ranked = all.map((x, order) => ({ ...x, order })).sort((a, b) => b.score - a.score || a.order - b.order);
+  const matches = ranked.map((x) => x.m).slice(0, args.limit ?? ranked.length);
+  return { matches };
+}
+
+/**
+ * search_documents: passages interleaved round-robin in provider order (scores
+ * from different providers are not comparable), tagged; one composite cursor.
+ */
+function mergeSearch(parts: { provider: string; data: Json }[]): Json {
+  const queues = parts.map(({ provider, data }) => (data.passages ?? []).map((p: Json) => ({ ...namespaceIds(p, provider), gateway_provider: provider })));
+  const passages: Json[] = [];
+  for (let i = 0; queues.some((q) => i < q.length); i++) for (const q of queues) if (i < q.length) passages.push(q[i]);
+  const cursors: Record<string, string> = {};
+  for (const { provider, data } of parts) if (typeof data.next_cursor === "string") cursors[provider] = data.next_cursor;
+  return { passages, next_cursor: Object.keys(cursors).length ? encodeFanoutCursor(cursors) : null };
+}
+
+/** All providers in a fan-out failed: keep the code when they agree. */
+function combineErrors(errors: GatewayError[]): ProtocolError {
+  if (errors.length === 1) return { error: errors[0]!.error };
+  const first = errors[0]!.error;
+  if (errors.every((e) => e.error.code === first.code)) {
+    return { error: { ...first, message: `all providers failed: ${errors.map((e) => `${e.provider}: ${e.error.message}`).join("; ")}`, details: { ...((first.details as Json) ?? {}), gateway_errors: errors } } };
+  }
+  return protocolError("internal", `all providers failed: ${errors.map((e) => `${e.provider}: ${e.error.code}`).join("; ")}`, { details: { gateway_errors: errors } });
+}
