@@ -1,0 +1,331 @@
+# Capinaut glossary
+
+Capinaut is an open-source, local-first workspace for fundamental research, driven by harnesses the user already pays for, plus an open protocol for financial Data Providers. This glossary fixes the words we use for its domain. How things are built lives in [SPEC.md](SPEC.md).
+
+## The project
+
+**Capinaut**:
+The open-source project and its **Analyst Workspace**.
+_Avoid_: CEEWire workspace, "the app"
+
+**Analyst Workspace**:
+The local-first environment where a fundamental analyst researches with an agent. It does no reasoning of its own: the thinking is done by a **Harness**.
+_Avoid_: terminal, chat app
+
+**Capinaut Data Provider Protocol**:
+The open, versioned contract that any **Data Provider** implements so the **Analyst Workspace** and other agent clients can use it.
+_Avoid_: CEEWire API, the contract (outside this glossary), data API
+
+**Capinaut EDGAR**:
+The free reference **Data Provider** for US SEC filings that ships with **Capinaut**.
+
+**The foundation**:
+The non-profit that owns the Capinaut name, trademark, domain, accounts and signing keys. **CEEWire** is a separate company.
+
+**CEEWire**:
+A separate commercial company and one paid **Data Provider** (the "CEE & Turkey" bundle), built by the maintainers' company. Not part of the open project.
+
+**Capinaut-compatible**:
+Said of a **Data Provider** that passes the protocol's conformance suite.
+
+## Harnesses and packaging
+
+**Harness**:
+A vendor's agent runtime that the user is subscribed to and signed in to, such as Claude Code, Codex, Antigravity or Grok Build.
+_Avoid_: model, LLM, agent (for the runtime itself), provider (that word is for **Data Providers**)
+
+**Grok Build**:
+The current name of the harness formerly called Cursor.
+_Avoid_: Cursor
+
+**Harness session**:
+One conversation or run of a **Harness**, started on one **Host**; its transcript is visible everywhere but it continues only on that Host.
+_Avoid_: thread (in docs), chat
+
+**Harness Pack**:
+What installs into a stock **Harness** used outside the workspace: skills, **Data Provider** connections and standing instructions.
+_Avoid_: plugin pack, Claude plugin, Workspace Plugin
+
+**Usage view**:
+What the workspace shows about a user's harness limits and consumption, limited to signals the vendor documents; anything else is "unknown".
+
+## Devices and network
+
+**Host**:
+A machine the user owns that runs the workspace engine, the harnesses and the **gateway**, holds the keys and stores a full copy of the data: a desktop or the user's own server.
+_Avoid_: server (alone), node, backend
+
+**Client**:
+A screen onto a **Host**: the desktop UI, the iPhone app or a browser. A desktop is both a Host and a Client; a phone is only a Client.
+_Avoid_: frontend, device (when the role matters)
+
+**Network**:
+All of one user's paired **Hosts** and **Clients**, sharing the same data and access.
+_Avoid_: account, cluster, workspace (for the set of devices)
+
+**Monitoring Host**:
+The one **Host** in a **Network** that pulls **Events** and runs monitoring, scheduled tasks and plugin background work.
+_Avoid_: primary, master, leader
+
+**Pairing**:
+Adding a device to a **Network** by QR code or typed code; any device can revoke another.
+
+**Relay**:
+A content-blind forwarder that connects devices of a **Network** when they can't reach each other directly; it can't read anything and stores nothing.
+_Avoid_: cloud, sync server
+
+**Conflict item**:
+An **Inbox** entry asking the user to pick between two versions of a structured field on a **Thesis** or **Decision** that changed two ways at once.
+_Avoid_: merge conflict, sync error
+
+**Version history**:
+The browsable, restorable record of every earlier version of an item, each change marked with who made it, when and from which device.
+
+**Milestone**:
+A named point in an item's **version history**, such as a signed **Thesis** version.
+
+## Research flow
+
+**Stage**:
+One step of the research flow: Discover, Deep dive, Thesis, Decision, Monitor, Revisit.
+
+**Coverage**:
+The companies an analyst actively follows. It belongs to the analyst's identity, not to a device.
+_Avoid_: watchlist, portfolio
+
+**Idea list**:
+Candidate companies not yet covered, gathered from the idea inbox, saved screens and provider feeds.
+_Avoid_: watchlist, screener
+
+**Dossier**:
+Everything about one covered company; the hub of the workspace. There is one per company.
+_Avoid_: company page, project, folder
+
+**Method**:
+A reusable research procedure: an ordered set of **Playbooks**. Its length decides whether running it is a small or a full **deep dive**.
+_Avoid_: workflow, template, playbook (for the whole procedure)
+
+**Playbook**:
+One step of a **Method**: a focused research task such as reviewing capital or valuation.
+_Avoid_: prompt, skill
+
+**Deep dive**:
+Running a **Method** on one company to produce evidence notes. A small deep dive can be promoted to a full one without losing its evidence.
+_Avoid_: report, research run
+
+**Evidence note**:
+A note in a **Dossier** written during a **deep dive**, with every figure cited.
+_Avoid_: report
+
+**Mandate**:
+The investment lens a **Thesis** is judged against, such as "long-term quality value". An analyst may have several.
+_Avoid_: investment thesis, strategy, style
+
+**Thesis**:
+The analyst's current view on one company judged against one **Mandate**: a verdict, valuation, **Pillars**, **Catalysts** and **Kill criteria**, plus prose and history. There is at most one live Thesis per **Dossier** and **Mandate**, and it is live only once the analyst signs it.
+_Avoid_: investment thesis (that was a **Mandate**), opinion, rating, tracked thesis
+
+**Verdict**:
+The **Thesis**'s overall conclusion on the company under its **Mandate**.
+
+**Pillar**:
+One of the main reasons a **Thesis** holds.
+_Avoid_: driver, argument
+
+**Catalyst**:
+An expected development that should move the company towards the **Thesis**'s valuation.
+
+**Kill criterion**:
+A condition that, if met, means the **Thesis** is wrong and should be dropped.
+_Avoid_: stop-loss, red flag
+
+**Sign / signature**:
+The analyst's act of accepting a **Thesis** version or an **Update Proposal**; nothing written by the agent or a plugin becomes the analyst's view without it.
+_Avoid_: approve, save
+
+**Model**:
+The forecasts and valuation for a company, with every input sourced or marked as an assumption.
+_Avoid_: spreadsheet, notebook (those are forms a Model takes)
+
+**Assumption**:
+A **Model** input that comes from the analyst's judgement rather than from a **source block** or **calc**.
+
+**Decision**:
+A logged action on a company (buy, add, hold, trim, sell, watch) with size, price or levels, and its reasons, linked to the signed **Thesis** version it acted on.
+_Avoid_: trade, order
+
+**Position**:
+A holding the analyst records by hand or by import. Capinaut never trades.
+_Avoid_: trade, account
+
+**Event**:
+Anything new about a covered company, from a **Data Provider**, a **Field Note** or a plugin source. Every Event lands in its **Dossier**'s timeline.
+_Avoid_: alert, notification, news item
+
+**Price-level Event**:
+An **Event** raised when a price crosses a level the analyst set; it is worked out on the user's own devices.
+
+**Field Note**:
+An **Event** the analyst enters from meetings, calls, channel checks or private conversations, typed or spoken. It stays on the user's devices and can be marked "never send to the agent".
+_Avoid_: memo, journal entry
+
+**Update Proposal**:
+A suggested change to a **Thesis** (by the agent or a plugin) after an **Event**, with its sources, waiting for the analyst to accept, edit then accept, or dismiss.
+_Avoid_: suggestion, diff, alert
+
+**Inbox**:
+Where **Update Proposals**, monitoring errors and **conflict items** wait for the analyst. It opens first on every device.
+_Avoid_: notifications, feed
+
+**Monitoring**:
+Turning every **Event** for a company with a live **Thesis** into an **Update Proposal** or a "no impact" note, with no pre-filter and no budget.
+
+**Investment memo**:
+An export of a signed **Thesis**, its **Pillars** and the cited notes, with footnotes kept.
+_Avoid_: report, PDF report
+
+**Agent proposes, analyst signs**:
+The rule that anything the agent or a plugin writes is marked as theirs, and changes to a **Thesis** or **Decision** take effect only when the analyst signs.
+
+## Evidence and provenance
+
+**Provenance**:
+The trace from every figure or claim back to a document location, a **calc** with recorded inputs, or the analyst's own judgement.
+
+**Source block**:
+The provenance record attached to every fact, passage and price from a **Data Provider**: which provider and document, where in it, the dates, the licence, and its **origin**.
+_Avoid_: citation (that is the marker in a note), reference, footnote
+
+**Origin**:
+How a value came to be: *as filed*, *extracted*, *computed* (from named inputs) or *translated* (and by what or whom).
+
+**Locator**:
+The exact place in a document that a **source block** points to: page, table, cell or character range.
+
+**Citation**:
+A marker in a note that points to a **source block** or a **calc**.
+
+**Citation syntax**:
+The Markdown convention by which an inline marker on a figure links to a footnote holding its full **source block**.
+
+**Citation health**:
+How many of a note's **citations** resolved against their providers, shown as "34 of 35 citations verified".
+
+**Document viewer**:
+The view that opens a cited document at its **locator**, highlighted, with original and translation side by side when the **origin** is *translated*.
+_Avoid_: PDF viewer, filing viewer
+
+**calc**:
+A recorded calculation: a formula with named inputs, each pointing to a **source block** or another calc, evaluated by the workspace and re-run when an input changes.
+_Avoid_: formula cell, computation (informal)
+
+**Calculation ledger**:
+The record of all **calcs** in one **Dossier**.
+_Avoid_: calc trail (informal), audit log
+
+**Chart block**:
+A chart described inside a note whose data points cite **source blocks** or **calcs**, drawn by every **Client**.
+_Avoid_: generative UI, widget
+
+**Research folder**:
+The plain-Markdown copy of a user's research on disk, one folder per **Dossier**, readable and editable by harnesses and other tools.
+_Avoid_: vault, workspace folder
+
+**Research folder format**:
+The open, versioned layout of a **research folder**: the **Thesis** file, evidence notes, **Decisions**, **Field Notes**, the **Event** log and the **Model**.
+
+## Data Providers
+
+**Data Provider**:
+A server that implements the **Capinaut Data Provider Protocol** for one or more **Regions**. A user connects any number of them; a subscription with a provider unlocks its Regions.
+_Avoid_: data source, connector, vendor (for the server), provider (for a **Harness**)
+
+**Region**:
+A commercial coverage bundle of one or more exchanges sold by a **Data Provider**, such as "CEE & Turkey". Not a single exchange and not a country.
+_Avoid_: market, country, exchange
+
+**Issuer**:
+The company behind securities; filings, financial facts and the **Dossier** belong to it.
+_Avoid_: company (in protocol contexts), ticker
+
+**Listing**:
+One security on one exchange; prices belong to it. One **Issuer** can have several.
+_Avoid_: ticker, instrument, stock
+
+**Fact**:
+One reported value (with unit, currency, scale and period) from a filing, carrying its **source block**.
+_Avoid_: data point, metric
+
+**Core tool**:
+A protocol operation every **Data Provider** must offer.
+
+**Capability**:
+An optional group of protocol operations (prices, estimates, events, screening, standardised statements) that a **Data Provider** declares it supports.
+_Avoid_: feature, add-on
+
+**Entitlement**:
+A user's right to a **Region** from a **Data Provider**; a request outside it is refused as not entitled.
+
+**Event stream**:
+A **Data Provider**'s ordered list of **Events** for one **Region**, read from a saved **position marker**.
+_Avoid_: feed (in protocol contexts), queue
+
+**Position marker**:
+The saved point up to which a reader has consumed an ordered list such as an **Event stream**.
+_Avoid_: cursor, offset
+
+**Gateway**:
+The single local **Data Provider** on each **Host** that stands in front of all of a user's providers, holds their keys and records every result.
+_Avoid_: proxy, aggregator
+
+**Privacy declaration**:
+A **Data Provider**'s published statement of what it logs, how long it keeps it and how it uses it.
+
+## Workspace Plugins
+
+**Workspace Plugin**:
+One package that extends the **Analyst Workspace** with content, **Data Providers** and/or code.
+_Avoid_: extension, add-on, Harness Pack, Claude plugin
+
+**Extension point**:
+A defined place where plugin code plugs into the workspace, such as an Event source, Model backend, View, Renderer or Command.
+_Avoid_: hook
+
+**Model backend**:
+An **extension point** that gives a **Model** its form, such as a notebook or a spreadsheet.
+
+**Event source**:
+An **extension point** that produces **Events**, such as forwarded email or RSS.
+
+**Renderer**:
+An **extension point** that draws a kind of block in notes, such as **chart blocks**.
+
+**Host part**:
+The part of a **Workspace Plugin** that runs on a **Host**.
+
+**UI part**:
+The part of a **Workspace Plugin** shown as its own web page inside a desktop or browser **Client**.
+
+**Program plugin**:
+A **Host part** written in any language and run as its own program.
+
+**Declarative view**:
+A plugin's description of what to show, from a fixed set of components, which each **Client** draws with its own code.
+_Avoid_: widget, plugin UI
+
+**Built-in plugin**:
+A feature of **Capinaut** itself packaged as a **Workspace Plugin** and preinstalled.
+_Avoid_: core feature
+
+**Permission**:
+Something a **Workspace Plugin** declares it needs (objects, web domains, folders, starting programs, starting agent jobs, offering tools to the agent) and the user approves at install.
+
+**Community index**:
+The open list of **Workspace Plugins**, each pinned to an exact version, from which users install.
+_Avoid_: store, marketplace
+
+**Listed**:
+The **community index** level for a plugin version that passed the automatic checks but has not been read by a human.
+
+**Reviewed**:
+The **community index** level for a plugin version whose source a reviewer has read against its declared **permissions**.
