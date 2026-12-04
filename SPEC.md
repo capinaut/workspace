@@ -24,7 +24,7 @@ The project has two halves (#472, #482):
 |---|---|---|
 | The workspace | **Capinaut** | Desktop, iPhone and browser Clients over the user's own Hosts. Drives the user's harnesses. |
 | The contract | **Capinaut Data Provider Protocol** | An open, versioned spec on MCP that any data vendor can implement for its Regions, with a conformance suite. |
-| The reference provider | **Capinaut EDGAR** | A free provider of US SEC data, so the workspace works out of the box and the protocol is proven open. |
+| The reference provider | **Capinaut SEC** | A free provider of US SEC data, so the workspace works out of the box and the protocol is proven open. |
 
 CEEWire is a separate commercial company and one paid Data Provider among others (for CEE & Turkey). It is not part of the open project ([§10](#10-ceewire-the-commercial-data-provider)).
 
@@ -305,7 +305,7 @@ The headline v1 feature: checked citations you can click through.
 
 | Extension point | Examples |
 |---|---|
-| Data Providers | A local provider over the user's CSVs; CEEWire, Capinaut EDGAR |
+| Data Providers | A local provider over the user's CSVs; CEEWire, Capinaut SEC |
 | Event sources | Email forwarding, RSS (after v1) |
 | Model backends | Jupyter (v1), spreadsheet (after v1) |
 | Transcription | Default on-device transcription |
@@ -321,7 +321,7 @@ The headline v1 feature: checked citations you can click through.
 
 ### 4.3 Built-in plugins
 
-Our own features are built-in plugins, preinstalled and signed by the project (#486, #482): CEEWire and Capinaut EDGAR Data Providers; Jupyter Model backend; default transcription; memo exporter; chart Renderer; flow skills and the owner's Methods; CEEWire import Importer (#491). The spreadsheet Model backend was listed as built-in in #486 but moved after v1 by #481.
+Our own features are built-in plugins, preinstalled and signed by the project (#486, #482): CEEWire and Capinaut SEC Data Providers; Jupyter Model backend; default transcription; memo exporter; chart Renderer; flow skills and the owner's Methods; CEEWire import Importer (#491). The spreadsheet Model backend was listed as built-in in #486 but moved after v1 by #481.
 
 The **core** keeps: Dossier, Thesis, Inbox, sync, harness adapters, gateway (#486).
 
@@ -452,7 +452,7 @@ Required on every fact, passage and price:
 
 ### 5.7 Access
 
-- Each provider declares its authentication: **none** (e.g. local Capinaut EDGAR), **API key** (bearer) or **OAuth 2.1**.
+- Each provider declares its authentication: **none** (e.g. local Capinaut SEC), **API key** (bearer) or **OAuth 2.1**.
 - One tool list for everyone. Region access is checked inside each call.
 
 ### 5.8 Errors
@@ -486,12 +486,12 @@ Errors are typed and surfaced explicitly to the user.
 
 - Changes by **public RFC** with a comment period. Independent provider authors who pass the conformance suite get a vote.
 - Commitment to a **neutral home** once there are two or more independent providers.
-- After v1 ships and is implemented by CEEWire and Capinaut EDGAR, propose the provenance block to the **MCP Financial Services Interest Group** (chartered 2026-06-25; "data lineage and citation" in scope; nothing published yet).
+- After v1 ships and is implemented by CEEWire and Capinaut SEC, propose the provenance block to the **MCP Financial Services Interest Group** (chartered 2026-06-25; "data lineage and citation" in scope; nothing published yet).
 - Providers that pass the conformance suite may say "Capinaut-compatible".
 
-### 5.13 Capinaut EDGAR, the reference provider (#478)
+### 5.13 Capinaut SEC, the reference provider (#478)
 
-- Apache-2.0, repo `capinaut/provider-edgar` (#482).
+- Apache-2.0, repo `capinaut/provider-sec` (#482).
 - Built on **EdgarTools** (MIT) as a library, calling SEC EDGAR's free endpoints from the user's machine. No key, no account, no hosted third party. Auth: none.
 - Adds the source block to every result: accession number, document URL, section and character span.
 - SEC rules: 10 requests/second per user and a declared User-Agent. SEC material may be redistributed. (What User-Agent it declares is **Open**.)
@@ -510,7 +510,7 @@ Errors are typed and surfaced explicitly to the user.
 What installs into a **stock harness** used outside the workspace: skills, Data Provider connections and standing instructions. It ships first (#480).
 
 **Contents**
-1. **Data Provider connections:** CEEWire (remote, user's key from an environment variable or the gateway, #491) and Capinaut EDGAR (local, no key).
+1. **Data Provider connections:** CEEWire (remote, user's key from an environment variable or the gateway, #491) and Capinaut SEC (local, no key).
 2. **Flow skills:** `deep-dive` (runs a chosen Method), `thesis` (drafts a Thesis against a Mandate, with the structured fields), `monitor` (Events since the saved position marker → Update Proposals), `decision`, `comps`, `memo` (export).
 3. **Content:** the owner's "Banks Research v1" and "Basic Fundamental Research non-banks v1" Methods plus a short version; an example Mandate.
 4. **Standing instructions** (an `AGENTS.md` / `CLAUDE.md` section): cite every figure with its source; the agent proposes and the analyst signs; never silently convert or restate numbers.
@@ -595,7 +595,7 @@ The whole buy-side loop, end to end, with a minimal version of each stage. Its v
 ### 7.2 First run (desktop, under 10 minutes to a first deep dive) (#481, #482, #490)
 
 1. Find the installed harness CLIs; walk the user through each vendor's own sign-in. Show the disclosures ([§8.3](#83-first-run-disclosures)).
-2. Add providers: listed by Region, from those that pass the conformance suite; Capinaut EDGAR on by default; CEEWire optional, marked "built by the maintainers' company".
+2. Add providers: listed by Region, from those that pass the conformance suite; Capinaut SEC on by default; CEEWire optional, marked "built by the maintainers' company".
 3. Install the Harness Pack's skills, plus example Methods and a Mandate.
 4. Create the first Coverage list.
 5. Pair the phone by QR.
@@ -696,7 +696,7 @@ The first run tells users:
 ### 9.1 Name (#482)
 
 - **Capinaut** (capital + captain + -naut): a brand separate from CEEWire, so the protocol stays neutral for other providers and the name reaches users outside CEE.
-- Family: **Capinaut** (workspace), **Capinaut Data Provider Protocol**, **Capinaut EDGAR**.
+- Family: **Capinaut** (workspace), **Capinaut Data Provider Protocol**, **Capinaut SEC**.
 - CEEWire appears only as the maintainer's company and as one provider among others.
 - **Condition (Open):** a manual TMview search for Capinaut and Kapinaut in classes 9, 35, 36 and 42 must come back clear (automated EU checks timed out). If it finds a conflict the name reopens; fallback **Prospecteer**. (Equinaut was preferred but is taken.)
 
@@ -737,7 +737,7 @@ Rejected: Estonian MTÜ (cost, 2 members, banking), Estonian SA (about 4 people)
 |---|---|
 | `workspace` | Monorepo: engine, desktop, web, iPhone, built-in plugins |
 | `protocol` | Spec + conformance suite, versioned separately |
-| `provider-edgar` | Capinaut EDGAR |
+| `provider-sec` | Capinaut SEC |
 | `harness-pack` | Ships first; backs the Claude marketplace listing |
 | `plugins` | Community index; entries pinned to commits; web page on the project domain with universal links |
 
@@ -828,7 +828,7 @@ Only orders that were decided are stated as such; dependencies that follow from 
 |---|---|---|
 | M0 | Owner's steps, in order: TMview search → register capinaut.com and capinaut.dev → file EU trademark (9, 42) → register the foundation → D-U-N-S → enrol with Apple → apply for Artifact Signing | Decided (#482) |
 | M1 | **Protocol v0** spec and conformance suite in `capinaut/protocol` | Implied: the Harness Pack pins to the protocol's major version (#485) and CEEWire runs the suite in CI from its step 1 (#491) |
-| M2 | **Capinaut EDGAR** passing the suite | Implied: the Harness Pack connects to it (#485) |
+| M2 | **Capinaut SEC** passing the suite | Implied: the Harness Pack connects to it (#485) |
 | M3 | **CEEWire step 1** (core document tools on `mcp.ceewire.com`) | Decided order (#491) |
 | M4 | **Harness Pack** release: Claude marketplace listing + installer; switches from stub to the real CEEWire server | Decided: ships first (#480, #485); switch at CEEWire step 1 (#491) |
 | M5 | CEEWire steps 2–4: facts/prices/FX → `list_events` → estimates/`screen` | Decided order (#491) |
@@ -874,7 +874,7 @@ Parallel tracks during M1–M6: foundation actions after it exists (#490, [§8.4
 | Chart block JSON schema | #481 |
 | Workspace Plugin manifest schema and plugin API surface | #486 fixed the model, not the schema |
 | Harness Pack installer npm package name | #485 wrote `npx <name>` before the name was chosen |
-| User-Agent Capinaut EDGAR declares to SEC | #478 (SEC requires a declared User-Agent) |
+| User-Agent Capinaut SEC declares to SEC | #478 (SEC requires a declared User-Agent) |
 | Internal layout of the `workspace` monorepo; which repo this spec moves into | #482 named the repos only |
 | Internal build order of workspace v1 features | Not decided |
 | Relay usage cap | #482 says "capped by usage" |
@@ -899,7 +899,7 @@ Parallel tracks during M1–M6: foundation actions after it exists (#490, [§8.4
 | [475](https://github.com/CeeWire/ceewire-app/issues/475) | T3 Code licence, architecture, extension surface | MIT, strict trademark, no plugin API, outside features refused, too large and fast to fork; our provider and skills already run in stock T3 Code. |
 | [476](https://github.com/CeeWire/ceewire-app/issues/476) | Existing financial workspaces and MCP servers | No de-facto tool shape or provenance standard; EdgarTools fits a US provider; nothing covers CEE or Turkey. |
 | [477](https://github.com/CeeWire/ceewire-app/issues/477) | What CEEWire may resell | Only ECB FX and own extracted facts clear today; prices and disclosures need licences; Yahoo, x3news, broker research cannot be resold. |
-| [478](https://github.com/CeeWire/ceewire-app/issues/478) | Free reference Data Provider | Our own Apache-2.0 provider on EdgarTools + SEC's free APIs (Capinaut EDGAR); datamule invited as partner, not default. |
+| [478](https://github.com/CeeWire/ceewire-app/issues/478) | Free reference Data Provider | Our own Apache-2.0 provider on EdgarTools + SEC's free APIs (Capinaut SEC); datamule invited as partner, not default. |
 | [479](https://github.com/CeeWire/ceewire-app/issues/479) | The Data Provider contract | Versioned spec on stateless MCP with conformance suite; Issuer/Listing; 8 core tools + capabilities; mandatory `source` block with origin; per-call Region check; per-Region Events filtered locally. |
 | [480](https://github.com/CeeWire/ceewire-app/issues/480) | Build on T3 Code or fresh; harness layer | Own thin shell copying MIT parts; ACP inside; direct `claude` CLI adapter; Harness Pack ships first. |
 | [481](https://github.com/CeeWire/ceewire-app/issues/481) | Analyst Workspace v1 | Whole loop, thin, all 13 objects; Claude Code + Codex; checked citations, `calc`, sign-off, Inbox, monitoring; chart blocks; iPhone triage; under-10-minute first run. |

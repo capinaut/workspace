@@ -2,7 +2,7 @@
 
 **T3 Code for fundamental research.** Capinaut is an open-source, local-first workspace where a fundamental analyst researches companies with an agent. The thinking is done by a harness the user already pays for and is signed in to (Claude Code and Codex in v1); Capinaut adds Dossiers, signed Theses, checked click-through citations, re-runnable calculations and event-driven monitoring across the user's own desktops, servers and phone.
 
-It comes with an open contract for financial data, the **Capinaut Data Provider Protocol**, and a free reference provider for US SEC filings, **Capinaut EDGAR**.
+It comes with an open contract for financial data, the **Capinaut Data Provider Protocol**, and a free reference provider for US SEC filings, **Capinaut SEC**.
 
 ## Status
 

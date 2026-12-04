@@ -3,7 +3,7 @@
 The gateway is **one local Data Provider in front of all of the user's providers** (founding spec [§3.10](../../SPEC.md#310-gateway)). A harness (Claude Code, Codex, Antigravity…) connects to the gateway only. The gateway:
 
 - speaks the [Capinaut Data Provider Protocol](https://github.com/capinaut/protocol) to the harness: the 8 core tools, plus capability tools (`get_prices`, `get_fx`, `get_estimates`, `list_events`) when an upstream declares them, with the protocol's own bundled definitions;
-- fans out to the configured upstream providers, remote (Streamable HTTP + bearer key, e.g. CEEWire) or local (a stdio command, e.g. Capinaut EDGAR), and merges their answers;
+- fans out to the configured upstream providers, remote (Streamable HTTP + bearer key, e.g. CEEWire) or local (a stdio command, e.g. Capinaut SEC), and merges their answers;
 - **holds the provider keys**: harnesses and plugins never see them;
 - **records every result** in a local, append-only provenance log;
 - offers the workspace tool **`calc`** (and `recalc`), which evaluates formulas deterministically in decimal arithmetic and writes the Dossier's calculation ledger in the research folder format ([§3.11](../../SPEC.md#311-calc-and-the-calculation-ledger)).
@@ -47,10 +47,10 @@ A JSON file. Relative paths resolve against the file's folder; `~/` is the home 
       "auth": { "type": "bearer", "key_env": "CEEWIRE_API_KEY" }
     },
     {
-      "id": "capinaut-edgar",
-      "command": "capinaut-edgar",
+      "id": "capinaut-sec",
+      "command": "capinaut-sec",
       "args": ["serve", "--stdio"],
-      "env": { "CAPINAUT_EDGAR_IDENTITY": "Jane Doe jane@example.com" }
+      "env": { "CAPINAUT_SEC_IDENTITY": "Jane Doe jane@example.com" }
     }
   ],
   "routing": { "fx": "ceewire" },
@@ -63,7 +63,7 @@ A JSON file. Relative paths resolve against the file's folder; `~/` is the home 
 |---|---|
 | `data_dir` | Where the provenance log lives (default `~/.capinaut/gateway`). |
 | `research_folder` | A research folder ([FORMAT.md](https://github.com/capinaut/harness-pack/blob/main/FORMAT.md)). When set, `calc` and `recalc` are offered. |
-| `providers[].id` | The provider's id in the gateway: lower-case letters, digits, `.`, `_`, `-`; no `:`. Use the provider's own declared id (`ceewire`, `capinaut-edgar`) so citations map back directly. |
+| `providers[].id` | The provider's id in the gateway: lower-case letters, digits, `.`, `_`, `-`; no `:`. Use the provider's own declared id (`ceewire`, `capinaut-sec`) so citations map back directly. |
 | `providers[].url` | Remote provider (Streamable HTTP). Must be `https`, except on `127.0.0.1`/`localhost`. Must not contain credentials. |
 | `providers[].auth` (remote) | `{"type": "bearer", "key_env": "VAR"}` or `{"type": "bearer", "key_file": "path"}`; `{"type": "none"}` by default. |
 | `providers[].command`, `args`, `cwd`, `env` | Local provider over stdio. `env` is plain, non-secret configuration. |
@@ -118,7 +118,7 @@ Provider-scoped ids must stay unambiguous across providers, so **ids the gateway
   "outcome": "ok",
   "result_sha256": "9b1f…",
   "sources": [{ "provider": "ceewire", "path": "/facts/0/source", "source": { "provider": "ceewire", "document_id": "…", "locator": { "page": 6 }, "…": "…" } }],
-  "errors": [{ "provider": "capinaut-edgar", "error": { "code": "internal", "message": "…" } }],
+  "errors": [{ "provider": "capinaut-sec", "error": { "code": "internal", "message": "…" } }],
   "extra": { "calc_id": "c3", "file": "calcs/2026-11-21-capital.md" }
 }
 ```

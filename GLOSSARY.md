@@ -16,8 +16,9 @@ _Avoid_: terminal, chat app
 The open, versioned contract that any **Data Provider** implements so the **Analyst Workspace** and other agent clients can use it.
 _Avoid_: CEEWire API, the contract (outside this glossary), data API
 
-**Capinaut EDGAR**:
+**Capinaut SEC**:
 The free reference **Data Provider** for US SEC filings that ships with **Capinaut**.
+_Avoid_: Capinaut EDGAR (its former name; "EDGAR" is an SEC trademark)
 
 **The foundation**:
 The non-profit that owns the Capinaut name, trademark, domain, accounts and signing keys. **CEEWire** is a separate company.
