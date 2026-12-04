@@ -443,8 +443,8 @@ describe("discovery", () => {
     ).gateway;
     const raw = (await gateway.callTool("describe_provider", {})) as Json;
     assert.ok(!raw.isError);
-    // The first discovery gives a provider that has never answered a longer budget; refreshes use 5 s.
-    assert.deepEqual(alpha.calls.find((c) => c.tool === "describe_provider")!.opts, { timeout_ms: 20_000 });
+    // A provider's first discovery attempt gets a longer budget; refreshes use 5 s.
+    assert.deepEqual(alpha.calls.find((c) => c.tool === "describe_provider")!.opts, { timeout_ms: 8000 });
     assert.deepEqual(beta.calls.find((c) => c.tool === "describe_provider")!.opts, { timeout_ms: 1200 });
     await gateway.discover(true);
     assert.deepEqual(alpha.calls.filter((c) => c.tool === "describe_provider").at(-1)!.opts, { timeout_ms: 5000 });
@@ -452,6 +452,19 @@ describe("discovery", () => {
     const line = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8").trim().split("\n").at(-1)!);
     assert.equal(line.outcome, "partial");
     assert.deepEqual(line.errors, [{ provider: "beta", error: { code: "internal", message: "beta is down for a moment" } }]);
+  });
+});
+
+describe("first discovery budget", () => {
+  test("a provider that never answers gets the longer budget only once", async () => {
+    const dead = fakeUpstream("dead", {}, { fail: (tool) => tool === "describe_provider" });
+    const gateway = createGateway(parseConfig({ data_dir: tempDir(), providers: [{ id: "dead", url: "https://dead.example/mcp" }] }), {
+      upstreams: [dead],
+    }).gateway;
+    await gateway.discover(true);
+    await gateway.discover(true);
+    const budgets = dead.calls.filter((c) => c.tool === "describe_provider").map((c) => c.opts);
+    assert.deepEqual(budgets, [{ timeout_ms: 8000 }, { timeout_ms: 5000 }]);
   });
 });
 

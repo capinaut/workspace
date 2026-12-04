@@ -71,7 +71,7 @@ A JSON file. Relative paths resolve against the file's folder; `~/` is the home 
 | `providers[].timeout_ms` | Per-request timeout (default 60 000). |
 | `routing.fx` | Which provider answers `get_fx` (default: the first provider declaring `prices`). |
 | `http` | Loopback host only (`127.0.0.1`, `localhost`, `::1`), port, optional `token_env`. |
-| `discovery_ttl_seconds` | How long upstream `describe_provider` answers are reused (15 s after a failure). Discovery calls give up after 5 s (or the provider's `timeout_ms`, if shorter); a provider's first discovery, which the gateway starts at launch, gets up to 20 s so a slow-starting provider still has its tools on the harness's first `tools/list`. |
+| `discovery_ttl_seconds` | How long upstream `describe_provider` answers are reused (15 s after a failure). Discovery calls give up after 5 s (or the provider's `timeout_ms`, if shorter); a provider's first discovery attempt, which the gateway starts at launch, gets up to 8 s so a slow-starting provider still has its tools on the harness's first `tools/list` (8 s stays under Codex's default 10 s MCP startup timeout). A provider that takes longer to start is missing its capability tools (prices, estimates, events, FX) until the harness restarts; its core tools work once it is up. |
 
 ## Routing and id namespacing
 

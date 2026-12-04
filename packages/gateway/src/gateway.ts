@@ -61,13 +61,14 @@ type Plan =
 
 /**
  * Discovery's describe_provider calls give up sooner than ordinary calls. A
- * provider that has never answered gets a longer first budget: harnesses read
- * tools/list once per session, so a provider still starting (a first `npx`
- * download, a heavy import) would otherwise lose its capability tools until
- * the harness restarts.
+ * provider's first discovery attempt gets a longer budget: harnesses read
+ * tools/list once per session, so a provider still starting (a heavy import)
+ * would otherwise lose its capability tools until the harness restarts. It
+ * stays under Codex's default 10 s MCP startup timeout, which covers the
+ * first tools/list.
  */
 const DISCOVERY_TIMEOUT_MS = 5000;
-const COLD_DISCOVERY_TIMEOUT_MS = 20_000;
+const FIRST_DISCOVERY_TIMEOUT_MS = 8000;
 const DEFAULT_TIMEOUT_MS = 60_000;
 
 const addFormats = addFormatsModule as unknown as (ajv: Ajv2020) => void;
@@ -81,8 +82,8 @@ export class Gateway {
   #workspace: Map<string, WorkspaceTool>;
   #discovery: Discovery | null = null;
   #discovering: Promise<Discovery> | null = null;
-  /** Providers that have answered discovery at least once. */
-  #discovered = new Set<string>();
+  /** Providers discovery has already tried once, whatever the outcome. */
+  #attempted = new Set<string>();
   #validators = new Map<string, ValidateFunction>();
   /** Protocol output schemas: upstream answers are checked before anything reads them. */
   #outputValidators = new Map<string, ValidateFunction>();
@@ -133,11 +134,12 @@ export class Gateway {
     this.#discovering ??= (async () => {
       const results = await Promise.all(
         this.#order.map(async (id) => {
-          const cap = this.#discovered.has(id) ? DISCOVERY_TIMEOUT_MS : COLD_DISCOVERY_TIMEOUT_MS;
+          // Only the first attempt gets the longer budget, so a dead provider
+          // doesn't slow every later refresh.
+          const cap = this.#attempted.has(id) ? DISCOVERY_TIMEOUT_MS : FIRST_DISCOVERY_TIMEOUT_MS;
+          this.#attempted.add(id);
           const timeout = Math.min(cap, this.config.providers.find((p) => p.id === id)?.timeout_ms ?? DEFAULT_TIMEOUT_MS);
-          const r = await this.#callUpstream(id, "describe_provider", {}, { timeout_ms: timeout });
-          if (r.ok) this.#discovered.add(id);
-          return [id, r] as const;
+          return [id, await this.#callUpstream(id, "describe_provider", {}, { timeout_ms: timeout })] as const;
         }),
       );
       const byProvider = new Map(results);
