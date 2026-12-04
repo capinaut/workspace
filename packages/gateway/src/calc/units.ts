@@ -91,6 +91,26 @@ function parseTerm(raw: string): { base: string; exp: number } {
   return { base, exp };
 }
 
+/** Splits `text` at `sep` (a global regex) outside [...]: an opaque label may contain "per" or "*". */
+function splitOutsideBrackets(text: string, sep: RegExp): string[] {
+  let masked = "";
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "[") depth++;
+    masked += depth > 0 ? "_" : ch;
+    if (ch === "]" && depth > 0) depth--;
+  }
+  const parts: string[] = [];
+  let start = 0;
+  for (const m of masked.matchAll(sep)) {
+    parts.push(text.slice(start, m.index));
+    start = m.index + m[0].length;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
 /**
  * Reads a unit label as written in a calc file: "EUR", "EUR m", "MDL bn",
  * "EUR per share", "USD per EUR", "shares", "shares m", "%", "pp", "bp", "x",
@@ -120,12 +140,12 @@ export function parseUnitLabel(label: string): UnitSpec {
     scale = SCALE_WORDS[first[2]]!;
     text = `${first[1]}${first[3]}`;
   }
-  const [numText, denText, extra] = text.split(/\s+per\s+/);
+  const [numText, denText, extra] = splitOutsideBrackets(text, /\s+per\s+/g);
   if (extra !== undefined) throw new UnitError(`unit "${label}" has more than one "per"`);
   const dim = newDim();
   const add = (part: string, sign: 1 | -1) => {
     if (part.trim() === "1") return;
-    for (const t of part.split("*")) {
+    for (const t of splitOutsideBrackets(part, /\*/g)) {
       const { base, exp } = parseTerm(t);
       dim[base] = (dim[base] ?? 0) + sign * exp;
       if (dim[base] === 0) delete dim[base];

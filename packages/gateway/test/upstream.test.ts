@@ -1,6 +1,7 @@
 // The upstream client's lifecycle: a slow answer keeps the connection, and
 // close() also closes a connection that was still being made.
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { describe, test } from "node:test";
 import { Redactor } from "../src/secrets.ts";
 import { McpUpstream } from "../src/upstream.ts";
@@ -37,6 +38,26 @@ describe("upstream client lifecycle", () => {
       assert.equal(mock.calls.length, 0, "no tool call reached the provider");
     } finally {
       await mock.close();
+    }
+  });
+
+  test("close() during a hung connect returns at once, not after the connect timeout", async () => {
+    // A provider that accepts the connection and never answers.
+    const hung = createServer(() => {});
+    await new Promise<void>((r) => hung.listen(0, "127.0.0.1", () => r()));
+    const { port } = hung.address() as { port: number };
+    const up = new McpUpstream({ id: "alpha", url: `http://127.0.0.1:${port}/mcp`, timeout_ms: 20_000 }, new Redactor());
+    try {
+      const pending = up.call("get_issuer", { issuer_id: "iss-1" });
+      await new Promise((r) => setTimeout(r, 100));
+      const started = Date.now();
+      await up.close();
+      assert.ok(Date.now() - started < 2000, `close() took ${Date.now() - started} ms`);
+      const r = await pending;
+      assert.equal(r.ok, false);
+    } finally {
+      hung.closeAllConnections();
+      await new Promise((r) => hung.close(r));
     }
   });
 });

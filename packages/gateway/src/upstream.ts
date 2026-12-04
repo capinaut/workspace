@@ -85,6 +85,8 @@ export class McpUpstream implements Upstream {
   #childEnv: Record<string, string> = {};
   #client: Client | null = null;
   #connecting: Promise<Client> | null = null;
+  /** The client being connected, so close() can end a hung connect at once. */
+  #pending: Client | null = null;
   #closed = false;
 
   /** Reads the provider's key now, so a missing key fails at startup. */
@@ -140,11 +142,14 @@ export class McpUpstream implements Upstream {
       client.onclose = () => {
         if (this.#client === client) this.#client = null;
       };
+      this.#pending = client;
       try {
         await client.connect(this.#transport(), { timeout: this.#config.timeout_ms ?? DEFAULT_TIMEOUT_MS });
       } catch (e) {
         await client.close().catch(() => {});
-        throw e;
+        throw this.#closed ? new Error("the gateway is shutting down") : e;
+      } finally {
+        if (this.#pending === client) this.#pending = null;
       }
       // close() ran while connecting: this client must not outlive it.
       if (this.#closed) {
@@ -207,7 +212,9 @@ export class McpUpstream implements Upstream {
 
   async close(): Promise<void> {
     this.#closed = true;
-    // A connect in flight closes its own client once it sees #closed.
+    // A connect in flight is closed now (not after its timeout), and closes
+    // its own client once it sees #closed.
+    await this.#pending?.close().catch(() => {});
     await this.#connecting?.catch(() => {});
     const c = this.#client;
     this.#client = null;

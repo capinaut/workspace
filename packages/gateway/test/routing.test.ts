@@ -5,9 +5,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { parseConfig } from "../src/config.ts";
-import type { Gateway } from "../src/gateway.ts";
+import type { Gateway, WorkspaceTool } from "../src/gateway.ts";
 import { createGateway } from "../src/index.ts";
-import type { Json } from "../src/protocol.ts";
+import { okResult, type Json } from "../src/protocol.ts";
 import type { CallOptions, Upstream } from "../src/upstream.ts";
 import { handle, type MockOptions } from "./fixtures/mock-provider.ts";
 import { harness, tempDir, type Harness } from "./helpers.ts";
@@ -362,6 +362,27 @@ describe("fan-out search paging", () => {
     assert.deepEqual(seen.sort(), ["alpha:doc-1", "alpha:doc-2", "beta:doc-1", "beta:doc-2"]);
   });
 
+  test("limit below the number of providers: when every provider queried fails, the next ones are queried in the same call", async () => {
+    const down = (tool: string) => tool === "search_documents";
+    const alpha = fakeUpstream("alpha", { passages: 2 }, { fail: down });
+    const beta = fakeUpstream("beta", { passages: 2 });
+    const one = await search(fakeGateway([alpha, beta]), { query: "q", limit: 1 });
+    assert.deepEqual(one.passages.map((p: any) => p.document_id), ["beta:doc-1"]);
+    assert.deepEqual(one.gateway_errors.map((e: any) => e.provider), ["alpha"]);
+    assert.deepEqual(decodeFanoutCursor(one.next_cursor), { alpha: null, beta: "1" }, "alpha keeps its place");
+    assert.equal(beta.calls[0]!.args.limit, 1);
+
+    const gamma = fakeUpstream("gamma", { passages: 1 });
+    const two = await search(fakeGateway([fakeUpstream("alpha", {}, { fail: down }), fakeUpstream("beta", {}, { fail: down }), gamma]), { query: "q", limit: 1 });
+    assert.deepEqual(two.passages.map((p: any) => p.document_id), ["gamma:doc-1"]);
+    assert.deepEqual(two.gateway_errors.map((e: any) => e.provider), ["alpha", "beta"]);
+    assert.deepEqual(decodeFanoutCursor(two.next_cursor), { alpha: null, beta: null });
+
+    const all = (await fakeGateway([fakeUpstream("alpha", {}, { fail: down }), fakeUpstream("beta", {}, { fail: down })]).callTool("search_documents", { query: "q", limit: 1 })) as Json;
+    assert.ok(all.isError, "the combined error only when every provider failed");
+    assert.equal(all._meta["dev.capinaut/error"].error.details.gateway_errors.length, 2);
+  });
+
   test("document_ids from another provider than issuer_id are refused by name; empty document_ids are fine", async () => {
     const gateway = fakeGateway([fakeUpstream("alpha", {}), fakeUpstream("beta", {})]);
     const raw = (await gateway.callTool("search_documents", { query: "q", issuer_id: "alpha:iss-1", document_ids: ["alpha:doc-1", "beta:doc-1", "beta:doc-2"] })) as Json;
@@ -415,5 +436,69 @@ describe("discovery", () => {
     const line = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8").trim().split("\n").at(-1)!);
     assert.equal(line.outcome, "partial");
     assert.deepEqual(line.errors, [{ provider: "beta", error: { code: "internal", message: "beta is down for a moment" } }]);
+  });
+});
+
+describe("malformed upstream data", () => {
+  test("is that provider's failure, recorded in provenance, never a raw error; discovery recovers", async () => {
+    const base = fakeUpstream("alpha", {});
+    const malformed: Record<string, Json> = {
+      resolve: { matches: {} },
+      search_documents: { passages: "x", next_cursor: null },
+      describe_provider: { ...handle("describe_provider", {}, { id: "alpha" }), regions: {} },
+    };
+    const alpha: Upstream = {
+      id: "alpha",
+      async call(tool, args, opts) {
+        return malformed[tool] ? { ok: true, data: malformed[tool] } : base.call(tool, args, opts);
+      },
+      async close() {},
+    };
+    const dataDir = tempDir();
+    const gateway = createGateway(parseConfig({ data_dir: dataDir, providers: [{ id: "alpha", url: "https://alpha.example/mcp" }, { id: "beta", url: "https://beta.example/mcp" }] }), {
+      upstreams: [alpha, fakeUpstream("beta", {})],
+    }).gateway;
+    for (const [tool, args, key] of [["resolve", { query: "x" }, "matches"], ["search_documents", { query: "q" }, "passages"]] as const) {
+      const raw = (await gateway.callTool(tool, args)) as Json;
+      assert.ok(!raw.isError, JSON.stringify(raw));
+      assert.ok(raw.structuredContent[key].every((x: any) => x.gateway_provider === "beta"));
+      assert.equal(raw.structuredContent.gateway_errors[0].provider, "alpha");
+      assert.equal(raw.structuredContent.gateway_errors[0].error.code, "internal");
+      assert.match(raw.structuredContent.gateway_errors[0].error.message, /provider alpha returned data that doesn't match the protocol schema/);
+    }
+    for (let i = 0; i < 2; i++) {
+      const d = (await gateway.callTool("describe_provider", {})) as Json;
+      assert.ok(!d.isError, JSON.stringify(d));
+      assert.equal(d.structuredContent.upstream.find((u: any) => u.id === "alpha").status, "error");
+      assert.deepEqual(d.structuredContent.regions.map((r: any) => r.id), ["test"], "beta's Region, not namespaced");
+    }
+    const events = (await gateway.callTool("list_events", { region: "test" })) as Json;
+    assert.equal(events.structuredContent.gateway_provider, "beta");
+    const dir = join(dataDir, "provenance");
+    const lines = readdirSync(dir).flatMap((f) => readFileSync(join(dir, f), "utf8").trim().split("\n").map((l) => JSON.parse(l)));
+    assert.deepEqual(lines.map((l) => [l.tool, l.outcome]), [["resolve", "partial"], ["search_documents", "partial"], ["describe_provider", "partial"], ["describe_provider", "partial"], ["list_events", "ok"]]);
+    assert.ok(lines.slice(0, 4).every((l) => l.errors[0].provider === "alpha"));
+  });
+});
+
+describe("workspace tools", () => {
+  test("a tool that wrote but cannot be recorded says what it wrote and not to retry", async () => {
+    const tool: WorkspaceTool = {
+      def: { name: "touch", description: "writes a file", annotations: {}, inputSchema: { type: "object" } },
+      async handle() {
+        return { result: okResult({ id: "c1" }), written: ["calcs/2026-11-21-x.md#c1"] };
+      },
+    };
+    const gateway = createGateway(parseConfig({ data_dir: tempDir(), providers: [{ id: "alpha", url: "https://alpha.example/mcp" }] }), {
+      upstreams: [fakeUpstream("alpha", {})],
+      provenance: { record: async () => { throw new Error("disk full"); } },
+      workspaceTools: [tool],
+    }).gateway;
+    const raw = (await gateway.callTool("touch", {})) as Json;
+    assert.ok(raw.isError);
+    const err = raw._meta["dev.capinaut/error"].error;
+    assert.equal(err.code, "internal");
+    assert.match(err.message, /touch wrote calcs\/2026-11-21-x\.md#c1, but recording it failed \(provenance log write failed: disk full\).*do not retry touch/);
+    assert.deepEqual(err.details.written, ["calcs/2026-11-21-x.md#c1"]);
   });
 });

@@ -9,7 +9,7 @@ import { mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/p
 import { join, resolve, sep } from "node:path";
 import { CalcFile, type Row } from "./calcfile.ts";
 import { footnoteFromSource, validateCitation, type CitationKind } from "./citation.ts";
-import { CalcError, DECIMAL, Dec, FUNCTIONS, display, evaluate, parse, parseWritten, plain, references, renameReferences, tokenize, type Quantity } from "./engine.ts";
+import { CalcError, DECIMAL, Dec, FUNCTIONS, display, evaluate, finite, parse, parseWritten, plain, references, renameReferences, tokenize, type Quantity } from "./engine.ts";
 import { UnitError, dimEquals, dimLabel, formatUnitLabel, isPure, labelScaleOk, parseUnitLabel, unitOfInput, type UnitSpec } from "./units.ts";
 import type { Json } from "../protocol.ts";
 
@@ -148,7 +148,7 @@ export class Ledger {
     } catch {
       /* not there yet: nothing inside it can be a symlink either */
     }
-    for (const p of [resolve(this.root, "dossiers", dossier), dir]) {
+    for (const p of [resolve(this.root, "dossiers"), resolve(this.root, "dossiers", dossier), dir]) {
       let real: string;
       try {
         real = await realpath(p);
@@ -188,6 +188,8 @@ export class Ledger {
   async #write(dossier: string, file: CalcFile): Promise<void> {
     const dir = await this.#realCalcsDir(dossier);
     await mkdir(dir, { recursive: true });
+    // Again now that every directory exists: one may have been swapped for a symlink.
+    await this.#realCalcsDir(dossier);
     const target = join(dir, `${file.name}.md`);
     const tmp = `${target}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
     await writeFile(tmp, file.render(), "utf8");
@@ -237,7 +239,7 @@ export class Ledger {
         return fail("unit_mismatch", `value has a % sign but the unit is "${row.get("unit")}"`);
       }
       const estimate = /^assumption\b/i.test(row.get("source") ?? "") || spec.notes.includes("estimate");
-      return { ok: true, q: { v: written.times(new Dec(10).pow(spec.scale)), dim: spec.dim, estimate }, spec };
+      return { ok: true, q: { v: finite(written.times(new Dec(10).pow(spec.scale)), `value ${brief(row.get("value") ?? "")} ${row.get("unit") ?? ""}`.trim()), dim: spec.dim, estimate }, spec };
     };
 
     const evalCalc = (file: CalcFile, row: Row): Evaluated => {
@@ -289,7 +291,7 @@ export class Ledger {
           errors.push({ file: relPath(name), id, error: r.error });
           continue;
         }
-        const shown = r.q.v.div(new Dec(10).pow(r.spec.scale));
+        const shown = finite(r.q.v.div(new Dec(10).pow(r.spec.scale)), `${relPath(name)}#${id} in ${row.get("unit") ?? "its unit"}`);
         const isManaged = managed.has(key(name, id)) || (row.get("exact") ?? "") !== "";
         const decimals = decimalsOf(row.get("result")) ?? 2;
         if (!isManaged) {
@@ -337,7 +339,7 @@ export class Ledger {
         const end = citedOrigin(files, target.file ?? name, target.id);
         if (!end) continue;
         const decimals = end.table === "calcs" ? (decimalsOf(end.row.get("result")) ?? 2) : (decimalsOf(end.row.get("value")) ?? 0);
-        const value = display(r.q.v.div(new Dec(10).pow(r.spec.scale)), decimals);
+        const value = display(finite(r.q.v.div(new Dec(10).pow(r.spec.scale)), `${relPath(name)}#${id} in ${end.row.get("unit") ?? "its unit"}`), decimals);
         if (value && row.get("value") !== value) {
           changes.push({ file: relPath(name), id, field: "value", from: row.get("value") ?? "", to: value });
           row.set("value", value);
@@ -472,10 +474,10 @@ export class Ledger {
       throw new LedgerError(`input ${name}: ${(e as UnitError).message}`);
     }
     // Write the number at a scale its unit label can show (exactly).
-    let value = new Dec(valueText);
+    let value = finite(new Dec(valueText), `input ${name}: value`);
     let shownScale = spec.scale;
     if (!labelScaleOk(spec)) {
-      value = value.times(new Dec(10).pow(spec.scale));
+      value = finite(value.times(new Dec(10).pow(spec.scale)), `input ${name}: value at scale ${spec.scale}`);
       shownScale = 0;
     }
     const valueCell = display(value, shownScale === spec.scale ? writtenDecimals(valueText) : Math.max(0, value.decimalPlaces()));
@@ -507,8 +509,10 @@ export class Ledger {
       return `assumption: ${src.assumption.trim()}`;
     }
     let body: string;
-    if (typeof src.citation === "string") body = src.citation.trim().replace(/^\[\^[^\]]+\]:\s*/, "");
-    else if (typeof src.provider === "string") {
+    if (typeof src.citation === "string") {
+      if (/[\r\n]/.test(src.citation)) throw new LedgerError(`input ${name}: source.citation must be one line; it contains a line break`);
+      body = src.citation.trim().replace(/^\[\^[^\]]+\]:\s*/, "");
+    } else if (typeof src.provider === "string") {
       // A fact's period sits next to its source block; the footnote carries it when the block doesn't.
       const period = src.period ?? (input.period && typeof input.period === "object" ? input.period : undefined);
       body = footnoteFromSource(period ? { ...src, period } : src, { concept: input.concept, tool: input.tool });
@@ -587,11 +591,11 @@ export class Ledger {
             } catch (e) {
               throw new LedgerError(`${id}: ${(e as Error).message}`);
             }
-            let value = new Dec(text);
+            let value = finite(new Dec(text), `${id}: value`);
             let decimals = writtenDecimals(text);
             if (!labelScaleOk(spec)) {
               // Written at scale 0, exactly: the decimals move with the scale.
-              value = value.times(new Dec(10).pow(spec.scale));
+              value = finite(value.times(new Dec(10).pow(spec.scale)), `${id}: value at scale ${spec.scale}`);
               decimals = Math.max(0, decimals - spec.scale);
               spec = { ...spec, scale: 0 };
             }
@@ -631,6 +635,10 @@ function periodText(period: unknown): string | undefined {
     return typeof p.label === "string" ? p.label : typeof p.end === "string" ? p.end : undefined;
   }
   return undefined;
+}
+
+function brief(s: string): string {
+  return s.length > 20 ? `${s.slice(0, 20)}…` : s;
 }
 
 function quote(s: string): string {

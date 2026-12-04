@@ -83,7 +83,7 @@ Provider-scoped ids must stay unambiguous across providers, so **ids the gateway
 |---|---|
 | `describe_provider` | The gateway's own (`provider.id = "capinaut-gateway"`): the union of upstream Regions and capabilities, plus `upstream[]` (each provider's status, declared id, protocol version, capabilities) and `gateway_errors` for upstreams that failed. |
 | `resolve` | Fan out to every provider; matches merged by score (ties keep config order), cut to `limit`, each tagged `gateway_provider`. |
-| `search_documents` | With `issuer_id`: that provider (`document_ids` of another provider are `invalid_argument`). With `document_ids`: grouped per provider. Otherwise: fan out; passages interleaved round-robin in config order (scores from different providers are not comparable); one composite cursor `capinaut-gateway:<base64url>` pages all providers that have more. `limit` is split across the providers queried, so a page never holds more than `limit` passages; with `limit` below the number of providers, the rest are queried on later pages. A provider that fails keeps its place in the cursor. |
+| `search_documents` | With `issuer_id`: that provider (`document_ids` of another provider are `invalid_argument`). With `document_ids`: grouped per provider. Otherwise: fan out; passages interleaved round-robin in config order (scores from different providers are not comparable); one composite cursor `capinaut-gateway:<base64url>` pages all providers that have more. `limit` is split across the providers queried, so a page never holds more than `limit` passages; with `limit` below the number of providers, the rest are queried on later pages, except that when every provider queried fails, the next ones are queried in the same call (an error only when all have failed). A provider that fails keeps its place in the cursor. |
 | `get_issuer`, `list_filings`, `list_concepts`, `get_facts`, `get_estimates` | The provider in `issuer_id`. |
 | `get_prices` | The provider in `listing_id`. |
 | `read_document` | The provider in `document_id`. |
@@ -99,12 +99,13 @@ Provider-scoped ids must stay unambiguous across providers, so **ids the gateway
 
 - An upstream error passes through **unchanged** as a typed error (`_meta["dev.capinaut/error"]`, same JSON in the text content, no `structuredContent`), with `_meta["dev.capinaut/gateway"].provider` naming the provider.
 - An unreachable or broken upstream becomes `internal` with `provider <id> unavailable: …`.
+- Every upstream answer is checked against the protocol's output schema before the gateway reads it; one that does not match is that provider's failure, `internal` with `provider <id> returned data that doesn't match the protocol schema …` (in a fan-out, in `gateway_errors`; a `describe_provider` that does not match leaves that provider out of discovery until the next try).
 - Fan-out with some failures: the other providers' results plus **`gateway_errors: [{provider, error}]`** in the result. The protocol's output schemas set `additionalProperties: false` only on inputs, never on outputs, so the extra field validates. Nothing is ever dropped silently, and there is no fallback from one provider to another.
 - Fan-out where every provider fails: one typed error. With a single provider, its error as is; with several sharing a code, that code (details in `error.details.gateway_errors`); otherwise `internal`.
 
 ## Provenance log
 
-`<data_dir>/provenance/<YYYY-MM-DD>.jsonl` (UTC day), append-only, one JSON object per tool call, written before the result is returned (a result that cannot be recorded is not served). Folder `0700`, files `0600`.
+`<data_dir>/provenance/<YYYY-MM-DD>.jsonl` (UTC day), append-only, one JSON object per tool call, written before the result is returned (a result that cannot be recorded is not served; when `calc` or `recalc` has already written, the error names what was written and says not to retry). Folder `0700`, files `0600`.
 
 ```json
 {
@@ -156,7 +157,7 @@ Returns the calc id, the formula as written in the ledger (`(i1 - i2) / i3`), th
 
 - `value`: a decimal string as reported (`"412.5"`; no exponent, no grouping). Trailing zeros are kept in the file.
 - unit: a protocol Value's fields (`unit`, `currency`, `scale`, `unit_label`: copy them from `get_facts`), a written label (`"EUR m"`, `"%"`, `"EUR per share"`, `"shares"`), or `fx: {base, quote}` for a rate from `get_fx` (unit `<quote> per <base>`).
-- `source`: the `source` block of the tool result, copied unchanged (becomes an `s<N>` footnote in FORMAT.md §4.3 order, with `concept`, `tool` and a fact's `period` added); `{"calc": "c3"}` (an earlier calc in the same file, used directly) or `{"calc": "calcs/<file>.md#c3"}` (another file: an input row citing it with a `calc=` footnote); `{"citation": "<footnote body>"}` for `note=` / `analyst=` sources; or `{"assumption": "<reason>"}`.
+- `source` (a `citation` must be one line): the `source` block of the tool result, copied unchanged (becomes an `s<N>` footnote in FORMAT.md §4.3 order, with `concept`, `tool` and a fact's `period` added); `{"calc": "c3"}` (an earlier calc in the same file, used directly) or `{"calc": "calcs/<file>.md#c3"}` (another file: an input row citing it with a `calc=` footnote); `{"citation": "<footnote body>"}` for `note=` / `analyst=` sources; or `{"assumption": "<reason>"}`.
 - An identical input (same value, unit, period and source) is reused, not repeated.
 
 **Formula language.** Decimal numbers, input names, existing row ids (`i3`, `c1`), `+ - * / ^ ( )`, unary minus, and the functions `min max abs avg sum sqrt ln exp`, which is exactly the set FORMAT.md §4.4 allows in a calc file (so `round` is not offered: rounding is display only, via `decimals`). `^` is right-associative and binds tighter than unary minus (`-2^2 = -4`).
@@ -177,7 +178,7 @@ Rows the gateway did not compute (empty `exact`, e.g. written by hand or by a ha
 
 - **Keys** are read once at startup from an environment variable or a key file that must not be readable by group or others (0600). Keys in the config file are refused, as are URLs with credentials. Error messages name the key's source, never its value.
 - Keys are sent only to their own provider (`Authorization: Bearer` for remote, one environment variable for local). Local providers are started with a minimal environment (`HOME`, `PATH`, `SHELL`, `TERM`, `USER`, `LOGNAME`) plus their own `env` and key, so they never see the gateway's other keys.
-- **Redaction backstop**: every key (and its URL-encoded form, and every local provider `env` value of 8+ characters) is registered with a redactor, and every tool result, error, provenance line and child stderr line passes through it. A provider that echoes the caller's credentials back gets `[redacted]`. Tests assert that no key appears in any result, error, `tools/list`, `describe_provider` or the log.
+- **Redaction backstop**: every key (and its URL-encoded and JSON-escaped forms, and every local provider `env` value of 8+ characters) is registered with a redactor, and every tool result, error, provenance line and child stderr line passes through it. A result's text content is rebuilt from the redacted object, so a key JSON-escaped inside the text cannot slip past. A provider that echoes the caller's credentials back gets `[redacted]`. Tests assert that no key appears in any result, error, `tools/list`, `describe_provider` or the log.
 - **HTTP** listens on a loopback address only, accepts only `Host: 127.0.0.1|localhost|[::1]:<port>`, refuses any request with an `Origin` header (browsers, DNS rebinding), caps bodies at 1 MiB, and can require a bearer token. It is stateless (POST only).
 - The gateway never touches harness credentials (hard rule 3) and holds nothing about the user's Coverage; `list_events` is per Region and filtering happens locally.
 - The provenance log holds queries and results, not keys. It stays on the machine.

@@ -9,6 +9,7 @@ import type { GatewayConfig } from "./config.ts";
 import { decodeFanoutCursor, encodeFanoutCursor, namespace, namespaceIds, parseNamespaced } from "./ids.ts";
 import { collectSources, sha256, type ProvenanceSink, type SourceEntry } from "./provenance.ts";
 import {
+  ERROR_META,
   GATEWAY_META,
   PROTOCOL_TOOLS,
   PROTOCOL_VERSION,
@@ -22,7 +23,7 @@ import {
   type ToolResult,
 } from "./protocol.ts";
 import type { Redactor } from "./secrets.ts";
-import type { Upstream, UpstreamResult } from "./upstream.ts";
+import type { CallOptions, Upstream, UpstreamResult } from "./upstream.ts";
 
 export const GATEWAY_PROVIDER_ID = "capinaut-gateway";
 /** Capabilities the gateway can serve tools for (screening and statements have no tools yet). */
@@ -31,7 +32,8 @@ const SERVABLE_CAPABILITIES = ["prices", "estimates", "events"];
 /** A workspace tool the gateway offers next to the protocol tools (calc, plugin tools). */
 export type WorkspaceTool = {
   def: ToolDef;
-  handle(args: Json): Promise<{ result: ToolResult; extra?: Json }>;
+  /** `written`: what the call changed on disk (e.g. calc ids), named if it then cannot be recorded. */
+  handle(args: Json): Promise<{ result: ToolResult; extra?: Json; written?: string[] }>;
 };
 
 export type GatewayError = { provider: string; error: ProtocolError["error"] };
@@ -50,9 +52,11 @@ type Routed = { provider: string; args: Json; cursor?: "namespaced" };
 type Part = { provider: string; data: Json };
 /** Merges a fan-out's answers; `failed` are the routes whose provider failed this time. */
 type Merge = (parts: Part[], args: Json, failed: Routed[]) => Json;
+/** The next providers to query when every provider queried so far failed (none left: []). */
+type More = () => Routed[];
 type Plan =
   | { kind: "route"; route: Routed }
-  | { kind: "fanout"; routes: Routed[]; merge: Merge }
+  | { kind: "fanout"; routes: Routed[]; merge: Merge; more?: More }
   | { kind: "error"; error: ProtocolError };
 
 /** Discovery's describe_provider calls give up sooner than ordinary calls. */
@@ -71,6 +75,8 @@ export class Gateway {
   #discovery: Discovery | null = null;
   #discovering: Promise<Discovery> | null = null;
   #validators = new Map<string, ValidateFunction>();
+  /** Protocol output schemas: upstream answers are checked before anything reads them. */
+  #outputValidators = new Map<string, ValidateFunction>();
 
   constructor(opts: { config: GatewayConfig; upstreams: Upstream[]; provenance: ProvenanceSink; redactor: Redactor; workspaceTools?: WorkspaceTool[] }) {
     this.config = opts.config;
@@ -84,6 +90,27 @@ export class Gateway {
     for (const t of [...PROTOCOL_TOOLS, ...[...this.#workspace.values()].map((w) => w.def)]) {
       this.#validators.set(t.name, ajv.compile(t.inputSchema));
     }
+    for (const t of PROTOCOL_TOOLS) if (t.outputSchema) this.#outputValidators.set(t.name, ajv.compile(t.outputSchema));
+  }
+
+  /**
+   * Calls one upstream. An answer that does not match the protocol's output
+   * schema, or an upstream that throws, is that provider's failure like any other.
+   */
+  async #callUpstream(provider: string, tool: string, args: Json, opts?: CallOptions): Promise<UpstreamResult> {
+    let r: UpstreamResult;
+    try {
+      r = await this.#upstreams.get(provider)!.call(tool, args, opts);
+    } catch (e) {
+      return { ok: false, error: protocolError("internal", `provider ${provider} failed: ${(e as Error)?.message ?? String(e)}`) };
+    }
+    if (!r.ok) return r;
+    const validate = this.#outputValidators.get(tool);
+    if (validate && !validate(r.data)) {
+      const detail = (validate.errors ?? []).slice(0, 3).map((e) => `${e.instancePath || "/"} ${e.message}`).join("; ");
+      return { ok: false, error: protocolError("internal", `provider ${provider} returned data that doesn't match the protocol schema for ${tool}: ${detail}`) };
+    }
+    return r;
   }
 
   // --- discovery -------------------------------------------------------------
@@ -97,7 +124,7 @@ export class Gateway {
       const results = await Promise.all(
         this.#order.map(async (id) => {
           const timeout = Math.min(DISCOVERY_TIMEOUT_MS, this.config.providers.find((p) => p.id === id)?.timeout_ms ?? DEFAULT_TIMEOUT_MS);
-          return [id, await this.#upstreams.get(id)!.call("describe_provider", {}, { timeout_ms: timeout })] as const;
+          return [id, await this.#callUpstream(id, "describe_provider", {}, { timeout_ms: timeout })] as const;
         }),
       );
       const byProvider = new Map(results);
@@ -170,8 +197,13 @@ export class Gateway {
   async callTool(name: string, rawArgs: Json | undefined): Promise<ToolResult> {
     const args = rawArgs ?? {};
     const result = await this.#call(name, args);
-    // Backstop: nothing leaves the gateway carrying a key.
-    return this.#redactor.redactDeep(result);
+    // Backstop: nothing leaves the gateway carrying a key. The text is rebuilt
+    // from the redacted object: a key JSON-escaped inside the text (one with a
+    // quote or backslash) would not match the key itself.
+    const out = this.#redactor.redactDeep(result);
+    const shown = out.isError ? out._meta?.[ERROR_META] : out.structuredContent;
+    if (shown !== undefined) out.content = [{ type: "text", text: JSON.stringify(shown) }];
+    return out;
   }
 
   async #call(name: string, args: Json): Promise<ToolResult> {
@@ -190,14 +222,25 @@ export class Gateway {
 
     const workspace = this.#workspace.get(name);
     if (workspace) {
-      let out: { result: ToolResult; extra?: Json };
+      let out: { result: ToolResult; extra?: Json; written?: string[] };
       try {
         out = await workspace.handle(args);
       } catch (e) {
         out = { result: errorResult(protocolError("internal", `${name} failed: ${(e as Error).message}`)) };
       }
-      const payload = out.result.isError ? out.result._meta?.["dev.capinaut/error"] : out.result.structuredContent;
-      await this.#log(name, args, [], {}, out.result.isError ? "error" : "ok", payload, [], out.result.isError ? [{ error: payload }] : [], out.extra);
+      const payload = out.result.isError ? out.result._meta?.[ERROR_META] : out.result.structuredContent;
+      try {
+        await this.#log(name, args, [], {}, out.result.isError ? "error" : "ok", payload, [], out.result.isError ? [{ error: payload }] : [], out.extra);
+      } catch (e) {
+        // The tool already wrote: say so, or the agent retries and writes twice.
+        if (out.result.isError || !out.written?.length) throw e;
+        const what = out.written.join(", ");
+        return errorResult(
+          protocolError("internal", `${name} wrote ${what}, but recording it failed (${(e as Error).message}); the change is in the research folder, do not retry ${name}`, {
+            details: { written: out.written },
+          }),
+        );
+      }
       return out.result;
     }
 
@@ -220,12 +263,11 @@ export class Gateway {
       return errorResult(plan.error);
     }
     if (plan.kind === "route") return this.#routed(name, args, plan.route);
-    return this.#fanout(name, args, plan.routes, plan.merge);
+    return this.#fanout(name, args, plan.routes, plan.merge, plan.more);
   }
 
   async #routed(name: string, args: Json, route: Routed): Promise<ToolResult> {
-    const upstream = this.#upstreams.get(route.provider)!;
-    const r = await upstream.call(name, route.args);
+    const r = await this.#callUpstream(route.provider, name, route.args);
     const upstreamArgs = { [route.provider]: route.args };
     if (!r.ok) {
       await this.#log(name, args, [route.provider], upstreamArgs, "error", r.error, [], [{ provider: route.provider, error: r.error }]);
@@ -238,8 +280,17 @@ export class Gateway {
     return okResult(data);
   }
 
-  async #fanout(name: string, args: Json, routes: Routed[], merge: Merge): Promise<ToolResult> {
-    const results = await Promise.all(routes.map(async (route) => ({ route, r: await this.#upstreams.get(route.provider)!.call(name, route.args) })));
+  async #fanout(name: string, args: Json, first: Routed[], merge: Merge, more?: More): Promise<ToolResult> {
+    // When every provider queried fails, the next ones (`more`) are queried in
+    // the same call, until one answers or none are left.
+    const routes: Routed[] = [];
+    const results: { route: Routed; r: UpstreamResult }[] = [];
+    for (let batch = first; batch.length; batch = more?.() ?? []) {
+      routes.push(...batch);
+      const got = await Promise.all(batch.map(async (route) => ({ route, r: await this.#callUpstream(route.provider, name, route.args) })));
+      results.push(...got);
+      if (got.some(({ r }) => r.ok)) break;
+    }
     const upstreamArgs = Object.fromEntries(routes.map((r) => [r.provider, r.args]));
     const providers = routes.map((r) => r.provider);
     const errors: GatewayError[] = [];
@@ -260,7 +311,14 @@ export class Gateway {
       await this.#log(name, args, providers, upstreamArgs, "error", err, [], errors);
       return errorResult(err, { [GATEWAY_META]: { providers } });
     }
-    const data = merge(parts, args, failed);
+    let data: Json;
+    try {
+      data = merge(parts, args, failed);
+    } catch (e) {
+      const err = protocolError("internal", `merging the providers' ${name} results failed: ${(e as Error)?.message ?? String(e)}`, errors.length ? { details: { gateway_errors: errors } } : {});
+      await this.#log(name, args, providers, upstreamArgs, "error", err, sources, [...errors, { error: err }]);
+      return errorResult(err, { [GATEWAY_META]: { providers } });
+    }
     if (errors.length) data.gateway_errors = errors;
     await this.#log(name, args, providers, upstreamArgs, errors.length ? "partial" : "ok", data, sources, errors);
     return okResult(data);
@@ -429,26 +487,31 @@ export class Gateway {
     }
     // `limit` is split across the providers queried (never more than `limit`
     // passages in all); with fewer passages than providers, the rest wait in
-    // the cursor for a later page.
+    // the cursor for a later page. If every provider queried fails, the next
+    // batch of waiting providers is queried in the same call (`more`).
     const limit = typeof rest.limit === "number" ? rest.limit : undefined;
     const ids = [...targets.keys()];
-    const queried = limit === undefined ? ids : ids.slice(0, limit);
-    const waiting: Record<string, string | null> = {};
-    for (const id of ids.slice(queried.length)) waiting[id] = state.get(id)!;
-    const routes: Routed[] = queried.map((provider, i) => {
-      const a: Json = { ...targets.get(provider)! };
-      const own = state.get(provider);
-      if (own !== null && own !== undefined) a.cursor = own;
-      if (limit !== undefined) a.limit = Math.floor(limit / queried.length) + (i < limit % queried.length ? 1 : 0);
-      return { provider, args: a };
-    });
+    const size = limit === undefined ? ids.length : limit;
+    let queriedUpTo = 0;
+    const batch = (): Routed[] => {
+      const queried = ids.slice(queriedUpTo, queriedUpTo + size);
+      queriedUpTo += queried.length;
+      return queried.map((provider, i) => {
+        const a: Json = { ...targets.get(provider)! };
+        const own = state.get(provider);
+        if (own !== null && own !== undefined) a.cursor = own;
+        if (limit !== undefined) a.limit = Math.floor(limit / queried.length) + (i < limit % queried.length ? 1 : 0);
+        return { provider, args: a };
+      });
+    };
     const merge: Merge = (parts, _args, failed) => {
       // A provider that failed keeps the cursor it was given, so it is retried on the next page.
-      const carry = { ...waiting };
+      const carry: Record<string, string | null> = {};
+      for (const id of ids.slice(queriedUpTo)) carry[id] = state.get(id)!;
       for (const route of failed) carry[route.provider] = state.get(route.provider) ?? null;
       return mergeSearch(parts, carry);
     };
-    return { kind: "fanout", routes, merge };
+    return { kind: "fanout", routes: batch(), merge, more: batch };
   }
 
   // --- provenance --------------------------------------------------------------

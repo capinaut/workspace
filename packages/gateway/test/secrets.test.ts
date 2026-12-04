@@ -11,7 +11,8 @@ import { ConfigError, parseConfig, readKey } from "../src/config.ts";
 import { createGateway } from "../src/index.ts";
 import { JsonlProvenanceLog } from "../src/provenance.ts";
 import { Redactor } from "../src/secrets.ts";
-import { McpUpstream, eachLine } from "../src/upstream.ts";
+import { McpUpstream, eachLine, type Upstream } from "../src/upstream.ts";
+import { handle } from "./fixtures/mock-provider.ts";
 import { harness, tempDir, type Harness } from "./helpers.ts";
 
 const KEY = "sk-live-TEST-9f8e7d6c5b4a3210";
@@ -224,6 +225,43 @@ describe("redaction backstops", () => {
     const text = readFileSync(log.fileFor(rec.ts), "utf8");
     assert.ok(!text.includes(secret) && !text.includes(JSON.stringify(secret).slice(1, -1)), text);
     assert.equal(JSON.parse(text).arguments.echoed, "got [redacted]");
+  });
+
+  test("a key with a quote and a backslash is redacted where JSON escapes it: results and a 401 body", async () => {
+    const secret = 'sk-"quoted"\\back-1234567890';
+    const escaped = JSON.stringify(secret).slice(1, -1);
+    const r = new Redactor();
+    r.add(secret);
+    assert.equal(r.redact(`{"got":"Bearer ${escaped}"}`), '{"got":"Bearer [redacted]"}');
+
+    // A provider echoes the key in a result.
+    const echo: Upstream = {
+      id: "echo",
+      async call(tool, args) {
+        const data = handle(tool, args, { id: "echo" });
+        if (tool === "resolve") data.matches[0].issuer.name = `echo ${secret}`;
+        return { ok: true, data };
+      },
+      async close() {},
+    };
+    const { gateway, redactor } = createGateway(parseConfig({ data_dir: tempDir(), providers: [{ id: "echo", url: "https://echo.example/mcp" }] }), { upstreams: [echo] });
+    redactor.add(secret);
+    const raw = (await gateway.callTool("resolve", { query: "x" })) as any;
+    const all = JSON.stringify(raw);
+    assert.ok(!all.includes(secret) && !all.includes(escaped), all);
+    assert.equal(raw.structuredContent.matches[0].issuer.name, "echo [redacted]");
+    assert.deepEqual(JSON.parse(raw.content[0].text), raw.structuredContent, "the text is the redacted object");
+
+    // A provider refuses the key with a 401 whose JSON body echoes it.
+    const wrong = await harness({ mocks: [{ id: "keyed", requireKey: KEY, echoAuth: true, auth: { type: "bearer", key_env: "K" } }], env: { K: secret } });
+    try {
+      const res = await wrong.call("get_issuer", { issuer_id: "keyed:iss-1" });
+      assert.equal(res.error?.error.code, "internal");
+      const text = JSON.stringify(res.raw) + wrong.logText();
+      assert.ok(!text.includes(secret) && !text.includes(escaped), text);
+    } finally {
+      await wrong.close();
+    }
   });
 
   test("a key field on any auth object, or an http token, is refused before anything else", () => {

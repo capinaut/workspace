@@ -9,8 +9,9 @@ export class Redactor {
   #secrets: string[] = [];
 
   add(secret: string): void {
-    // The URL-encoded form too: keys can travel in query strings and URLs.
-    for (const s of [secret, encodeURIComponent(secret)]) {
+    // The URL-encoded form too: keys can travel in query strings and URLs; and
+    // the JSON-escaped form, for a key with a quote or backslash inside JSON text.
+    for (const s of [secret, encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1)]) {
       if (s && !this.#secrets.includes(s)) this.#secrets.push(s);
     }
     // Longest first, so a key containing another key is fully replaced.

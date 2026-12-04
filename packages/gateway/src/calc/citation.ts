@@ -115,6 +115,8 @@ export type Citation = { kind: CitationKind; fields: Map<string, string> };
 
 /** Validates a footnote body; returns the citation or the problems found. */
 export function validateCitation(body: string): { citation?: Citation; problems: string[] } {
+  // A footnote body is one line: a line break would end it in the calc file.
+  if (/[\r\n]/.test(body)) return { problems: ["a citation must be one line: it contains a line break"] };
   const { fields, error } = parseFields(body);
   if (error) return { problems: [error] };
   if (!fields.length) return { problems: ["empty source block"] };

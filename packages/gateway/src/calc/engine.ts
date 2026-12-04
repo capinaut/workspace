@@ -370,5 +370,6 @@ export function parseWritten(text: string): Dec | null {
   s = s.replace(/%$/, "");
   if (!DECIMAL.test(s)) return null;
   const v = new Dec(s);
+  if (!v.isFinite()) return null;
   return negative ? v.neg() : v;
 }

@@ -385,3 +385,77 @@ describe("replacements and set keep the ledger consistent", () => {
     assert.match(validateCitation("note=notes/x.md; origin=guessed").problems.join(), /origin must be one of as_filed, extracted, computed/);
   });
 });
+
+describe("inputs that must not corrupt the ledger", () => {
+  let h: Harness;
+  let calcs: (name?: string) => string;
+  const FILE2 = "2026-11-21-edges";
+  before(async () => {
+    ({ h, calcs } = await setup());
+  });
+  after(() => h.close());
+
+  test("a citation with a line break is refused, in calc and in recalc set", async () => {
+    for (const citation of ["note=notes/x.md; origin=as_filed\nanalyst=me", "analyst=me; as_of=2026-11-01\r", "analyst=me\r\n; as_of=2026-11-01"]) {
+      const r = await h.call("calc", { dossier: "EXB", file: FILE2, formula: "x * 1", inputs: { x: { value: "1", unit: "EUR", source: { citation } } } });
+      assert.equal(r.ok, false, JSON.stringify(citation));
+      assert.match(r.error?.error.message, /source\.citation must be one line/);
+    }
+    assert.ok(!existsSync(calcs(FILE2)), "nothing written");
+    assert.ok((await h.call("calc", { dossier: "EXB", file: FILE2, formula: "x * 1", inputs: { x: { value: "1", unit: "EUR", source: { assumption: "test" } } } })).ok);
+    const set = await h.call("recalc", { dossier: "EXB", file: FILE2, set: { i1: { source: { citation: "analyst=me;\nas_of=2026-11-01" } } } });
+    assert.equal(set.ok, false);
+    assert.match(set.error?.error.message, /source\.citation must be one line/);
+    assert.match(validateCitation("analyst=me; as_of=\"2026\n11\"").problems.join(), /must be one line/);
+  });
+
+  test("a value scaled beyond the engine's range fails cleanly and never writes Infinity", async () => {
+    const huge = "1" + "0".repeat(998);
+    const file = "2026-11-22-huge";
+    const r = await h.call("calc", { dossier: "EXB", file, formula: "x", inputs: { x: { value: huge, unit: "EUR m", source: { assumption: "test" } } } });
+    assert.equal(r.ok, false);
+    assert.equal(r.error?.error.code, "invalid_argument");
+    assert.match(r.error?.error.message, /out of range/);
+    const bigger = await h.call("calc", { dossier: "EXB", file, formula: "x", inputs: { x: { value: "1" + "0".repeat(1001), unit: "EUR", source: { assumption: "test" } } } });
+    assert.equal(bigger.ok, false);
+    assert.match(bigger.error?.error.message, /out of range/);
+    assert.ok(!existsSync(calcs(file)) || !readFileSync(calcs(file), "utf8").includes("Infinity"));
+    // The same value set on an existing input is refused too.
+    const set = await h.call("recalc", { dossier: "EXB", file: FILE2, set: { i1: { value: huge, unit: "EUR m" } } });
+    assert.equal(set.ok, false);
+    assert.ok(!readFileSync(calcs(FILE2), "utf8").includes("Infinity"));
+  });
+
+  test("an opaque unit containing \"per\" round-trips and matches itself", async () => {
+    const file = "2026-11-23-tons";
+    const r = await h.call("calc", {
+      dossier: "EXB",
+      file,
+      formula: "x * 2",
+      inputs: { x: { value: "5", unit: "other", unit_label: "tons per year", source: { assumption: "test" } } },
+      unit: "[tons per year]",
+    });
+    assert.ok(r.ok, JSON.stringify(r.error));
+    assert.equal(r.data.inputs[0].unit, "[tons per year]");
+    assert.equal(r.data.result.unit, "[tons per year] (estimate)");
+    const again = await h.call("recalc", { dossier: "EXB" });
+    assert.ok(again.ok);
+    assert.deepEqual(again.data.errors, []);
+    assert.deepEqual(again.data.changed, []);
+  });
+
+  test("a symlinked dossiers/ folder is refused, also for a new Dossier", async () => {
+    const research = tempDir("capinaut-research-");
+    const outside = tempDir("capinaut-outside-");
+    symlinkSync(outside, join(research, "dossiers"));
+    const s = await harness({ mocks: [{ id: "alpha" }], extra: { research_folder: research }, now: NOW });
+    try {
+      const r = await s.call("calc", { dossier: "NEW", file: FILE, formula: "1 + 1" });
+      assert.equal(r.ok, false);
+      assert.match(r.error?.error.message, /escapes the research folder/);
+      assert.ok(!existsSync(join(outside, "NEW")));
+    } finally {
+      await s.close();
+    }
+  });
+});

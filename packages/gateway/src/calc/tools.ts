@@ -109,7 +109,11 @@ export function calcTools(ledger: Ledger): WorkspaceTool[] {
       async handle(args: Json) {
         try {
           const out = await ledger.calc(args as CalcArgs);
-          return { result: okResult(out), extra: { dossier: out.dossier, file: out.file, calc_id: out.id, exact: out.result.value, unit: out.result.unit, recomputed: out.recomputed.length } };
+          return {
+            result: okResult(out),
+            extra: { dossier: out.dossier, file: out.file, calc_id: out.id, exact: out.result.value, unit: out.result.unit, recomputed: out.recomputed.length },
+            written: [`${out.file}#${out.id}`, ...out.recomputed.map((c: { file: string; id: string }) => `${c.file}#${c.id}`)],
+          };
         } catch (e) {
           return failure(e);
         }
@@ -120,7 +124,7 @@ export function calcTools(ledger: Ledger): WorkspaceTool[] {
       async handle(args: Json) {
         try {
           const out = await ledger.recalc(args as RecalcArgs);
-          return { result: okResult(out), extra: { dossier: out.dossier, changed: out.changed.length, written: out.written } };
+          return { result: okResult(out), extra: { dossier: out.dossier, changed: out.changed.length, written: out.written }, written: out.written };
         } catch (e) {
           return failure(e);
         }

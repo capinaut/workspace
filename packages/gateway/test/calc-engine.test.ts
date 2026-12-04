@@ -236,3 +236,19 @@ describe("unit labels, edge cases", () => {
     assert.deepEqual(Object.keys(run("x * x", { x }).dim), ["__proto__"]);
   });
 });
+
+describe("opaque units", () => {
+  test('an opaque label containing "per" or "*" is one unit', () => {
+    for (const label of ["tons per year", "a*b", "x per y * z"]) {
+      const spec = unitOfInput({ unit: "other", unit_label: label });
+      const written = formatUnitLabel(spec);
+      assert.equal(written, `[${label}]`);
+      assert.deepEqual({ ...parseUnitLabel(written).dim }, { [label]: 1 });
+    }
+    assert.deepEqual({ ...parseUnitLabel("[tons per year] per share").dim }, { "tons per year": 1, shares: -1 });
+  });
+
+  test("a written value beyond the engine's range is not a number", () => {
+    assert.equal(parseWritten("1" + "0".repeat(1001)), null);
+  });
+});
