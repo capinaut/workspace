@@ -180,17 +180,23 @@ export class McpUpstream implements Upstream {
 
   async call(tool: string, args: Json, opts: CallOptions = {}): Promise<UpstreamResult> {
     const timeout = opts.timeout_ms ?? this.#config.timeout_ms ?? DEFAULT_TIMEOUT_MS;
+    // One deadline for the whole call: connecting, the request and a retry all share it.
+    const deadline = Date.now() + timeout;
+    const left = () => deadline - Date.now();
+    const expired = () => ({ ok: false as const, error: this.#unavailable(new Error(`timed out after ${timeout} ms`)) });
     // Every protocol tool is read-only and idempotent, so one retry on a fresh
     // connection is safe when the transport fails.
     for (let attempt = 0; ; attempt++) {
       let client: Client;
       try {
-        client = await within(this.#connect(), timeout, `connecting timed out after ${timeout} ms`);
+        if (left() <= 0) return expired();
+        client = await within(this.#connect(), left(), `connecting timed out after ${timeout} ms`);
       } catch (e) {
         return { ok: false, error: this.#unavailable(e) };
       }
+      if (left() <= 0) return expired();
       try {
-        const res = (await client.request({ method: "tools/call", params: { name: tool, arguments: args } }, CallToolResultSchema, { timeout })) as Json;
+        const res = (await client.request({ method: "tools/call", params: { name: tool, arguments: args } }, CallToolResultSchema, { timeout: left() })) as Json;
         if (res.isError) return { ok: false, error: upstreamError(this.id, res, this.#redactor) };
         const data = res.structuredContent;
         if (!data || typeof data !== "object" || Array.isArray(data)) {

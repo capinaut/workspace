@@ -42,8 +42,9 @@ async function main(): Promise<number> {
   const created = createGateway(config);
   const gateway = created.gateway;
   redactor = created.redactor;
-  // Start the providers now, so the harness's first tools/list finds them warm.
-  void gateway.discover().catch(() => {});
+  // Once serving, start the providers, so the harness's first tools/list finds
+  // them warm. Not before: a startup failure then has no providers to tear down.
+  const warm = () => void gateway.discover().catch(() => {});
   let httpServer: HttpServer | undefined;
   const shutdown = async () => {
     if (httpServer) {
@@ -57,6 +58,7 @@ async function main(): Promise<number> {
   process.on("SIGTERM", shutdown);
   if (values.stdio) {
     await serveStdio(gateway);
+    warm();
     process.stdin.on("end", shutdown);
     return -1;
   }
@@ -67,6 +69,7 @@ async function main(): Promise<number> {
   }
   const { url, server } = await serveHttp(gateway, { host: config.http.host, port: config.http.port, redactor: created.redactor, ...(token ? { token } : {}) });
   httpServer = server;
+  warm();
   console.error(`capinaut-gateway: serving ${config.providers.length} provider(s) at ${url}`);
   return -1;
 }

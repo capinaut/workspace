@@ -61,6 +61,22 @@ describe("upstream client lifecycle", () => {
     }
   });
 
+  test("connecting and the request share one deadline", async () => {
+    // Each step alone fits the 500 ms budget; together they don't.
+    const mock = await startMock({ id: "alpha", delayInitialize: 300, delayTools: { describe_provider: 300 } });
+    const up = new McpUpstream({ id: "alpha", url: mock.url, timeout_ms: 20_000 }, new Redactor());
+    try {
+      const started = Date.now();
+      const r = await up.call("describe_provider", {}, { timeout_ms: 500 });
+      const took = Date.now() - started;
+      assert.equal(r.ok, false);
+      assert.ok(took < 580, `took ${took} ms`);
+    } finally {
+      await up.close();
+      await mock.close();
+    }
+  });
+
   test("close() during a hung connect returns at once, not after the connect timeout", async () => {
     // A provider that accepts the connection and never answers.
     const hung = createServer(() => {});
