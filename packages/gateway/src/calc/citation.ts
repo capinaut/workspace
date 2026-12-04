@@ -12,6 +12,8 @@ export const KEY_ORDER: Record<string, string[]> = {
   calc: ["calc", "title"],
 };
 const ORIGINS = ["as_filed", "extracted", "computed", "translated"];
+/** A note is quoted, read by a model, or computed from (FORMAT.md §4.3). */
+const NOTE_ORIGINS = ["as_filed", "extracted", "computed"];
 const REDISTRIBUTION = ["allowed", "restricted", "not_licensed", "unknown"];
 
 export type CitationKind = "provider" | "note" | "analyst" | "calc";
@@ -160,6 +162,8 @@ export function validateCitation(body: string): { citation?: Citation; problems:
     }
   } else if (kind === "note") {
     need("origin");
+    const origin = map.get("origin");
+    if (origin && !NOTE_ORIGINS.includes(origin)) problems.push(`origin must be one of ${NOTE_ORIGINS.join(", ")}`);
   } else if (kind === "analyst") {
     need("as_of");
   } else if (!/^calcs\/[^#\s]+\.md#[ic]\d+[a-z]?$/.test(map.get("calc") ?? "")) {

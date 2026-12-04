@@ -84,6 +84,17 @@ export class JsonlProvenanceLog implements ProvenanceSink {
     this.#redactor = redactor;
   }
 
+  /** Makes the directory once; a failure is not remembered, so the next record tries again. */
+  async #ensureDir(): Promise<void> {
+    this.#ready ??= mkdir(this.dir, { recursive: true, mode: 0o700 }).then(() => undefined);
+    try {
+      await this.#ready;
+    } catch (e) {
+      this.#ready = null;
+      throw e;
+    }
+  }
+
   fileFor(ts: string): string {
     return join(this.dir, `${ts.slice(0, 10)}.jsonl`);
   }
@@ -103,13 +114,22 @@ export class JsonlProvenanceLog implements ProvenanceSink {
       ...(entry.errors?.length ? { errors: entry.errors } : {}),
       ...(entry.extra ? { extra: entry.extra } : {}),
     };
-    const line = this.#redactor.redact(JSON.stringify(full)) + "\n";
+    // Redact the values before JSON escapes them (a key with a quote or a
+    // backslash would no longer match), and the line again as a backstop.
+    const line = this.#redactor.redact(JSON.stringify(this.#redactor.redactDeep(full))) + "\n";
     const file = this.fileFor(full.ts);
     // Appends are serialised so concurrent calls never interleave lines.
     const write = this.#queue.then(async () => {
-      this.#ready ??= mkdir(this.dir, { recursive: true, mode: 0o700 }).then(() => undefined);
-      await this.#ready;
-      await appendFile(file, line, { mode: 0o600 });
+      await this.#ensureDir();
+      try {
+        await appendFile(file, line, { mode: 0o600 });
+      } catch (e) {
+        // The directory was removed while running: make it again, once.
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+        this.#ready = null;
+        await this.#ensureDir();
+        await appendFile(file, line, { mode: 0o600 });
+      }
       await chmod(file, 0o600).catch(() => {});
     });
     this.#queue = write.catch(() => {});

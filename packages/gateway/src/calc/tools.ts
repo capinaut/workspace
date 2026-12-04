@@ -14,7 +14,7 @@ const unitFields = {
       'Either a protocol Value unit ("currency", "per_share", "shares", "percent", "pure", "count", "other") used with currency/scale, or a written label: "EUR", "EUR m", "EUR per share", "USD per EUR", "shares", "%", "pp", "bp", "x".',
   },
   currency: { type: "string", pattern: "^[A-Z]{3}$" },
-  scale: { type: "integer", description: "Power of ten the value is reported in (protocol Value.scale): 6 = millions." },
+  scale: { type: "integer", minimum: -18, maximum: 18, description: "Power of ten the value is reported in (protocol Value.scale): 6 = millions." },
   unit_label: { type: "string", description: 'Free text when unit is "other".' },
   fx: {
     type: "object",

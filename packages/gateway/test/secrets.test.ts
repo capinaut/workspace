@@ -1,14 +1,17 @@
 // Provider keys: read from env or a 0600 file, never in config, never in any
 // result, error or log line, never handed to another provider.
 import assert from "node:assert/strict";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { after, before, describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ConfigError, parseConfig, readKey } from "../src/config.ts";
 import { createGateway } from "../src/index.ts";
+import { JsonlProvenanceLog } from "../src/provenance.ts";
 import { Redactor } from "../src/secrets.ts";
+import { McpUpstream, eachLine } from "../src/upstream.ts";
 import { harness, tempDir, type Harness } from "./helpers.ts";
 
 const KEY = "sk-live-TEST-9f8e7d6c5b4a3210";
@@ -157,5 +160,78 @@ describe("local (stdio) providers", () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+describe("redaction backstops", () => {
+  test("child stderr is redacted by whole lines, across chunks and at the end", async () => {
+    const r = new Redactor();
+    r.add(KEY);
+    const stream = new PassThrough();
+    const lines: string[] = [];
+    eachLine(stream, (line) => lines.push(r.redact(line)));
+    const done = new Promise((resolve) => stream.on("end", resolve));
+    stream.write(Buffer.from(`token ${KEY.slice(0, 7)}`));
+    stream.write(Buffer.from(`${KEY.slice(7)} rejected\nnext caf`));
+    const e = Buffer.from("é ");
+    stream.write(e.subarray(0, 1));
+    stream.write(Buffer.concat([e.subarray(1), Buffer.from(`${KEY.slice(0, 3)}`)]));
+    stream.end(Buffer.from(KEY.slice(3)));
+    await done;
+    assert.deepEqual(lines, ["token [redacted] rejected", "next café [redacted]"]);
+  });
+
+  test("a local provider's stderr and plain env values are redacted", async () => {
+    const identity = "Jane Doe jane@example.com";
+    const script = `const k = process.env.MOCK_TOKEN; process.stderr.write("key " + k.slice(0, 6)); setTimeout(() => { process.stderr.write(k.slice(6) + "\\nwho " + process.env.MOCK_IDENTITY); process.exit(1); }, 100);`;
+    const redactor = new Redactor();
+    const up = new McpUpstream(
+      { id: "local", command: process.execPath, args: ["-e", script], env: { MOCK_IDENTITY: identity, SHORT: "abc" }, auth: { type: "env", var: "MOCK_TOKEN", key_env: "K" }, timeout_ms: 3000 },
+      redactor,
+      { K: KEY },
+    );
+    assert.equal(redactor.redact(`${identity} abc`), "[redacted] abc", "env values of 8+ characters are registered");
+    const written: string[] = [];
+    const write = process.stderr.write;
+    process.stderr.write = ((chunk: string) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      const r = await up.call("resolve", { query: "x" });
+      assert.equal(r.ok, false);
+      for (let i = 0; i < 40 && !written.join("").includes("who"); i++) await new Promise((res) => setTimeout(res, 50));
+    } finally {
+      process.stderr.write = write;
+      await up.close();
+    }
+    const out = written.filter((w) => w.startsWith("[local]")).join("");
+    assert.equal(out, "[local] key [redacted]\n[local] who [redacted]\n");
+  });
+
+  test("URL-encoded keys are redacted too", () => {
+    const r = new Redactor();
+    r.add("a b/c+d=secret-1234");
+    assert.equal(r.redact("https://x.example/?key=a%20b%2Fc%2Bd%3Dsecret-1234"), "https://x.example/?key=[redacted]");
+  });
+
+  test("the provenance log redacts values before JSON escapes them", async () => {
+    const secret = 'quote"back\\slash-secret-123';
+    const r = new Redactor();
+    r.add(secret);
+    const log = new JsonlProvenanceLog(tempDir(), r);
+    const rec = await log.record({ tool: "t", providers: [], arguments: { echoed: `got ${secret}` }, outcome: "ok", result_sha256: "x", sources: [] });
+    const text = readFileSync(log.fileFor(rec.ts), "utf8");
+    assert.ok(!text.includes(secret) && !text.includes(JSON.stringify(secret).slice(1, -1)), text);
+    assert.equal(JSON.parse(text).arguments.echoed, "got [redacted]");
+  });
+
+  test("a key field on any auth object, or an http token, is refused before anything else", () => {
+    const refused = (raw: unknown) =>
+      assert.throws(() => parseConfig(raw), (e: Error) => e instanceof ConfigError && /keys must not be written into the config/.test(e.message) && !e.message.includes(KEY));
+    refused({ providers: [{ id: "a", url: "https://x.example/mcp", auth: { type: "bearer", key: KEY } }] });
+    refused({ providers: [{ id: "a", url: "https://x.example/mcp", auth: { type: "none", key: KEY } }] });
+    refused({ providers: [{ id: "a", command: "x", auth: { type: "env", var: "T", key: KEY } }] });
+    refused({ providers: [{ id: "a", url: "https://x.example/mcp" }], http: { token: KEY } });
   });
 });

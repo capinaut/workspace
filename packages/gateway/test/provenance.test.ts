@@ -1,11 +1,12 @@
 // The provenance log: one JSON line per tool call, with a hash of exactly what
 // the harness received and every source block in it.
 import assert from "node:assert/strict";
-import { statSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { canonicalJson, collectSources, sha256 } from "../src/provenance.ts";
-import { harness, type Harness } from "./helpers.ts";
+import { JsonlProvenanceLog, canonicalJson, collectSources, sha256 } from "../src/provenance.ts";
+import { Redactor } from "../src/secrets.ts";
+import { harness, tempDir, type Harness } from "./helpers.ts";
 
 describe("provenance helpers", () => {
   test("canonical JSON sorts keys so equal values hash equally", () => {
@@ -76,5 +77,27 @@ describe("the log", () => {
     await Promise.all(Array.from({ length: 20 }, () => h.call("read_document", { document_id: "alpha:doc-1" })));
     const after = h.log();
     assert.equal(after.length, before + 20);
+  });
+});
+
+describe("the log directory", () => {
+  const entry = { tool: "t", providers: [], arguments: {}, outcome: "ok" as const, result_sha256: "x", sources: [] };
+
+  test("a failed mkdir is retried on the next record", async () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "provenance"), "in the way");
+    const log = new JsonlProvenanceLog(dataDir, new Redactor());
+    await assert.rejects(log.record(entry));
+    rmSync(join(dataDir, "provenance"));
+    const rec = await log.record(entry);
+    assert.equal(readFileSync(log.fileFor(rec.ts), "utf8").trim().split("\n").length, 1);
+  });
+
+  test("a directory deleted while running is made again", async () => {
+    const log = new JsonlProvenanceLog(tempDir(), new Redactor());
+    await log.record(entry);
+    rmSync(log.dir, { recursive: true });
+    const rec = await log.record(entry);
+    assert.equal(readFileSync(log.fileFor(rec.ts), "utf8").trim().split("\n").length, 1);
   });
 });

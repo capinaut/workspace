@@ -8,6 +8,19 @@
 
 export type Dim = Record<string, number>;
 
+/**
+ * An empty dimension. Without a prototype, so a unit named "constructor" or
+ * "__proto__" is a key like any other.
+ */
+export function newDim(entries: Iterable<[string, number]> = []): Dim {
+  const d: Dim = Object.create(null);
+  for (const [k, e] of entries) d[k] = e;
+  return d;
+}
+
+/** Bounds on an input's `scale` (protocol Value.scale): 10^-18 … 10^18. */
+export const MAX_INPUT_SCALE = 18;
+
 export function isPure(d: Dim): boolean {
   return Object.keys(d).length === 0;
 }
@@ -18,7 +31,7 @@ export function dimEquals(a: Dim, b: Dim): boolean {
 }
 
 export function addDims(a: Dim, b: Dim, sign: 1 | -1): Dim {
-  const out: Dim = { ...a };
+  const out = newDim(Object.entries(a));
   for (const [k, e] of Object.entries(b)) {
     const n = (out[k] ?? 0) + sign * e;
     if (n === 0) delete out[k];
@@ -28,7 +41,7 @@ export function addDims(a: Dim, b: Dim, sign: 1 | -1): Dim {
 }
 
 export function scaleDim(a: Dim, by: number): Dim {
-  const out: Dim = {};
+  const out = newDim();
   for (const [k, e] of Object.entries(a)) if (e * by !== 0) out[k] = e * by;
   return out;
 }
@@ -36,6 +49,8 @@ export function scaleDim(a: Dim, by: number): Dim {
 const CURRENCY = /^[A-Z]{3}$/;
 const SCALE_WORDS: Record<string, number> = { k: 3, thousand: 3, thousands: 3, m: 6, mn: 6, million: 6, millions: 6, bn: 9, billion: 9, billions: 9 };
 const SCALE_SUFFIX: Record<number, string> = { 3: " k", 6: " m", 9: " bn" };
+/** The first term of a label (a bracketed opaque label counts as one), the next word, the rest. */
+const FIRST_TERM = /^(\[[^\]]*\](?:\^\d+)?|\S+)(?:\s+(\S+))?(.*)$/;
 const BASES = new Set(["shares", "count"]);
 
 /** A base unit as written: EUR, shares, count, or [label] for an opaque unit. */
@@ -89,25 +104,25 @@ export function parseUnitLabel(label: string): UnitSpec {
     notes.unshift(m[1]!.trim());
     text = text.slice(0, m.index).trim();
   }
-  if (text === "" || text === "x" || text === "pure" || text === "ratio") return { dim: {}, scale: 0, notes };
-  if (text === "%" || text === "pp") return { dim: {}, scale: -2, notes };
-  if (text === "bp" || text === "bps") return { dim: {}, scale: -4, notes };
+  if (text === "" || text === "x" || text === "pure" || text === "ratio") return { dim: newDim(), scale: 0, notes };
+  if (text === "%" || text === "pp") return { dim: newDim(), scale: -2, notes };
+  if (text === "bp" || text === "bps") return { dim: newDim(), scale: -4, notes };
   if (/^[A-Z]{3}\s*\/\s*[A-Z]{3}$/.test(text)) {
     throw new UnitError(`"${text}" is ambiguous; write an FX rate as "<quote> per <base>", e.g. "USD per EUR"`);
   }
   // "<CCY>/share" is a common shorthand for per share.
   text = text.replace(/^([A-Z]{3})\s*\/\s*share$/, "$1 per share");
   let scale = 0;
-  const words = text.split(/\s+/);
-  // A scale word after the first term: "EUR m", "shares m", "EUR m per share".
-  if (words.length >= 2 && SCALE_WORDS[words[1]!] !== undefined) {
-    scale = SCALE_WORDS[words[1]!]!;
-    words.splice(1, 1);
-    text = words.join(" ");
+  // A scale word after the first term: "EUR m", "shares m", "EUR m per share",
+  // "[loan accounts] k" (an opaque label in brackets is one term).
+  const first = FIRST_TERM.exec(text);
+  if (first?.[2] && Object.hasOwn(SCALE_WORDS, first[2])) {
+    scale = SCALE_WORDS[first[2]]!;
+    text = `${first[1]}${first[3]}`;
   }
   const [numText, denText, extra] = text.split(/\s+per\s+/);
   if (extra !== undefined) throw new UnitError(`unit "${label}" has more than one "per"`);
-  const dim: Dim = {};
+  const dim = newDim();
   const add = (part: string, sign: 1 | -1) => {
     if (part.trim() === "1") return;
     for (const t of part.split("*")) {
@@ -131,8 +146,9 @@ export function formatUnitLabel(spec: UnitSpec): string {
     const suffix = SCALE_SUFFIX[spec.scale] ?? "";
     if (!suffix) base = label;
     else {
-      const [first, ...rest] = label.split(" ");
-      base = [first + suffix, ...rest].join(" ");
+      // After the first term, not inside a multi-word opaque label.
+      const m = /^(\[[^\]]*\](?:\^\d+)?|\S+)(.*)$/.exec(label)!;
+      base = `${m[1]}${suffix}${m[2]}`;
     }
   }
   return [base, ...spec.notes.map((n) => `(${n})`)].join(" ");
@@ -156,19 +172,20 @@ const PROTOCOL_UNITS = new Set(["currency", "shares", "pure", "percent", "per_sh
 export function unitOfInput(input: ValueUnit & { fx?: { base: string; quote: string } }): UnitSpec {
   const scale = input.scale ?? 0;
   if (!Number.isInteger(scale)) throw new UnitError("scale must be an integer");
+  if (Math.abs(scale) > MAX_INPUT_SCALE) throw new UnitError(`scale must be between -${MAX_INPUT_SCALE} and ${MAX_INPUT_SCALE}`);
   if (input.fx) {
     const { base, quote } = input.fx;
     if (!CURRENCY.test(base) || !CURRENCY.test(quote)) throw new UnitError("fx base and quote must be ISO 4217 codes");
     if (input.unit !== undefined || input.currency !== undefined) throw new UnitError("give either fx or unit/currency, not both");
-    if (base === quote) return { dim: {}, scale, notes: [] };
-    return { dim: { [quote]: 1, [base]: -1 }, scale, notes: [] };
+    if (base === quote) return { dim: newDim(), scale, notes: [] };
+    return { dim: newDim([[quote, 1], [base, -1]]), scale, notes: [] };
   }
   const unit = input.unit;
   if (unit === undefined || !PROTOCOL_UNITS.has(unit)) {
     if (input.currency !== undefined) {
       if (!CURRENCY.test(input.currency)) throw new UnitError("currency must be an ISO 4217 code");
       if (unit !== undefined) throw new UnitError(`currency goes with unit "currency" or "per_share", not "${unit}"`);
-      return { dim: { [input.currency]: 1 }, scale, notes: [] };
+      return { dim: newDim([[input.currency, 1]]), scale, notes: [] };
     }
     const spec = parseUnitLabel(unit ?? "x");
     return { ...spec, scale: spec.scale + scale };
@@ -178,20 +195,20 @@ export function unitOfInput(input: ValueUnit & { fx?: { base: string; quote: str
   if (!needsCurrency && input.currency !== undefined) throw new UnitError(`unit "${unit}" takes no currency`);
   switch (unit) {
     case "currency":
-      return { dim: { [input.currency!]: 1 }, scale, notes: [] };
+      return { dim: newDim([[input.currency!, 1]]), scale, notes: [] };
     case "per_share":
-      return { dim: { [input.currency!]: 1, shares: -1 }, scale, notes: [] };
+      return { dim: newDim([[input.currency!, 1], ["shares", -1]]), scale, notes: [] };
     case "shares":
-      return { dim: { shares: 1 }, scale, notes: [] };
+      return { dim: newDim([["shares", 1]]), scale, notes: [] };
     case "count":
-      return { dim: { count: 1 }, scale, notes: [] };
+      return { dim: newDim([["count", 1]]), scale, notes: [] };
     case "percent":
-      return { dim: {}, scale: scale - 2, notes: [] };
+      return { dim: newDim(), scale: scale - 2, notes: [] };
     case "pure":
-      return { dim: {}, scale, notes: [] };
+      return { dim: newDim(), scale, notes: [] };
     default: {
       if (!input.unit_label) throw new UnitError('unit "other" needs unit_label');
-      return { dim: { [input.unit_label]: 1 }, scale, notes: [] };
+      return { dim: newDim([[input.unit_label, 1]]), scale, notes: [] };
     }
   }
 }

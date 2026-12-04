@@ -47,10 +47,17 @@ type Discovery = {
 };
 
 type Routed = { provider: string; args: Json; cursor?: "namespaced" };
+type Part = { provider: string; data: Json };
+/** Merges a fan-out's answers; `failed` are the routes whose provider failed this time. */
+type Merge = (parts: Part[], args: Json, failed: Routed[]) => Json;
 type Plan =
   | { kind: "route"; route: Routed }
-  | { kind: "fanout"; routes: Routed[]; merge: (parts: { provider: string; data: Json }[], args: Json) => Json }
+  | { kind: "fanout"; routes: Routed[]; merge: Merge }
   | { kind: "error"; error: ProtocolError };
+
+/** Discovery's describe_provider calls give up sooner than ordinary calls. */
+const DISCOVERY_TIMEOUT_MS = 5000;
+const DEFAULT_TIMEOUT_MS = 60_000;
 
 const addFormats = addFormatsModule as unknown as (ajv: Ajv2020) => void;
 
@@ -87,7 +94,12 @@ export class Gateway {
     const ttl = (d?.complete ? this.config.discovery_ttl_seconds : Math.min(15, this.config.discovery_ttl_seconds)) * 1000;
     if (!force && d && Date.now() - d.at < ttl) return d;
     this.#discovering ??= (async () => {
-      const results = await Promise.all(this.#order.map(async (id) => [id, await this.#upstreams.get(id)!.call("describe_provider", {})] as const));
+      const results = await Promise.all(
+        this.#order.map(async (id) => {
+          const timeout = Math.min(DISCOVERY_TIMEOUT_MS, this.config.providers.find((p) => p.id === id)?.timeout_ms ?? DEFAULT_TIMEOUT_MS);
+          return [id, await this.#upstreams.get(id)!.call("describe_provider", {}, { timeout_ms: timeout })] as const;
+        }),
+      );
       const byProvider = new Map(results);
       const count = new Map<string, number>();
       const declared = new Map<string, string>();
@@ -191,9 +203,12 @@ export class Gateway {
 
     if (name === "describe_provider") return this.#describe(args);
 
-    const d = await this.discover();
+    // Only capability checks, list_events (Regions) and get_fx (providers
+    // declaring prices) need discovery; calls routed by an id prefix and
+    // unscoped fan-outs (the configured providers) never wait for it.
     const cap = capabilityOf(name);
-    if (cap && !this.#capabilities(d).includes(cap)) {
+    const d = cap || name === "list_events" || name === "get_fx" ? await this.discover() : null;
+    if (cap && !this.#capabilities(d!).includes(cap)) {
       const err = protocolError("unsupported_capability", `no configured provider offers the ${cap} capability`, { capability: cap });
       await this.#log(name, args, [], {}, "error", err, [], [{ error: err }]);
       return errorResult(err);
@@ -223,25 +238,29 @@ export class Gateway {
     return okResult(data);
   }
 
-  async #fanout(name: string, args: Json, routes: Routed[], merge: (parts: { provider: string; data: Json }[], args: Json) => Json): Promise<ToolResult> {
+  async #fanout(name: string, args: Json, routes: Routed[], merge: Merge): Promise<ToolResult> {
     const results = await Promise.all(routes.map(async (route) => ({ route, r: await this.#upstreams.get(route.provider)!.call(name, route.args) })));
     const upstreamArgs = Object.fromEntries(routes.map((r) => [r.provider, r.args]));
     const providers = routes.map((r) => r.provider);
     const errors: GatewayError[] = [];
-    const parts: { provider: string; data: Json }[] = [];
+    const parts: Part[] = [];
+    const failed: Routed[] = [];
     const sources: SourceEntry[] = [];
     for (const { route, r } of results) {
       if (r.ok) {
         parts.push({ provider: route.provider, data: r.data });
         sources.push(...collectSources(r.data, route.provider));
-      } else errors.push({ provider: route.provider, error: r.error.error });
+      } else {
+        errors.push({ provider: route.provider, error: r.error.error });
+        failed.push(route);
+      }
     }
     if (parts.length === 0) {
       const err = combineErrors(errors);
       await this.#log(name, args, providers, upstreamArgs, "error", err, [], errors);
       return errorResult(err, { [GATEWAY_META]: { providers } });
     }
-    const data = merge(parts, args);
+    const data = merge(parts, args, failed);
     if (errors.length) data.gateway_errors = errors;
     await this.#log(name, args, providers, upstreamArgs, errors.length ? "partial" : "ok", data, sources, errors);
     return okResult(data);
@@ -299,7 +318,7 @@ export class Gateway {
       upstream,
       ...(errors.length ? { gateway_errors: errors } : {}),
     };
-    await this.#log("describe_provider", args, providers, {}, errors.length ? "partial" : "ok", data, []);
+    await this.#log("describe_provider", args, providers, {}, errors.length ? "partial" : "ok", data, [], errors);
     return okResult(data);
   }
 
@@ -320,7 +339,8 @@ export class Gateway {
     return p.id;
   }
 
-  #plan(name: string, args: Json, d: Discovery): Plan {
+  /** `d` is set for the tools that need discovery (see #call). */
+  #plan(name: string, args: Json, d: Discovery | null): Plan {
     const byId = (key: "issuer_id" | "listing_id" | "document_id"): Plan => {
       const p = this.#unwrap(args[key], key);
       if ("error" in p) return { kind: "error", error: p };
@@ -341,14 +361,14 @@ export class Gateway {
       case "read_document":
         return byId("document_id");
       case "get_fx": {
-        const provider = this.config.routing.fx ?? this.#providersWith(d, "prices")[0];
+        const provider = this.config.routing.fx ?? this.#providersWith(d!, "prices")[0];
         if (!provider) return { kind: "error", error: protocolError("unsupported_capability", "no configured provider offers get_fx", { capability: "prices" }) };
         return { kind: "route", route: { provider, args } };
       }
       case "list_events": {
-        const target = d.regions.get(args.region);
+        const target = d!.regions.get(args.region);
         if (!target) {
-          const known = [...d.regions.keys()].join(", ") || "none";
+          const known = [...d!.regions.keys()].join(", ") || "none";
           return { kind: "error", error: protocolError("not_found", `unknown region "${args.region}" (known: ${known})`) };
         }
         const cursor = this.#cursorFor(target.provider, args.cursor);
@@ -368,37 +388,67 @@ export class Gateway {
     const { cursor, ...rest } = args;
     // Which providers, with which provider-scoped ids.
     let targets: Map<string, Json>;
+    let issuerProvider: string | undefined;
     if (rest.issuer_id !== undefined) {
       const p = this.#unwrap(rest.issuer_id, "issuer_id");
       if ("error" in p) return { kind: "error", error: p };
+      issuerProvider = p.provider;
       targets = new Map([[p.provider, { ...rest, issuer_id: p.id }]]);
     } else targets = new Map(this.#order.map((id) => [id, { ...rest }]));
-    if (rest.document_ids !== undefined) {
+    if (Array.isArray(rest.document_ids) && rest.document_ids.length) {
       const grouped = new Map<string, string[]>();
+      const foreign: string[] = [];
       for (const value of rest.document_ids as string[]) {
         const p = this.#unwrap(value, "document_id");
         if ("error" in p) return { kind: "error", error: p };
+        if (issuerProvider !== undefined && p.provider !== issuerProvider) foreign.push(value);
         (grouped.get(p.provider) ?? grouped.set(p.provider, []).get(p.provider)!).push(p.id);
+      }
+      if (foreign.length) {
+        return { kind: "error", error: protocolError("invalid_argument", `document_ids ${foreign.join(", ")} belong to a different provider than issuer_id ${rest.issuer_id}`) };
       }
       for (const id of [...targets.keys()]) {
         const ids = grouped.get(id);
         if (!ids) targets.delete(id);
         else targets.get(id)!.document_ids = ids;
       }
-      if (targets.size === 0) return { kind: "error", error: protocolError("invalid_argument", "document_ids belong to a different provider than issuer_id") };
     }
-    // Paging: a composite cursor names the providers that still have pages.
+    // Paging: a composite cursor names the providers that still have pages,
+    // with their next cursor, or null when they have not been queried yet.
+    const state = new Map<string, string | null>([...targets.keys()].map((id) => [id, null]));
     if (cursor !== undefined) {
       const cursors = decodeFanoutCursor(cursor);
       if (!cursors) return { kind: "error", error: protocolError("invalid_argument", "cursor is not a gateway search cursor; pass next_cursor back unchanged") };
       for (const id of [...targets.keys()]) {
-        if (cursors[id] === undefined) targets.delete(id);
-        else targets.get(id)!.cursor = cursors[id];
+        if (!Object.hasOwn(cursors, id)) {
+          targets.delete(id);
+          state.delete(id);
+        } else state.set(id, cursors[id]!);
       }
       if (targets.size === 0) return { kind: "error", error: protocolError("invalid_argument", "cursor does not match this search") };
     }
-    const routes = [...targets].map(([provider, a]) => ({ provider, args: a }));
-    return { kind: "fanout", routes, merge: mergeSearch };
+    // `limit` is split across the providers queried (never more than `limit`
+    // passages in all); with fewer passages than providers, the rest wait in
+    // the cursor for a later page.
+    const limit = typeof rest.limit === "number" ? rest.limit : undefined;
+    const ids = [...targets.keys()];
+    const queried = limit === undefined ? ids : ids.slice(0, limit);
+    const waiting: Record<string, string | null> = {};
+    for (const id of ids.slice(queried.length)) waiting[id] = state.get(id)!;
+    const routes: Routed[] = queried.map((provider, i) => {
+      const a: Json = { ...targets.get(provider)! };
+      const own = state.get(provider);
+      if (own !== null && own !== undefined) a.cursor = own;
+      if (limit !== undefined) a.limit = Math.floor(limit / queried.length) + (i < limit % queried.length ? 1 : 0);
+      return { provider, args: a };
+    });
+    const merge: Merge = (parts, _args, failed) => {
+      // A provider that failed keeps the cursor it was given, so it is retried on the next page.
+      const carry = { ...waiting };
+      for (const route of failed) carry[route.provider] = state.get(route.provider) ?? null;
+      return mergeSearch(parts, carry);
+    };
+    return { kind: "fanout", routes, merge };
   }
 
   // --- provenance --------------------------------------------------------------
@@ -440,7 +490,7 @@ export class Gateway {
 // --- merging -------------------------------------------------------------------
 
 /** resolve: every provider's matches, tagged, by score (ties keep provider order). */
-function mergeResolve(parts: { provider: string; data: Json }[], args: Json): Json {
+function mergeResolve(parts: Part[], args: Json): Json {
   const all = parts.flatMap(({ provider, data }) =>
     (data.matches ?? []).map((m: Json, i: number) => ({ m: { ...namespaceIds(m, provider), gateway_provider: provider }, score: typeof m.score === "number" ? m.score : -1, i })),
   );
@@ -451,13 +501,14 @@ function mergeResolve(parts: { provider: string; data: Json }[], args: Json): Js
 
 /**
  * search_documents: passages interleaved round-robin in provider order (scores
- * from different providers are not comparable), tagged; one composite cursor.
+ * from different providers are not comparable), tagged; one composite cursor
+ * that also carries the providers still waiting (`carry`).
  */
-function mergeSearch(parts: { provider: string; data: Json }[]): Json {
+function mergeSearch(parts: Part[], carry: Record<string, string | null>): Json {
   const queues = parts.map(({ provider, data }) => (data.passages ?? []).map((p: Json) => ({ ...namespaceIds(p, provider), gateway_provider: provider })));
   const passages: Json[] = [];
   for (let i = 0; queues.some((q) => i < q.length); i++) for (const q of queues) if (i < q.length) passages.push(q[i]);
-  const cursors: Record<string, string> = {};
+  const cursors: Record<string, string | null> = { ...carry };
   for (const { provider, data } of parts) if (typeof data.next_cursor === "string") cursors[provider] = data.next_cursor;
   return { passages, next_cursor: Object.keys(cursors).length ? encodeFanoutCursor(cursors) : null };
 }

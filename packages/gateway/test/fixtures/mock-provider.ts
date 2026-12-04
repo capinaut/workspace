@@ -25,8 +25,10 @@ export type MockOptions = {
   echoAuth?: boolean;
   /** Tools that answer with a typed error of this code. */
   failTools?: Record<string, string>;
-  /** Number of search passages (paged 1 per call when > 1). */
+  /** Number of search passages (paged `limit`, default 1, per call when > 1). */
   passages?: number;
+  /** Tools that answer only after this many milliseconds. */
+  delayTools?: Record<string, number>;
   /** stdio only: report the child's environment variable names in resolve. */
   reportEnv?: boolean;
 };
@@ -82,8 +84,8 @@ export function handle(name: string, args: Json, o: MockOptions, auth?: string):
       const all = Array.from({ length: n }, (_, i) => ({ document_id: `doc-${i + 1}`, text: `${TEXT} (${id} ${i + 1})`, language: "en", score: 0.9 - i * 0.1, source: filed({ page: 41 + i, char_start: 0, char_end: TEXT.length }, `doc-${i + 1}`) }))
         .filter((p) => !docs || docs.includes(p.document_id));
       if (n <= 1) return { passages: all, next_cursor: null };
-      const start = Number(args.cursor ?? 0);
-      return { passages: all.slice(start, start + 1), next_cursor: start + 1 < all.length ? String(start + 1) : null };
+      const start = Number(args.cursor ?? 0), size = args.limit ?? 1;
+      return { passages: all.slice(start, start + size), next_cursor: start + size < all.length ? String(start + size) : null };
     }
     case "read_document":
       if (!String(args.document_id).startsWith("doc-")) return notFound;
@@ -114,6 +116,8 @@ function mcp(o: MockOptions, calls: Call[], auth?: string): Server {
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const args = request.params.arguments ?? {};
     calls.push({ tool: request.params.name, args, ...(auth ? { auth } : {}) });
+    const delay = o.delayTools?.[request.params.name];
+    if (delay) await new Promise((r) => setTimeout(r, delay));
     const out = handle(request.params.name, args, o, auth);
     if (out.error) return { isError: true, content: [{ type: "text", text: JSON.stringify(out) }], _meta: { "dev.capinaut/error": out } } as any;
     return { structuredContent: out, content: [{ type: "text", text: JSON.stringify(out) }] } as any;
@@ -121,8 +125,9 @@ function mcp(o: MockOptions, calls: Call[], auth?: string): Server {
   return server;
 }
 
-export function startMock(o: MockOptions = {}, port = 0): Promise<{ url: string; server: HttpServer; calls: Call[]; close: () => Promise<void> }> {
+export function startMock(o: MockOptions = {}, port = 0): Promise<{ url: string; server: HttpServer; calls: Call[]; initializations: () => number; close: () => Promise<void> }> {
   const calls: Call[] = [];
+  let initializations = 0;
   const http = createServer(async (req: IncomingMessage, res) => {
     const auth = req.headers.authorization;
     if (o.requireKey && auth !== `Bearer ${o.requireKey}`) {
@@ -138,7 +143,9 @@ export function startMock(o: MockOptions = {}, port = 0): Promise<{ url: string;
     await server.connect(transport);
     let body = "";
     for await (const chunk of req) body += chunk;
-    await transport.handleRequest(req, res, body ? JSON.parse(body) : undefined);
+    const parsed = body ? JSON.parse(body) : undefined;
+    if (parsed?.method === "initialize") initializations++;
+    await transport.handleRequest(req, res, parsed);
   });
   return new Promise((resolve) =>
     http.listen(port, "127.0.0.1", () => {
@@ -147,6 +154,7 @@ export function startMock(o: MockOptions = {}, port = 0): Promise<{ url: string;
         url: `http://127.0.0.1:${addr.port}/mcp`,
         server: http,
         calls,
+        initializations: () => initializations,
         close: () => new Promise<void>((r) => {
           http.closeAllConnections();
           http.close(() => r());

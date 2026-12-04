@@ -5,11 +5,11 @@
 // change. Files are the source of truth, so an analyst's hand edit to an input
 // is picked up by the next recalc.
 import { randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { CalcFile, type Row } from "./calcfile.ts";
 import { footnoteFromSource, validateCitation, type CitationKind } from "./citation.ts";
-import { CalcError, DECIMAL, Dec, FUNCTIONS, display, evaluate, parse, parseWritten, plain, references, renameReferences, type Quantity } from "./engine.ts";
+import { CalcError, DECIMAL, Dec, FUNCTIONS, display, evaluate, parse, parseWritten, plain, references, renameReferences, tokenize, type Quantity } from "./engine.ts";
 import { UnitError, dimEquals, dimLabel, formatUnitLabel, isPure, labelScaleOk, parseUnitLabel, unitOfInput, type UnitSpec } from "./units.ts";
 import type { Json } from "../protocol.ts";
 
@@ -65,6 +65,48 @@ type Evaluated = { ok: true; q: Quantity; spec: UnitSpec } | { ok: false; error:
 
 const relPath = (name: string) => `calcs/${name}.md`;
 const key = (file: string, id: string) => `${file}#${id}`;
+/** "calcs/<file>.md#<id>" for a results key. */
+const keyPath = (k: string) => `${relPath(k.slice(0, k.lastIndexOf("#")))}${k.slice(k.lastIndexOf("#"))}`;
+
+/** Rows that fail in `after` but did not fail in `before` (other than `except`). */
+function newFailures(before: Map<string, Evaluated>, after: Map<string, Evaluated>, except?: string): { key: string; error: string }[] {
+  const out: { key: string; error: string }[] = [];
+  for (const [k, r] of after) if (!r.ok && k !== except && before.get(k)?.ok !== false) out.push({ key: k, error: r.error });
+  return out;
+}
+
+function refuseBreaking(change: string, broken: { key: string; error: string }[]): void {
+  if (!broken.length) return;
+  const rows = broken.map((b) => keyPath(b.key)).join(", ");
+  throw new LedgerError(`${change} would break ${rows} (${keyPath(broken[0]!.key)}: ${broken[0]!.error}); nothing was written`);
+}
+
+/**
+ * Whether a calc's `what` is the default written from its formula: the same
+ * formula up to the names used (the agent's input names vs. row ids).
+ */
+function isDefaultWhat(what: string | undefined, formula: string | undefined): boolean {
+  if (what === undefined || what === "" || what === formula) return true;
+  if (formula === undefined) return false;
+  try {
+    const a = tokenize(what);
+    const b = tokenize(formula);
+    if (a.length !== b.length) return false;
+    const names = new Map<string, string>();
+    const ids = new Map<string, string>();
+    return a.every((t, i) => {
+      const u = b[i]!;
+      if (t.kind !== u.kind) return false;
+      if (t.kind !== "name" || (FUNCTIONS as readonly string[]).includes(t.text) || (FUNCTIONS as readonly string[]).includes(u.text)) return t.text === u.text;
+      if ((names.get(t.text) ?? u.text) !== u.text || (ids.get(u.text) ?? t.text) !== t.text) return false;
+      names.set(t.text, u.text);
+      ids.set(u.text, t.text);
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}
 
 function decimalsOf(text: string | undefined): number | null {
   if (!text) return null;
@@ -97,6 +139,28 @@ export class Ledger {
     return dir;
   }
 
+  /** The calcs directory, after checking that no symlink takes the Dossier outside the research folder. */
+  async #realCalcsDir(dossier: string): Promise<string> {
+    const dir = this.calcsDir(dossier);
+    let root = this.root;
+    try {
+      root = await realpath(this.root);
+    } catch {
+      /* not there yet: nothing inside it can be a symlink either */
+    }
+    for (const p of [resolve(this.root, "dossiers", dossier), dir]) {
+      let real: string;
+      try {
+        real = await realpath(p);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") break;
+        throw e;
+      }
+      if (!real.startsWith(root + sep)) throw new LedgerError("dossier path escapes the research folder");
+    }
+    return dir;
+  }
+
   /** Runs `fn` with the Dossier's ledger locked (calls on one Dossier never interleave). */
   async #locked<T>(dossier: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.#locks.get(dossier) ?? Promise.resolve();
@@ -106,7 +170,7 @@ export class Ledger {
   }
 
   async load(dossier: string): Promise<Map<string, CalcFile>> {
-    const dir = this.calcsDir(dossier);
+    const dir = await this.#realCalcsDir(dossier);
     const files = new Map<string, CalcFile>();
     let names: string[] = [];
     try {
@@ -122,7 +186,7 @@ export class Ledger {
   }
 
   async #write(dossier: string, file: CalcFile): Promise<void> {
-    const dir = this.calcsDir(dossier);
+    const dir = await this.#realCalcsDir(dossier);
     await mkdir(dir, { recursive: true });
     const target = join(dir, `${file.name}.md`);
     const tmp = `${target}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
@@ -267,17 +331,19 @@ export class Ledger {
         }
         const target = calcCitation(file, row);
         if (!target) continue;
-        // An input citing another calc shows that calc's current result.
-        const targetFile = files.get(target.file ?? name)!;
-        const targetRow = targetFile.row(target.id)!.row;
-        const shown = targetRow.get(targetRow.has("result") ? "result" : "value") ?? "";
-        const value = shown.replace(/%\s*$/, "");
+        // An input citing another calc shows that calc's current result, from
+        // this pass's results: the cited row's text may not be updated yet
+        // (an input citing an input in a file read later).
+        const end = citedOrigin(files, target.file ?? name, target.id);
+        if (!end) continue;
+        const decimals = end.table === "calcs" ? (decimalsOf(end.row.get("result")) ?? 2) : (decimalsOf(end.row.get("value")) ?? 0);
+        const value = display(r.q.v.div(new Dec(10).pow(r.spec.scale)), decimals);
         if (value && row.get("value") !== value) {
           changes.push({ file: relPath(name), id, field: "value", from: row.get("value") ?? "", to: value });
           row.set("value", value);
           dirty.add(name);
         }
-        const unit = targetRow.get("unit") ?? "";
+        const unit = end.row.get("unit") ?? "";
         if (row.get("unit") !== unit) {
           row.set("unit", unit);
           dirty.add(name);
@@ -347,7 +413,9 @@ export class Ledger {
       const row: Row = existing?.row ?? new Map();
       const previous = new Map(row);
       row.set("id", id);
-      row.set("what", args.what ?? previous.get("what") ?? args.formula);
+      // A `what` that was only the old formula follows the new formula.
+      const keepWhat = existing && !isDefaultWhat(previous.get("what"), previous.get("formula"));
+      row.set("what", args.what ?? (keepWhat ? previous.get("what") : undefined) ?? args.formula);
       row.set("formula", formula);
       row.set("unit", unit ?? "");
       row.set("result", display(new Dec(0), decimals));
@@ -366,6 +434,8 @@ export class Ledger {
         const err = mine && !mine.ok ? mine : { code: "invalid", error: "calc was not evaluated" };
         throw new CalcError((["invalid_formula", "unit_mismatch", "math", "unknown_name"].includes(err.code) ? err.code : "math") as CalcError["code"], err.error);
       }
+      // A replacement must not leave a dependent failing that worked before.
+      refuseBreaking(existing ? `replacing ${id}` : `adding ${id}`, newFailures(before, applied.results, key(fileName, id)));
       // Recompute values: the row just written is not a "change" of a dependent.
       const recomputed = applied.changes.filter((c) => !(c.file === relPath(fileName) && c.id === id));
       for (const name of new Set([fileName, ...applied.dirty])) await this.#write(args.dossier, files.get(name)!);
@@ -481,6 +551,7 @@ export class Ledger {
     return this.#locked(args.dossier, async () => {
       const files = await this.load(args.dossier);
       const before = new Map([...files].map(([n, f]) => [n, f.render()]));
+      const evaluatedBefore = this.evaluateAll(files);
       const fileName = normaliseFileName(args.file);
       if (args.set && Object.keys(args.set).length) {
         if (!fileName) throw new LedgerError("set needs file: the calc file whose inputs change");
@@ -492,23 +563,40 @@ export class Ledger {
           if (!found || found.table !== "inputs") throw new LedgerError(`${relPath(fileName)} has no input ${id}`);
           const row = found.row;
           if (calcCitation(file, row)) throw new LedgerError(`${id} takes its value from another calc; change that calc instead`);
-          if (change.value !== undefined) {
-            const text = typeof change.value === "number" ? String(change.value) : change.value;
-            if (!DECIMAL.test(text)) throw new LedgerError(`${id}: value "${text}" must be a plain decimal string`);
-            const hasUnit = change.unit !== undefined || change.currency !== undefined || change.fx !== undefined;
+          const unitChange = change.unit !== undefined || change.currency !== undefined || change.fx !== undefined || change.unit_label !== undefined;
+          const scaleChange = change.scale !== undefined;
+          if (change.value !== undefined || unitChange || scaleChange) {
+            let text: string;
+            if (change.value !== undefined) {
+              text = typeof change.value === "number" ? String(change.value) : change.value;
+              if (!DECIMAL.test(text)) throw new LedgerError(`${id}: value "${text}" must be a plain decimal string`);
+            } else {
+              // A unit or scale change keeps the number as written.
+              const current = parseWritten(row.get("value") ?? "");
+              if (!current) throw new LedgerError(`${id}: value "${row.get("value") ?? ""}" is not a number; give a value`);
+              text = current.toFixed(decimalsOf(row.get("value")) ?? 0);
+            }
             let spec: UnitSpec;
             try {
-              spec = hasUnit ? unitOfInput(change) : parseUnitLabel(row.get("unit") ?? "");
+              if (unitChange) spec = unitOfInput(change);
+              else {
+                const current = parseUnitLabel(row.get("unit") ?? "");
+                // A scale alone re-reads the current unit at that scale.
+                spec = scaleChange ? unitOfInput({ unit: formatUnitLabel({ ...current, scale: 0 }), scale: change.scale }) : current;
+              }
             } catch (e) {
               throw new LedgerError(`${id}: ${(e as Error).message}`);
             }
             let value = new Dec(text);
-            if (hasUnit && change.scale !== undefined && !labelScaleOk(spec)) {
+            let decimals = writtenDecimals(text);
+            if (!labelScaleOk(spec)) {
+              // Written at scale 0, exactly: the decimals move with the scale.
               value = value.times(new Dec(10).pow(spec.scale));
+              decimals = Math.max(0, decimals - spec.scale);
               spec = { ...spec, scale: 0 };
             }
-            row.set("value", display(value, hasUnit && change.scale !== undefined && spec.scale === 0 ? Math.max(0, value.decimalPlaces()) : writtenDecimals(text)));
-            if (hasUnit) row.set("unit", formatUnitLabel(spec));
+            row.set("value", display(value, decimals));
+            if (unitChange || scaleChange) row.set("unit", formatUnitLabel(spec));
           }
           if (change.period !== undefined) row.set("period", periodText(change.period) ?? "");
           if (change.label !== undefined) row.set("input", change.label);
@@ -516,6 +604,7 @@ export class Ledger {
         }
       }
       const applied = this.#apply(files, new Set());
+      if (args.set && Object.keys(args.set).length) refuseBreaking("this change", newFailures(evaluatedBefore, applied.results));
       const changedFiles = [...files].filter(([n, f]) => f.render() !== before.get(n));
       for (const [, f] of changedFiles) await this.#write(args.dossier, f);
       return {
@@ -545,7 +634,7 @@ function periodText(period: unknown): string | undefined {
 }
 
 function quote(s: string): string {
-  return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  return `"${s.replace(/[\r\n]+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 function normaliseFileName(file: string | undefined): string | undefined {
@@ -566,6 +655,16 @@ function calcCitation(file: CalcFile, row: Row): { file?: string; id: string } |
     }
   }
   return null;
+}
+
+/** The row a cited input ultimately shows: follows inputs citing inputs to a calc or a plain input. */
+function citedOrigin(files: Map<string, CalcFile>, fileName: string, id: string, depth = 0): { table: "inputs" | "calcs"; row: Row } | null {
+  const file = files.get(fileName);
+  const found = file?.row(id);
+  if (!file || !found) return null;
+  const next = found.table === "inputs" ? calcCitation(file, found.row) : null;
+  if (next && depth < 64) return citedOrigin(files, next.file ?? fileName, next.id, depth + 1);
+  return found;
 }
 
 /** A result's unit when none is asked for: its dimension, at the scale its same-unit inputs share. */

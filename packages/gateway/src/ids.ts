@@ -47,19 +47,22 @@ export function namespaceIds<T>(value: T, provider: string, skip: ReadonlySet<st
   return walk(value) as T;
 }
 
-/** A composite cursor: the next cursor of every upstream that has more pages. */
-export function encodeFanoutCursor(cursors: Record<string, string>): string {
+/**
+ * A composite cursor: per upstream that still has pages, its next cursor, or
+ * null when it has not been queried yet (it was left out of an earlier page).
+ */
+export function encodeFanoutCursor(cursors: Record<string, string | null>): string {
   return FANOUT_CURSOR_PREFIX + Buffer.from(JSON.stringify({ v: 1, c: cursors })).toString("base64url");
 }
 
-export function decodeFanoutCursor(cursor: string): Record<string, string> | null {
+export function decodeFanoutCursor(cursor: string): Record<string, string | null> | null {
   if (!cursor.startsWith(FANOUT_CURSOR_PREFIX)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(cursor.slice(FANOUT_CURSOR_PREFIX.length), "base64url").toString("utf8"));
     if (parsed?.v !== 1 || !parsed.c || typeof parsed.c !== "object") return null;
-    const out: Record<string, string> = {};
+    const out: Record<string, string | null> = {};
     for (const [k, v] of Object.entries(parsed.c)) {
-      if (!PROVIDER_ID.test(k) || typeof v !== "string") return null;
+      if (!PROVIDER_ID.test(k) || (typeof v !== "string" && v !== null)) return null;
       out[k] = v;
     }
     return out;

@@ -7,6 +7,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { Gateway } from "./gateway.ts";
+import type { Redactor } from "./secrets.ts";
 
 const VERSION = "0.1.0";
 const MAX_BODY_BYTES = 1 << 20;
@@ -24,7 +25,7 @@ export async function serveStdio(gateway: Gateway): Promise<Server> {
   return server;
 }
 
-export type HttpOptions = { host: string; port: number; token?: string };
+export type HttpOptions = { host: string; port: number; token?: string; /** Errors written to stderr pass through it. */ redactor?: Redactor };
 
 function deny(res: ServerResponse, status: number, message: string): void {
   res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }));
@@ -42,11 +43,11 @@ function tokenMatches(header: string | undefined, token: string): boolean {
  * DNS-rebinding pages from reaching the user's providers through the gateway.
  */
 export function serveHttp(gateway: Gateway, opts: HttpOptions): Promise<{ server: HttpServer; url: string }> {
+  // Set once the server is listening; requests only arrive after that.
+  let allowedHosts = new Set<string>();
   const http = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
-      const addr = http.address() as { port: number };
-      const allowedHosts = new Set([`127.0.0.1:${addr.port}`, `localhost:${addr.port}`, `[::1]:${addr.port}`]);
-      if (!req.headers.host || !allowedHosts.has(req.headers.host)) return deny(res, 403, "forbidden host");
+      if (!req.headers.host || !allowedHosts.has(req.headers.host.toLowerCase())) return deny(res, 403, "forbidden host");
       if (req.headers.origin) return deny(res, 403, "browser origins are not allowed");
       const path = new URL(req.url ?? "/", "http://localhost").pathname;
       if (path === "/healthz" && req.method === "GET") return void res.writeHead(200, { "content-type": "text/plain" }).end("ok\n");
@@ -77,15 +78,22 @@ export function serveHttp(gateway: Gateway, opts: HttpOptions): Promise<{ server
       await transport.handleRequest(req, res, body);
     } catch (e) {
       if (!res.headersSent) deny(res, 500, "internal error");
-      process.stderr.write(`capinaut-gateway: HTTP request failed: ${(e as Error).message}\n`);
+      const message = `capinaut-gateway: HTTP request failed: ${(e as Error).message}`;
+      process.stderr.write(`${opts.redactor ? opts.redactor.redact(message) : message}\n`);
     }
   });
   return new Promise((resolve, reject) => {
     http.once("error", reject);
     http.listen(opts.port, opts.host, () => {
-      const addr = http.address() as { port: number };
+      const { port } = http.address() as { port: number };
+      allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
+      if (!opts.token) {
+        process.stderr.write(
+          "capinaut-gateway: warning: HTTP is served without a token (set http.token_env); any local process can use your provider keys through it\n",
+        );
+      }
       const host = opts.host === "::1" ? "[::1]" : opts.host;
-      resolve({ server: http, url: `http://${host}:${addr.port}/mcp` });
+      resolve({ server: http, url: `http://${host}:${port}/mcp` });
     });
   });
 }

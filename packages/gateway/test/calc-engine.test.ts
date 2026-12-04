@@ -3,13 +3,16 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { CalcError, Dec, calculate, display, parse, parseWritten, plain, renameReferences, type Quantity } from "../src/calc/engine.ts";
-import { UnitError, formatUnitLabel, parseUnitLabel, unitOfInput } from "../src/calc/units.ts";
+import { UnitError, formatUnitLabel, newDim, parseUnitLabel, unitOfInput } from "../src/calc/units.ts";
 
 const pure = (v: string): Quantity => ({ v: new Dec(v), dim: {}, estimate: false });
 const q = (v: string, unit: Parameters<typeof unitOfInput>[0]): Quantity => {
   const spec = unitOfInput(unit);
   return { v: new Dec(v).times(new Dec(10).pow(spec.scale)), dim: spec.dim, estimate: false };
 };
+/** Dimensions have no prototype; compare them as plain objects. */
+const plainDim = (d: object) => ({ ...d });
+const plainSpec = <T extends { dim: object }>(s: T) => ({ ...s, dim: plainDim(s.dim) });
 const run = (formula: string, values: Record<string, Quantity> = {}) => calculate(formula, new Map(Object.entries(values)));
 const value = (formula: string, values: Record<string, Quantity> = {}) => plain(run(formula, values).v);
 const fails = (formula: string, code: CalcError["code"], pattern: RegExp, values: Record<string, Quantity> = {}) =>
@@ -114,17 +117,17 @@ describe("units", () => {
     for (const label of ["EUR", "EUR m", "MDL bn", "EUR per share", "USD per EUR", "shares", "shares m", "%", "bp", "x", "EUR m (estimate)", "% (annualised)"]) {
       assert.equal(formatUnitLabel(parseUnitLabel(label)), label, label);
     }
-    assert.deepEqual(parseUnitLabel("pp (estimate)"), { dim: {}, scale: -2, notes: ["estimate"] });
-    assert.deepEqual(parseUnitLabel("EUR/share").dim, { EUR: 1, shares: -1 });
+    assert.deepEqual(plainSpec(parseUnitLabel("pp (estimate)")), { dim: {}, scale: -2, notes: ["estimate"] });
+    assert.deepEqual(plainDim(parseUnitLabel("EUR/share").dim), { EUR: 1, shares: -1 });
     assert.throws(() => parseUnitLabel("EUR/USD"), UnitError, "slash FX notation is ambiguous");
   });
 
   test("protocol Value units, labels and FX rates", () => {
-    assert.deepEqual(unitOfInput({ unit: "currency", currency: "EUR", scale: 6 }), { dim: { EUR: 1 }, scale: 6, notes: [] });
-    assert.deepEqual(unitOfInput({ unit: "percent" }), { dim: {}, scale: -2, notes: [] });
-    assert.deepEqual(unitOfInput({ unit: "per_share", currency: "USD" }).dim, { USD: 1, shares: -1 });
-    assert.deepEqual(unitOfInput({ fx: { base: "EUR", quote: "USD" } }).dim, { USD: 1, EUR: -1 });
-    assert.deepEqual(unitOfInput({ unit: "EUR m" }), { dim: { EUR: 1 }, scale: 6, notes: [] });
+    assert.deepEqual(plainSpec(unitOfInput({ unit: "currency", currency: "EUR", scale: 6 })), { dim: { EUR: 1 }, scale: 6, notes: [] });
+    assert.deepEqual(plainSpec(unitOfInput({ unit: "percent" })), { dim: {}, scale: -2, notes: [] });
+    assert.deepEqual(plainDim(unitOfInput({ unit: "per_share", currency: "USD" }).dim), { USD: 1, shares: -1 });
+    assert.deepEqual(plainDim(unitOfInput({ fx: { base: "EUR", quote: "USD" } }).dim), { USD: 1, EUR: -1 });
+    assert.deepEqual(plainSpec(unitOfInput({ unit: "EUR m" })), { dim: { EUR: 1 }, scale: 6, notes: [] });
     assert.throws(() => unitOfInput({ unit: "currency" }), /needs an ISO 4217 currency/);
     assert.throws(() => unitOfInput({ unit: "shares", currency: "EUR" }), /takes no currency/);
   });
@@ -137,7 +140,7 @@ describe("units", () => {
     fails("max(eur, usd)", "unit_mismatch", /EUR and USD/, { eur, usd });
     const r = run("eur * rate + usd", { eur, usd, rate });
     assert.equal(plain(r.v), "158.5");
-    assert.deepEqual(r.dim, { USD: 1 });
+    assert.deepEqual(plainDim(r.dim), { USD: 1 });
     fails("eur * rate + eur", "unit_mismatch", /USD and EUR/, { eur, rate });
   });
 
@@ -147,7 +150,7 @@ describe("units", () => {
     fails("eur - shares", "unit_mismatch", /cannot subtract EUR and shares/, { eur, shares });
     fails("eur + 5", "unit_mismatch", /cannot add EUR and x/, { eur });
     const ps = run("eur / shares", { eur, shares });
-    assert.deepEqual(ps.dim, { EUR: 1, shares: -1 });
+    assert.deepEqual(plainDim(ps.dim), { EUR: 1, shares: -1 });
     assert.equal(plain(ps.v), "10");
   });
 
@@ -162,8 +165,8 @@ describe("units", () => {
 
   test("powers and roots respect dimensions", () => {
     const eur = q("4", { unit: "currency", currency: "EUR" });
-    assert.deepEqual(run("eur ^ 2", { eur }).dim, { EUR: 2 });
-    assert.deepEqual(run("sqrt(eur * eur)", { eur }).dim, { EUR: 1 });
+    assert.deepEqual(plainDim(run("eur ^ 2", { eur }).dim), { EUR: 2 });
+    assert.deepEqual(plainDim(run("sqrt(eur * eur)", { eur }).dim), { EUR: 1 });
     fails("eur ^ 0.5", "unit_mismatch", /whole power/, { eur });
     fails("2 ^ eur", "unit_mismatch", /exponent must be a pure number/, { eur });
     fails("ln(eur)", "unit_mismatch", /pure number/, { eur });
@@ -188,5 +191,48 @@ describe("written numbers", () => {
     assert.equal(plain(parseWritten("−3")!), "-3");
     assert.equal(plain(parseWritten("(12.0)")!), "-12");
     assert.equal(parseWritten("n/a"), null);
+  });
+});
+
+describe("bounded numbers", () => {
+  test("huge powers, exponentials and literals fail fast with a clear error", () => {
+    const started = Date.now();
+    fails("10 ^ 100000000.5", "math", /exponent larger than 10000/);
+    fails("(10 ^ 10000) ^ 10000", "math", /out of range/);
+    fails("(10 ^ 500) ^ 3", "math", /out of range/);
+    fails("2 ^ 0.5 ^ 0.5 ^ 100000000", "math", /exponent larger than 10000/);
+    fails("exp(-100000000)", "math", /exp\(\) is out of range/);
+    fails("exp(100000000)", "math", /exp\(\) is out of range/);
+    fails(`1${"0".repeat(1200)}`, "math", /out of range/);
+    fails("(10 ^ 600) * (10 ^ 600)", "math", /out of range/);
+    assert.ok(Date.now() - started < 1000, "fails fast");
+    assert.equal(value("10 ^ 3"), "1000");
+    assert.equal(value("2 ^ 0.5 * 2 ^ 0.5"), "2");
+  });
+
+  test("an input's scale is bounded to -18..18", () => {
+    assert.throws(() => unitOfInput({ unit: "currency", currency: "EUR", scale: 100000000 }), (e: unknown) => e instanceof UnitError && /scale must be between -18 and 18/.test((e as Error).message));
+    assert.throws(() => unitOfInput({ unit: "EUR", scale: -19 }), UnitError);
+    assert.equal(unitOfInput({ unit: "EUR", scale: 18 }).scale, 18);
+  });
+});
+
+describe("unit labels, edge cases", () => {
+  test("the scale goes after a multi-word opaque label, and reads back", () => {
+    const spec = { dim: newDim([["loan accounts", 1]]), scale: 3, notes: [] };
+    assert.equal(formatUnitLabel(spec), "[loan accounts] k");
+    const back = parseUnitLabel("[loan accounts] k");
+    assert.deepEqual(plainSpec(back), { dim: { "loan accounts": 1 }, scale: 3, notes: [] });
+    assert.equal(formatUnitLabel({ dim: newDim([["loan accounts", 1], ["shares", -1]]), scale: 6, notes: [] }), "[loan accounts] m per share");
+  });
+
+  test("units named like Object properties are ordinary units", () => {
+    assert.deepEqual(plainDim(parseUnitLabel("[constructor] m").dim), { constructor: 1 });
+    assert.equal(parseUnitLabel("[constructor] m").scale, 6);
+    assert.equal(parseUnitLabel("EUR constructor").scale, 0, "not a scale word");
+    const proto = unitOfInput({ unit: "other", unit_label: "__proto__" });
+    assert.deepEqual(Object.keys(proto.dim), ["__proto__"]);
+    const x = { v: new Dec(2), dim: proto.dim, estimate: false };
+    assert.deepEqual(Object.keys(run("x * x", { x }).dim), ["__proto__"]);
   });
 });

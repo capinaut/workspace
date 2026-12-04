@@ -2,7 +2,7 @@
 // written in the research folder format, unit refusals, and recomputation of
 // dependents within and across calc files.
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { CalcFile } from "../src/calc/calcfile.ts";
@@ -290,5 +290,98 @@ describe("recalc on a hand-written calc file (the Harness Pack example)", () => 
     } finally {
       await h.close();
     }
+  });
+});
+
+describe("replacements and set keep the ledger consistent", () => {
+  let h: Harness;
+  let calcs: (name?: string) => string;
+  let root: string;
+  const a = (v: string) => ({ value: v, unit: "EUR m", source: { assumption: "test value" } });
+  before(async () => {
+    ({ h, calcs, root } = await setup());
+    // c1 = equity; c2 = c1 + reserves (EUR m).
+    assert.ok((await h.call("calc", { dossier: "EXB", file: FILE, what: "Equity", formula: "equity * 1", inputs: { equity: a("1200") }, unit: "EUR m" })).ok);
+    assert.ok((await h.call("calc", { dossier: "EXB", file: FILE, what: "Capital", formula: "c1 + reserves", inputs: { reserves: a("300") }, unit: "EUR m" })).ok);
+  });
+  after(() => h.close());
+
+  test("a replacement that would break a dependent is refused and nothing is written", async () => {
+    const before = readFileSync(calcs(), "utf8");
+    const r = await h.call("calc", { dossier: "EXB", file: FILE, id: "c1", formula: "i1 / i1", unit: "x" });
+    assert.equal(r.ok, false);
+    assert.match(r.error?.error.message, /replacing c1 would break calcs\/2026-11-21-margins\.md#c2 .*cannot add x and EUR/);
+    assert.equal(readFileSync(calcs(), "utf8"), before);
+  });
+
+  test("a set that would break a dependent is refused and nothing is written", async () => {
+    const before = readFileSync(calcs(), "utf8");
+    const r = await h.call("recalc", { dossier: "EXB", file: FILE, set: { i1: { value: "1200", unit: "USD m" } } });
+    assert.equal(r.ok, false);
+    assert.match(r.error?.error.message, /this change would break calcs\/2026-11-21-margins\.md#c1/);
+    assert.equal(readFileSync(calcs(), "utf8"), before);
+  });
+
+  test("a default `what` follows the new formula; a written one is kept", async () => {
+    const made = await h.call("calc", { dossier: "EXB", file: FILE, formula: "eq * 2", inputs: { eq: a("1200") }, unit: "EUR m" });
+    assert.equal(made.data.what, "eq * 2");
+    const replaced = await h.call("calc", { dossier: "EXB", file: FILE, id: made.data.id, formula: "i1 * 3", unit: "EUR m" });
+    assert.ok(replaced.ok, JSON.stringify(replaced.error));
+    assert.equal(replaced.data.what, "i1 * 3");
+    const named = await h.call("calc", { dossier: "EXB", file: FILE, id: "c2", formula: "c1 + i2 * 1", unit: "EUR m" });
+    assert.equal(named.data.what, "Capital");
+  });
+
+  test("set applies a unit-only or scale-only change and keeps written decimals", async () => {
+    const file = "2026-11-23-units";
+    assert.ok((await h.call("calc", { dossier: "EXB", file, formula: "x + y + z", inputs: { x: a("12"), y: a("7"), z: a("3") }, unit: "EUR" })).ok);
+    const scale = await h.call("recalc", { dossier: "EXB", file, set: { i1: { scale: 3 } } });
+    assert.ok(scale.ok, JSON.stringify(scale.error));
+    const unit = await h.call("recalc", { dossier: "EXB", file, set: { i2: { unit: "EUR bn" } } });
+    assert.ok(unit.ok, JSON.stringify(unit.error));
+    const zeros = await h.call("recalc", { dossier: "EXB", file, set: { i3: { value: "50.00", unit: "currency", currency: "EUR", scale: 0 } } });
+    assert.ok(zeros.ok, JSON.stringify(zeros.error));
+    const text = readFileSync(calcs(file), "utf8");
+    assert.ok(text.includes("| i1 | x | 12 | EUR k |"), text);
+    assert.ok(text.includes("| i2 | y | 7 | EUR bn |"), text);
+    assert.ok(text.includes("| i3 | z | 50.00 | EUR |"), text);
+    assert.ok(text.includes("| 7,000,012,050.00 | EUR (estimate) |"), text);
+  });
+
+  test("an input citing an input that cites a calc is right after one recalc, whatever the file order", async () => {
+    // summary#i1 cites mid#i1, which cites base#c1; files are read summary, mid, base.
+    const [summary, mid, base] = ["2026-11-01-summary", "2026-11-02-mid", "2026-11-03-base"];
+    assert.ok((await h.call("calc", { dossier: "EXB", file: base, what: "Base", formula: "x * 1", inputs: { x: a("100") }, unit: "EUR m" })).ok);
+    assert.ok((await h.call("calc", { dossier: "EXB", file: mid, what: "Mid", formula: "y * 1", inputs: { y: { source: { calc: `calcs/${base}.md#c1` } } }, unit: "EUR m" })).ok);
+    const s = await h.call("calc", { dossier: "EXB", file: summary, what: "Summary", formula: "z * 2", inputs: { z: { source: { calc: `calcs/${mid}.md#i1` } } }, unit: "EUR m" });
+    assert.ok(s.ok, JSON.stringify(s.error));
+    const r = await h.call("recalc", { dossier: "EXB", file: base, set: { i1: { value: "200" } } });
+    assert.ok(r.ok, JSON.stringify(r.error));
+    const text = readFileSync(calcs(summary), "utf8");
+    assert.ok(/\| i1 \| [^|]+ \| 200\.00 \| EUR m \(estimate\) \|/.test(text), text);
+    assert.ok(text.includes("| c1 | Summary | i1 * 2 | 400.00 | EUR m (estimate) |"), text);
+    const again = await h.call("recalc", { dossier: "EXB" });
+    assert.deepEqual(again.data.changed, [], "nothing left to change");
+  });
+
+  test("a title with line breaks stays on one line in the citation", async () => {
+    const r = await h.call("calc", { dossier: "EXB", file: FILE, what: "Two\r\nlines", formula: "c1 * 1", unit: "EUR m" });
+    assert.ok(r.ok, JSON.stringify(r.error));
+    assert.ok(!/[\r\n]/.test(r.data.cite));
+    assert.match(r.data.cite, /title="Two lines"$/);
+  });
+
+  test("a Dossier symlinked outside the research folder is refused", async () => {
+    const outside = tempDir("capinaut-outside-");
+    symlinkSync(outside, join(root, "dossiers", "ESCAPE"));
+    const r = await h.call("calc", { dossier: "ESCAPE", file: FILE, formula: "1 + 1" });
+    assert.equal(r.ok, false);
+    assert.match(r.error?.error.message, /escapes the research folder/);
+    assert.ok(!existsSync(join(outside, "calcs")));
+  });
+
+  test("a note citation's origin must be one of the allowed origins", () => {
+    assert.deepEqual(validateCitation("note=notes/x.md; origin=as_filed").problems, []);
+    assert.match(validateCitation("note=notes/x.md; origin=guessed").problems.join(), /origin must be one of as_filed, extracted, computed/);
   });
 });

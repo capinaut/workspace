@@ -1,0 +1,42 @@
+// The upstream client's lifecycle: a slow answer keeps the connection, and
+// close() also closes a connection that was still being made.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { Redactor } from "../src/secrets.ts";
+import { McpUpstream } from "../src/upstream.ts";
+import { startMock } from "./fixtures/mock-provider.ts";
+
+describe("upstream client lifecycle", () => {
+  test("a request that times out does not tear the connection down", async () => {
+    const mock = await startMock({ id: "alpha", delayTools: { list_concepts: 1500 } });
+    const up = new McpUpstream({ id: "alpha", url: mock.url, timeout_ms: 300 }, new Redactor());
+    try {
+      assert.ok((await up.call("get_issuer", { issuer_id: "iss-1" })).ok);
+      assert.equal(mock.initializations(), 1);
+      const slow = await up.call("list_concepts", { issuer_id: "iss-1" });
+      assert.equal(slow.ok, false);
+      assert.ok((await up.call("get_issuer", { issuer_id: "iss-1" })).ok);
+      assert.equal(mock.initializations(), 1, "the same connection serves the next call");
+    } finally {
+      await up.close();
+      await mock.close();
+    }
+  });
+
+  test("close() while connecting closes the new client and later calls fail", async () => {
+    const mock = await startMock({ id: "alpha" });
+    const up = new McpUpstream({ id: "alpha", url: mock.url, timeout_ms: 5000 }, new Redactor());
+    try {
+      const pending = up.call("get_issuer", { issuer_id: "iss-1" });
+      await up.close();
+      const r = await pending;
+      assert.equal(r.ok, false);
+      assert.match(!r.ok ? r.error.error.message : "", /shutting down/);
+      const later = await up.call("get_issuer", { issuer_id: "iss-1" });
+      assert.equal(later.ok, false);
+      assert.equal(mock.calls.length, 0, "no tool call reached the provider");
+    } finally {
+      await mock.close();
+    }
+  });
+});

@@ -61,11 +61,13 @@ function expand(path: string, base: string): string {
   return isAbsolute(p) ? p : resolve(base, p);
 }
 
+const KEY_IN_CONFIG = "keys must not be written into the config; use key_env or key_file";
+
 function keySource(where: string, auth: Record<string, unknown>, base: string): KeySource {
+  if ("key" in auth) throw new ConfigError(`${where}: ${KEY_IN_CONFIG}`);
   const hasEnv = typeof auth.key_env === "string" && auth.key_env !== "";
   const hasFile = typeof auth.key_file === "string" && auth.key_file !== "";
   if (hasEnv === hasFile) throw new ConfigError(`${where}: auth needs exactly one of key_env or key_file`);
-  if ("key" in auth) throw new ConfigError(`${where}: keys must not be written into the config; use key_env or key_file`);
   return hasEnv ? { key_env: auth.key_env as string } : { key_file: expand(auth.key_file as string, base) };
 }
 
@@ -84,6 +86,7 @@ export function parseConfig(raw: unknown, base = process.cwd()): GatewayConfig {
     if (RESERVED_IDS.has(p.id)) throw new ConfigError(`${where}.id "${p.id}" is reserved`);
     if (seen.has(p.id)) throw new ConfigError(`${where}.id "${p.id}" is used twice`);
     seen.add(p.id);
+    if (p.auth && typeof p.auth === "object" && "key" in p.auth) throw new ConfigError(`${where}: ${KEY_IN_CONFIG}`);
     const timeout = p.timeout_ms === undefined ? undefined : Number(p.timeout_ms);
     if (timeout !== undefined && !(Number.isInteger(timeout) && timeout > 0)) throw new ConfigError(`${where}.timeout_ms must be a positive integer`);
     const hasUrl = typeof p.url === "string";
@@ -130,6 +133,7 @@ export function parseConfig(raw: unknown, base = process.cwd()): GatewayConfig {
   });
   const routing = { ...(r.routing ?? {}) };
   if (routing.fx !== undefined && !seen.has(routing.fx)) throw new ConfigError(`routing.fx names unknown provider "${routing.fx}"`);
+  if (r.http && typeof r.http === "object" && "token" in r.http) throw new ConfigError("http: keys must not be written into the config; use token_env");
   const http = { host: "127.0.0.1", port: 8765, ...(r.http ?? {}) };
   if (http.host !== "127.0.0.1" && http.host !== "localhost" && http.host !== "::1") {
     throw new ConfigError("http.host must be a loopback address: the gateway is local only");

@@ -61,12 +61,31 @@ describe("HTTP transport", () => {
       });
     });
     assert.equal(rebinding, 403);
+    const upperHost = await new Promise<number>((resolve, reject) => {
+      import("node:http").then(({ request }) => {
+        const req = request({ host: "127.0.0.1", port, path: "/mcp", method: "POST", headers: { ...auth, host: `LOCALHOST:${port}` } }, (res) => resolve(res.statusCode!));
+        req.on("error", reject);
+        req.end(JSON.stringify(INIT));
+      });
+    });
+    assert.equal(upperHost, 200, "Host is compared case-insensitively");
     const ok = await fetch(url, { method: "POST", headers: auth, body: JSON.stringify(INIT) });
     assert.equal(ok.status, 200);
     const get = await fetch(url, { headers: auth });
     assert.equal(get.status, 405);
     const health = await fetch(url.replace("/mcp", "/healthz"));
     assert.equal(health.status, 200);
+  });
+});
+
+describe("command line", () => {
+  test("--port must be an integer from 0 to 65535", async () => {
+    const { spawnSync } = await import("node:child_process");
+    for (const port of ["99999", "80.5", "abc", "-1"]) {
+      const r = spawnSync(process.execPath, [new URL("../src/cli.ts", import.meta.url).pathname, "serve", "--config", "unused.json", "--http", `--port=${port}`], { encoding: "utf8" });
+      assert.equal(r.status, 2, port);
+      assert.match(r.stderr, /--port must be an integer from 0 to 65535/, port);
+    }
   });
 });
 

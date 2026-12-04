@@ -30,7 +30,7 @@ The gateway is the only MCP server the harness needs for data.
 | Codex (`~/.codex/config.toml`) | `[mcp_servers.capinaut]` with `command = "node"` and `args = ["/path/to/packages/gateway/src/cli.ts", "serve", "--config", "/path/to/gateway.json", "--stdio"]` | `[mcp_servers.capinaut]` with `url = "http://127.0.0.1:8765/mcp"` |
 | Antigravity (stdio only) | its `mcp_config.json`, same command and args | n/a |
 
-With `http.token_env` set, HTTP clients must send `Authorization: Bearer <token>` (e.g. Codex `bearer_token_env_var`).
+With `http.token_env` set, HTTP clients must send `Authorization: Bearer <token>` (e.g. Codex `bearer_token_env_var`). Without it, the gateway warns at startup: any local process can use your provider keys through it.
 
 ## Configuration
 
@@ -83,7 +83,7 @@ Provider-scoped ids must stay unambiguous across providers, so **ids the gateway
 |---|---|
 | `describe_provider` | The gateway's own (`provider.id = "capinaut-gateway"`): the union of upstream Regions and capabilities, plus `upstream[]` (each provider's status, declared id, protocol version, capabilities) and `gateway_errors` for upstreams that failed. |
 | `resolve` | Fan out to every provider; matches merged by score (ties keep config order), cut to `limit`, each tagged `gateway_provider`. |
-| `search_documents` | With `issuer_id`: that provider. With `document_ids`: grouped per provider. Otherwise: fan out; passages interleaved round-robin in config order (scores from different providers are not comparable); one composite cursor `capinaut-gateway:<base64url>` pages all providers that have more. |
+| `search_documents` | With `issuer_id`: that provider (`document_ids` of another provider are `invalid_argument`). With `document_ids`: grouped per provider. Otherwise: fan out; passages interleaved round-robin in config order (scores from different providers are not comparable); one composite cursor `capinaut-gateway:<base64url>` pages all providers that have more. `limit` is split across the providers queried, so a page never holds more than `limit` passages; with `limit` below the number of providers, the rest are queried on later pages. A provider that fails keeps its place in the cursor. |
 | `get_issuer`, `list_filings`, `list_concepts`, `get_facts`, `get_estimates` | The provider in `issuer_id`. |
 | `get_prices` | The provider in `listing_id`. |
 | `read_document` | The provider in `document_id`. |
@@ -161,7 +161,7 @@ Returns the calc id, the formula as written in the ledger (`(i1 - i2) / i3`), th
 
 **Formula language.** Decimal numbers, input names, existing row ids (`i3`, `c1`), `+ - * / ^ ( )`, unary minus, and the functions `min max abs avg sum sqrt ln exp`, which is exactly the set FORMAT.md §4.4 allows in a calc file (so `round` is not offered: rounding is display only, via `decimals`). `^` is right-associative and binds tighter than unary minus (`-2^2 = -4`).
 
-- **Parser**: a hand-written tokenizer and recursive-descent parser (`src/calc/engine.ts`, ~150 lines). No `eval`, no `Function`, no property access: the tokenizer accepts only numbers, names, operators, parentheses and commas; names resolve through a `Map`, never an object's prototype; functions come from a fixed table. Formulas are limited to 2 000 characters and 64 levels of nesting; integer exponents to ±10 000.
+- **Parser**: a hand-written tokenizer and recursive-descent parser (`src/calc/engine.ts`, ~150 lines). No `eval`, no `Function`, no property access: the tokenizer accepts only numbers, names, operators, parentheses and commas; names resolve through a `Map`, never an object's prototype; functions come from a fixed table. Formulas are limited to 2 000 characters and 64 levels of nesting; exponents to ±10 000; every value (results, literals, `exp()`) to 10^±1000, and input `scale` to -18..18. Beyond that is a `math` error, never Infinity.
 - **Decimal arithmetic**: [decimal.js](https://github.com/MikeMcl/decimal.js) 10.6.0 (pinned), in an isolated clone with 34 significant digits and half-even rounding (like IEEE 754 decimal128). `0.1 + 0.2` is exactly `0.3`; `1/3*3` is `0.999…9` (34 digits). Division by zero, roots of negatives, logs of non-positives and overflows are errors, never `Infinity` or `NaN`.
 - **Units are checked; nothing converts silently.** Every value has a dimension (currencies, `shares`, `count`, or an opaque unit) and a scale. `+`, `-`, `min`, `max`, `sum`, `avg` need equal dimensions: EUR + USD is refused with *"convert one of them with an explicit FX input"*; EUR + 5 is refused too. `*` and `/` combine dimensions, so `EUR × (USD per EUR) = USD`. Exponents are pure numbers; dimensioned values only take whole powers.
 - **Scale comes from the unit.** `1,200 EUR m` is 1 200 000 000 EUR inside the engine and `10.5 %` is 0.105, exactly. Never multiply by 1 000 000 or 100 by hand. The result is shown in the unit you ask for (`"%"`, `"EUR m"`), which must match the formula's dimension; without one, the result's own dimension at the scale its same-unit inputs share.
@@ -177,7 +177,7 @@ Rows the gateway did not compute (empty `exact`, e.g. written by hand or by a ha
 
 - **Keys** are read once at startup from an environment variable or a key file that must not be readable by group or others (0600). Keys in the config file are refused, as are URLs with credentials. Error messages name the key's source, never its value.
 - Keys are sent only to their own provider (`Authorization: Bearer` for remote, one environment variable for local). Local providers are started with a minimal environment (`HOME`, `PATH`, `SHELL`, `TERM`, `USER`, `LOGNAME`) plus their own `env` and key, so they never see the gateway's other keys.
-- **Redaction backstop**: every key is registered with a redactor, and every tool result, error, provenance line and child stderr line passes through it. A provider that echoes the caller's credentials back gets `[redacted]`. Tests assert that no key appears in any result, error, `tools/list`, `describe_provider` or the log.
+- **Redaction backstop**: every key (and its URL-encoded form, and every local provider `env` value of 8+ characters) is registered with a redactor, and every tool result, error, provenance line and child stderr line passes through it. A provider that echoes the caller's credentials back gets `[redacted]`. Tests assert that no key appears in any result, error, `tools/list`, `describe_provider` or the log.
 - **HTTP** listens on a loopback address only, accepts only `Host: 127.0.0.1|localhost|[::1]:<port>`, refuses any request with an `Origin` header (browsers, DNS rebinding), caps bodies at 1 MiB, and can require a bearer token. It is stateless (POST only).
 - The gateway never touches harness credentials (hard rule 3) and holds nothing about the user's Coverage; `list_events` is per Region and filtering happens locally.
 - The provenance log holds queries and results, not keys. It stays on the machine.

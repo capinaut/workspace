@@ -1,8 +1,16 @@
 // Routing, id namespacing round-trips, fan-out merging and partial failure,
 // against two mock providers ("alpha" and "beta") on random ports.
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { harness, type Harness } from "./helpers.ts";
+import { parseConfig } from "../src/config.ts";
+import type { Gateway } from "../src/gateway.ts";
+import { createGateway } from "../src/index.ts";
+import type { Json } from "../src/protocol.ts";
+import type { CallOptions, Upstream } from "../src/upstream.ts";
+import { handle, type MockOptions } from "./fixtures/mock-provider.ts";
+import { harness, tempDir, type Harness } from "./helpers.ts";
 import { decodeFanoutCursor, encodeFanoutCursor, gatewayDocumentId, namespace, namespaceIds, parseNamespaced } from "../src/ids.ts";
 
 describe("ids", () => {
@@ -261,5 +269,151 @@ describe("errors and partial failure", () => {
     } finally {
       await two.close();
     }
+  });
+});
+
+/** An in-process upstream over the mock's fixture data, with hooks to fail or hang. */
+function fakeUpstream(
+  id: string,
+  o: MockOptions,
+  hooks: { fail?: (tool: string, args: Json) => boolean; hang?: (tool: string) => boolean } = {},
+): Upstream & { calls: { tool: string; args: Json; opts?: CallOptions }[] } {
+  const calls: { tool: string; args: Json; opts?: CallOptions }[] = [];
+  return {
+    id,
+    calls,
+    async call(tool, args, opts) {
+      calls.push({ tool, args, ...(opts ? { opts } : {}) });
+      if (hooks.hang?.(tool)) return new Promise<never>(() => {});
+      if (hooks.fail?.(tool, args)) return { ok: false, error: { error: { code: "internal", message: `${id} is down for a moment` } } };
+      const out = handle(tool, args, { id, ...o });
+      return out.error ? { ok: false, error: out as any } : { ok: true, data: out };
+    },
+    async close() {},
+  };
+}
+
+function fakeGateway(upstreams: Upstream[], providers: Json[] = upstreams.map((u) => ({ id: u.id, url: `https://${u.id}.example/mcp` }))) {
+  return createGateway(parseConfig({ data_dir: tempDir(), providers }), { upstreams }).gateway;
+}
+
+async function search(gateway: Gateway, args: Json): Promise<Json> {
+  const raw = (await gateway.callTool("search_documents", args)) as Json;
+  assert.ok(!raw.isError, JSON.stringify(raw));
+  return raw.structuredContent;
+}
+
+/** Pages a search to the end; returns every page's passages. */
+async function allPages(gateway: Gateway, args: Json): Promise<string[][]> {
+  const pages: string[][] = [];
+  let cursor: string | undefined;
+  do {
+    const data = await search(gateway, { ...args, ...(cursor ? { cursor } : {}) });
+    pages.push(data.passages.map((p: any) => p.document_id));
+    cursor = data.next_cursor ?? undefined;
+    assert.ok(pages.length < 50, "paging ends");
+  } while (cursor);
+  return pages;
+}
+
+describe("fan-out search paging", () => {
+  test("limit is split across providers: never more than limit passages, none dropped", async () => {
+    const gateway = fakeGateway([fakeUpstream("alpha", { passages: 3 }), fakeUpstream("beta", { passages: 3 })]);
+    const pages = await allPages(gateway, { query: "q", limit: 3 });
+    assert.ok(pages.every((p) => p.length <= 3), JSON.stringify(pages));
+    assert.deepEqual(pages[0], ["alpha:doc-1", "beta:doc-1", "alpha:doc-2"], "alpha gets 2, beta 1");
+    assert.deepEqual(pages.flat().sort(), ["alpha:doc-1", "alpha:doc-2", "alpha:doc-3", "beta:doc-1", "beta:doc-2", "beta:doc-3"]);
+  });
+
+  test("limit below the number of providers: the others wait in the cursor for a later page", async () => {
+    const alpha = fakeUpstream("alpha", { passages: 2 });
+    const beta = fakeUpstream("beta", { passages: 2 });
+    const gamma = fakeUpstream("gamma", { passages: 1 });
+    const gateway = fakeGateway([alpha, beta, gamma]);
+    const first = await search(gateway, { query: "q", limit: 1 });
+    assert.deepEqual(first.passages.map((p: any) => p.document_id), ["alpha:doc-1"]);
+    assert.equal(beta.calls.length + gamma.calls.length, 0, "beta and gamma not queried yet");
+    assert.deepEqual(decodeFanoutCursor(first.next_cursor), { beta: null, gamma: null, alpha: "1" });
+    const pages = [first.passages.map((p: any) => p.document_id), ...(await allPages(gateway, { query: "q", limit: 1, cursor: first.next_cursor }))];
+    assert.ok(pages.every((p) => p.length <= 1));
+    assert.deepEqual(pages.flat().sort(), ["alpha:doc-1", "alpha:doc-2", "beta:doc-1", "beta:doc-2", "gamma:doc-1"]);
+    assert.ok(alpha.calls.every((c) => c.args.limit === 1));
+  });
+
+  test("a provider that fails on a page keeps its place in the cursor", async () => {
+    // alpha fails on its first page (page 1), beta on its second (page 2).
+    const down = new Set(["1:alpha:start", "2:beta:1"]);
+    let page = 0;
+    const flaky = (id: string) => fakeUpstream(id, { passages: 2 }, { fail: (tool, args) => tool === "search_documents" && down.has(`${page}:${id}:${args.cursor ?? "start"}`) });
+    const gateway = fakeGateway([flaky("alpha"), flaky("beta")]);
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (page = 1; page < 10; page++) {
+      const data = await search(gateway, { query: "q", limit: 2, ...(cursor ? { cursor } : {}) });
+      seen.push(...data.passages.map((p: any) => p.document_id));
+      if (page === 1) {
+        assert.equal(data.gateway_errors[0].provider, "alpha");
+        assert.equal(decodeFanoutCursor(data.next_cursor)!.alpha, null, "alpha starts again from its first page");
+      }
+      if (page === 2) assert.equal(decodeFanoutCursor(data.next_cursor)!.beta, "1", "beta retries the page it was given");
+      cursor = data.next_cursor ?? undefined;
+      if (!cursor) break;
+    }
+    assert.deepEqual(seen.sort(), ["alpha:doc-1", "alpha:doc-2", "beta:doc-1", "beta:doc-2"]);
+  });
+
+  test("document_ids from another provider than issuer_id are refused by name; empty document_ids are fine", async () => {
+    const gateway = fakeGateway([fakeUpstream("alpha", {}), fakeUpstream("beta", {})]);
+    const raw = (await gateway.callTool("search_documents", { query: "q", issuer_id: "alpha:iss-1", document_ids: ["alpha:doc-1", "beta:doc-1", "beta:doc-2"] })) as Json;
+    assert.ok(raw.isError);
+    const err = raw._meta["dev.capinaut/error"].error;
+    assert.equal(err.code, "invalid_argument");
+    assert.match(err.message, /beta:doc-1, beta:doc-2 belong to a different provider than issuer_id alpha:iss-1/);
+    assert.doesNotMatch(err.message, /alpha:doc-1/);
+    const empty = await search(gateway, { query: "q", issuer_id: "alpha:iss-1", document_ids: [] });
+    assert.ok(Array.isArray(empty.passages));
+    const unscoped = await search(gateway, { query: "q", document_ids: [] });
+    assert.ok(Array.isArray(unscoped.passages));
+  });
+});
+
+describe("discovery", () => {
+  test("calls routed by id, and unscoped fan-outs, do not wait for a slow describe_provider", async () => {
+    const slow = fakeUpstream("alpha", {}, { hang: (tool) => tool === "describe_provider" });
+    const gateway = fakeGateway([slow, fakeUpstream("beta", {})]);
+    const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("waited for discovery")), 2000));
+    const calls: [string, Json][] = [
+      ["get_issuer", { issuer_id: "alpha:iss-1" }],
+      ["list_filings", { issuer_id: "alpha:iss-1" }],
+      ["read_document", { document_id: "alpha:doc-1" }],
+      ["list_concepts", { issuer_id: "alpha:iss-1" }],
+      ["get_facts", { issuer_id: "alpha:iss-1", concepts: ["x"] }],
+      ["search_documents", { query: "q", issuer_id: "alpha:iss-1" }],
+      ["search_documents", { query: "q" }],
+      ["resolve", { query: "x" }],
+    ];
+    for (const [name, args] of calls) {
+      const raw = (await Promise.race([gateway.callTool(name, args), timeout])) as Json;
+      assert.ok(!raw.isError, `${name}: ${JSON.stringify(raw)}`);
+    }
+    assert.ok(!slow.calls.some((c) => c.tool === "describe_provider"), "nothing asked for discovery");
+  });
+
+  test("describe_provider for discovery has its own short timeout; partial answers log their errors", async () => {
+    const alpha = fakeUpstream("alpha", {});
+    const beta = fakeUpstream("beta", {}, { fail: (tool) => tool === "describe_provider" });
+    const dataDir = tempDir();
+    const gateway = createGateway(
+      parseConfig({ data_dir: dataDir, providers: [{ id: "alpha", url: "https://alpha.example/mcp" }, { id: "beta", url: "https://beta.example/mcp", timeout_ms: 1200 }] }),
+      { upstreams: [alpha, beta] },
+    ).gateway;
+    const raw = (await gateway.callTool("describe_provider", {})) as Json;
+    assert.ok(!raw.isError);
+    assert.deepEqual(alpha.calls.find((c) => c.tool === "describe_provider")!.opts, { timeout_ms: 5000 });
+    assert.deepEqual(beta.calls.find((c) => c.tool === "describe_provider")!.opts, { timeout_ms: 1200 });
+    const dir = join(dataDir, "provenance");
+    const line = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8").trim().split("\n").at(-1)!);
+    assert.equal(line.outcome, "partial");
+    assert.deepEqual(line.errors, [{ provider: "beta", error: { code: "internal", message: "beta is down for a moment" } }]);
   });
 });

@@ -16,15 +16,27 @@ import DecimalModule from "decimal.js";
 // decimal.js ships CommonJS-style types, so TypeScript sees the default import
 // as the module namespace; at runtime (its ESM build) it is the class itself.
 const DecimalJs = DecimalModule as unknown as typeof DecimalModule.Decimal;
-import { addDims, dimEquals, dimLabel, isPure, scaleDim, type Dim } from "./units.ts";
+import { addDims, dimEquals, dimLabel, isPure, newDim, scaleDim, type Dim } from "./units.ts";
+
+/** Largest power of ten a value may reach (either way); beyond it is an error, not Infinity. */
+export const MAX_MAGNITUDE = 1000;
 
 /** Decimal with 34 significant digits and banker's rounding (IEEE 754 decimal128-like), isolated from global config. */
-export const Dec = DecimalJs.clone({ precision: 34, rounding: DecimalJs.ROUND_HALF_EVEN, toExpNeg: -9e15, toExpPos: 9e15 });
+export const Dec = DecimalJs.clone({
+  precision: 34,
+  rounding: DecimalJs.ROUND_HALF_EVEN,
+  toExpNeg: -9e15,
+  toExpPos: 9e15,
+  minE: -MAX_MAGNITUDE,
+  maxE: MAX_MAGNITUDE,
+});
 export type Dec = InstanceType<typeof Dec>;
 
 export const MAX_FORMULA_LENGTH = 2000;
 export const MAX_DEPTH = 64;
-const MAX_INTEGER_EXPONENT = 10_000;
+const MAX_EXPONENT = 10_000;
+/** exp(x) stays within 10^±MAX_MAGNITUDE for |x| up to this. */
+const MAX_EXP_ARGUMENT = Math.floor(MAX_MAGNITUDE * Math.LN10);
 
 export const FUNCTIONS = ["min", "max", "abs", "avg", "sum", "sqrt", "ln", "exp"] as const;
 const FUNCTION_SET = new Set<string>(FUNCTIONS);
@@ -206,8 +218,9 @@ export function renameReferences(formula: string, rename: (name: string) => stri
 /** A value with its dimension. `v` is at scale 0 (EUR m inputs are multiplied out exactly). */
 export type Quantity = { v: Dec; dim: Dim; estimate: boolean };
 
-function finite(v: Dec, what: string): Dec {
-  if (!v.isFinite()) throw new CalcError("math", `${what} is not a finite number`);
+/** Overflow (beyond 10^MAX_MAGNITUDE) is Infinity in Dec; it is an error here. */
+export function finite(v: Dec, what: string): Dec {
+  if (!v.isFinite()) throw new CalcError("math", `${what} is out of range (beyond 10^${MAX_MAGNITUDE})`);
   return v;
 }
 
@@ -233,7 +246,7 @@ export function evaluate(node: Node, lookup: (name: string) => Quantity): Quanti
   const ev = (n: Node): Quantity => {
     switch (n.k) {
       case "num":
-        return { v: new Dec(n.v), dim: {}, estimate: false };
+        return { v: finite(new Dec(n.v), `the number ${n.v.length > 20 ? `${n.v.slice(0, 20)}…` : n.v}`), dim: newDim(), estimate: false };
       case "ref":
         return lookup(n.name);
       case "neg": {
@@ -258,10 +271,14 @@ export function evaluate(node: Node, lookup: (name: string) => Quantity): Quanti
             if (!isPure(b.dim)) throw new CalcError("unit_mismatch", `an exponent must be a pure number, not ${dimLabel(b.dim)}`);
             const integer = b.v.isInteger();
             if (!isPure(a.dim) && !integer) throw new CalcError("unit_mismatch", `${dimLabel(a.dim)} can only be raised to a whole power`);
-            if (integer && b.v.abs().gt(MAX_INTEGER_EXPONENT)) throw new CalcError("math", `exponent larger than ${MAX_INTEGER_EXPONENT}`);
+            if (b.v.abs().gt(MAX_EXPONENT)) throw new CalcError("math", `exponent larger than ${MAX_EXPONENT}`);
             if (a.v.isZero() && b.v.isNegative()) throw new CalcError("math", "division by zero (zero to a negative power)");
             if (a.v.isNegative() && !integer) throw new CalcError("math", "a negative number to a fractional power is not real");
-            return { v: finite(a.v.pow(b.v), "power"), dim: integer ? scaleDim(a.dim, b.v.toNumber()) : {}, estimate };
+            // Size of the result before computing it: |b| * log10|a| powers of ten.
+            if (!a.v.isZero() && Math.abs(b.v.toNumber() * a.v.abs().log(10).toNumber()) > MAX_MAGNITUDE) {
+              throw new CalcError("math", `power is out of range (beyond 10^±${MAX_MAGNITUDE})`);
+            }
+            return { v: finite(a.v.pow(b.v), "power"), dim: integer ? scaleDim(a.dim, b.v.toNumber()) : newDim(), estimate };
           }
         }
         throw new CalcError("invalid_formula", "unknown operator");
@@ -295,13 +312,13 @@ export function evaluate(node: Node, lookup: (name: string) => Quantity): Quanti
             const x = args[0]!;
             if (!isPure(x.dim)) throw new CalcError("unit_mismatch", `ln() needs a pure number, not ${dimLabel(x.dim)}`);
             if (!x.v.isPositive() || x.v.isZero()) throw new CalcError("math", "ln() of a number that is not positive");
-            return { v: finite(x.v.ln(), "ln()"), dim: {}, estimate };
+            return { v: finite(x.v.ln(), "ln()"), dim: newDim(), estimate };
           }
           case "exp": {
             const x = args[0]!;
             if (!isPure(x.dim)) throw new CalcError("unit_mismatch", `exp() needs a pure number, not ${dimLabel(x.dim)}`);
-            if (x.v.gt(100_000)) throw new CalcError("math", "exp() overflow");
-            return { v: finite(x.v.exp(), "exp()"), dim: {}, estimate };
+            if (x.v.abs().gt(MAX_EXP_ARGUMENT)) throw new CalcError("math", `exp() is out of range for arguments beyond ±${MAX_EXP_ARGUMENT}`);
+            return { v: finite(x.v.exp(), "exp()"), dim: newDim(), estimate };
           }
         }
         throw new CalcError("unknown_name", `unknown function "${fn}"`);

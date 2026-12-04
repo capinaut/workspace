@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // capinaut-gateway serve --config <file> (--stdio | --http [--port N])
+import type { Server as HttpServer } from "node:http";
 import { parseArgs } from "node:util";
 import { ConfigError, loadConfig, readKey } from "./config.ts";
 import { createGateway } from "./index.ts";
+import type { Redactor } from "./secrets.ts";
 import { serveHttp, serveStdio } from "./server.ts";
 
 const USAGE = `usage:
@@ -11,6 +13,10 @@ const USAGE = `usage:
 
 Config: see packages/gateway/README.md. Provider keys come from the environment
 variables or 0600 key files the config names; they are never printed.`;
+
+/** Set once the gateway exists; every error printed passes through it. */
+let redactor: Redactor | undefined;
+const redact = (text: string) => (redactor ? redactor.redact(text) : text);
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -27,10 +33,21 @@ async function main(): Promise<number> {
     console.error(USAGE);
     return values.help ? 0 : 2;
   }
+  if (values.port !== undefined && !(/^\d+$/.test(values.port) && Number(values.port) <= 65535)) {
+    console.error(`capinaut-gateway: --port must be an integer from 0 to 65535`);
+    return 2;
+  }
   const config = loadConfig(values.config);
   if (values.port !== undefined) config.http.port = Number(values.port);
-  const { gateway, redactor } = createGateway(config);
+  const created = createGateway(config);
+  const gateway = created.gateway;
+  redactor = created.redactor;
+  let httpServer: HttpServer | undefined;
   const shutdown = async () => {
+    if (httpServer) {
+      httpServer.closeAllConnections();
+      await new Promise<void>((r) => httpServer!.close(() => r()));
+    }
     await gateway.close();
     process.exit(0);
   };
@@ -44,9 +61,10 @@ async function main(): Promise<number> {
   let token: string | undefined;
   if (config.http.token_env) {
     token = readKey("http", { key_env: config.http.token_env });
-    redactor.add(token);
+    created.redactor.add(token);
   }
-  const { url } = await serveHttp(gateway, { host: config.http.host, port: config.http.port, ...(token ? { token } : {}) });
+  const { url, server } = await serveHttp(gateway, { host: config.http.host, port: config.http.port, redactor: created.redactor, ...(token ? { token } : {}) });
+  httpServer = server;
   console.error(`capinaut-gateway: serving ${config.providers.length} provider(s) at ${url}`);
   return -1;
 }
@@ -56,7 +74,7 @@ main().then(
     if (code >= 0) process.exit(code);
   },
   (e) => {
-    console.error(`capinaut-gateway: ${e instanceof ConfigError ? e.message : (e as Error).stack ?? e}`);
+    console.error(redact(`capinaut-gateway: ${e instanceof ConfigError ? e.message : (e as Error).stack ?? e}`));
     process.exit(e instanceof ConfigError ? 2 : 1);
   },
 );

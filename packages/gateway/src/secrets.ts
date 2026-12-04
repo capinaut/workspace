@@ -9,11 +9,12 @@ export class Redactor {
   #secrets: string[] = [];
 
   add(secret: string): void {
-    if (secret && !this.#secrets.includes(secret)) {
-      this.#secrets.push(secret);
-      // Longest first, so a key containing another key is fully replaced.
-      this.#secrets.sort((a, b) => b.length - a.length);
+    // The URL-encoded form too: keys can travel in query strings and URLs.
+    for (const s of [secret, encodeURIComponent(secret)]) {
+      if (s && !this.#secrets.includes(s)) this.#secrets.push(s);
     }
+    // Longest first, so a key containing another key is fully replaced.
+    this.#secrets.sort((a, b) => b.length - a.length);
   }
 
   get size(): number {
