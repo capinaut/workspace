@@ -41,31 +41,23 @@ describe("upstream client lifecycle", () => {
     }
   });
 
-  test("a call's own timeout gives up the pending connect; the next call connects afresh", async () => {
-    // A provider that accepts requests and never answers; counts them.
-    let requests = 0;
-    const hung = createServer(() => {
-      requests++;
-    });
-    await new Promise<void>((r) => hung.listen(0, "127.0.0.1", () => r()));
-    const { port } = hung.address() as { port: number };
-    const up = new McpUpstream({ id: "alpha", url: `http://127.0.0.1:${port}/mcp`, timeout_ms: 20_000 }, new Redactor());
+  test("a short call timeout stops waiting but leaves the shared connect to calls with a longer budget", async () => {
+    // Connecting takes 600 ms: longer than discovery's budget, well within the provider's.
+    const mock = await startMock({ id: "alpha", delayInitialize: 600 });
+    const up = new McpUpstream({ id: "alpha", url: mock.url, timeout_ms: 20_000 }, new Redactor());
     try {
-      const started = Date.now();
-      const first = await up.call("describe_provider", {}, { timeout_ms: 200 });
-      assert.equal(first.ok, false);
-      assert.match(!first.ok ? first.error.error.message : "", /connecting timed out after 200 ms/);
-      for (let i = 0; i < 40 && requests < 1; i++) await new Promise((r) => setTimeout(r, 25));
-      assert.equal(requests, 1);
-      const second = await up.call("describe_provider", {}, { timeout_ms: 200 });
-      assert.equal(second.ok, false);
-      assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
-      for (let i = 0; i < 40 && requests < 2; i++) await new Promise((r) => setTimeout(r, 25));
-      assert.equal(requests, 2, "the second call started its own connect");
+      const [discovery, routed] = await Promise.all([
+        up.call("describe_provider", {}, { timeout_ms: 300 }),
+        up.call("get_issuer", { issuer_id: "iss-1" }),
+      ]);
+      assert.equal(discovery.ok, false);
+      assert.match(!discovery.ok ? discovery.error.error.message : "", /connecting timed out after 300 ms/);
+      assert.ok(routed.ok, "the routed call got the connect discovery gave up on");
+      assert.ok((await up.call("describe_provider", {}, { timeout_ms: 300 })).ok, "the next discovery sees it up");
+      assert.equal(mock.initializations(), 1);
     } finally {
       await up.close();
-      hung.closeAllConnections();
-      await new Promise((r) => hung.close(r));
+      await mock.close();
     }
   });
 

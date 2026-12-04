@@ -135,7 +135,11 @@ export class McpUpstream implements Upstream {
     return transport;
   }
 
-  /** The shared connect in flight (or a new one); its identity lets a call abandon it. */
+  /**
+   * The shared connect in flight (or a new one). Only the provider's own
+   * connect timeout ends it: a call with a shorter budget (discovery) just
+   * stops waiting, so it never kills a connect that other calls still need.
+   */
   #connect(): Promise<Client> {
     if (this.#closed) return Promise.reject(new Error("the gateway is shutting down"));
     if (this.#client) return Promise.resolve(this.#client);
@@ -153,12 +157,11 @@ export class McpUpstream implements Upstream {
         await client.close().catch(() => {});
         throw this.#closed ? new Error("the gateway is shutting down") : e;
       }
-      const abandoned = this.#pending !== client;
-      if (!abandoned) this.#pending = null;
-      // close() ran, or a call gave up on this connect: this client must not outlive it.
-      if (this.#closed || abandoned) {
+      if (this.#pending === client) this.#pending = null;
+      // close() ran while connecting: this client must not outlive it.
+      if (this.#closed) {
         await client.close().catch(() => {});
-        throw new Error(this.#closed ? "the gateway is shutting down" : "the connect was abandoned");
+        throw new Error("the gateway is shutting down");
       }
       this.#client = client;
       return client;
@@ -167,19 +170,6 @@ export class McpUpstream implements Upstream {
     });
     this.#connecting = connecting;
     return connecting;
-  }
-
-  /**
-   * A call's own timeout expired while the connect was still running: close
-   * the pending client and forget the connect, so the next call starts afresh
-   * instead of waiting for it until the provider's full timeout.
-   */
-  #abandon(connecting: Promise<Client>): void {
-    if (this.#connecting !== connecting) return;
-    this.#connecting = null;
-    const pending = this.#pending;
-    this.#pending = null;
-    void pending?.close().catch(() => {});
   }
 
   /** Closes a client that failed; clears it only if it is still the current one. */
@@ -194,11 +184,9 @@ export class McpUpstream implements Upstream {
     // connection is safe when the transport fails.
     for (let attempt = 0; ; attempt++) {
       let client: Client;
-      const connecting = this.#connect();
       try {
-        client = await within(connecting, timeout, `connecting timed out after ${timeout} ms`);
+        client = await within(this.#connect(), timeout, `connecting timed out after ${timeout} ms`);
       } catch (e) {
-        this.#abandon(connecting);
         return { ok: false, error: this.#unavailable(e) };
       }
       try {

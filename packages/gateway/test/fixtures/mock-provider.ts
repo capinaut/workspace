@@ -29,6 +29,8 @@ export type MockOptions = {
   passages?: number;
   /** Tools that answer only after this many milliseconds. */
   delayTools?: Record<string, number>;
+  /** Answer `initialize` only after this many milliseconds (a slow-starting provider). */
+  delayInitialize?: number;
   /** stdio only: report the child's environment variable names in resolve. */
   reportEnv?: boolean;
 };
@@ -144,7 +146,10 @@ export function startMock(o: MockOptions = {}, port = 0): Promise<{ url: string;
     let body = "";
     for await (const chunk of req) body += chunk;
     const parsed = body ? JSON.parse(body) : undefined;
-    if (parsed?.method === "initialize") initializations++;
+    if (parsed?.method === "initialize") {
+      initializations++;
+      if (o.delayInitialize) await new Promise((r) => setTimeout(r, o.delayInitialize));
+    }
     await transport.handleRequest(req, res, parsed);
   });
   return new Promise((resolve) =>
