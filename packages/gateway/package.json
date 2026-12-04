@@ -1,0 +1,27 @@
+{
+  "name": "@capinaut/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Capinaut gateway: one local Data Provider in front of all of the user's providers; holds the keys, records provenance, offers the calc tool",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "capinaut-gateway": "src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"test/*.test.ts\"",
+    "start": "node src/cli.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "decimal.js": "10.6.0"
+  }
+}

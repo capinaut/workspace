@@ -1,0 +1,71 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ["22.18", "24"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests
+        run: npm test
+
+  cross-repo:
+    # The protocol's conformance suite against the gateway, the vendored tool
+    # definitions against the protocol's, and the Harness Pack checker against
+    # the calc files the gateway writes.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: capinaut/protocol
+          ref: main
+          path: .deps/protocol
+      - uses: actions/checkout@v4
+        with:
+          repository: capinaut/harness-pack
+          ref: main
+          path: .deps/harness-pack
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Vendored protocol files match the protocol's
+        run: |
+          cmp packages/gateway/vendor/protocol/tools.json .deps/protocol/bundled/tools.json
+          cmp packages/gateway/vendor/protocol/error.json .deps/protocol/bundled/error.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: .deps/protocol/conformance
+      - name: Tests with the conformance suite and the Harness Pack checker
+        env:
+          CAPINAUT_PROTOCOL_DIR: ${{ github.workspace }}/.deps/protocol
+          CAPINAUT_HARNESS_PACK_DIR: ${{ github.workspace }}/.deps/harness-pack
+          CAPINAUT_SHOW_CONFORMANCE: "1"
+        run: npm test
+      - name: Conformance suite CLI against a running gateway
+        run: |
+          node packages/gateway/scripts/conformance-server.ts --port 8765 --suite-config "$RUNNER_TEMP/gateway.json" > "$RUNNER_TEMP/gateway.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/gateway.pid"
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/healthz && test -s "$RUNNER_TEMP/gateway.json" && break; sleep 1; done
+          (cd .deps/protocol/conformance && node src/cli.ts "$RUNNER_TEMP/gateway.json")
+      - name: Stop the gateway
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/gateway.log" || true
+          kill "$(cat "$RUNNER_TEMP/gateway.pid")" 2>/dev/null || true

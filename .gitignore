@@ -1,0 +1,9 @@
+node_modules/
+*.log
+.DS_Store
+coverage/
+dist/
+# local gateway state and configs with real provider settings
+.capinaut/
+*.local.json
+.deps/
