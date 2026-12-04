@@ -23,6 +23,17 @@ const MARKER = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]/g;
 
 export class LedgerError extends Error {}
 
+/** A change that wrote some of its files before writing another failed. */
+export class PartialWriteError extends Error {
+  readonly written: string[];
+  readonly failed: string;
+  constructor(written: string[], failed: string, cause: Error) {
+    super(`writing ${failed} failed: ${cause.message}`);
+    this.written = written;
+    this.failed = failed;
+  }
+}
+
 /** One input to a calc, as the agent passes it. */
 export type InputArg = {
   value?: string | number;
@@ -161,11 +172,20 @@ export class Ledger {
     return dir;
   }
 
+  /**
+   * The lock key of a Dossier's ledger: its calcs directory, lower-cased, since
+   * a case-insensitive filesystem maps MICB and micb to one folder.
+   */
+  lockKey(dossier: string): string {
+    return this.calcsDir(dossier).toLowerCase();
+  }
+
   /** Runs `fn` with the Dossier's ledger locked (calls on one Dossier never interleave). */
   async #locked<T>(dossier: string, fn: () => Promise<T>): Promise<T> {
-    const prev = this.#locks.get(dossier) ?? Promise.resolve();
+    const lock = this.lockKey(dossier);
+    const prev = this.#locks.get(lock) ?? Promise.resolve();
     const run = prev.then(fn, fn);
-    this.#locks.set(dossier, run.catch(() => {}));
+    this.#locks.set(lock, run.catch(() => {}));
     return run;
   }
 
@@ -194,6 +214,20 @@ export class Ledger {
     const tmp = `${target}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
     await writeFile(tmp, file.render(), "utf8");
     await rename(tmp, target);
+  }
+
+  /** Writes files in order; when one fails after others were written, says which were. */
+  async #writeAll(dossier: string, files: CalcFile[]): Promise<void> {
+    const written: string[] = [];
+    for (const file of files) {
+      try {
+        await this.#write(dossier, file);
+      } catch (e) {
+        if (!written.length) throw e;
+        throw new PartialWriteError(written, relPath(file.name), e as Error);
+      }
+      written.push(relPath(file.name));
+    }
   }
 
   // --- evaluation ----------------------------------------------------------------
@@ -440,7 +474,7 @@ export class Ledger {
       refuseBreaking(existing ? `replacing ${id}` : `adding ${id}`, newFailures(before, applied.results, key(fileName, id)));
       // Recompute values: the row just written is not a "change" of a dependent.
       const recomputed = applied.changes.filter((c) => !(c.file === relPath(fileName) && c.id === id));
-      for (const name of new Set([fileName, ...applied.dirty])) await this.#write(args.dossier, files.get(name)!);
+      await this.#writeAll(args.dossier, [...new Set([fileName, ...applied.dirty])].map((name) => files.get(name)!));
       const what = row.get("what")!;
       const cite = `calc=${relPath(fileName)}#${id}; title=${quote(what)}`;
       return {
@@ -463,7 +497,7 @@ export class Ledger {
   /** An input row from a value and its source (provider block, citation or assumption). */
   #sourcedInput(file: CalcFile, name: string, input: InputArg): Row {
     if (input.value === undefined) throw new LedgerError(`input ${name} needs a value (or source.calc)`);
-    const valueText = typeof input.value === "number" ? String(input.value) : input.value;
+    const valueText = typeof input.value === "number" ? numberText(`input ${name}`, input.value) : input.value;
     if (typeof valueText !== "string" || !DECIMAL.test(valueText)) {
       throw new LedgerError(`input ${name}: value "${String(input.value)}" must be a plain decimal string such as "1200.5" (no exponent, no grouping)`);
     }
@@ -572,7 +606,7 @@ export class Ledger {
           if (change.value !== undefined || unitChange || scaleChange) {
             let text: string;
             if (change.value !== undefined) {
-              text = typeof change.value === "number" ? String(change.value) : change.value;
+              text = typeof change.value === "number" ? numberText(id, change.value) : change.value;
               if (!DECIMAL.test(text)) throw new LedgerError(`${id}: value "${text}" must be a plain decimal string`);
             } else {
               // A unit or scale change keeps the number as written.
@@ -610,7 +644,7 @@ export class Ledger {
       const applied = this.#apply(files, new Set());
       if (args.set && Object.keys(args.set).length) refuseBreaking("this change", newFailures(evaluatedBefore, applied.results));
       const changedFiles = [...files].filter(([n, f]) => f.render() !== before.get(n));
-      for (const [, f] of changedFiles) await this.#write(args.dossier, f);
+      await this.#writeAll(args.dossier, changedFiles.map(([, f]) => f));
       return {
         dossier: args.dossier,
         files: [...files.keys()].map(relPath),
@@ -621,6 +655,20 @@ export class Ledger {
       };
     });
   }
+}
+
+/**
+ * A JSON-number value as text. A number past the safe integers, or with more
+ * than 15 significant digits, may already have lost digits in JSON parsing:
+ * it is refused, never silently rounded.
+ */
+function numberText(where: string, value: number): string {
+  const text = String(value);
+  const digits = text.toLowerCase().split("e")[0]!.replace(/[-.]/g, "").replace(/^0+/, "").replace(/0+$/, "").length;
+  if ((Number.isInteger(value) && !Number.isSafeInteger(value)) || digits > 15) {
+    throw new LedgerError(`${where}: value ${text} is a JSON number that may have lost precision; pass it as a decimal string, exactly as reported (e.g. "412.5")`);
+  }
+  return text;
 }
 
 /** Decimals as written ("1.0850" -> 4), so values keep their reported precision. */

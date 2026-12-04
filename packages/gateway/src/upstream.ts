@@ -105,8 +105,9 @@ export class McpUpstream implements Upstream {
     } else {
       const local = config as LocalProviderConfig;
       this.#childEnv = { ...(local.env ?? {}) };
-      // Plain env values can still be identities or tokens: never echo them.
-      for (const value of Object.values(this.#childEnv)) if (value.length >= 8) redactor.add(value);
+      // Plain env values can still be identities: keep them out of log lines
+      // (not results, where "production" or "Europe/Sofia" are ordinary words).
+      for (const value of Object.values(this.#childEnv)) if (value.length >= 8) redactor.addLogOnly(value);
       if (local.auth?.type === "env") {
         const key = readKey(where, local.auth, env);
         redactor.add(key);
@@ -130,14 +131,16 @@ export class McpUpstream implements Upstream {
       stderr: "pipe",
     });
     const stderr = transport.stderr as Readable | null;
-    if (stderr) eachLine(stderr, (line) => process.stderr.write(`[${this.id}] ${this.#redactor.redact(line)}\n`));
+    if (stderr) eachLine(stderr, (line) => process.stderr.write(`[${this.id}] ${this.#redactor.redactLog(line)}\n`));
     return transport;
   }
 
-  async #connect(): Promise<Client> {
-    if (this.#closed) throw new Error("the gateway is shutting down");
-    if (this.#client) return this.#client;
-    this.#connecting ??= (async () => {
+  /** The shared connect in flight (or a new one); its identity lets a call abandon it. */
+  #connect(): Promise<Client> {
+    if (this.#closed) return Promise.reject(new Error("the gateway is shutting down"));
+    if (this.#client) return Promise.resolve(this.#client);
+    if (this.#connecting) return this.#connecting;
+    const connecting: Promise<Client> = (async () => {
       const client = new Client({ name: "capinaut-gateway", version: VERSION });
       client.onclose = () => {
         if (this.#client === client) this.#client = null;
@@ -146,22 +149,37 @@ export class McpUpstream implements Upstream {
       try {
         await client.connect(this.#transport(), { timeout: this.#config.timeout_ms ?? DEFAULT_TIMEOUT_MS });
       } catch (e) {
+        if (this.#pending === client) this.#pending = null;
         await client.close().catch(() => {});
         throw this.#closed ? new Error("the gateway is shutting down") : e;
-      } finally {
-        if (this.#pending === client) this.#pending = null;
       }
-      // close() ran while connecting: this client must not outlive it.
-      if (this.#closed) {
+      const abandoned = this.#pending !== client;
+      if (!abandoned) this.#pending = null;
+      // close() ran, or a call gave up on this connect: this client must not outlive it.
+      if (this.#closed || abandoned) {
         await client.close().catch(() => {});
-        throw new Error("the gateway is shutting down");
+        throw new Error(this.#closed ? "the gateway is shutting down" : "the connect was abandoned");
       }
       this.#client = client;
       return client;
     })().finally(() => {
-      this.#connecting = null;
+      if (this.#connecting === connecting) this.#connecting = null;
     });
-    return this.#connecting;
+    this.#connecting = connecting;
+    return connecting;
+  }
+
+  /**
+   * A call's own timeout expired while the connect was still running: close
+   * the pending client and forget the connect, so the next call starts afresh
+   * instead of waiting for it until the provider's full timeout.
+   */
+  #abandon(connecting: Promise<Client>): void {
+    if (this.#connecting !== connecting) return;
+    this.#connecting = null;
+    const pending = this.#pending;
+    this.#pending = null;
+    void pending?.close().catch(() => {});
   }
 
   /** Closes a client that failed; clears it only if it is still the current one. */
@@ -176,9 +194,11 @@ export class McpUpstream implements Upstream {
     // connection is safe when the transport fails.
     for (let attempt = 0; ; attempt++) {
       let client: Client;
+      const connecting = this.#connect();
       try {
-        client = await within(this.#connect(), timeout, `connecting timed out after ${timeout} ms`);
+        client = await within(connecting, timeout, `connecting timed out after ${timeout} ms`);
       } catch (e) {
+        this.#abandon(connecting);
         return { ok: false, error: this.#unavailable(e) };
       }
       try {
@@ -188,7 +208,9 @@ export class McpUpstream implements Upstream {
         if (!data || typeof data !== "object" || Array.isArray(data)) {
           return { ok: false, error: protocolError("internal", `provider ${this.id} returned no structuredContent for ${tool}`) };
         }
-        return { ok: true, data: this.#redactor.redactDeep(data as Json) };
+        // Not redacted here: the gateway checks the answer against the protocol
+        // schema first, then redacts it.
+        return { ok: true, data: data as Json };
       } catch (e) {
         if (e instanceof McpError && e.code === ErrorCode.InvalidParams) {
           // A JSON-RPC level rejection of the arguments: the connection is fine.

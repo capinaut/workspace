@@ -12,7 +12,7 @@ import type { Redactor } from "./secrets.ts";
 export type SourceEntry = {
   /** Gateway provider id (config id) that served the element. */
   provider: string;
-  /** JSON Pointer of the source block inside that provider's result. */
+  /** JSON Pointer of the source block inside the result the harness received. */
   path: string;
   source: Json;
 };

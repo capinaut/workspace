@@ -96,6 +96,7 @@ export class Gateway {
   /**
    * Calls one upstream. An answer that does not match the protocol's output
    * schema, or an upstream that throws, is that provider's failure like any other.
+   * The answer is checked as the provider sent it, then redacted.
    */
   async #callUpstream(provider: string, tool: string, args: Json, opts?: CallOptions): Promise<UpstreamResult> {
     let r: UpstreamResult;
@@ -110,7 +111,7 @@ export class Gateway {
       const detail = (validate.errors ?? []).slice(0, 3).map((e) => `${e.instancePath || "/"} ${e.message}`).join("; ");
       return { ok: false, error: protocolError("internal", `provider ${provider} returned data that doesn't match the protocol schema for ${tool}: ${detail}`) };
     }
-    return r;
+    return { ok: true, data: this.#redactor.redactDeep(r.data) };
   }
 
   // --- discovery -------------------------------------------------------------
@@ -296,11 +297,9 @@ export class Gateway {
     const errors: GatewayError[] = [];
     const parts: Part[] = [];
     const failed: Routed[] = [];
-    const sources: SourceEntry[] = [];
     for (const { route, r } of results) {
       if (r.ok) {
         parts.push({ provider: route.provider, data: r.data });
-        sources.push(...collectSources(r.data, route.provider));
       } else {
         errors.push({ provider: route.provider, error: r.error.error });
         failed.push(route);
@@ -316,11 +315,12 @@ export class Gateway {
       data = merge(parts, args, failed);
     } catch (e) {
       const err = protocolError("internal", `merging the providers' ${name} results failed: ${(e as Error)?.message ?? String(e)}`, errors.length ? { details: { gateway_errors: errors } } : {});
-      await this.#log(name, args, providers, upstreamArgs, "error", err, sources, [...errors, { error: err }]);
+      await this.#log(name, args, providers, upstreamArgs, "error", err, [], [...errors, { error: err }]);
       return errorResult(err, { [GATEWAY_META]: { providers } });
     }
     if (errors.length) data.gateway_errors = errors;
-    await this.#log(name, args, providers, upstreamArgs, errors.length ? "partial" : "ok", data, sources, errors);
+    // Sources from what the harness gets (after `limit` cut it), not every answer.
+    await this.#log(name, args, providers, upstreamArgs, errors.length ? "partial" : "ok", data, mergedSources(data), errors);
     return okResult(data);
   }
 
@@ -489,8 +489,11 @@ export class Gateway {
     // passages in all); with fewer passages than providers, the rest wait in
     // the cursor for a later page. If every provider queried fails, the next
     // batch of waiting providers is queried in the same call (`more`).
+    // Providers not queried yet go first (config order within each group), so
+    // with limit below the number of providers every provider gets a turn.
     const limit = typeof rest.limit === "number" ? rest.limit : undefined;
-    const ids = [...targets.keys()];
+    const keys = [...targets.keys()];
+    const ids = [...keys.filter((id) => state.get(id) === null), ...keys.filter((id) => state.get(id) !== null)];
     const size = limit === undefined ? ids.length : limit;
     let queriedUpTo = 0;
     const batch = (): Routed[] => {
@@ -574,6 +577,18 @@ function mergeSearch(parts: Part[], carry: Record<string, string | null>): Json 
   const cursors: Record<string, string | null> = { ...carry };
   for (const { provider, data } of parts) if (typeof data.next_cursor === "string") cursors[provider] = data.next_cursor;
   return { passages, next_cursor: Object.keys(cursors).length ? encodeFanoutCursor(cursors) : null };
+}
+
+/** The source blocks of a merged fan-out result, each credited to the provider its element is tagged with. */
+function mergedSources(data: Json): SourceEntry[] {
+  const out: SourceEntry[] = [];
+  for (const [key, list] of Object.entries(data)) {
+    if (!Array.isArray(list)) continue;
+    list.forEach((el: Json, i) => {
+      if (typeof el?.gateway_provider === "string") out.push(...collectSources(el, el.gateway_provider, `/${key}/${i}`));
+    });
+  }
+  return out;
 }
 
 /** All providers in a fan-out failed: keep the code when they agree. */

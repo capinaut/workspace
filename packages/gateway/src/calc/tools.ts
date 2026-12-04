@@ -4,7 +4,7 @@
 import type { WorkspaceTool } from "../gateway.ts";
 import { errorResult, okResult, protocolError, type Json, type ToolDef } from "../protocol.ts";
 import { CalcError } from "./engine.ts";
-import { Ledger, LedgerError, type CalcArgs, type RecalcArgs } from "./ledger.ts";
+import { Ledger, LedgerError, PartialWriteError, type CalcArgs, type RecalcArgs } from "./ledger.ts";
 import { UnitError } from "./units.ts";
 
 const unitFields = {
@@ -34,7 +34,7 @@ const sourceSchema = {
 const inputSchema = {
   type: "object",
   properties: {
-    value: { type: ["string", "number"], description: 'The number as a decimal string, as reported ("412.5"). Omit when source is {"calc": …}.' },
+    value: { type: ["string", "number"], description: 'The number as a decimal string, as reported ("412.5"); a JSON number only up to 15 significant digits. Omit when source is {"calc": …}.' },
     ...unitFields,
     label: { type: "string", description: "What the input is (Inputs table); defaults to its name." },
     period: { type: ["string", "object"], description: "Period or date the value covers: text, or the fact's protocol Period (pass get_facts' `period`); defaults to source.period." },
@@ -94,7 +94,16 @@ export const RECALC_TOOL: ToolDef = {
   },
 };
 
-function failure(e: unknown) {
+function failure(tool: string, e: unknown) {
+  if (e instanceof PartialWriteError) {
+    // Some files are already written: say which, or the agent retries and writes twice.
+    const what = e.written.join(", ");
+    return {
+      result: errorResult(
+        protocolError("internal", `${tool} wrote ${what}, but ${e.message}; the change is partly in the research folder, do not retry ${tool}`, { details: { written: e.written } }),
+      ),
+    };
+  }
   if (e instanceof CalcError || e instanceof LedgerError || e instanceof UnitError) {
     const code = e instanceof CalcError ? e.code : e instanceof UnitError ? "unit_mismatch" : "invalid_request";
     return { result: errorResult(protocolError("invalid_argument", e.message, { details: { calc_error: code } })) };
@@ -115,7 +124,7 @@ export function calcTools(ledger: Ledger): WorkspaceTool[] {
             written: [`${out.file}#${out.id}`, ...out.recomputed.map((c: { file: string; id: string }) => `${c.file}#${c.id}`)],
           };
         } catch (e) {
-          return failure(e);
+          return failure("calc", e);
         }
       },
     },
@@ -126,7 +135,7 @@ export function calcTools(ledger: Ledger): WorkspaceTool[] {
           const out = await ledger.recalc(args as RecalcArgs);
           return { result: okResult(out), extra: { dossier: out.dossier, changed: out.changed.length, written: out.written }, written: out.written };
         } catch (e) {
-          return failure(e);
+          return failure("recalc", e);
         }
       },
     },

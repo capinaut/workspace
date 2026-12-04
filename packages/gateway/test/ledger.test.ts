@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFi
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { CalcFile } from "../src/calc/calcfile.ts";
+import { Ledger } from "../src/calc/ledger.ts";
 import { validateCitation } from "../src/calc/citation.ts";
 import { harness, tempDir, type Harness } from "./helpers.ts";
 
@@ -424,6 +425,31 @@ describe("inputs that must not corrupt the ledger", () => {
     const set = await h.call("recalc", { dossier: "EXB", file: FILE2, set: { i1: { value: huge, unit: "EUR m" } } });
     assert.equal(set.ok, false);
     assert.ok(!readFileSync(calcs(FILE2), "utf8").includes("Infinity"));
+  });
+
+  test("a JSON-number value that may have lost digits is refused; a decimal string is not", async () => {
+    const file = "2026-11-24-precise";
+    for (const value of [12345678901234567890, 0.1 + 0.2]) {
+      const r = await h.call("calc", { dossier: "EXB", file, formula: "x * 1", inputs: { x: { value, unit: "EUR", source: { assumption: "test" } } } });
+      assert.equal(r.ok, false, String(value));
+      assert.equal(r.error?.error.code, "invalid_argument");
+      assert.match(r.error?.error.message, /may have lost precision; pass it as a decimal string/);
+    }
+    assert.ok(!existsSync(calcs(file)), "nothing written");
+    const ok = await h.call("calc", { dossier: "EXB", file, formula: "x * 1", inputs: { x: { value: "12345678901234567890", unit: "EUR", source: { assumption: "test" } } }, decimals: 0 });
+    assert.ok(ok.ok, JSON.stringify(ok.error));
+    assert.equal(ok.data.result.value, "12345678901234567890");
+    assert.ok((await h.call("calc", { dossier: "EXB", file, formula: "x * 1", inputs: { x: { value: 412.5, unit: "EUR", source: { assumption: "test" } } } })).ok, "short numbers are fine");
+    const set = await h.call("recalc", { dossier: "EXB", file, set: { i1: { value: 12345678901234567890 } } });
+    assert.equal(set.ok, false);
+    assert.match(set.error?.error.message, /may have lost precision/);
+  });
+
+  test("the ledger lock is keyed case-insensitively by the calcs folder", () => {
+    const ledger = new Ledger(tempDir("capinaut-research-"));
+    assert.equal(ledger.lockKey("MICB"), ledger.lockKey("micb"));
+    assert.notEqual(ledger.lockKey("MICB"), ledger.lockKey("MICB2"));
+    assert.ok(ledger.lockKey("MICB").endsWith(join("dossiers", "micb", "calcs")));
   });
 
   test("an opaque unit containing \"per\" round-trips and matches itself", async () => {

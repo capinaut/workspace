@@ -100,6 +100,11 @@ export function parseConfig(raw: unknown, base = process.cwd()): GatewayConfig {
         throw new ConfigError(`${where}.url is not a valid URL`);
       }
       if (url.username || url.password) throw new ConfigError(`${where}.url must not carry credentials; use auth`);
+      for (const name of url.searchParams.keys()) {
+        if (/key|token|secret|password|auth/i.test(name)) {
+          throw new ConfigError(`${where}.url must not carry credentials (query parameter "${name}"); use auth, with the key in key_env or key_file`);
+        }
+      }
       const local = url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
       if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
         throw new ConfigError(`${where}.url must be https (plain http only for 127.0.0.1/localhost)`);

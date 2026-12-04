@@ -35,6 +35,18 @@ describe("config and key sources", () => {
     assert.throws(() => parseConfig({ providers: [{ id: "a", url: "https://x.example/mcp" }], http: { host: "0.0.0.0" } }), /loopback/);
   });
 
+  test("a URL whose query names a credential is refused; other query strings are fine", () => {
+    for (const name of ["api_key", "apiKey", "token", "access_token", "client_secret", "password", "auth"]) {
+      assert.throws(
+        () => parseConfig({ providers: [{ id: "a", url: `https://x.example/mcp?region=bg&${name}=${KEY}` }] }),
+        (e: Error) => e instanceof ConfigError && /must not carry credentials/.test(e.message) && e.message.includes(name) && !e.message.includes(KEY),
+        name,
+      );
+    }
+    const ok = parseConfig({ providers: [{ id: "a", url: "https://x.example/mcp?region=bg&format=json" }] });
+    assert.equal((ok.providers[0] as { url: string }).url, "https://x.example/mcp?region=bg&format=json");
+  });
+
   test("key files must be 0600; errors name the source, never the value", () => {
     const dir = tempDir();
     const file = join(dir, "key");
@@ -191,7 +203,8 @@ describe("redaction backstops", () => {
       redactor,
       { K: KEY },
     );
-    assert.equal(redactor.redact(`${identity} abc`), "[redacted] abc", "env values of 8+ characters are registered");
+    assert.equal(redactor.redactLog(`${identity} abc`), "[redacted] abc", "env values of 8+ characters are kept out of log lines");
+    assert.equal(redactor.redact(identity), identity, "but not out of results");
     const written: string[] = [];
     const write = process.stderr.write;
     process.stderr.write = ((chunk: string) => {
@@ -208,6 +221,32 @@ describe("redaction backstops", () => {
     }
     const out = written.filter((w) => w.startsWith("[local]")).join("");
     assert.equal(out, "[local] key [redacted]\n[local] who [redacted]\n");
+  });
+
+  test("plain env values stay in results; the provider's key does not", async () => {
+    const text = `Brent crude and oil production rose; token ${KEY}`;
+    const echo: Upstream = {
+      id: "local",
+      async call(tool, args) {
+        const data = handle(tool, args, { id: "local", passages: 1 });
+        if (tool === "search_documents") data.passages[0].text = text;
+        return { ok: true, data };
+      },
+      async close() {},
+    };
+    const config = parseConfig({ data_dir: tempDir(), providers: [{ id: "local", command: "unused" }] });
+    const { gateway, redactor } = createGateway(config, { upstreams: [echo] });
+    // Registers the env value and the key, as the real local upstream does.
+    new McpUpstream(
+      { id: "local", command: "unused", env: { NODE_ENV: "production", TZ: "Europe/Sofia" }, auth: { type: "env", var: "MOCK_TOKEN", key_env: "K" } },
+      redactor,
+      { K: KEY },
+    );
+    const raw = (await gateway.callTool("search_documents", { query: "oil" })) as any;
+    assert.ok(!raw.isError, JSON.stringify(raw));
+    assert.equal(raw.structuredContent.passages[0].text, "Brent crude and oil production rose; token [redacted]");
+    assert.ok(raw.content[0].text.includes("oil production") && !raw.content[0].text.includes(KEY));
+    assert.equal(redactor.redactLog("NODE_ENV=production TZ=Europe/Sofia"), "NODE_ENV=[redacted] TZ=[redacted]", "log lines still hide them");
   });
 
   test("URL-encoded keys are redacted too", () => {

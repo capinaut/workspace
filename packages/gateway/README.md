@@ -64,7 +64,7 @@ A JSON file. Relative paths resolve against the file's folder; `~/` is the home 
 | `data_dir` | Where the provenance log lives (default `~/.capinaut/gateway`). |
 | `research_folder` | A research folder ([FORMAT.md](https://github.com/capinaut/harness-pack/blob/main/FORMAT.md)). When set, `calc` and `recalc` are offered. |
 | `providers[].id` | The provider's id in the gateway: lower-case letters, digits, `.`, `_`, `-`; no `:`. Use the provider's own declared id (`ceewire`, `capinaut-sec`) so citations map back directly. |
-| `providers[].url` | Remote provider (Streamable HTTP). Must be `https`, except on `127.0.0.1`/`localhost`. Must not contain credentials. |
+| `providers[].url` | Remote provider (Streamable HTTP). Must be `https`, except on `127.0.0.1`/`localhost`. Must not contain credentials: no user or password, and no query parameter whose name contains `key`, `token`, `secret`, `password` or `auth` (use `auth`). |
 | `providers[].auth` (remote) | `{"type": "bearer", "key_env": "VAR"}` or `{"type": "bearer", "key_file": "path"}`; `{"type": "none"}` by default. |
 | `providers[].command`, `args`, `cwd`, `env` | Local provider over stdio. `env` is plain, non-secret configuration. |
 | `providers[].auth` (local) | `{"type": "env", "var": "CHILD_VAR", "key_env" \| "key_file": …}`: the key is handed to the child in that one variable. |
@@ -83,7 +83,7 @@ Provider-scoped ids must stay unambiguous across providers, so **ids the gateway
 |---|---|
 | `describe_provider` | The gateway's own (`provider.id = "capinaut-gateway"`): the union of upstream Regions and capabilities, plus `upstream[]` (each provider's status, declared id, protocol version, capabilities) and `gateway_errors` for upstreams that failed. |
 | `resolve` | Fan out to every provider; matches merged by score (ties keep config order), cut to `limit`, each tagged `gateway_provider`. |
-| `search_documents` | With `issuer_id`: that provider (`document_ids` of another provider are `invalid_argument`). With `document_ids`: grouped per provider. Otherwise: fan out; passages interleaved round-robin in config order (scores from different providers are not comparable); one composite cursor `capinaut-gateway:<base64url>` pages all providers that have more. `limit` is split across the providers queried, so a page never holds more than `limit` passages; with `limit` below the number of providers, the rest are queried on later pages, except that when every provider queried fails, the next ones are queried in the same call (an error only when all have failed). A provider that fails keeps its place in the cursor. |
+| `search_documents` | With `issuer_id`: that provider (`document_ids` of another provider are `invalid_argument`). With `document_ids`: grouped per provider. Otherwise: fan out; passages interleaved round-robin in config order (scores from different providers are not comparable); one composite cursor `capinaut-gateway:<base64url>` pages all providers that have more. `limit` is split across the providers queried, so a page never holds more than `limit` passages; with `limit` below the number of providers, the rest are queried on later pages (providers not queried yet go before those that already answered, so each gets a turn), except that when every provider queried fails, the next ones are queried in the same call (an error only when all have failed). A provider that fails keeps its place in the cursor. |
 | `get_issuer`, `list_filings`, `list_concepts`, `get_facts`, `get_estimates` | The provider in `issuer_id`. |
 | `get_prices` | The provider in `listing_id`. |
 | `read_document` | The provider in `document_id`. |
@@ -126,7 +126,7 @@ Provider-scoped ids must stay unambiguous across providers, so **ids the gateway
 
 - `outcome` is `ok`, `partial` (fan-out with some errors) or `error`.
 - `result_sha256` is the SHA-256 of the canonical JSON (sorted keys) of exactly what the harness received: `structuredContent`, or the typed error.
-- `sources` lists every `source` block in each upstream result with its JSON Pointer in that result.
+- `sources` lists every `source` block in the result the harness received with its JSON Pointer in that result (for a fan-out, after `limit` cut it), credited to the provider that served it.
 - `extra` is filled by workspace tools (`calc`: Dossier, file, calc id, exact value, unit).
 
 This is the seed of the calculation trail: a calc input's source block can be matched to the call that served it.
@@ -176,9 +176,9 @@ Rows the gateway did not compute (empty `exact`, e.g. written by hand or by a ha
 
 ## Security notes
 
-- **Keys** are read once at startup from an environment variable or a key file that must not be readable by group or others (0600). Keys in the config file are refused, as are URLs with credentials. Error messages name the key's source, never its value.
+- **Keys** are read once at startup from an environment variable or a key file that must not be readable by group or others (0600). Keys in the config file are refused, as are URLs with credentials (user, password, or a query parameter named like a key or token). Error messages name the key's source, never its value.
 - Keys are sent only to their own provider (`Authorization: Bearer` for remote, one environment variable for local). Local providers are started with a minimal environment (`HOME`, `PATH`, `SHELL`, `TERM`, `USER`, `LOGNAME`) plus their own `env` and key, so they never see the gateway's other keys.
-- **Redaction backstop**: every key (and its URL-encoded and JSON-escaped forms, and every local provider `env` value of 8+ characters) is registered with a redactor, and every tool result, error, provenance line and child stderr line passes through it. A result's text content is rebuilt from the redacted object, so a key JSON-escaped inside the text cannot slip past. A provider that echoes the caller's credentials back gets `[redacted]`. Tests assert that no key appears in any result, error, `tools/list`, `describe_provider` or the log.
+- **Redaction backstop**: every key (and its URL-encoded and JSON-escaped forms) is registered with a redactor, and every tool result, error, provenance line and child stderr line passes through it; upstream results are checked against the protocol schema first, then redacted. A local provider's plain `env` values of 8+ characters are redacted from stderr lines only, never from results (`NODE_ENV=production` must not turn "oil production" into `oil [redacted]`). A result's text content is rebuilt from the redacted object, so a key JSON-escaped inside the text cannot slip past. A provider that echoes the caller's credentials back gets `[redacted]`. Tests assert that no key appears in any result, error, `tools/list`, `describe_provider` or the log.
 - **HTTP** listens on a loopback address only, accepts only `Host: 127.0.0.1|localhost|[::1]:<port>`, refuses any request with an `Origin` header (browsers, DNS rebinding), caps bodies at 1 MiB, and can require a bearer token. It is stateless (POST only).
 - The gateway never touches harness credentials (hard rule 3) and holds nothing about the user's Coverage; `list_events` is per Region and filtering happens locally.
 - The provenance log holds queries and results, not keys. It stays on the machine.

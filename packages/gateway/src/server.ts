@@ -79,7 +79,7 @@ export function serveHttp(gateway: Gateway, opts: HttpOptions): Promise<{ server
     } catch (e) {
       if (!res.headersSent) deny(res, 500, "internal error");
       const message = `capinaut-gateway: HTTP request failed: ${(e as Error).message}`;
-      process.stderr.write(`${opts.redactor ? opts.redactor.redact(message) : message}\n`);
+      process.stderr.write(`${opts.redactor ? opts.redactor.redactLog(message) : message}\n`);
     }
   });
   return new Promise((resolve, reject) => {

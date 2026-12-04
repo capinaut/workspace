@@ -16,7 +16,7 @@ variables or 0600 key files the config names; they are never printed.`;
 
 /** Set once the gateway exists; every error printed passes through it. */
 let redactor: Redactor | undefined;
-const redact = (text: string) => (redactor ? redactor.redact(text) : text);
+const redact = (text: string) => (redactor ? redactor.redactLog(text) : text);
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({

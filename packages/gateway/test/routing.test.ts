@@ -316,6 +316,20 @@ async function allPages(gateway: Gateway, args: Json): Promise<string[][]> {
   return pages;
 }
 
+describe("fan-out provenance", () => {
+  test("resolve records the sources of the matches the harness got, after limit cut them", async () => {
+    const dataDir = tempDir();
+    const upstreams = [fakeUpstream("alpha", {}), fakeUpstream("beta", {})];
+    const { gateway } = createGateway(parseConfig({ data_dir: dataDir, providers: upstreams.map((u) => ({ id: u.id, url: `https://${u.id}.example/mcp` })) }), { upstreams });
+    const raw = (await gateway.callTool("resolve", { query: "x", limit: 1 })) as Json;
+    assert.deepEqual(raw.structuredContent.matches.map((m: any) => m.gateway_provider), ["beta"]);
+    const dir = join(dataDir, "provenance");
+    const line = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8").trim().split("\n").at(-1)!);
+    assert.deepEqual(line.providers, ["alpha", "beta"]);
+    assert.deepEqual(line.sources, [{ provider: "beta", path: "/matches/0/source", source: raw.structuredContent.matches[0].source }]);
+  });
+});
+
 describe("fan-out search paging", () => {
   test("limit is split across providers: never more than limit passages, none dropped", async () => {
     const gateway = fakeGateway([fakeUpstream("alpha", { passages: 3 }), fakeUpstream("beta", { passages: 3 })]);
@@ -335,8 +349,7 @@ describe("fan-out search paging", () => {
     assert.equal(beta.calls.length + gamma.calls.length, 0, "beta and gamma not queried yet");
     assert.deepEqual(decodeFanoutCursor(first.next_cursor), { beta: null, gamma: null, alpha: "1" });
     const pages = [first.passages.map((p: any) => p.document_id), ...(await allPages(gateway, { query: "q", limit: 1, cursor: first.next_cursor }))];
-    assert.ok(pages.every((p) => p.length <= 1));
-    assert.deepEqual(pages.flat().sort(), ["alpha:doc-1", "alpha:doc-2", "beta:doc-1", "beta:doc-2", "gamma:doc-1"]);
+    assert.deepEqual(pages, [["alpha:doc-1"], ["beta:doc-1"], ["gamma:doc-1"], ["alpha:doc-2"], ["beta:doc-2"]], "providers not queried yet go first");
     assert.ok(alpha.calls.every((c) => c.args.limit === 1));
   });
 
