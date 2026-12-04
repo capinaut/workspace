@@ -433,7 +433,7 @@ describe("discovery", () => {
     assert.ok(!slow.calls.some((c) => c.tool === "describe_provider"), "nothing asked for discovery");
   });
 
-  test("describe_provider for discovery has its own short timeout; partial answers log their errors", async () => {
+  test("describe_provider for discovery has its own timeout (longer the first time); partial answers log their errors", async () => {
     const alpha = fakeUpstream("alpha", {});
     const beta = fakeUpstream("beta", {}, { fail: (tool) => tool === "describe_provider" });
     const dataDir = tempDir();
@@ -443,8 +443,11 @@ describe("discovery", () => {
     ).gateway;
     const raw = (await gateway.callTool("describe_provider", {})) as Json;
     assert.ok(!raw.isError);
-    assert.deepEqual(alpha.calls.find((c) => c.tool === "describe_provider")!.opts, { timeout_ms: 5000 });
+    // The first discovery gives a provider that has never answered a longer budget; refreshes use 5 s.
+    assert.deepEqual(alpha.calls.find((c) => c.tool === "describe_provider")!.opts, { timeout_ms: 20_000 });
     assert.deepEqual(beta.calls.find((c) => c.tool === "describe_provider")!.opts, { timeout_ms: 1200 });
+    await gateway.discover(true);
+    assert.deepEqual(alpha.calls.filter((c) => c.tool === "describe_provider").at(-1)!.opts, { timeout_ms: 5000 });
     const dir = join(dataDir, "provenance");
     const line = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8").trim().split("\n").at(-1)!);
     assert.equal(line.outcome, "partial");
@@ -513,5 +516,22 @@ describe("workspace tools", () => {
     assert.equal(err.code, "internal");
     assert.match(err.message, /touch wrote calcs\/2026-11-21-x\.md#c1, but recording it failed \(provenance log write failed: disk full\).*do not retry touch/);
     assert.deepEqual(err.details.written, ["calcs/2026-11-21-x.md#c1"]);
+  });
+});
+
+describe("cold start", () => {
+  test("a provider slower to start than the discovery refresh budget keeps its capability tools", async () => {
+    const { startMock } = await import("./fixtures/mock-provider.ts");
+    // Connecting takes 5.5 s: over the 5 s refresh budget, within the first-discovery budget.
+    const mock = await startMock({ id: "alpha", capabilities: ["prices"], delayInitialize: 5500 });
+    const config = parseConfig({ data_dir: tempDir(), providers: [{ id: "alpha", url: mock.url, timeout_ms: 30_000 }] });
+    const { gateway } = createGateway(config, { env: {} });
+    try {
+      const names = (await gateway.listTools()).map((t) => t.name);
+      assert.ok(names.includes("get_prices"), "get_prices is listed on the first tools/list");
+    } finally {
+      await gateway.close();
+      await mock.close();
+    }
   });
 });

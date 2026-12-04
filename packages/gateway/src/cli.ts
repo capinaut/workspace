@@ -42,6 +42,8 @@ async function main(): Promise<number> {
   const created = createGateway(config);
   const gateway = created.gateway;
   redactor = created.redactor;
+  // Start the providers now, so the harness's first tools/list finds them warm.
+  void gateway.discover().catch(() => {});
   let httpServer: HttpServer | undefined;
   const shutdown = async () => {
     if (httpServer) {
