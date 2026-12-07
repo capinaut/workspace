@@ -1,0 +1,399 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway. Design direction for the web UI (capinaut/workspace#13).
+     Three directions (A Desk, B Journal, C Workbench) on three screens (Inbox, Dossier, Note).
+     The IA from #8 is fixed; directions differ in density, type, citation treatment and chrome.
+     URL: ?v=A|B|C&s=inbox|dossier|note&t=light|dark   Keys: ←/→ direction, 1/2/3 screen, T theme, ⌘K / Ctrl+K palette, J/K rows, ? shortcuts -->
+<html lang="en"><head><meta charset="utf-8"><title>Design Direction</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--ui);font-size:var(--fs);line-height:1.45;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}
+.kbd{font-family:var(--mono);font-size:10.5px;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--mut);background:var(--panel);white-space:nowrap}
+.mono{font-family:var(--mono)}.mut{color:var(--mut)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;vertical-align:1px}
+/* ---------- theme tokens ---------- */
+.vA{--ui:Inter,system-ui,sans-serif;--read:Inter,system-ui,sans-serif;--mono:"JetBrains Mono",monospace;--fs:13px}
+.vA.dark{--bg:#0c0d0f;--panel:#131418;--panel2:#1a1c21;--line:#24262c;--fg:#e4e5e8;--mut:#868b95;--acc:#8b93ff;--accbg:#22244a;--ok:#4cc38a;--warn:#e5a83b;--bad:#f06a6a;--sel:#1d1f26;--ana:#c58bff}
+.vA.light{--bg:#fbfbfc;--panel:#f3f4f6;--panel2:#ebedf0;--line:#e1e3e7;--fg:#16181d;--mut:#6b7280;--acc:#4f56d6;--accbg:#e8e9fd;--ok:#16825d;--warn:#b26b00;--bad:#d03838;--sel:#eceef3;--ana:#8a3fd1}
+.vB{--ui:Inter,system-ui,sans-serif;--read:Newsreader,Georgia,serif;--mono:"JetBrains Mono",monospace;--fs:13px}
+.vB.light{--bg:#f6f3ec;--panel:#efebe2;--panel2:#e7e2d6;--line:#ddd6c7;--fg:#211e1a;--mut:#7a7266;--acc:#9b3a1c;--accbg:#f1e1d6;--ok:#3f7a3a;--warn:#a86a10;--bad:#b3261e;--sel:#ebe5d8;--ana:#6b4aa0}
+.vB.dark{--bg:#181613;--panel:#1f1c18;--panel2:#26231e;--line:#332f28;--fg:#e8e1d4;--mut:#958b7b;--acc:#e08a63;--accbg:#3a2a20;--ok:#8cbf7f;--warn:#e0a948;--bad:#ef7a6f;--sel:#24211c;--ana:#b79be6}
+.vC{--ui:"IBM Plex Sans",system-ui,sans-serif;--read:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",monospace;--fs:12.5px}
+.vC.light{--bg:#eef0f3;--panel:#ffffff;--panel2:#f6f7f9;--line:#d9dde3;--fg:#111827;--mut:#5f6b7a;--acc:#0f766e;--accbg:#d9f2ee;--ok:#15803d;--warn:#b45309;--bad:#c62828;--sel:#e6f4f2;--ana:#7c3aed}
+.vC.dark{--bg:#0b1016;--panel:#111821;--panel2:#16202b;--line:#223041;--fg:#dde4ec;--mut:#8293a6;--acc:#2dd4bf;--accbg:#0f2f2c;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--sel:#13262a;--ana:#a78bfa}
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:var(--sbw) 1fr;height:100vh}
+.main{min-width:0;display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.sb{background:var(--sbbg,var(--panel));border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.sb .grp{padding:6px 8px}.sb .h{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:10px 8px 4px}
+.sb .it{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.sb .it:hover{background:var(--sel)}.sb .it.on{background:var(--sel);font-weight:600}
+.sb .it .n{margin-left:auto;font-size:11px;color:var(--mut)}.sb .it .n.need{color:var(--acc);font-weight:600}
+.ic{width:15px;text-align:center;opacity:.75;font-size:12px}
+.sb .foot{margin-top:auto;border-top:1px solid var(--line);padding:8px 12px;font-size:11px;color:var(--mut);display:flex;justify-content:space-between}
+.status{border-top:1px solid var(--line);padding:4px 14px;font-size:11px;color:var(--mut);display:flex;gap:16px;background:var(--panel);flex:0 0 auto}
+.status b{color:var(--fg);font-weight:500}
+.cite{cursor:pointer;white-space:nowrap}
+/* ================= A · DESK ================= */
+.vA{--sbw:228px}
+.vA .top{height:40px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 14px;flex:0 0 auto}
+.vA .crumb{color:var(--mut)}.vA .crumb b{color:var(--fg);font-weight:600}
+.vA .top .sp{flex:1}
+.vA .srch{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:6px;padding:3px 8px;color:var(--mut);width:260px;background:var(--panel)}
+.vA .split{display:grid;grid-template-columns:420px 1fr;flex:1;min-height:0}
+.vA .list{border-right:1px solid var(--line);overflow:auto}
+.vA .row{display:grid;grid-template-columns:16px 1fr auto;gap:8px;padding:7px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.vA .row.on{background:var(--sel);box-shadow:inset 2px 0 var(--acc)}
+.vA .row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vA .row .s{color:var(--mut);font-size:12px;grid-column:2/4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vA .row .a{color:var(--mut);font-size:11px}
+.vA .pane{overflow:auto;padding:18px 24px}
+.vA .pane h2{font-size:16px;margin:0 0 4px}
+.vA .tag{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 6px;color:var(--mut)}
+.vA .tag.acc{color:var(--acc);border-color:var(--acc)}
+.vA .diff{border:1px solid var(--line);border-radius:6px;margin:12px 0;overflow:hidden}
+.vA .diff div{padding:6px 10px;font-size:12.5px}
+.vA .diff .del{background:color-mix(in srgb,var(--bad) 10%,transparent);text-decoration:line-through;color:var(--mut)}
+.vA .diff .add{background:color-mix(in srgb,var(--ok) 12%,transparent)}
+.vA .diff .lab{font-size:11px;color:var(--mut);background:var(--panel);border-bottom:1px solid var(--line)}
+.vA .acts{display:flex;gap:6px;margin-top:14px;flex-wrap:wrap}
+.vA .btn{border:1px solid var(--line);border-radius:6px;padding:4px 10px;background:var(--panel);display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.vA .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.vA .btn.pri .kbd{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
+.vA .q{border-left:2px solid var(--line);padding:2px 10px;color:var(--mut);margin:10px 0}
+.vA .sect{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:18px 0 6px}
+.vA .dhead{padding:14px 20px 0;border-bottom:1px solid var(--line);flex:0 0 auto}
+.vA .dhead h1{font-size:18px;margin:0;display:flex;gap:10px;align-items:baseline}
+.vA .facts{display:flex;gap:18px;color:var(--mut);font-size:12px;margin:4px 0 10px}
+.vA .facts b{color:var(--fg);font-weight:500}
+.vA .tabs{display:flex;gap:2px}
+.vA .tabs span{padding:6px 10px;border-bottom:2px solid transparent;color:var(--mut);cursor:pointer}
+.vA .tabs span.on{color:var(--fg);border-color:var(--acc)}
+.vA table.g{width:100%;border-collapse:collapse}
+.vA table.g td,.vA table.g th{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.vA table.g th{font-weight:500;color:var(--mut);font-size:11.5px}
+.vA table.g tr.on td{background:var(--sel)}
+.vA table.g tr{cursor:pointer}
+.vA .note{display:grid;grid-template-columns:1fr 300px;flex:1;min-height:0}
+.vA .prose{overflow:auto;padding:22px 40px 60px}
+.vA .prose .inner{max-width:680px;font-size:14.5px;line-height:1.65}
+.vA .prose h1{font-size:20px;margin:0 0 4px;line-height:1.3}
+.vA .prose h2{font-size:15px;margin:22px 0 6px}
+.vA .ref{font-family:var(--mono);font-size:10.5px;border-radius:4px;padding:0 4px;margin-left:1px;vertical-align:2px;border:1px solid}
+.vA .ref.ok{border-color:color-mix(in srgb,var(--ok) 50%,transparent);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.vA .ref.warn{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.vA .ref.calc{border-color:var(--line);color:var(--mut)}
+.vA .ref.ana{border-color:var(--ana);color:var(--ana)}
+.vA .anap{border-left:2px solid var(--ana);margin-left:-14px;padding-left:12px}
+.vA .side{border-left:1px solid var(--line);overflow:auto;padding:14px;background:var(--panel)}
+.vA .pop{position:absolute;width:380px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 30px rgba(0,0,0,.35);padding:10px 12px;font-size:12.5px;line-height:1.5;z-index:5}
+.vA table.seg{border-collapse:collapse;font-size:13px;margin:10px 0}
+.vA table.seg td,.vA table.seg th{border-bottom:1px solid var(--line);padding:4px 14px 4px 0;text-align:right}
+.vA table.seg td:first-child,.vA table.seg th:first-child{text-align:left}
+/* ================= B · JOURNAL ================= */
+.vB{--sbw:210px;--sbbg:var(--bg)}
+.vB .sb{border-right:none}
+.vB .sb .brand{font-family:var(--read);font-size:19px;padding:16px 16px 6px;font-weight:500}
+.vB .sb .it.on{background:transparent;color:var(--acc)}
+.vB .sb .it.on::before{content:"";width:3px;height:14px;background:var(--acc);margin-left:-8px;margin-right:2px;border-radius:2px}
+.vB .scroll{flex:1;overflow:auto}
+.vB .col{max-width:760px;margin:0 auto;padding:40px 40px 80px}
+.vB .eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--mut)}
+.vB h1.big{font-family:var(--read);font-weight:500;font-size:36px;line-height:1.15;margin:6px 0 6px;letter-spacing:-.01em}
+.vB .lede{font-family:var(--read);font-size:18px;color:var(--mut);margin:0 0 28px}
+.vB .brief{border-top:1px solid var(--line);padding:22px 0;display:grid;grid-template-columns:28px 1fr;gap:0 10px}
+.vB .brief .no{font-family:var(--read);font-size:20px;color:var(--mut)}
+.vB .brief .co{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--acc);font-weight:600}
+.vB .brief h3{font-family:var(--read);font-weight:500;font-size:22px;line-height:1.25;margin:4px 0 8px}
+.vB .brief p{font-family:var(--read);font-size:17px;line-height:1.6;margin:0 0 10px}
+.vB .brief.on{background:linear-gradient(90deg,var(--accbg),transparent 70%);margin:0 -20px;padding:22px 20px;border-radius:4px}
+.vB .chg{font-family:var(--read);font-size:16px;line-height:1.55;border-left:2px solid var(--acc);padding:4px 0 4px 14px;margin:10px 0}
+.vB .chg s{color:var(--mut)}
+.vB .acts{display:flex;gap:16px;font-size:12.5px;margin-top:8px;align-items:center}
+.vB .acts a{color:var(--acc);text-decoration:none;font-weight:600;cursor:pointer}
+.vB .acts .mut a{color:var(--mut)}
+.vB .quiet{font-family:var(--read);font-size:16px;color:var(--mut);border-top:1px solid var(--line);padding-top:18px}
+.vB .dtabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin:22px 0 0;font-size:13px}
+.vB .dtabs span{padding:8px 0;color:var(--mut);cursor:pointer;border-bottom:2px solid transparent}
+.vB .dtabs span.on{color:var(--fg);border-color:var(--fg)}
+.vB .verdict{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-top:1px solid var(--fg);border-bottom:1px solid var(--line);margin:20px 0 6px}
+.vB .verdict div{padding:10px 12px 10px 0}
+.vB .verdict small{display:block;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.vB .verdict b{font-family:var(--read);font-size:22px;font-weight:500}
+.vB .toc{list-style:none;padding:0;margin:8px 0 0}
+.vB .toc li{display:grid;grid-template-columns:1fr auto;gap:2px 20px;padding:14px 0;border-bottom:1px dotted var(--line);cursor:pointer}
+.vB .toc li .tt{font-family:var(--read);font-size:19px}
+.vB .toc li .mm{font-size:12px;color:var(--mut);grid-column:1/3}
+.vB .toc li .st{font-size:12px;color:var(--mut);text-align:right}
+.vB .toc li.on .tt{color:var(--acc)}
+.vB .art{display:grid;grid-template-columns:minmax(0,640px) 240px;gap:0 36px;max-width:960px;margin:0 auto;padding:40px 40px 100px}
+.vB .art .body{font-family:var(--read);font-size:19px;line-height:1.7}
+.vB .art .body p{margin:0 0 18px}
+.vB .art h1{font-family:var(--read);font-weight:500;font-size:34px;line-height:1.15;margin:6px 0 10px}
+.vB .art h2{font-family:var(--read);font-weight:600;font-size:21px;margin:30px 0 10px}
+.vB sup.sn{font-family:var(--ui);font-size:11px;color:var(--acc);font-weight:600;margin-left:1px}
+.vB sup.sn.warn{color:var(--warn)}.vB sup.sn.ana{color:var(--ana)}
+.vB .margin{position:relative}
+.vB .snote{font-family:var(--ui);font-size:12px;line-height:1.45;color:var(--mut);margin:0 0 14px;padding-left:10px;border-left:1px solid var(--line)}
+.vB .snote b{color:var(--fg);font-weight:600}
+.vB .snote.warn{border-color:var(--warn)}.vB .snote.ana{border-color:var(--ana)}
+.vB .snote.hot{background:var(--accbg);border-color:var(--acc);color:var(--fg);padding:8px 10px;border-radius:0 4px 4px 0}
+.vB .anap{border-left:2px solid var(--ana);margin-left:-18px!important;padding-left:16px}
+.vB table.seg{font-family:var(--ui);font-size:13.5px;border-collapse:collapse;margin:4px 0 22px;width:100%}
+.vB table.seg td,.vB table.seg th{padding:6px 0;border-bottom:1px solid var(--line);text-align:right}
+.vB table.seg th{font-weight:500;color:var(--mut);font-size:11px;letter-spacing:.06em;text-transform:uppercase;border-bottom-color:var(--fg)}
+.vB table.seg td:first-child,.vB table.seg th:first-child{text-align:left}
+.vB .byline{font-size:12.5px;color:var(--mut);display:flex;gap:14px;flex-wrap:wrap;margin-bottom:28px;align-items:center}
+.vB .pill{border:1px solid var(--line);border-radius:12px;padding:1px 9px;font-size:11.5px}
+.vB .pill.acc{border-color:var(--acc);color:var(--acc)}
+/* ================= C · WORKBENCH ================= */
+.vC{--sbw:200px}
+.vC .tb{height:36px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 10px;flex:0 0 auto}
+.vC .tb .sp{flex:1}
+.vC .tbb{border:1px solid var(--line);border-radius:4px;padding:2px 8px;background:var(--panel2);display:inline-flex;gap:6px;align-items:center;font-size:12px;cursor:pointer}
+.vC .tbb.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.vC .tbb.pri .kbd{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
+.vC .work{flex:1;min-height:0;display:grid;gap:8px;padding:8px}
+.vC .card{background:var(--panel);border:1px solid var(--line);border-radius:6px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.vC .ch{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);font-weight:600;font-size:12px;flex:0 0 auto}
+.vC .ch .mut{font-weight:400}.vC .ch .sp{flex:1}
+.vC .cb{overflow:auto;flex:1;min-height:0}
+.vC table.t{width:100%;border-collapse:collapse}
+.vC table.t th{position:sticky;top:0;background:var(--panel2);font-weight:500;color:var(--mut);font-size:11px;text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.vC table.t td{padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:340px}
+.vC table.t tr{cursor:pointer}.vC table.t tr.on td{background:var(--sel)}
+.vC table.t tr.on td:first-child{box-shadow:inset 3px 0 var(--acc)}
+.vC .num{font-family:var(--mono);text-align:right}
+.vC .chip{display:inline-block;font-size:10.5px;padding:0 6px;border-radius:3px;background:var(--panel2);border:1px solid var(--line)}
+.vC .chip.acc{background:var(--accbg);border-color:transparent;color:var(--acc)}
+.vC .chip.warn{color:var(--warn);border-color:var(--warn);background:transparent}
+.vC .chip.ok{color:var(--ok);border-color:transparent;background:color-mix(in srgb,var(--ok) 12%,transparent)}
+.vC .kv{display:grid;grid-template-columns:repeat(6,1fr);gap:0}
+.vC .kv div{padding:8px 12px;border-right:1px solid var(--line)}.vC .kv div:last-child{border-right:none}
+.vC .kv small{display:block;color:var(--mut);font-size:10.5px}
+.vC .kv b{font-family:var(--mono);font-size:15px;font-weight:500}
+.vC .pad{padding:10px 12px}
+.vC .diff{font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-radius:4px}
+.vC .diff div{padding:4px 8px}
+.vC .diff .del{background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.vC .diff .add{background:color-mix(in srgb,var(--ok) 12%,transparent)}
+.vC .prose{padding:16px 22px;font-size:13.5px;line-height:1.62;max-width:720px}
+.vC .prose h1{font-size:17px;margin:0 0 2px}.vC .prose h2{font-size:13.5px;margin:18px 0 4px}
+.vC .ref{font-family:var(--mono);font-size:10.5px;padding:0 3px;border-radius:2px;margin-left:1px;vertical-align:1px;background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}
+.vC .ref.warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.vC .ref.calc{background:var(--panel2);color:var(--mut)}
+.vC .ref.ana{background:color-mix(in srgb,var(--ana) 14%,transparent);color:var(--ana)}
+.vC .ref.hot{outline:2px solid var(--acc)}
+.vC .anap{background:color-mix(in srgb,var(--ana) 7%,transparent);border-left:3px solid var(--ana);padding:4px 8px;margin-left:-11px}
+.vC .doc{font-family:"IBM Plex Serif",Georgia,serif;font-size:13px;line-height:1.6;padding:14px 18px;color:var(--fg)}
+.vC .doc p{margin:0 0 10px}.vC .doc .pg{font-family:var(--mono);font-size:10.5px;color:var(--mut);border-top:1px dashed var(--line);padding-top:4px;margin:14px 0 8px}
+.vC .doc mark{background:color-mix(in srgb,var(--acc) 26%,transparent);color:inherit;padding:1px 0;box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 40%,transparent)}
+.vC table.seg{border-collapse:collapse;font-size:12.5px;margin:8px 0}
+.vC table.seg td,.vC table.seg th{border-bottom:1px solid var(--line);padding:3px 14px 3px 0;text-align:right;font-family:var(--mono)}
+.vC table.seg td:first-child,.vC table.seg th:first-child{text-align:left;font-family:var(--ui)}
+/* ---------- palette, help, switcher ---------- */
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;justify-content:center;align-items:flex-start;padding-top:14vh;z-index:50}
+.pal{width:560px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 24px 60px rgba(0,0,0,.4);overflow:hidden;font-family:var(--ui)}
+.pal input{width:100%;border:none;border-bottom:1px solid var(--line);background:transparent;color:var(--fg);font:inherit;font-size:15px;padding:12px 14px;outline:none}
+.pal .g{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:8px 14px 2px}
+.pal .o{display:flex;gap:10px;padding:6px 14px;align-items:center}.pal .o.on{background:var(--sel)}
+.pal .o .kbd{margin-left:auto}
+.help{width:520px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;font-family:var(--ui);columns:2;column-gap:28px}
+.help div{display:flex;justify-content:space-between;padding:3px 0;break-inside:avoid}
+.help h4{margin:0 0 6px;column-span:all;font-size:13px}
+#sw{position:fixed;bottom:34px;border:1px solid #555;left:50%;transform:translateX(-50%);background:#111;color:#fff;border-radius:999px;display:flex;align-items:center;gap:6px;padding:5px 8px;font:12px/1 Inter,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:60}
+#sw button{background:#2a2a2a;border:none;color:#fff;border-radius:999px;padding:5px 10px;cursor:pointer}
+#sw button.on{background:#fff;color:#111}
+#sw .lab{padding:0 8px;min-width:150px;text-align:center;font-weight:600}
+#sw .sep{width:1px;height:16px;background:#444;margin:0 2px}
+#cap{position:fixed;bottom:34px;right:12px;font:11px Inter,sans-serif;color:#888;z-index:60;background:rgba(127,127,127,.12);padding:2px 8px;border-radius:4px}
+</style></head><body>
+<div id="root"></div><div id="ovl"></div>
+<div id="cap">PROTOTYPE · throwaway</div>
+<div id="sw"></div>
+<script>
+const P=new URLSearchParams(location.search);
+let st={v:P.get('v')||'A',s:P.get('s')||'inbox',t:P.get('t')||null,sel:0,pal:false,help:false,pop:false};
+const NAMES={A:'Desk',B:'Journal',C:'Workbench'},DEF_T={A:'dark',B:'light',C:'light'};
+const SCREENS=['inbox','dossier','note'];
+/* ---------------- shared data ---------------- */
+const INBOX=[
+ {co:'ACME Industrials',tk:'ACM · WSE',kind:'Update Proposal',ev:'Q3 2026 interim report',title:'Margin recovery Pillar no longer holds',sum:'EBIT margin 6.1% for 9M vs the 7.5% the Pillar needs by FY2026',field:'Pillar 2 · Margin recovery',from:'EBIT margin back above 7.5% by FY2026 as the Kraków plant reaches full utilisation.',to:'EBIT margin back above 7.5% by FY2027; the Kraków plant ran at 71% utilisation in Q3, so FY2026 is out of reach.',age:'2h',src:'s1',why:'The 9M EBIT margin is 6.1% and Q4 would need 11.8% to reach 7.5% for the year, a level ACME has not reported since 2019.',obj:'Q4 is seasonally the strongest quarter and the rail order ships in December; a 9% Q4 is plausible, which would leave FY2026 near 6.9%, still short.'},
+ {co:'Northwind Bank',tk:'NWB · BSE',kind:'Update Proposal',ev:'Current report 41/2026',title:'CFO resigns: Kill criterion check',sum:'Management turnover Kill criterion is close but not met (1 of 2 executives)',field:'Kill criteria · Management turnover',from:'Two or more of CEO, CFO, CRO leave within 12 months.',to:'Two or more of CEO, CFO, CRO leave within 12 months. Watch: CFO left 2026-12-06 (1 of 2).',age:'5h',src:'s1',why:'One of the three named roles has changed; the criterion needs two.',obj:'The CRO role has been held on an interim basis since August.'},
+ {co:'Vistula Foods',tk:'VSF · WSE',kind:'Conflict',ev:'Edited on two devices',title:'Target price changed on two devices',sum:'42.00 on studio-mac vs 44.50 on phone, both 2026-12-06',field:'Thesis · Target price',from:'42.00 PLN (studio-mac, 18:02)',to:'44.50 PLN (phone, 18:05)',age:'1d',src:null,why:'Both edits were made before the devices synced.',obj:''},
+ {co:'Danube Logistics',tk:'DLG · BVB',kind:'Update Proposal',ev:'Press release',title:'Catalyst met: Constanța terminal contract',sum:'10-year concession signed, Catalyst 1 can be marked met',field:'Catalyst 1 · Constanța concession',from:'Concession signed by mid-2027.',to:'Met 2026-12-05: 10-year concession signed.',age:'1d',src:'s1',why:'The release states the signing date and term.',obj:'Financial terms are not disclosed yet.'},
+ {co:'Balkan Telecom',tk:'BLT · BSE',kind:'Update Proposal',ev:'AGM resolution',title:'Dividend policy raised to 70% payout',sum:'Payout ratio policy up from 50%; valuation input changes',field:'Valuation · Payout ratio',from:'50% payout',to:'70% payout from FY2026 earnings',age:'2d',src:'s1',why:'AGM resolution 7 sets the new policy.',obj:'Leverage covenant may cap payouts in 2027.'},
+];
+const EVID=[
+ ['Business model & segments','reviewed',18,18,0,0,'Dec 5'],
+ ['Revenue quality','draft',12,11,1,0,'Dec 5'],
+ ['Margins & cost structure','draft',15,15,0,0,'Dec 5'],
+ ['Balance sheet & funding','reviewed',9,9,0,0,'Dec 5'],
+ ['Capital allocation','draft',7,6,0,1,'Dec 5'],
+ ['Management & governance','draft',6,6,0,0,'Dec 5'],
+ ['Valuation','running',0,0,0,0,'now'],
+];
+const FN={
+ s1:['Q3 2026 interim report','p. 4, "Revenue"','verified','Group revenue for the nine months ended 30 September 2026 amounted to PLN 1,840.2m (9M 2025: PLN 1,700.4m).'],
+ c1:['Calculation','calcs/revenue-quality.md#c1','calc','organic growth = (1,840.2 − 87.0) / 1,700.4 − 1 = 3.1%'],
+ s2:['Q3 2026 interim report','note 5, p. 22, "Operating segments"','verified','Aftermarket services revenue amounted to PLN 570.1m (9M 2025: PLN 459.0m), representing 31.0% of Group revenue.'],
+ s3:['Annual report 2025','p. 41, "Strategy"','verified','In 2025 the Group signed five long-term service agreements with rail operators in Poland and Czechia.'],
+ a1:['Analyst note','Call with IR, 2026-11-28','analyst','Two of the five contracts can be broken after 2027 (confirmed by IR).'],
+ c2:['Calculation','calcs/revenue-quality.md#c2','calc','receivable days = 372.6 / 1,840.2 × 273 = 55 → 74 on Q3 run-rate'],
+ s4:['Q3 2026 interim report','p. 9','unverified','Passage not found at this locator. The text may be on another page.'],
+};
+const SIDEBAR={places:[['Inbox','⌂',5,'inbox'],['Coverage','◎',23],['Ideas','✦',41],['Sessions','▶',3],['Library','▤']],
+ pinned:[['ACME Industrials','dossier'],['Northwind Bank'],['Vistula Foods']],
+ sessions:[['ACME · Full deep dive','running','5/7'],['Vistula · Capital alloc.','needs','Needs you'],['Northwind · Quick check','done','done']]};
+/* ---------------- helpers ---------------- */
+const go=(s)=>{st.s=s;st.sel=0;st.pop=false;render()};
+function sidebar(){
+ const v=st.v;
+ const pl=SIDEBAR.places.map(([n,i,c,s])=>`<div class="it ${s&&st.s===s?'on':''}" ${s?`onclick="go('${s}')"`:''}>${v==='B'?'':`<span class="ic">${i}</span>`}${n}${c?`<span class="n ${n==='Inbox'?'need':''}">${c}</span>`:''}</div>`).join('');
+ const pin=SIDEBAR.pinned.map(([n,s])=>`<div class="it ${s&&(st.s==='dossier'||st.s==='note')?'on':''}" ${s?`onclick="go('${s}')"`:''}>${v==='B'?'':'<span class="ic">◆</span>'}${n}</div>`).join('');
+ const se=SIDEBAR.sessions.map(([n,k,m])=>`<div class="it"><span class="ic ${k==='needs'?'warn':k==='running'?'ok':'mut'}"><span class="dot"></span></span><span style="overflow:hidden;text-overflow:ellipsis">${n}</span><span class="n ${k==='needs'?'need':''}">${m}</span></div>`).join('');
+ return `<aside class="sb">${v==='B'?'<div class="brand">Capinaut</div>':`<div class="grp" style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px 4px"><b>Capinaut</b><span class="kbd">⌘K</span></div>`}
+ <div class="grp">${pl}</div><div class="h">Pinned</div><div class="grp" style="padding-top:0">${pin}</div>
+ <div class="h">Live sessions</div><div class="grp" style="padding-top:0">${se}</div>
+ <div class="foot"><span>${v==='B'?'Long-only CEE value':'Mandate: CEE value'}</span><span class="${'ok'}"><span class="dot"></span> studio-mac</span></div></aside>`;
+}
+const status=()=>`<div class="status"><span><b>Overnight</b> 14 Events checked across 23 companies · 9 no impact · 5 need you</span><span style="margin-left:auto">Claude Code · 41% of 5-hour window</span><span>Host: studio-mac</span></div>`;
+const refA=(k)=>{const f=FN[k];const c=f[2]==='verified'?'ok':f[2]==='unverified'?'warn':f[2]==='analyst'?'ana':'calc';return `<span class="ref ${c} cite" data-k="${k}">${k}</span>`};
+/* ================= A ================= */
+function A_inbox(){
+ const it=INBOX[st.sel];
+ return `<div class="top"><span class="crumb"><b>Inbox</b> · 5 need you</span><span class="sp"></span><span class="srch">Search or run a command <span class="kbd" style="margin-left:auto">⌘K</span></span></div>
+ <div class="split"><div class="list">${INBOX.map((x,i)=>`<div class="row ${i===st.sel?'on':''}" onclick="st.sel=${i};render()"><span class="${x.kind==='Conflict'?'warn':'mut'}">${x.kind==='Conflict'?'⚠':'●'}</span><span class="t"><b>${x.co}</b> <span class="mut">· ${x.title}</span></span><span class="a">${x.age}</span><span class="s">${x.kind} · ${x.sum}</span></div>`).join('')}
+ <div style="padding:10px 14px;color:var(--mut);font-size:12px">9 Events had no impact · <u>show</u></div></div>
+ <div class="pane"><div class="mut" style="font-size:12px">${it.co} · ${it.tk} · from ${it.ev}</div><h2>${it.title}</h2>
+ <span class="tag acc">${it.kind}</span> <span class="tag">${it.field}</span>
+ <div class="diff"><div class="lab">${it.kind==='Conflict'?'Two values':'Proposed change to the Thesis'}</div><div class="del">${it.from}</div><div class="add">${it.to}</div></div>
+ <div class="sect">Why</div><div>${it.why}${it.src?' '+refA('s1'):''}</div>
+ ${it.obj?`<div class="sect">Strongest objection</div><div class="q">${it.obj}</div>`:''}
+ <div class="acts">${it.kind==='Conflict'?`<span class="btn pri">Keep 42.00 <span class="kbd">1</span></span><span class="btn">Keep 44.50 <span class="kbd">2</span></span>`:`<span class="btn pri">Accept <span class="kbd">A</span></span><span class="btn">Edit <span class="kbd">E</span></span><span class="btn">Dismiss <span class="kbd">D</span></span>`}<span class="btn">Open Dossier <span class="kbd">O</span></span></div>
+ <div style="margin-top:24px;color:var(--mut);font-size:11.5px"><span class="kbd">J</span> <span class="kbd">K</span> move · <span class="kbd">A</span> accept · <span class="kbd">?</span> all shortcuts</div></div></div>`;
+}
+function A_dossier(){
+ return `<div class="top"><span class="crumb">Coverage › <b>ACME Industrials</b></span><span class="sp"></span><span class="srch">Search or run a command <span class="kbd" style="margin-left:auto">⌘K</span></span></div>
+ <div class="dhead"><h1>ACME Industrials <span class="mut" style="font-size:13px;font-weight:400">ACM · WSE · Industrials</span><span class="tag acc" style="font-size:11px">Covered</span></h1>
+ <div class="facts"><span>Price <b class="mono">38.40 PLN</b></span><span>Mkt cap <b class="mono">2.1bn</b></span><span>Thesis <b>Hold</b> · signed Oct 2</span><span>Mandate <b>CEE value ▾</b></span><span>Last Method run <b>Dec 5</b></span></div>
+ <div class="tabs"><span>Thesis</span><span class="on">Evidence</span><span>Timeline</span><span>Model</span><span>Sessions</span></div></div>
+ <div style="flex:1;overflow:auto;padding:12px 20px">
+ <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><b>Full deep dive</b><span class="mut">· 7 Playbooks · run Dec 5 on studio-mac</span><span style="margin-left:auto" class="btn">Run a Method <span class="kbd">R</span></span></div>
+ <table class="g"><tr><th>Evidence note</th><th>Status</th><th>Citations</th><th>Health</th><th>Updated</th></tr>
+ ${EVID.map((e,i)=>`<tr class="${i===1?'on':''}" ${i===1?`onclick="go('note')"`:''}><td>${e[0]}</td><td>${e[1]==='running'?'<span class="ok"><span class="dot"></span> running</span>':e[1]==='reviewed'?'reviewed':'<span class="mut">draft</span>'}</td><td class="mono">${e[2]||'–'}</td><td>${e[2]?`<span class="ok">✓${e[3]}</span>${e[4]?` <span class="warn">?${e[4]}</span>`:''}${e[5]?` <span class="bad">✗${e[5]}</span>`:''}`:'<span class="mut">…</span>'}</td><td class="mut">${e[6]}</td></tr>`).join('')}</table>
+ <div class="sect">Your notes</div>
+ <table class="g"><tr><td>Call with IR <span class="mut">· Analyst note</span></td><td class="mut">Nov 28</td></tr><tr><td>Plant visit, Katowice <span class="mut">· Field Note</span></td><td class="mut">Nov 14</td></tr></table></div>`;
+}
+function noteBody(ref,cls){ // shared prose, ref() renders citations per direction
+ return `<p>ACME's revenue grew 8.2% in the first nine months of 2026 to PLN 1.84bn${ref('s1')}, but organic growth was only 3.1% once the Q1 acquisition of Kraków Tooling is stripped out${ref('c1')}.</p>
+ <h2>Mix is shifting to services</h2>
+ <p>Aftermarket services, the highest-margin segment, rose to 31% of revenue from 27% a year earlier${ref('s2')}. Management attributes this to the long-term service agreements signed in 2025${ref('s3')}.</p>
+ <p class="anap">I'd discount part of the mix shift: two of the five agreements can be broken after 2027${ref('a1')}.</p>
+ <table class="seg"><tr><th>PLN m</th><th>9M 2025</th><th>9M 2026</th><th>Change</th></tr><tr><td>Equipment</td><td>1,241.4</td><td>1,270.1</td><td>+2.3%</td></tr><tr><td>Aftermarket services</td><td>459.0</td><td>570.1</td><td>+24.2%</td></tr><tr><td><b>Group</b></td><td><b>1,700.4</b></td><td><b>1,840.2</b></td><td><b>+8.2%</b></td></tr></table>
+ <h2>Working capital</h2>
+ <p>Receivable days rose from 61 to 74${ref('c2')}, which the report explains as the timing of a large rail order${ref('s4')}.</p>`;
+}
+function A_note(){
+ const pop=st.pop?(()=>{const f=FN.s2;return `<div class="pop" style="left:440px;top:300px"><div style="display:flex;justify-content:space-between"><b>${f[0]}</b><span class="ok">✓ verified</span></div><div class="mut" style="font-size:11.5px">${f[1]}</div><div style="margin:8px 0;border-left:2px solid var(--acc);padding-left:8px">${f[3]}</div><div class="mut" style="font-size:11.5px"><span class="kbd">↵</span> open in viewer · <span class="kbd">Esc</span> close</div></div>`})():'';
+ return `<div class="top"><span class="crumb">ACME Industrials › Evidence › <b>Revenue quality</b></span><span class="sp"></span><span class="btn">Mark reviewed <span class="kbd">⇧R</span></span><span class="btn">Edit <span class="kbd">E</span></span></div>
+ <div class="note"><div class="prose" style="position:relative" onclick="if(event.target.dataset.k){st.pop=!st.pop;render()}"><div class="inner">
+ <div class="mut" style="font-size:12px;margin-bottom:6px">Evidence note · draft · written by agent Dec 5 · Playbook Revenue quality</div>
+ <h1>Revenue quality</h1>${noteBody(refA)}</div>${pop}</div>
+ <aside class="side"><div style="font-weight:600;margin-bottom:8px">Citations <span class="mut" style="font-weight:400">7</span></div>
+ ${Object.entries(FN).map(([k,f])=>`<div style="display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:12px">${refA(k)}<div><div>${f[0]}</div><div class="mut">${f[1]}</div></div><span class="${f[2]==='verified'?'ok':f[2]==='unverified'?'warn':'mut'}" style="margin-left:auto">${f[2]==='verified'?'✓':f[2]==='unverified'?'?':''}</span></div>`).join('')}
+ <div style="margin-top:12px;font-size:11.5px" class="mut"><span class="ana">▍</span> your passage · <span class="kbd">C</span> cite · <span class="kbd">G</span><span class="kbd">D</span> Dossier</div></aside></div>`;
+}
+/* ================= B ================= */
+function B_inbox(){
+ return `<div class="scroll"><div class="col"><div class="eyebrow">Monday, 7 December · Inbox</div>
+ <h1 class="big">Five things need you this morning.</h1>
+ <p class="lede">Overnight the agent checked 14 Events across 23 companies. Nine had no impact on any Thesis.</p>
+ ${INBOX.map((x,i)=>`<div class="brief ${i===st.sel?'on':''}" onclick="st.sel=${i};render()"><div class="no">${i+1}</div><div><div class="co">${x.co} · ${x.kind}</div><h3>${x.title}</h3>
+ ${i===st.sel?`<p>${x.why}${x.src?'<sup class="sn">1</sup>':''}</p><div class="chg"><s>${x.from}</s><br>${x.to}</div>${x.obj?`<p style="font-size:15.5px;color:var(--mut)"><i>Strongest objection:</i> ${x.obj}</p>`:''}
+ <div class="acts">${x.kind==='Conflict'?'<a>Keep 42.00</a><a>Keep 44.50</a>':'<a>Accept <span class="kbd">A</span></a><a>Edit</a>'}<span class="mut"><a>Dismiss</a></span><span class="mut"><a onclick="go('dossier')">Open Dossier →</a></span></div>`:`<p style="color:var(--mut);font-size:16px">${x.sum}</p>`}
+ </div></div>`).join('')}
+ <div class="quiet">Nine Events with no impact are filed in each company's Timeline. <a style="color:var(--acc)">Read them</a></div></div></div>`;
+}
+function B_dossier(){
+ return `<div class="scroll"><div class="col" style="max-width:820px"><div class="eyebrow">Dossier · ACM · Warsaw · Industrials · Covered</div>
+ <h1 class="big">ACME Industrials</h1><p class="lede" style="margin-bottom:0">Rail and industrial equipment maker; a third of revenue now comes from servicing what it sold.</p>
+ <div class="verdict"><div><small>Thesis</small><b>Hold</b></div><div><small>Price</small><b>38.40</b></div><div><small>Target</small><b>44.00</b></div><div><small>Signed</small><b>2 Oct</b></div></div>
+ <div class="mut" style="font-size:12px">Against Mandate <u>Long-only CEE value</u> · switch with <span class="kbd">M</span></div>
+ <div class="dtabs"><span>Thesis</span><span class="on">Evidence</span><span>Timeline</span><span>Model</span><span>Sessions</span></div>
+ <ul class="toc">${EVID.map((e,i)=>`<li class="${i===1?'on':''}" ${i===1?`onclick="go('note')"`:''}><span class="tt">${e[0]}</span><span class="st">${e[1]==='running'?'<span class="ok">being written…</span>':e[1]}</span><span class="mm">${e[2]?`${e[2]} citations · ${e[3]} checked${e[4]?` · <span class="warn">${e[4]} to check</span>`:''}${e[5]?` · <span class="bad">${e[5]} broken</span>`:''} · ${e[6]}`:'Full deep dive, Playbook 7 of 7, started 12 minutes ago'}</span></li>`).join('')}</ul>
+ <div class="eyebrow" style="margin-top:30px">Your notes</div>
+ <ul class="toc"><li><span class="tt">Call with IR</span><span class="st">28 Nov</span><span class="mm">Analyst note</span></li><li><span class="tt">Plant visit, Katowice</span><span class="st">14 Nov</span><span class="mm">Field Note</span></li></ul></div></div>`;
+}
+function B_note(){
+ let n=0;const order={};const ref=(k)=>{order[k]=++n;const f=FN[k];return `<sup class="sn ${f[2]==='unverified'?'warn':f[2]==='analyst'?'ana':''} cite" data-k="${k}">${n}</sup>`};
+ const body=noteBody(ref);
+ const notes=Object.keys(order).map(k=>{const f=FN[k];return `<div class="snote ${f[2]==='unverified'?'warn':f[2]==='analyst'?'ana':''} ${k==='s2'&&st.pop?'hot':''}" data-k="${k}"><b>${order[k]}</b> ${f[0]}, ${f[1]}. ${f[2]==='verified'?'<span class="ok">✓</span>':f[2]==='unverified'?'<span class="warn">not found at this locator</span>':''}${k==='s2'&&st.pop?`<div style="margin-top:6px;font-family:var(--read);font-size:14px">“${f[3]}”</div><div style="margin-top:4px"><a style="color:var(--acc)">Open document →</a></div>`:''}</div>`}).join('');
+ return `<div class="scroll" onclick="if(event.target.dataset.k){st.pop=!st.pop;render()}"><div class="art"><div><div class="eyebrow">ACME Industrials · Evidence</div><h1>Revenue quality</h1>
+ <div class="byline"><span class="pill">Draft</span><span>Written by the agent, 5 Dec</span><span>Playbook: Revenue quality</span><span><a style="color:var(--acc);font-weight:600">Mark reviewed</a></span><span>Edit <span class="kbd">E</span></span></div>
+ <div class="body">${body}</div></div><div class="margin" style="padding-top:150px">${notes}</div></div></div>`;
+}
+/* ================= C ================= */
+function C_toolbar(extra){return `<div class="tb">${extra}<span class="sp"></span><span class="tbb">⌘K Command</span><span class="tbb">N Field Note</span></div>`}
+function C_inbox(){
+ const it=INBOX[st.sel];
+ return C_toolbar(`<b>Inbox</b><span class="mut">5 need you · 9 no impact</span><span class="tbb">All types ▾</span><span class="tbb">Coverage ▾</span>`)+
+ `<div class="work" style="grid-template-rows:minmax(0,1fr) minmax(0,1.15fr)"><div class="card"><div class="ch">Needs you<span class="mut">sorted by age</span></div><div class="cb"><table class="t"><tr><th>Company</th><th>Type</th><th>Item</th><th>Thesis field</th><th>Source</th><th>Age</th></tr>
+ ${INBOX.map((x,i)=>`<tr class="${i===st.sel?'on':''}" onclick="st.sel=${i};render()"><td><b>${x.co}</b> <span class="mut">${x.tk.split(' ')[0]}</span></td><td><span class="chip ${x.kind==='Conflict'?'warn':'acc'}">${x.kind}</span></td><td>${x.title}</td><td class="mut">${x.field}</td><td class="mut">${x.ev}</td><td class="num">${x.age}</td></tr>`).join('')}</table></div></div>
+ <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:8px;min-height:0"><div class="card"><div class="ch">${it.co} · ${it.title}<span class="sp"></span>${it.kind==='Conflict'?'<span class="tbb pri">Keep 42.00 <span class="kbd">1</span></span><span class="tbb">Keep 44.50 <span class="kbd">2</span></span>':'<span class="tbb pri">Accept <span class="kbd">A</span></span><span class="tbb">Edit <span class="kbd">E</span></span><span class="tbb">Dismiss <span class="kbd">D</span></span>'}</div>
+ <div class="cb pad"><div class="mut" style="margin-bottom:6px">${it.field}</div><div class="diff"><div class="del">− ${it.from}</div><div class="add">+ ${it.to}</div></div>
+ <div style="margin-top:10px"><b>Why.</b> ${it.why}${it.src?'<span class="ref">s1</span>':''}</div>${it.obj?`<div style="margin-top:8px" class="mut"><b style="color:var(--fg)">Strongest objection.</b> ${it.obj}</div>`:''}</div></div>
+ <div class="card"><div class="ch">Source<span class="mut">${it.ev}</span></div><div class="cb doc"><div class="pg">p. 14 · Operating review</div><p>Operating profit (EBIT) for the nine months amounted to PLN 112.3m, <mark>an EBIT margin of 6.1% (9M 2025: 6.4%)</mark>. Utilisation at the Kraków plant was 71% in the third quarter.</p></div></div></div></div>`;
+}
+function C_dossier(){
+ return C_toolbar(`<b>ACME Industrials</b><span class="mut">ACM · WSE</span><span class="chip acc">Covered</span><span class="tbb">Mandate: CEE value ▾</span><span class="tbb">Thesis</span><span class="tbb pri">Evidence</span><span class="tbb">Timeline</span><span class="tbb">Model</span><span class="tbb">Sessions</span>`)+
+ `<div class="work" style="grid-template-rows:auto minmax(0,1fr)"><div class="card"><div class="kv"><div><small>Price</small><b>38.40</b></div><div><small>Mkt cap (PLN)</small><b>2.1bn</b></div><div><small>EV/EBIT</small><b>11.4×</b></div><div><small>Thesis</small><b>Hold</b></div><div><small>Target</small><b>44.00</b></div><div><small>Citations</small><b><span class="ok">65</span>/<span class="warn">1</span>/<span class="bad">1</span></b></div></div></div>
+ <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:8px;min-height:0"><div class="card"><div class="ch">Evidence notes<span class="mut">Full deep dive · Dec 5 · studio-mac</span><span class="sp"></span><span class="tbb">Run a Method <span class="kbd">R</span></span></div><div class="cb"><table class="t"><tr><th>Playbook</th><th>Status</th><th>Cit.</th><th>✓</th><th>?</th><th>✗</th><th>Calcs</th><th>Updated</th></tr>
+ ${EVID.map((e,i)=>`<tr class="${i===1?'on':''}" ${i===1?`onclick="go('note')"`:''}><td>${e[0]}</td><td>${e[1]==='running'?'<span class="chip ok">running 5/7</span>':e[1]==='reviewed'?'<span class="chip">reviewed</span>':'<span class="chip warn" style="color:var(--mut);border-color:var(--line)">draft</span>'}</td><td class="num">${e[2]||''}</td><td class="num ok">${e[3]||''}</td><td class="num warn">${e[4]||''}</td><td class="num bad">${e[5]||''}</td><td class="num">${[3,2,4,1,2,0,''][i]}</td><td class="mut">${e[6]}</td></tr>`).join('')}</table></div></div>
+ <div style="display:grid;grid-template-rows:1fr 1fr;gap:8px;min-height:0"><div class="card"><div class="ch">Thesis Pillars<span class="mut">signed Oct 2</span></div><div class="cb pad" style="line-height:1.7">1 Services mix above 30% <span class="chip ok">holding</span><br>2 Margin recovery to 7.5% <span class="chip warn">proposal in Inbox</span><br>3 Net cash by FY2027 <span class="chip ok">holding</span></div></div>
+ <div class="card"><div class="ch">Your notes</div><div class="cb"><table class="t"><tr><td>Call with IR</td><td class="mut">Analyst note</td><td class="num">Nov 28</td></tr><tr><td>Plant visit, Katowice</td><td class="mut">Field Note</td><td class="num">Nov 14</td></tr></table></div></div></div></div></div>`;
+}
+function C_note(){
+ const ref=(k)=>{const f=FN[k];const c=f[2]==='verified'?'':f[2]==='unverified'?'warn':f[2]==='analyst'?'ana':'calc';return `<span class="ref ${c} ${k==='s2'?'hot':''} cite" data-k="${k}">${k}</span>`};
+ return C_toolbar(`<b>ACME Industrials</b><span class="mut">› Evidence › Revenue quality</span><span class="chip">draft</span><span class="tbb">Mark reviewed <span class="kbd">⇧R</span></span><span class="tbb">Edit <span class="kbd">E</span></span>`)+
+ `<div class="work" style="grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)"><div class="card"><div class="ch">Revenue quality<span class="mut">written by agent · Dec 5 · 7 citations: <span class="ok">5 ✓</span> <span class="warn">1 ?</span> 2 calc</span></div><div class="cb"><div class="prose"><h1>Revenue quality</h1>${noteBody(ref)}</div></div></div>
+ <div class="card"><div class="ch">Document viewer<span class="mut">Q3 2026 interim report · p. 22</span><span class="sp"></span><span class="chip ok">s2 verified</span><span class="tbb">Original PDF ↗</span></div><div class="cb doc">
+ <div class="pg">p. 22 · Notes to the condensed financial statements</div><p><b>Note 5. Operating segments</b></p><p>The Group reports two operating segments: Equipment, which designs and manufactures rolling-stock components and industrial drives, and Aftermarket services, which provides maintenance, spare parts and refurbishment under long-term and ad-hoc agreements.</p>
+ <p>Equipment revenue amounted to PLN 1,270.1m (9M 2025: PLN 1,241.4m). <mark>Aftermarket services revenue amounted to PLN 570.1m (9M 2025: PLN 459.0m), representing 31.0% of Group revenue.</mark></p><p>Segment operating profit is measured before central costs, which amounted to PLN 18.4m in the period (9M 2025: PLN 16.9m).</p>
+ <div class="pg">p. 23</div><p>Inter-segment sales are priced on an arm's-length basis and eliminated on consolidation.</p></div></div></div>`;
+}
+/* ---------------- render ---------------- */
+const R={A:{inbox:A_inbox,dossier:A_dossier,note:A_note},B:{inbox:B_inbox,dossier:B_dossier,note:B_note},C:{inbox:C_inbox,dossier:C_dossier,note:C_note}};
+function palette(){const o=[['Go to','Inbox','G I'],['Go to','ACME Industrials · Dossier','G D'],['Go to','Coverage','G C'],['Actions','Run a Method on ACME Industrials…','R'],['Actions','New Field Note','N'],['Actions','Ask a Side question','⇧/'],['Actions','Switch Mandate','M'],['Companies','Northwind Bank','NWB'],['Companies','Vistula Foods','VSF']];let g='';return `<div class="ov" onclick="st.pal=false;render()"><div class="pal" onclick="event.stopPropagation()"><input value="ac" placeholder="Type a command or company"/>${o.map(([gr,t,k],i)=>{const h=gr!==g?`<div class="g">${gr}</div>`:'';g=gr;return h+`<div class="o ${i===1?'on':''}">${t}<span class="kbd">${k}</span></div>`}).join('')}</div></div>`}
+function help(){const k=[['⌘K','Command palette'],['G I / G C / G D','Go to Inbox, Coverage, Dossier'],['J / K','Next / previous'],['A / E / D','Accept, edit, dismiss'],['O','Open Dossier'],['N','New Field Note'],['R','Run a Method'],['M','Switch Mandate'],['C','Cite'],['⇧R','Mark reviewed'],['?','This list'],['Settings','Rebind any key']];return `<div class="ov" onclick="st.help=false;render()"><div class="help"><h4>Keyboard shortcuts</h4>${k.map(([a,b])=>`<div><span>${b}</span><span class="kbd">${a}</span></div>`).join('')}</div></div>`}
+function render(){
+ const t=st.t||DEF_T[st.v];document.body.className=`v${st.v} ${t}`;
+ document.getElementById('root').innerHTML=`<div class="app">${sidebar()}<main class="main">${R[st.v][st.s]()}${st.v==='B'?'':status()}</main></div>`;
+ document.getElementById('ovl').innerHTML=st.pal?palette():st.help?help():'';
+ const q=new URLSearchParams({v:st.v,s:st.s,t});history.replaceState(null,'','?'+q);
+ document.getElementById('sw').innerHTML=`<button onclick="cyc(-1)">←</button><span class="lab">${st.v} · ${NAMES[st.v]}</span><button onclick="cyc(1)">→</button><span class="sep"></span>${SCREENS.map((s,i)=>`<button class="${st.s===s?'on':''}" onclick="go('${s}')">${i+1} ${s[0].toUpperCase()+s.slice(1)}</button>`).join('')}<span class="sep"></span><button onclick="tog()">${t==='dark'?'☾ Dark':'☀ Light'}</button>`;
+}
+const cyc=(d)=>{const k=['A','B','C'];st.v=k[(k.indexOf(st.v)+d+3)%3];st.t=null;st.pop=false;render()};
+const tog=()=>{const t=st.t||DEF_T[st.v];st.t=t==='dark'?'light':'dark';render()};
+let gPending=false;
+addEventListener('keydown',e=>{
+ if(e.target.matches('input,textarea,[contenteditable]')){if(e.key==='Escape'){st.pal=false;render()}return}
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();st.pal=!st.pal;render();return}
+ if(e.key==='Escape'){st.pal=st.help=st.pop=false;render();return}
+ if(gPending){gPending=false;const m={i:'inbox',d:'dossier'}[e.key.toLowerCase()];if(m)go(m);return}
+ if(e.key==='g'){gPending=true;return}
+ if(e.key==='ArrowRight')cyc(1);else if(e.key==='ArrowLeft')cyc(-1);
+ else if('123'.includes(e.key))go(SCREENS[+e.key-1]);
+ else if(e.key==='t')tog();
+ else if(e.key==='?'){st.help=!st.help;render()}
+ else if(e.key==='j'&&st.s==='inbox'){st.sel=Math.min(INBOX.length-1,st.sel+1);render()}
+ else if(e.key==='k'&&st.s==='inbox'){st.sel=Math.max(0,st.sel-1);render()}
+ else if(e.key==='o'&&st.s==='inbox')go('dossier');
+ else if(e.key==='Enter'&&st.s==='dossier')go('note');
+ else if(e.key==='c'&&st.s==='note'){st.pop=!st.pop;render()}
+});
+render();
+</script></body></html>
