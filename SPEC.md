@@ -822,7 +822,7 @@ If licences cost more than early subscribers carry, launch with the cheap or fre
 
 ## 11. Build order and first milestones
 
-Only orders that were decided are stated as such; dependencies that follow from them are marked "implied". The internal order of workspace v1 features was **not** decided.
+Only orders that were decided are stated as such; dependencies that follow from them are marked "implied". The internal order of workspace v1 features is decided as eight vertical slices in [workspace#12](https://github.com/capinaut/workspace/issues/12): (1) headline: Dossier, one Method run, checked citations, document viewer; (2) write your own; (3) Thesis and sign-off; (4) monitoring and the Inbox; (5) lists at scale; (6) many devices; (7) Models, charts, memo; (8) plugins, settings, first run.
 
 | # | Milestone | Basis |
 |---|---|---|
@@ -876,7 +876,7 @@ Parallel tracks during M1–M6: foundation actions after it exists (#490, [§8.4
 | Harness Pack installer npm package name | #485 wrote `npx <name>` before the name was chosen |
 | User-Agent Capinaut SEC declares to SEC | #478 (SEC requires a declared User-Agent) |
 | Internal layout of the `workspace` monorepo; which repo this spec moves into | #482 named the repos only |
-| Internal build order of workspace v1 features | Not decided |
+| Internal build order of workspace v1 features | Decided in [workspace#12](https://github.com/capinaut/workspace/issues/12) (see §11) |
 | Relay usage cap | #482 says "capped by usage" |
 
 ### 12.4 Deferred by decision
