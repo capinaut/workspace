@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Slice Roadmap</title>
+<style>
+.r{font-family:var(--font-sans);color:var(--foreground);font-size:13px;line-height:1.45}
+.s{display:grid;grid-template-columns:44px 1fr;gap:0 12px;position:relative}
+.s:not(:last-child) .rail::after{content:"";position:absolute;left:21px;top:34px;bottom:-6px;width:2px;background:var(--border)}
+.rail{position:relative}
+.n{width:32px;height:32px;border-radius:50%;border:2px solid var(--foreground);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;margin:4px 0 0 5px;background:var(--background)}
+.s.first .n{background:var(--foreground);color:var(--background)}
+.b{padding:6px 0 16px}
+.t{font-weight:700;font-size:14px}.t small{font-weight:400;color:var(--muted-foreground);margin-left:6px}
+.you{margin:2px 0 6px}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.c{border:1px solid var(--border);border-radius:10px;padding:0 8px;font-size:11px;color:var(--muted-foreground)}
+.c.e{border-style:dashed}
+.s.first .b{background:var(--secondary);border-radius:var(--radius);padding:8px 12px 12px;margin-bottom:12px}
+.leg{display:flex;gap:14px;font-size:11px;color:var(--muted-foreground);margin:0 0 12px 56px;flex-wrap:wrap}
+.leg span::before{content:"";display:inline-block;width:18px;height:10px;border:1px solid var(--border);border-radius:6px;margin-right:5px;vertical-align:-1px}
+.leg .e::before{border-style:dashed}
+</style></head><body><div class="r">
+<div class="leg"><span>screens it lights up</span><span class="e">engine pieces it needs</span></div>
+<div id="L"></div></div>
+<script>
+const S=[
+ ['Headline: checked citations','earns its place','Open a Dossier for a real company, run one Method, watch Results fill in, read the evidence notes with citation health, click a citation and land on the highlighted passage.',['Dossier · Evidence','Results tab','Note reading view','Document viewer','Sessions place'],['Host engine (one Host)','Claude Code adapter','gateway (exists)','research folder store','citation checker','web UI served locally']],
+ ['Write your own','','Edit evidence notes (margin marks), write Analyst notes and Field Notes, cite from the picker or by selecting a passage.',['Note editor','Cite picker','Cite a selection','Field Note capture (N)'],['change record / authorship','analyst markers on disk']],
+ ['Thesis and sign-off','','Draft a Thesis from the evidence against a Mandate, edit the fields, sign it; log a Decision; second Mandate with the switcher.',['Thesis tab','Sign flow','Decision form','Library · Mandates'],['versions and milestones']],
+ ['Monitoring and the Inbox','','Events arrive for covered companies, the agent writes Update Proposals or "no impact", you triage them in the Inbox (now the home screen).',['Inbox (home)','Update Proposal card','Timeline','status line'],['Event streams','scheduled /monitor','queue + limit stops']],
+ ['Lists at scale','','Coverage and Idea lists, Run a Method across a list in the grid, queue under the cap, Trial runs of draft Playbooks, Positions columns.',['Coverage','Ideas','Method grid','Trial run','Library · Methods/Playbooks'],['session queue','usage signals']],
+ ['Many devices','','Desktop app, a second Host, the browser Client from another device, the Monitoring Host, pairing.',['Electron app','Runs-on picker','pairing','offline-Host banner'],['Automerge sync','pairing + relay']],
+ ['Models, charts, memo','','Calculation ledger view, Jupyter Model backend, chart blocks drawn in notes, memo export.',['Model tab','chart blocks','memo export'],['Jupyter backend','.xlsx export']],
+ ['Plugins, settings, first run','','Plugins page, Settings, Usage view, the guided first run.',['Plugins page','Settings','Usage view','First run'],['plugin runtime']],
+];
+document.getElementById('L').innerHTML=S.map(([t,tag,you,scr,eng],i)=>`<div class="s ${i===0?'first':''}"><div class="rail"><div class="n">${i+1}</div></div><div class="b"><div class="t">${t}${tag?`<small>${tag}</small>`:''}</div><div class="you">${you}</div><div class="chips">${scr.map(x=>`<span class="c">${x}</span>`).join('')}${eng.map(x=>`<span class="c e">${x}</span>`).join('')}</div></div></div>`).join('');
+</script></body></html>
