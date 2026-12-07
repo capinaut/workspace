@@ -126,6 +126,10 @@ _Avoid_: report, research run
 A note in a **Dossier** written during a **deep dive**, with every figure cited.
 _Avoid_: report
 
+**Analyst note**:
+A note the analyst writes themselves: dated evidence about one or more companies, or about none, that the agent may read and cite but never change.
+_Avoid_: memo, personal note, Field Note (that is an **Event**)
+
 **Mandate**:
 The investment lens a **Thesis** is judged against, such as "long-term quality value". An analyst may have several.
 _Avoid_: investment thesis, strategy, style
