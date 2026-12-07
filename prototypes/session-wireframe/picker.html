@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- PROTOTYPE — throwaway. "Runs on" picker in the new-session dialog (#9, Q8). ?from=desktop|browser -->
+<html lang="en"><head><meta charset="utf-8"><title>Host Picker</title>
+<style>
+:root{--fg:#222;--mid:#777;--line:#d4d4d4;--fill:#eee;--fill2:#e2e2e2;--dark:#444}
+*{box-sizing:border-box}body{margin:0;background:#f4f4f4;color:var(--fg);font:13px/1.4 system-ui,sans-serif;display:flex;justify-content:center;padding:28px}
+.dlg{width:640px;background:#fff;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.2);overflow:hidden}
+.hd{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between}.hd b{font-size:15px}
+.bd{padding:14px 18px}.lab{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--mid);margin:12px 0 5px}
+.field{border:1px solid var(--line);border-radius:6px;padding:7px 10px;display:flex;justify-content:space-between}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg span{padding:5px 12px}.seg .on{background:var(--dark);color:#fff}
+.menu{border:1px solid var(--dark);border-radius:6px;margin-top:4px;overflow:hidden}
+.opt{display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line)}.opt:last-child{border-bottom:none}
+.opt.sel{background:var(--fill)}.opt.off{color:#aaa}.opt .name{font-weight:600;width:150px}.opt .meta{flex:1;font-size:11px;color:var(--mid)}.opt.off .meta{color:#bbb}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:11px;white-space:nowrap}
+.chip.solid{background:var(--dark);color:#fff;border-color:var(--dark)}
+.ft{padding:12px 18px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+.btn{border:1px solid var(--dark);border-radius:6px;padding:6px 14px;background:var(--dark);color:#fff}
+.note{font-size:11px;color:var(--mid);margin-top:6px}
+.cap{position:fixed;top:6px;left:12px;font-size:11px;color:#888}
+</style></head><body><div class="cap" id="cap"></div><div class="dlg" id="d"></div>
+<script>
+const from = new URLSearchParams(location.search).get('from')||'desktop';
+const hosts = from==='desktop'
+ ? [['studio-mac','This device · Host','1 of 3 slots in use','sel',''],['home-server','Monitoring Host','3 of 3 in use · would wait in queue','',''],['travel-laptop','Host','offline since yesterday','off','']]
+ : [['home-server','Monitoring Host','1 of 3 slots in use','sel',''],['studio-mac','Host','3 of 3 in use · would wait in queue','',''],['travel-laptop','Host','offline since yesterday','off','']];
+document.getElementById('cap').textContent = from==='desktop' ? 'PROTOTYPE · opened on studio-mac (a desktop Host)' : 'PROTOTYPE · opened in a browser Client (not a Host)';
+document.getElementById('d').innerHTML = `
+<div class="hd"><b>New Harness session</b><span class="chip">Esc</span></div>
+<div class="bd">
+ <div class="lab">Company</div><div class="field"><span>ACME Industrials</span><span class="chip">from Dossier</span></div>
+ <div class="lab">What</div><div class="seg"><span class="on">Run a Method</span><span>Run a Playbook</span><span>Ask a question</span></div>
+ <div class="field" style="margin-top:6px"><span>Full deep dive · 7 Playbooks</span><span>▾</span></div>
+ <div class="lab">Harness</div><div class="field"><span>Claude Code <span style="color:var(--mid)">· 41% of 5-hour window used</span></span><span>▾</span></div>
+ <div class="lab">Runs on</div>
+ <div class="field" style="border-color:var(--dark)"><span><b>${hosts[0][0]}</b> <span style="color:var(--mid)">· ${hosts[0][1]}</span></span><span>▴</span></div>
+ <div class="menu">${hosts.map(([n,r,m,c])=>`<div class="opt ${c}"><span class="name">${n}</span><span class="meta">${r} · ${m}</span>${c==='sel'?'<span class="chip solid">default</span>':''}</div>`).join('')}</div>
+ <div class="note">${from==='desktop' ? 'Default: this device, because it is a Host.' : 'Default: the Monitoring Host, because a browser cannot run harnesses.'} The session continues only on the Host you pick.</div>
+</div>
+<div class="ft"><span class="note" style="margin:0">Data Provider tools and writes inside this Dossier run without asking; anything else asks.</span><span class="btn">Start ⏎</span></div>`;
+</script></body></html>

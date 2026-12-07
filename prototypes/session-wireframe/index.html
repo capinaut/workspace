@@ -1,0 +1,74 @@
+<!doctype html>
+<!--
+  PROTOTYPE — throwaway. Harness sessions wireframe for "How Harness sessions appear and are steered"
+  (capinaut/workspace#9). Shell = variant B decided in #8. ?screen=results|transcript|grid|remote
+  Greyscale placeholders only; look and feel belong to the design direction ticket.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>Sessions Wireframe</title>
+<style>
+:root{--fg:#222;--mid:#777;--line:#d4d4d4;--fill:#eee;--fill2:#e2e2e2;--dark:#444}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#fff;color:var(--fg);font:13px/1.4 system-ui,sans-serif}
+.app{display:flex;height:100vh}.side{width:232px;border-right:1px solid var(--line);padding:10px;display:flex;flex-direction:column}
+.side .nav{padding:5px 8px;border-radius:5px;display:flex;justify-content:space-between}.side .nav.on{background:var(--fill);font-weight:600}
+.side .item{padding:4px 8px;display:flex;justify-content:space-between;font-size:12px}.side .item.on{background:var(--fill);border-radius:5px}
+.label{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--mid);margin:12px 0 4px}
+.badge{display:inline-block;min-width:16px;padding:0 5px;border-radius:8px;background:var(--dark);color:#fff;font-size:10px;text-align:center}
+main{flex:1;min-width:0;overflow:auto;padding:16px 20px}.small{font-size:11px}.muted{color:var(--mid)}
+.box{border:1px solid var(--line);border-radius:6px}.bar{height:8px;background:var(--fill2);border-radius:4px;margin:6px 0}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:11px;margin-right:4px;white-space:nowrap}
+.chip.solid{background:var(--dark);color:#fff;border-color:var(--dark)}
+h1{font-size:18px;margin:0 0 2px}h2{font-size:14px;margin:0 0 6px}
+.shead{display:flex;align-items:flex-start;gap:12px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.stabs{display:flex;gap:4px;margin:10px 0 14px;border-bottom:1px solid var(--line)}.stabs div{padding:6px 12px;border-bottom:2px solid transparent;margin-bottom:-1px}.stabs .on{border-color:var(--dark);font-weight:600}
+.pb{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid var(--line)}.pb:last-child{border-bottom:none}
+.dot{width:12px;height:12px;border-radius:50%;border:2px solid var(--dark);flex:none}.dot.full{background:var(--dark)}.dot.half{background:linear-gradient(90deg,var(--dark) 50%,#fff 50%)}.dot.empty{border-style:dashed;border-color:#aaa}
+.ask{border:2px solid var(--dark);border-radius:6px;padding:10px 12px;margin:12px 0}
+.composer{border:1px solid var(--line);border-radius:6px;padding:10px;color:var(--mid);margin-top:12px;display:flex;justify-content:space-between}
+.msg{margin:10px 0}.msg .who{font-size:11px;color:var(--mid);margin-bottom:2px}.tool{border:1px dashed var(--line);border-radius:5px;padding:5px 8px;font-size:11px;color:var(--mid);margin:4px 0}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--line);padding:6px 8px;text-align:left;font-size:12px}th{font-size:11px;color:var(--mid);font-weight:500;background:#fafafa}
+.cell{display:flex;align-items:center;gap:6px}
+.banner{border:1px dashed var(--dark);border-radius:6px;padding:8px 10px;margin:10px 0;display:flex;gap:10px;align-items:center}
+.tag{position:fixed;bottom:4px;left:244px;font-size:10px;color:#999}
+</style></head><body><div id="root"></div>
+<script>
+const scr = new URLSearchParams(location.search).get('screen')||'results';
+const bars=(n,w=100)=>Array.from({length:n},(_,i)=>`<div class="bar" style="width:${w-(i*9)%35}%"></div>`).join('');
+const side = `<nav class="side"><div style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><div style="width:22px;height:22px;border-radius:6px;background:var(--dark)"></div><b>Capinaut</b></div>
+<div class="box muted" style="padding:5px 8px;margin-bottom:10px">Search or jump… <span style="float:right">⌘K</span></div>
+<div class="nav"><span>Inbox</span><span class="badge">4</span></div><div class="nav"><span>Coverage</span></div><div class="nav"><span>Ideas</span></div>
+<div class="nav on"><span>Sessions</span><span class="badge">1</span></div><div class="nav"><span>Library</span></div>
+<div class="label">Pinned Dossiers</div><div class="item"><span>ACME Industrials</span><span class="badge">2</span></div><div class="item"><span>GAMMA Retail</span></div>
+<div class="label">Sessions · 3 of 3 slots on home-server</div>
+<div class="item ${scr==='results'||scr==='transcript'?'on':''}"><span>ACME · Full deep dive</span><span class="badge">!</span></div>
+<div class="item ${scr==='grid'?'on':''}"><span>Core · Small deep dive ×8</span><span class="small muted">3/8</span></div>
+<div class="item ${scr==='remote'?'on':''}"><span>DELTA · question</span><span class="small muted">studio-mac</span></div>
+<div class="item muted"><span>Queued: 5 deep dives</span></div>
+<div style="flex:1"></div><div class="item muted">Settings · Plugins · Usage</div></nav>`;
+const head = (title, sub, chips) => `<div class="shead"><div style="flex:1"><h1>${title}</h1><div class="small muted">${sub}</div></div><div>${chips}</div></div>`;
+const tabs = on => `<div class="stabs">${['Results','Transcript'].map(t=>`<div class="${t===on?'on':''}">${t}</div>`).join('')}</div>`;
+const steps = [['full','Business model','12 of 12 citations verified · 2 calcs'],['full','Capital review','34 of 35 verified · 1 unresolved'],['full','Margins','18 of 18 verified'],['half','Valuation','writing… 6 citations so far'],['empty','Management','waiting'],['empty','Risks','waiting'],['empty','Peer check','waiting']];
+const screens = {
+results: () => head('ACME Industrials · Full deep dive','Method "Full deep dive" · 7 Playbooks · on home-server · Claude Code · started 09:40','<span class="chip solid">Needs you</span><span class="chip">Stop</span>') + tabs('Results') +
+ `<div class="ask"><div class="small"><b>Playbook "Valuation" asks you:</b></div><div style="margin:4px 0">Which share count should I use: basic or diluted including the 2026 convertible?</div><span class="chip">Basic</span><span class="chip">Diluted</span><span class="chip">Reply…</span></div>
+ <div style="display:flex;gap:16px"><div style="flex:2"><div class="label" style="margin-top:0">Playbooks → evidence notes</div><div class="box">${steps.map(([d,n,h])=>`<div class="pb"><span class="dot ${d}"></span><b style="width:130px">${n}</b><span class="small muted" style="flex:1">${h}</span>${d==='full'?'<span class="chip">Open note</span>':''}</div>`).join('')}</div></div>
+ <div style="flex:1"><div class="label" style="margin-top:0">Collected so far</div><div class="box" style="padding:10px"><div class="small">3 evidence notes · 64 of 65 citations verified</div><div class="small">5 calcs in the ledger</div><div class="small">4 open questions</div><div class="small">1 contradiction found</div></div>
+ <div class="label">Next</div><div class="box" style="padding:10px"><span class="chip">Draft a Thesis</span><div class="small muted" style="margin-top:6px">enabled when the Method is complete</div></div></div></div>
+ <div class="composer"><span>Message this session… (queued after the current Playbook)</span><span>⏎</span></div>`,
+transcript: () => head('ACME Industrials · Full deep dive','Method "Full deep dive" · on home-server · Claude Code','<span class="chip solid">Needs you</span><span class="chip">Stop</span>') + tabs('Transcript') +
+ `<div class="msg"><div class="who">You · 09:40</div>Run Full deep dive on ACME.</div>
+ <div class="msg"><div class="who">Agent</div>${bars(2,70)}</div><div class="tool">get_facts · ACME · Revenue, EBIT · FY2021–FY2025 → recorded as source blocks</div><div class="tool">read_document · 10-K 2025 · section "Liquidity" → 3 passages</div><div class="tool">calc c4 · net debt / EBITDA → ledger</div>
+ <div class="msg"><div class="who">Agent</div>${bars(3,80)}</div><div class="tool">write · notes/2026-12-07-capital-review.md (34 citations)</div>
+ <div class="ask"><div class="small"><b>Question from the agent</b></div>Which share count should I use: basic or diluted including the 2026 convertible?</div>
+ <div class="composer"><span>Reply…</span><span>⏎</span></div>`,
+grid: () => head('Coverage list "Core" · Small deep dive','Method "Small deep dive" × 8 companies · one Harness session per company · 3 run at once, the rest wait','<span class="chip">Pause queue</span><span class="chip">Stop all</span>') +
+ `<div class="banner small">3 of 3 session slots in use on home-server · 5 deep dives waiting · Claude Code limit: 41% of 5-hour window used, resets 14:00</div>
+ <table><tr><th>Company</th><th>Business model</th><th>Capital review</th><th>Valuation</th><th>Status</th></tr>
+ ${[['ACME','full','full','full','Done · 52/52'],['GAMMA','full','full','half','Running'],['DELTA','full','half','empty','Running'],['EPSILON','half','empty','empty','Needs you'],['ZETA','empty','empty','empty','Waiting'],['ETA','empty','empty','empty','Waiting'],['THETA','empty','empty','empty','Waiting'],['IOTA','empty','empty','empty','Failed · limit reached']].map(([c,...r])=>`<tr><td><b>${c}</b></td>${r.slice(0,3).map(d=>`<td><div class="cell"><span class="dot ${d}"></span><span class="small muted">${d==='full'?'✓ 18/18':d==='half'?'writing':'—'}</span></div></td>`).join('')}<td class="small">${r[3]}</td></tr>`).join('')}</table>
+ <div class="small muted" style="margin-top:8px">Click a cell → the evidence note. Click a row → that company's session.</div>`,
+remote: () => head('DELTA Energy · question','Free conversation · started on studio-mac · Codex','<span class="chip">studio-mac offline</span>') +
+ `<div class="banner small"><b>This session continues only on studio-mac</b>, which is offline. You can read it here; replies are possible when studio-mac is back.</div>
+ <div class="msg"><div class="who">You · yesterday</div>How exposed is DELTA to the new windfall tax?</div><div class="msg"><div class="who">Agent</div>${bars(4,85)}</div>
+ <div class="composer" style="opacity:.5"><span>Replies paused until studio-mac is online</span><span>⏎</span></div>`,
+};
+document.getElementById('root').innerHTML = `<div class="app">${side}<main>${screens[scr]()}</main></div><div class="tag">PROTOTYPE · placeholders only · ${scr}</div>`;
+</script></body></html>
