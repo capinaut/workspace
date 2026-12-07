@@ -43,6 +43,14 @@ _Avoid_: Cursor
 One conversation or run of a **Harness**, started on one **Host**; its transcript is visible everywhere but it continues only on that Host.
 _Avoid_: thread (in docs), chat
 
+**Side question**:
+A short **Harness session** about what the analyst is looking at, asked on the side; it writes nothing to the **Dossier**, and its answer can be added as context to another session.
+_Avoid_: side chat, quick chat
+
+**Trial run**:
+Running a draft **Playbook** or **Method** on a chosen company to see what it produces; it writes nothing to the **Dossier**, and its output is shown next to the current **evidence note** for comparison.
+_Avoid_: shadow mode, test run, dry run
+
 **Harness Pack**:
 What installs into a stock **Harness** used outside the workspace: skills, **Data Provider** connections and standing instructions.
 _Avoid_: plugin pack, Claude plugin, Workspace Plugin
@@ -91,7 +99,7 @@ A named point in an item's **version history**, such as a signed **Thesis** vers
 One step of the research flow: Discover, Deep dive, Thesis, Decision, Monitor, Revisit.
 
 **Coverage**:
-The companies an analyst actively follows; only their **Events** are collected, and only those with a live **Thesis** go through **Monitoring**. It belongs to the analyst's identity, not to a device.
+The companies an analyst actively follows. It belongs to the analyst's identity, not to a device.
 _Avoid_: watchlist, portfolio
 
 **Idea list**:
@@ -99,7 +107,7 @@ Candidate companies not yet covered, gathered from the idea inbox, saved screens
 _Avoid_: watchlist, screener
 
 **Dossier**:
-Everything about one company the analyst has researched, covered or not; the hub of the workspace. There is one per company, and adding the company to **Coverage** moves nothing.
+Everything about one covered company; the hub of the workspace. There is one per company.
 _Avoid_: company page, project, folder
 
 **Method**:
