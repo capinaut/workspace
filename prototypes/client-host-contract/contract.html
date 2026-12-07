@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Client Host Contract</title>
+<style>
+.d{font-family:var(--font-sans);color:var(--foreground);font-size:12px;line-height:1.4}
+.row{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.col{flex:1 1 200px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.box{border:1.5px solid var(--foreground);border-radius:var(--radius);padding:8px 10px;background:var(--card)}
+.box.dash{border-style:dashed;color:var(--muted-foreground)}
+.box b{display:block;font-size:13px;margin-bottom:2px}
+.box ul{margin:4px 0 0;padding-left:16px}.box li{margin:1px 0}
+.wire{flex:0 1 210px;display:flex;flex-direction:column;justify-content:center;gap:6px;min-width:170px}
+.arrow{border-top:2px solid var(--foreground);position:relative;margin:4px 0 2px}
+.arrow.r::after{content:"";position:absolute;right:-2px;top:-6px;border:5px solid transparent;border-left:8px solid var(--foreground)}
+.arrow.l::before{content:"";position:absolute;left:-2px;top:-6px;border:5px solid transparent;border-right:8px solid var(--foreground)}
+.lab{font-size:11px;color:var(--muted-foreground)}
+.lab b{color:var(--foreground)}
+.ws{text-align:center;font-weight:600;font-size:11px;border:1px solid var(--border);border-radius:12px;padding:2px 8px}
+.note{font-size:11px;color:var(--muted-foreground);margin-top:10px}
+</style></head><body><div class="d">
+<div class="row">
+ <div class="col">
+  <div class="box"><b>Web UI (browser)</b>no copy of the data<ul><li>view caches only (atoms)</li><li>CodeMirror sends edits as text changes</li><li>shows what the Host says: citation health, authorship</li></ul></div>
+  <div class="box dash"><b>iPhone (later)</b>same contract, same client code</div>
+ </div>
+ <div class="wire">
+  <div class="ws">one WebSocket per Host · typed contract</div>
+  <div class="lab"><b>commands</b>: create Dossier, start / answer / message / stop session, edit text, pin</div>
+  <div class="arrow r"></div>
+  <div class="arrow l"></div>
+  <div class="lab"><b>subscriptions</b>: snapshot, then numbered updates; resume after a drop; live session text as deltas</div>
+ </div>
+ <div class="col">
+  <div class="box"><b>Host engine</b><ul><li>contract handlers: adds <i>who</i> and <i>which device</i> to every write</li><li>Automerge: the only copy that's edited</li><li>citation checker (via gateway)</li><li>Claude Code adapter → harness session</li><li>research folder on disk (readable copy)</li></ul></div>
+  <div class="box"><b>Gateway</b> (exists)<ul><li>CEEWire · Capinaut SEC</li><li>keys, provenance log, calc</li></ul></div>
+ </div>
+</div>
+<div class="note">Slice 1: browser and Host on the same machine (loopback + one-time token). Slice 6 adds other devices over LAN / VPN / relay on the same contract.</div>
+</div></body></html>

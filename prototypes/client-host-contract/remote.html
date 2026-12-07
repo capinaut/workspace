@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Remote Clients</title>
+<style>
+.d{font-family:var(--font-sans);color:var(--foreground);font-size:12px;line-height:1.4}
+.pan{display:flex;gap:12px;flex-wrap:wrap}
+.p{flex:1 1 300px;min-width:0;border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px}
+.p h4{margin:0 0 8px;font-size:13px}
+.p h4 small{font-weight:400;color:var(--muted-foreground);margin-left:6px}
+.ln{display:flex;align-items:center;gap:6px;margin:6px 0}
+.bx{border:1.5px solid var(--foreground);border-radius:var(--radius);padding:4px 8px;background:var(--card);white-space:nowrap;font-weight:600}
+.bx.dash{border-style:dashed;font-weight:400}
+.w{flex:1;min-width:30px;text-align:center;font-size:10px;color:var(--muted-foreground);border-bottom:2px solid var(--foreground);padding-bottom:1px}
+.w.out{border-bottom-style:dashed}
+.cap{font-size:11px;color:var(--muted-foreground);margin-top:6px}
+.cols{display:flex;gap:12px;margin-top:12px;flex-wrap:wrap}
+.c{flex:1 1 210px;min-width:0}
+.c b{display:block;font-size:12px;margin-bottom:3px}
+.c ul{margin:0;padding-left:16px}.c li{margin:2px 0}
+.tag{display:inline-block;border:1px solid var(--border);border-radius:10px;padding:0 7px;font-size:10px;color:var(--muted-foreground);margin-left:4px}
+</style></head><body><div class="d">
+<div class="pan">
+ <div class="p"><h4>Slice 1<small>same machine</small></h4>
+  <div class="ln"><span class="bx">Browser</span><span class="w">ws · loopback · one-time token</span><span class="bx">Host</span></div>
+  <div class="cap">Nothing leaves the machine.</div>
+ </div>
+ <div class="p"><h4>Slice 6 and later<small>over the internet</small></h4>
+  <div class="ln"><span class="bx">Phone / browser</span><span class="w">wss</span><span class="bx dash">Relay</span><span class="w out">dials out</span><span class="bx">Host</span></div>
+  <div class="ln"><span class="bx">Laptop on VPN</span><span class="w">wss · Tailscale or LAN</span><span class="bx">Host</span></div>
+  <div class="cap">The relay forwards encrypted bytes and can't read them. No open port at home.</div>
+ </div>
+</div>
+<div class="cols">
+ <div class="c"><b>Stays exactly the same</b><ul>
+  <li>the typed contract: every subscription and command</li>
+  <li>snapshot, then numbered updates, resume after a drop</li>
+  <li>Host stamps <i>who</i> and <i>which device</i> on every write</li>
+  <li>capabilities per connection</li>
+  <li>Host checks citations; Clients only display</li></ul></div>
+ <div class="c"><b>Gets swapped in</b><ul>
+  <li>address: loopback becomes LAN, VPN or relay</li>
+  <li>sign-in: one-time token becomes a paired device key, revocable per device</li>
+  <li>offline: pause editing becomes a queue of edits sent on reconnect</li></ul></div>
+ <div class="c"><b>Built into slice 1 so the swap is cheap</b><ul>
+  <li>sign-in is a step on the connection, never "it's loopback, so trust it"</li>
+  <li>every command carries a request id, so a retry on a flaky network doesn't create two Dossiers</li>
+  <li>each text change says which version it was made against</li>
+  <li>nothing assumes Client and Host share a disk</li></ul></div>
+</div>
+</div></body></html>
