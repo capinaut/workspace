@@ -1,0 +1,148 @@
+<!doctype html>
+<!-- PROTOTYPE — throwaway playground for "Note editing model" (capinaut/workspace#11): authorship display, editing without Markdown, citing a selected passage. -->
+<html lang="en"><head><meta charset="utf-8"><title>Note Playground</title>
+<style>
+  .pg{font-family:var(--font-sans);color:var(--foreground);font-size:13px;line-height:1.5}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:12px;flex-wrap:wrap}
+  .tabs button{background:none;border:none;border-bottom:2px solid transparent;padding:7px 12px;color:var(--muted-foreground);cursor:pointer;font:inherit}
+  .tabs button.on{color:var(--foreground);border-color:var(--foreground);font-weight:600}
+  .panel{display:none}.panel.on{display:block}
+  .hint{font-size:12px;color:var(--muted-foreground);margin:0 0 10px}
+  .seg{display:inline-flex;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin:0 0 12px;flex-wrap:wrap}
+  .seg button{background:none;border:none;padding:5px 10px;font:inherit;font-size:12px;color:var(--foreground);cursor:pointer;border-right:1px solid var(--border)}
+  .seg button:last-child{border-right:none}.seg button.on{background:var(--foreground);color:var(--background)}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
+  /* authorship */
+  .note h4{margin:0 0 8px;font-size:14px}
+  .para{position:relative;padding:3px 8px 3px 18px;margin:2px 0;border-radius:4px;cursor:default}
+  .para .who{display:none;position:absolute;left:-2px;top:3px;font-size:10px;font-weight:600;color:var(--muted-foreground);width:16px;text-align:center}
+  .m-margin .para::before{content:"";position:absolute;left:4px;top:6px;bottom:6px;width:4px;border-radius:2px}
+  .m-margin .para.agent::before{background:repeating-linear-gradient(180deg,var(--muted-foreground) 0 3px,transparent 3px 6px)}
+  .m-margin .para.you::before{background:var(--foreground)}
+  .m-tint .para.you{background:var(--secondary)}
+  .m-initials .para .who{display:block}
+  .m-hidden.reveal .para.you{background:var(--secondary)}
+  .m-hidden.reveal .para.agent::after{content:"agent";position:absolute;right:6px;top:3px;font-size:10px;color:var(--muted-foreground)}
+  .tip{position:absolute;z-index:3;background:var(--popover);color:var(--popover-foreground);border:1px solid var(--border);border-radius:var(--radius);padding:6px 10px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.15);pointer-events:none;white-space:nowrap}
+  .cite{display:inline-block;border:1px solid var(--foreground);border-radius:3px;font-size:10px;line-height:14px;padding:0 4px;margin:0 2px;vertical-align:1px;user-select:all;cursor:pointer}
+  .legend{display:flex;gap:14px;font-size:11px;color:var(--muted-foreground);margin-top:10px;flex-wrap:wrap}
+  /* editor */
+  .tb{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;align-items:center}
+  .tb button,.tb select{background:var(--card);border:1px solid var(--border);border-radius:6px;padding:3px 9px;font:inherit;font-size:12px;color:var(--foreground);cursor:pointer}
+  .tb .sep{width:1px;height:20px;background:var(--border);margin:0 4px}
+  .ed{min-height:170px;outline:none;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
+  .ed h2{font-size:16px;margin:6px 0}.ed p{margin:6px 0}.ed table{border-collapse:collapse;margin:6px 0}.ed td,.ed th{border:1px solid var(--border);padding:3px 8px;min-width:60px}
+  .md{display:none;white-space:pre-wrap;font-family:var(--font-mono);font-size:12px;background:var(--code-background);border-radius:var(--radius);padding:10px 12px;margin-top:8px;border:1px solid var(--border)}
+  .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--muted-foreground)}
+  /* cite from doc */
+  .two{display:flex;gap:12px;flex-wrap:wrap}.two>div{flex:1 1 300px;min-width:0}
+  .doc{font-family:Georgia,serif;font-size:13px;max-height:260px;overflow:auto}
+  .doc p{margin:0 0 8px}
+  .citebar{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}
+  .btn{border:1px solid var(--foreground);background:var(--foreground);color:var(--background);border-radius:6px;padding:4px 12px;font:inherit;font-size:12px;cursor:pointer}
+  .btn:disabled{opacity:.35;cursor:not-allowed}
+  .fn{font-family:var(--font-mono);font-size:11px;color:var(--muted-foreground);border-top:1px solid var(--border);margin-top:8px;padding-top:6px;word-break:break-word}
+  .q{border-left:3px solid var(--foreground);padding-left:8px;margin:6px 0}
+  .tag{font-size:11px;color:var(--muted-foreground);margin-top:12px}
+</style></head><body>
+<div class="pg">
+ <div class="tabs"><button class="on" data-t="a">1 · Who wrote what</button><button data-t="e">2 · Editing without Markdown</button><button data-t="c">3 · Cite from a document</button></div>
+
+ <div class="panel on" id="p-a">
+  <p class="hint">Switch between four ways of showing authorship. Hover any paragraph to see who changed it, when and from which device.</p>
+  <div class="seg" id="aseg"><button class="on" data-m="m-margin">Margin marks</button><button data-m="m-tint">Tint your text</button><button data-m="m-initials">Initials</button><button data-m="m-hidden">Hidden until asked</button></div>
+  <div class="card note m-margin" id="anote" style="position:relative">
+   <h4>Capital review · ACME Industrials</h4>
+   <div class="para agent" data-w="Claude Code (agent) · 7 Dec 09:52 · home-server"><span class="who">AI</span>Net debt rose to EUR 412m at the end of Q3<span class="cite">4</span>, up from EUR 365m a year earlier<span class="cite">5</span>, mainly from the Brno acquisition.</div>
+   <div class="para agent" data-w="Claude Code (agent) · 7 Dec 09:53 · home-server"><span class="who">AI</span>Leverage stands at 2.1× net debt to EBITDA<span class="cite">c3</span>, within the 3.5× covenant.</div>
+   <div class="para you" data-w="You · 7 Dec 14:02 · studio-mac (edited the agent's sentence)"><span class="who">You</span>Covenant headroom is thinner than it looks: the covenant uses adjusted EBITDA before IFRS 16, which gives 2.6×<span class="cite">c8</span>.</div>
+   <div class="para agent" data-w="Claude Code (agent) · 7 Dec 09:55 · home-server"><span class="who">AI</span>The 2027 bond (EUR 250m) is the next maturity; management says refinancing talks have started<span class="cite">9</span>.</div>
+   <div class="para you" data-w="You · 7 Dec 14:10 · iPhone"><span class="who">You</span>CFO sounded relaxed about refinancing on the call; see my Field Note<span class="cite">n2</span>.</div>
+   <div id="revealrow" class="legend" style="display:none"><button class="btn" id="reveal">Show authorship (hold ⌥ / Alt)</button></div>
+   <div class="legend" id="leg"></div>
+  </div>
+ </div>
+
+ <div class="panel" id="p-e">
+  <p class="hint">Format with the toolbar or shortcuts (Ctrl/⌘ B, I). No Markdown needed. Toggle "What is saved" to see the file the agent reads. Font and size are your reading settings, not part of the note.</p>
+  <div class="tb">
+   <button data-c="bold"><b>B</b></button><button data-c="italic"><i>I</i></button>
+   <button data-c="h2">Heading</button><button data-c="ul">• List</button><button data-c="ol">1. List</button>
+   <span class="sep"></span><button data-c="table">Table</button><button data-c="cite">Cite…</button><button data-c="chart">Chart block</button>
+   <span class="sep"></span><button id="mdt">What is saved ▾</button>
+  </div>
+  <div class="ed" id="ed" contenteditable="true">
+   <h2>Covenant headroom</h2>
+   <p>The covenant tests <b>adjusted EBITDA before IFRS 16</b><span class="cite" contenteditable="false">c8</span>, which gives 2.6× rather than 2.1×.</p>
+   <p>Select some text and try the toolbar.</p>
+  </div>
+  <div class="md" id="md"></div>
+  <div class="row">Reading settings (yours, every note):
+   <label>Font <select id="ff"><option value="var(--font-sans)">Sans</option><option value="Georgia,serif">Serif</option><option value="var(--font-mono)">Mono</option></select></label>
+   <label>Size <input type="range" id="fs" min="12" max="18" value="14"></label><span id="fsv">14 px</span></div>
+ </div>
+
+ <div class="panel" id="p-c">
+  <p class="hint">Select a passage in the document. "Cite selection" lights up; it drops the quote into your note with a recorded source.</p>
+  <div class="two">
+   <div class="card"><div class="hint" style="margin-bottom:6px"><b>Document viewer</b> · ACME 10-Q Q3 2026 · p. 14 "Liquidity"</div>
+    <div class="doc" id="doc">
+     <p>As of 30 September 2026 the Group's net financial debt amounted to EUR 412.3 million, compared with EUR 365.1 million at 30 September 2025.</p>
+     <p>The increase mainly reflects the cash consideration paid for the acquisition of Brno Precision s.r.o. in June 2026.</p>
+     <p>The senior unsecured notes of EUR 250 million mature in May 2027. The Board has mandated two banks to explore refinancing options.</p>
+     <p>Covenants under the revolving credit facility are tested semi-annually on adjusted EBITDA excluding the effects of IFRS 16.</p>
+    </div>
+    <div class="citebar"><button class="btn" id="citebtn" disabled>Cite selection</button><span class="hint" style="margin:0">into</span>
+     <select id="target" class="tb" style="border:1px solid var(--border);border-radius:6px;padding:3px 6px;background:var(--card);color:var(--foreground);font:inherit;font-size:12px"><option>Analyst note · Covenant headroom</option><option>New Field Note</option><option>Evidence note · Capital review</option></select></div>
+   </div>
+   <div class="card"><div class="hint" style="margin-bottom:6px"><b id="tname">Analyst note · Covenant headroom</b></div><div id="nbody"><p style="margin:0">The covenant tests adjusted EBITDA before IFRS 16<span class="cite">c8</span>.</p></div><div class="fn" id="fns">[^c8]: calc=calcs/2026-12-07-covenant.md#c8</div></div>
+  </div>
+ </div>
+ <div class="tag">PROTOTYPE · throwaway · for the note editing ticket</div>
+</div>
+<script>
+(function(){
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+$$('.tabs button').forEach(b=>b.onclick=()=>{$$('.tabs button').forEach(x=>x.classList.toggle('on',x===b));$$('.panel').forEach(p=>p.classList.toggle('on',p.id==='p-'+b.dataset.t));});
+// authorship
+const note=$('#anote'), legends={'m-margin':'<span>┊ dotted: written by the agent</span><span>┃ solid: written or edited by you</span>','m-tint':'<span>Shaded: written or edited by you</span><span>Plain: written by the agent</span>','m-initials':'<span>AI: agent</span><span>You: you</span>','m-hidden':'<span>Nothing shown while reading; reveal on demand</span>'};
+function setM(m){note.className='card note '+m;$('#leg').innerHTML=legends[m];$('#revealrow').style.display=m==='m-hidden'?'flex':'none';$$('#aseg button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));}
+$$('#aseg button').forEach(b=>b.onclick=()=>setM(b.dataset.m)); setM('m-margin');
+$('#reveal').onclick=()=>note.classList.toggle('reveal');
+addEventListener('keydown',e=>{if(e.key==='Alt')note.classList.add('reveal')});addEventListener('keyup',e=>{if(e.key==='Alt')note.classList.remove('reveal')});
+let tip=null;
+$$('.para').forEach(p=>{p.onmouseenter=()=>{tip=document.createElement('div');tip.className='tip';tip.textContent=p.dataset.w;note.appendChild(tip);tip.style.left='18px';tip.style.top=(p.offsetTop-30)+'px';};p.onmouseleave=()=>{tip&&tip.remove();tip=null;};});
+// editor
+const ed=$('#ed'); let n=10;
+$$('.tb button[data-c]').forEach(b=>b.onmousedown=e=>{e.preventDefault();const c=b.dataset.c;ed.focus();
+ if(c==='bold'||c==='italic')document.execCommand(c);
+ else if(c==='h2')document.execCommand('formatBlock',false,'h2');
+ else if(c==='ul')document.execCommand('insertUnorderedList');
+ else if(c==='ol')document.execCommand('insertOrderedList');
+ else if(c==='table')document.execCommand('insertHTML',false,'<table><tr><th>Metric</th><th>FY2025</th></tr><tr><td>&nbsp;</td><td>&nbsp;</td></tr></table><p><br></p>');
+ else if(c==='cite')document.execCommand('insertHTML',false,`<span class="cite" contenteditable="false">s${n++}</span>&nbsp;`);
+ else if(c==='chart')document.execCommand('insertHTML',false,'<p><i>[chart block: drawn here; its data points cite sources]</i></p>');
+ renderMd();});
+function md(node){let o='';node.childNodes.forEach(ch=>{if(ch.nodeType===3){o+=ch.textContent.replace(/\s+/g,' ');return;}const t=ch.tagName;
+ if(ch.classList&&ch.classList.contains('cite')){o+=`[^${ch.textContent}]`;return;}
+ if(t==='B'||t==='STRONG')o+=`**${md(ch)}**`;else if(t==='I'||t==='EM')o+=`*${md(ch)}*`;
+ else if(t==='H2')o+=`\n## ${md(ch).trim()}\n`;else if(t==='P'||t==='DIV')o+=`\n${md(ch).trim()}\n`;
+ else if(t==='UL')ch.querySelectorAll(':scope>li').forEach(li=>o+=`\n- ${md(li).trim()}`),o+='\n';
+ else if(t==='OL')ch.querySelectorAll(':scope>li').forEach((li,i)=>o+=`\n${i+1}. ${md(li).trim()}`),o+='\n';
+ else if(t==='TABLE'){const rows=[...ch.querySelectorAll('tr')].map(r=>'| '+[...r.children].map(c=>md(c).trim()||' ').join(' | ')+' |');o+='\n'+rows[0]+'\n|'+rows[0].split('|').slice(1,-1).map(()=>'---|').join('')+'\n'+rows.slice(1).join('\n')+'\n';}
+ else if(t==='BR')o+='\n';else o+=md(ch);});return o;}
+function renderMd(){const cites=[...ed.querySelectorAll('.cite')].map(c=>c.textContent);$('#md').textContent=('---\nkind: note\nwritten_by: analyst\n---\n'+md(ed).replace(/\n{3,}/g,'\n\n').trim()+'\n\n'+cites.map(c=>`[^${c}]: ${c.startsWith('c')?'calc=calcs/…#'+c:'provider=ceewire; doc=…; locator=…'}`).join('\n'));}
+ed.addEventListener('input',renderMd); renderMd();
+$('#mdt').onclick=()=>{const m=$('#md');m.style.display=m.style.display==='block'?'none':'block';};
+$('#ff').onchange=e=>ed.style.fontFamily=e.target.value;
+$('#fs').oninput=e=>{ed.style.fontSize=e.target.value+'px';$('#fsv').textContent=e.target.value+' px';}; ed.style.fontSize='14px';
+// cite from doc
+const doc=$('#doc'), btn=$('#citebtn'); let sel='', k=7;
+document.addEventListener('selectionchange',()=>{const s=getSelection();const ok=s&&s.rangeCount&&!s.isCollapsed&&doc.contains(s.anchorNode)&&doc.contains(s.focusNode);sel=ok?s.toString().trim():'';btn.disabled=!sel;btn.textContent=sel?`Cite “${sel.slice(0,28)}${sel.length>28?'…':''}”`:'Cite selection';});
+$('#target').onchange=e=>$('#tname').textContent=e.target.value;
+btn.onclick=()=>{if(!sel)return;const lab='s'+k++;const full=doc.textContent;const i=full.indexOf(sel);
+ $('#nbody').insertAdjacentHTML('beforeend',`<div class="q">“${sel}”<span class="cite">${lab}</span></div>`);
+ $('#fns').insertAdjacentHTML('beforeend',`<br>[^${lab}]: provider=ceewire; doc=ACME-10Q-2026Q3; locator=char ${i}–${i+sel.length}; quote="${sel.slice(0,40)}${sel.length>40?'…':''}"; origin=as_filed`);
+ getSelection().removeAllRanges();};
+})();
+</script></body></html>

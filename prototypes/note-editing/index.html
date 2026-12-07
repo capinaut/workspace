@@ -1,0 +1,97 @@
+<!doctype html>
+<!--
+  PROTOTYPE — throwaway. Note editing wireframe for "Note editing model" (capinaut/workspace#11).
+  ?screen=read|edit|thesis. Shell = variant B (#8). Greyscale placeholders; look belongs to the design direction ticket.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>Note Editing Wireframe</title>
+<style>
+:root{--fg:#222;--mid:#777;--line:#d4d4d4;--fill:#eee;--fill2:#e2e2e2;--dark:#444}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#fff;color:var(--fg);font:13px/1.45 system-ui,sans-serif}
+.app{display:flex;height:100vh}.side{width:232px;border-right:1px solid var(--line);padding:10px;display:flex;flex-direction:column}
+.side .nav{padding:5px 8px;border-radius:5px;display:flex;justify-content:space-between}
+.side .item{padding:4px 8px;font-size:12px;display:flex;justify-content:space-between}.side .item.on{background:var(--fill);border-radius:5px;font-weight:600}
+.label{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--mid);margin:12px 0 4px}
+.badge{display:inline-block;min-width:16px;padding:0 5px;border-radius:8px;background:var(--dark);color:#fff;font-size:10px;text-align:center}
+main{flex:1;min-width:0;overflow:auto;padding:14px 22px}.small{font-size:11px}.muted{color:var(--mid)}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:11px;margin-right:4px;white-space:nowrap}
+.chip.solid{background:var(--dark);color:#fff;border-color:var(--dark)}
+.dhead{display:flex;gap:12px;align-items:flex-start;padding-bottom:8px;border-bottom:1px solid var(--line)}h1{font-size:17px;margin:0}
+.dtabs{display:flex;gap:4px;margin:8px 0 12px;border-bottom:1px solid var(--line)}.dtabs div{padding:5px 12px;border-bottom:2px solid transparent;margin-bottom:-1px}.dtabs .on{border-color:var(--dark);font-weight:600}
+.notebar{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.doc{max-width:760px;position:relative}
+.p{position:relative;padding:4px 0 4px 16px;margin:2px 0}
+.p::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:4px;border-radius:2px}
+.p.agent::before{background:repeating-linear-gradient(180deg,#999 0 3px,transparent 3px 6px)}
+.p.analyst::before{background:var(--dark)}
+.ph{display:inline-block;height:8px;background:var(--fill2);border-radius:4px;vertical-align:middle;margin-right:4px}
+.cite{display:inline-block;border:1px solid var(--dark);border-radius:3px;font-size:10px;padding:0 4px;margin:0 2px;vertical-align:middle;background:#fff}
+.cite.bad{border-style:dashed;color:#999}
+h3{font-size:14px;margin:12px 0 4px 16px}
+.pop{position:absolute;background:#fff;border:1px solid var(--dark);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:10px 12px;width:360px;z-index:5;font-size:12px}
+.pop .q{border-left:3px solid var(--dark);padding:4px 8px;margin:6px 0;background:#fafafa}
+.raw{font-family:ui-monospace,monospace;font-size:12px;background:#f6f6f6;border-radius:4px;padding:2px 6px;outline:1px solid var(--line)}
+.caret{display:inline-block;width:1px;height:14px;background:#000;vertical-align:middle}
+table{border-collapse:collapse;margin:6px 0 6px 16px}td,th{border:1px solid var(--line);padding:4px 8px;font-size:12px;text-align:left}th{color:var(--mid);font-weight:500}
+.chart{margin:8px 0 8px 16px;border:1px solid var(--line);border-radius:6px;height:120px;display:flex;align-items:flex-end;gap:10px;padding:12px 16px;position:relative}
+.chart .b{width:34px;background:var(--fill2)}.chart .t{position:absolute;top:6px;left:10px;font-size:11px;color:var(--mid)}
+.legend{display:flex;gap:16px;font-size:11px;color:var(--mid);margin:10px 0 0 16px}
+.legend span::before{content:"";display:inline-block;width:4px;height:12px;margin-right:6px;vertical-align:middle}
+.legend .a::before{background:repeating-linear-gradient(180deg,#999 0 3px,transparent 3px 6px)}.legend .n::before{background:var(--dark)}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:900px}.f{border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+.f .row{display:flex;align-items:center;gap:6px;padding:3px 0}.inp{border:1px solid var(--line);border-radius:4px;padding:3px 8px;flex:1;min-height:22px}
+.signbar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:10px 0;margin-top:12px;display:flex;align-items:center;gap:10px;max-width:900px}
+.btn{border:1px solid var(--dark);border-radius:6px;padding:5px 14px}.btn.dis{opacity:.4}.btn.solid{background:var(--dark);color:#fff}
+.tag{position:fixed;bottom:4px;left:244px;font-size:10px;color:#999}
+</style></head><body><div id="root"></div>
+<script>
+const scr = new URLSearchParams(location.search).get('screen')||'read';
+const ph = w=>`<span class="ph" style="width:${w}px"></span>`;
+const side = `<nav class="side"><div style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><div style="width:22px;height:22px;border-radius:6px;background:var(--dark)"></div><b>Capinaut</b></div>
+<div style="border:1px solid var(--line);border-radius:6px;padding:5px 8px;margin-bottom:10px" class="muted">Search or jump… <span style="float:right">⌘K</span></div>
+<div class="nav"><span>Inbox</span><span class="badge">4</span></div><div class="nav"><span>Coverage</span></div><div class="nav"><span>Ideas</span></div><div class="nav"><span>Sessions</span></div><div class="nav"><span>Library</span></div>
+<div class="label">Pinned Dossiers</div><div class="item on"><span>ACME Industrials</span><span class="badge">2</span></div><div class="item"><span>GAMMA Retail</span></div>
+<div style="flex:1"></div><div class="item muted">Settings · Plugins · Usage</div></nav>`;
+const dhead = tab => `<div class="dhead"><div style="flex:1"><h1>ACME Industrials</h1><div class="small muted">ACME · Coverage · price — 41.20</div></div><div><span class="chip">Quality value: <b>Buy</b></span><span class="chip solid">2 pending</span></div></div>
+<div class="dtabs">${['Thesis','Evidence','Timeline','Model','Sessions'].map(t=>`<div class="${t===tab?'on':''}">${t}</div>`).join('')}</div>`;
+const read = () => dhead('Evidence') + `
+<div class="notebar"><b>Capital review</b><span class="chip">evidence note · draft</span><span class="small muted">written by Claude Code · 7 Dec · 34 of 35 citations verified</span><span style="flex:1"></span><span class="chip">Mark reviewed</span><span class="chip solid">Edit</span><span class="chip">History</span></div>
+<div class="doc">
+ <h3>Leverage</h3>
+ <div class="p agent">${ph(300)}${ph(120)} net debt of EUR 412m<span class="cite" id="c4">4</span> ${ph(200)}${ph(160)}</div>
+ <div class="p agent">${ph(260)}${ph(240)} leverage 2.1×<span class="cite">c3</span> ${ph(180)}</div>
+ <div class="p analyst">${ph(240)} <i>My view: the covenant headroom is thinner than the note implies</i><span class="cite">a1</span> ${ph(140)}</div>
+ <table><tr><th>Metric</th><th>FY2025</th><th>Source</th></tr><tr><td>CET1 ratio</td><td>16.2%</td><td><span class="cite">5</span></td></tr><tr><td>Net debt / EBITDA</td><td>2.1×</td><td><span class="cite">c3</span></td></tr></table>
+ <div class="chart"><span class="t">chart block · net debt FY2021–25 (every point cited)</span><div class="b" style="height:40%"></div><div class="b" style="height:55%"></div><div class="b" style="height:62%"></div><div class="b" style="height:70%"></div><div class="b" style="height:58%"></div></div>
+ <div class="p agent">${ph(280)} ${ph(200)} refinancing in 2027<span class="cite bad">9</span> ${ph(120)}</div>
+ <div class="legend"><span class="a">written by the agent</span><span class="n">written or edited by you</span><span>dashed citation = could not be verified</span></div>
+ <div class="pop" style="top:28px;left:330px"><div class="small muted">Source 4 · verified</div><b>ACME 10-Q Q3 2026 · p. 14 · "Liquidity"</b><div class="q">${ph(260)}<br>${ph(200)} EUR 412m ${ph(80)}</div><div class="small muted">CEEWire · read 7 Dec · as filed</div><div style="margin-top:6px"><span class="chip solid">Open in document viewer</span></div></div>
+</div>`;
+const edit = () => dhead('Evidence') + `
+<div class="notebar"><b>Capital review</b><span class="chip">evidence note · draft</span><span class="small muted">editing · your changes are marked as yours</span><span style="flex:1"></span><span class="chip solid">Done</span></div>
+<div class="doc">
+ <h3>Leverage</h3>
+ <div class="p agent">${ph(300)}${ph(120)} net debt of EUR 412m<span class="cite">4</span> ${ph(200)}${ph(160)}</div>
+ <div class="p analyst"><span class="raw">Covenant headroom is **2.5×** against a 3.5× limit[^</span><span class="caret"></span></div>
+ <div class="pop" style="top:92px;left:250px;width:420px"><div class="small muted">Cite… (type to filter)</div>
+  <div class="label" style="margin-top:6px">Sources already in this Dossier</div>
+  <div class="small">▸ ACME 10-K 2025 · "Covenants" · p. 88</div><div class="small">▸ ACME 10-Q Q3 2026 · p. 14</div>
+  <div class="label">Calcs</div><div class="small">▸ c3 · net debt / EBITDA</div>
+  <div class="label">Other</div><div class="small">▸ Your own statement (a)</div><div class="small">▸ An analyst note or Field Note (n)</div>
+  <div class="small muted" style="margin-top:6px">You can only cite what was recorded. To cite a new document, ask a side question or open it in the document viewer first.</div></div>
+ <div class="p agent" style="margin-top:70px">${ph(260)}${ph(240)} leverage 2.1×<span class="cite">c3</span> ${ph(180)}</div>
+ <div class="small muted" style="margin:10px 0 0 16px">Live preview: only the line with the cursor shows its Markdown; citations behave as one character (no half-deleted markers).</div>
+</div>`;
+const thesis = () => dhead('Thesis') + `
+<div class="notebar"><b>Thesis · Quality value</b><span class="chip">draft of v5 · based on signed v4</span><span class="small muted">editing</span></div>
+<div class="fields">
+ <div class="f"><div class="label" style="margin-top:0">Verdict</div><div class="row"><span class="inp">Buy ▾</span></div></div>
+ <div class="f"><div class="label" style="margin-top:0">Valuation</div><div class="row"><span class="inp">Fair value 52 <span class="cite">c7</span></span></div></div>
+ <div class="f"><div class="label" style="margin-top:0">Pillars</div><div class="row">p1 <span class="inp">${ph(160)}<span class="cite">2</span></span></div><div class="row">p2 <span class="inp">${ph(140)}<span class="cite bad">9</span></span></div><div class="row muted">+ add Pillar</div></div>
+ <div class="f"><div class="label" style="margin-top:0">Kill criteria</div><div class="row">x1 <span class="inp">${ph(150)}</span><span class="chip">clear ▾</span></div><div class="row muted">+ add Kill criterion</div></div>
+ <div class="f"><div class="label" style="margin-top:0">Catalysts</div><div class="row">k1 <span class="inp">${ph(150)}</span></div></div>
+ <div class="f"><div class="label" style="margin-top:0">Strongest objection</div><div class="row"><span class="inp">${ph(170)}</span></div></div>
+</div>
+<div class="label" style="margin-top:14px">Prose</div><div class="doc"><div class="p analyst">${ph(320)}${ph(140)}<span class="cite">2</span> ${ph(260)}</div><div class="p agent">${ph(280)} ${ph(160)}<span class="cite">c7</span> <span class="small muted">(taken from the accepted proposal)</span></div></div>
+<div class="signbar"><span class="small"><b>1 citation can't be verified</b> (source 9 in Pillar p2). Fix or remove it to sign.</span><span style="flex:1"></span><span class="btn">Discard draft</span><span class="btn solid dis">Sign v5</span></div>`;
+document.getElementById('root').innerHTML = `<div class="app">${side}<main>${({read,edit,thesis})[scr]()}</main></div><div class="tag">PROTOTYPE · placeholders only · ${scr}</div>`;
+</script></body></html>
