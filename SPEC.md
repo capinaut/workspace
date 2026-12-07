@@ -72,7 +72,7 @@ All 13 objects ship in v1, each in a simple form (#481).
 | Object | Definition and rules | v1 form (#481) |
 |---|---|---|
 | **Coverage** | The companies the analyst actively follows. Belongs to an identity, not a device (#483). | Coverage lists |
-| **Dossier** | Everything about one covered company; the hub of the workspace. Every Event lands in its timeline (#483). | Folder per Dossier (research folder format) |
+| **Dossier** | Everything about one company the analyst has researched, covered or not; the hub of the workspace. Adding the company to Coverage moves nothing. Every Event lands in its timeline (#483, [workspace#8](https://github.com/capinaut/workspace/issues/8)). | Folder per Dossier (research folder format) |
 | **Method** | A reusable research procedure: an ordered set of **Playbooks**. Depth is a property of the Method (small vs full deep dive); promoting a small deep dive to a full one keeps its evidence (#483). | "Run a Method": parallel deep dives in threads |
 | **Mandate** | The investment lens a Thesis is judged against (e.g. "long-term quality value"). Several per analyst. Replaces CEEWire's "investment thesis" (#483). | Example Mandate shipped |
 | **Thesis** | The current view on one company against one Mandate: structured part (verdict, valuation, **Pillars**, **Catalysts**, **Kill criteria**), free prose, history. One live Thesis per Dossier and Mandate; live only when signed (#483). Signed versions are milestones in version history (#487). | Structured fields + prose, real sign-off |
