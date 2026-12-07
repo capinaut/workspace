@@ -1,0 +1,365 @@
+<!doctype html>
+<!--
+  PROTOTYPE — throwaway. Capinaut web UI information architecture wireframe.
+  Question: does the IA from "Information architecture and v1 screen inventory"
+  (capinaut/workspace#8) feel right? Three navigation shells, switchable via ?variant=A|B|C
+  (or ← / →). ?tour=1 plays a scripted walkthrough. Greyscale placeholders only:
+  colours, fonts and sizes are NOT design decisions (that is the design direction ticket).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IA Wireframe</title>
+<style>
+  :root{--bg:#fff;--fg:#222;--mid:#777;--line:#d4d4d4;--fill:#eee;--fill2:#e2e2e2;--dark:#444;--hl:#cfcfcf}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13px/1.35 system-ui,sans-serif}
+  .app{display:flex;flex-direction:column;height:100vh}
+  .row{display:flex;flex:1;min-height:0}
+  .muted{color:var(--mid)} .small{font-size:11px}
+  .box{border:1px solid var(--line);border-radius:6px}
+  .bar{height:8px;background:var(--fill2);border-radius:4px;margin:6px 0}
+  .chip{display:inline-block;border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:11px;margin-right:4px;white-space:nowrap}
+  .chip.solid{background:var(--dark);color:#fff;border-color:var(--dark)}
+  .badge{display:inline-block;min-width:16px;padding:0 5px;border-radius:8px;background:var(--dark);color:#fff;font-size:10px;text-align:center}
+  .label{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--mid);margin:10px 0 4px}
+  /* Variant A: rail */
+  .rail{width:72px;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:4px}
+  .rail .logo{width:32px;height:32px;border-radius:8px;background:var(--dark);margin-bottom:10px}
+  .rail .nav{width:60px;padding:6px 0;border-radius:6px;text-align:center;cursor:pointer;position:relative}
+  .rail .nav .ic{width:22px;height:22px;border-radius:5px;background:var(--fill2);margin:0 auto 3px}
+  .rail .nav.on{background:var(--fill)} .rail .nav.on .ic{background:var(--dark)}
+  .rail .nav .badge{position:absolute;top:2px;right:10px}
+  .rail .spacer{flex:1}
+  /* Variant B: sidebar */
+  .side{width:232px;border-right:1px solid var(--line);padding:10px;display:flex;flex-direction:column;overflow:auto}
+  .side .nav{padding:5px 8px;border-radius:5px;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+  .side .nav.on{background:var(--fill);font-weight:600}
+  .side .item{padding:4px 8px;border-radius:5px;cursor:pointer;display:flex;justify-content:space-between}
+  .side .item:hover{background:var(--fill)}
+  .side .spacer{flex:1}
+  /* Variant C: top bar */
+  .top{height:44px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:0 12px}
+  .top .nav{padding:5px 10px;border-radius:5px;cursor:pointer;position:relative}
+  .top .nav.on{background:var(--fill);font-weight:600}
+  .top .cmd{flex:1;max-width:420px;margin-left:auto;border:1px solid var(--line);border-radius:6px;padding:5px 10px;color:var(--mid);cursor:pointer}
+  .tabs{height:32px;border-bottom:1px solid var(--line);display:flex;align-items:flex-end;gap:2px;padding:0 12px;background:#fafafa}
+  .tabs .t{padding:5px 12px;border:1px solid var(--line);border-bottom:none;border-radius:6px 6px 0 0;cursor:pointer;background:#f3f3f3}
+  .tabs .t.on{background:#fff;font-weight:600}
+  /* main + panel */
+  main{flex:1;min-width:0;overflow:auto;padding:16px 20px}
+  .panel{width:400px;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+  .panel header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+  .panel .body{padding:12px;overflow:auto;flex:1}
+  .hlpass{background:var(--hl);outline:2px solid var(--dark);border-radius:3px;padding:4px 6px;margin:6px 0}
+  h1{font-size:18px;margin:0 0 4px} h2{font-size:14px;margin:0 0 8px}
+  .status{border:1px dashed var(--line);border-radius:6px;padding:8px 10px;margin:8px 0 12px;display:flex;gap:16px;align-items:center}
+  .list .li{display:flex;gap:10px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+  .list .li.sel{background:var(--fill);outline:1px solid var(--dark)}
+  .kind{width:120px;flex:none}
+  .split{display:flex;gap:16px} .split>*{flex:1;min-width:0}
+  table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;white-space:nowrap} th{font-size:11px;color:var(--mid);font-weight:500}
+  tr.click{cursor:pointer} tr.click:hover td{background:var(--fill)}
+  .dhead{display:flex;align-items:flex-start;gap:16px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+  .dtabs{display:flex;gap:4px;margin:10px 0 14px;border-bottom:1px solid var(--line)}
+  .dtabs .dt{padding:6px 12px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+  .dtabs .dt.on{border-color:var(--dark);font-weight:600}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;margin-bottom:10px}
+  .seg span{padding:4px 10px;cursor:pointer} .seg span.on{background:var(--dark);color:#fff}
+  .fields{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+  .field{border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+  .cite{display:inline-block;border:1px solid var(--dark);border-radius:3px;font-size:10px;padding:0 3px;cursor:pointer;margin:0 1px}
+  .prose{line-height:1.7}
+  .ph{display:inline-block;height:8px;background:var(--fill2);border-radius:4px;vertical-align:middle}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  /* palette */
+  .scrim{position:fixed;inset:0;background:rgba(0,0,0,.25);display:flex;justify-content:center;align-items:flex-start;padding-top:90px;z-index:20}
+  .palette{width:560px;background:#fff;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.25);overflow:hidden}
+  .palette input{width:100%;border:none;border-bottom:1px solid var(--line);padding:14px 16px;font:15px system-ui;outline:none}
+  .palette .grp{padding:6px 16px 2px;font-size:10px;text-transform:uppercase;color:var(--mid);letter-spacing:.06em}
+  .palette .res{padding:7px 16px;display:flex;justify-content:space-between;cursor:pointer}
+  .palette .res.sel{background:var(--fill)}
+  /* prototype chrome (not part of the design) */
+  .switcher{position:fixed;bottom:14px;right:14px;background:#000;color:#fff;border-radius:20px;padding:6px 10px;display:flex;gap:10px;align-items:center;font:12px system-ui;z-index:50;box-shadow:0 4px 16px rgba(0,0,0,.3)}
+  .switcher button{background:none;border:none;color:#fff;font-size:14px;cursor:pointer}
+  .caption{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#000;color:#fff;padding:10px 16px;border-radius:10px;font:14px/1.4 system-ui;max-width:760px;z-index:60;box-shadow:0 6px 24px rgba(0,0,0,.35);opacity:0;transition:opacity .25s}
+  .caption b{color:#fff} .caption .step{opacity:.6;margin-right:8px}
+  .keys{position:fixed;top:16px;right:16px;display:flex;gap:6px;z-index:60}
+  .keys kbd{background:#000;color:#fff;border-radius:6px;padding:6px 10px;font:600 14px ui-monospace,monospace;box-shadow:0 3px 10px rgba(0,0,0,.3)}
+  .cursor{position:fixed;width:18px;height:18px;z-index:70;pointer-events:none;transition:left .55s ease,top .55s ease;left:-40px;top:-40px}
+  .cursor svg{filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))}
+  .ripple{position:fixed;width:30px;height:30px;border-radius:50%;border:2px solid #000;z-index:69;pointer-events:none;animation:rip .45s ease-out forwards}
+  @keyframes rip{from{transform:translate(-50%,-50%) scale(.3);opacity:1}to{transform:translate(-50%,-50%) scale(1.6);opacity:0}}
+  .proto-tag{position:fixed;bottom:4px;left:84px;font:10px system-ui;color:#999;z-index:40;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const P = new URLSearchParams(location.search);
+const VARIANTS = {A:'Rail', B:'Sidebar with live lists', C:'Top bar + Dossier tabs'};
+const S = {
+  variant: VARIANTS[P.get('variant')] ? P.get('variant') : 'A',
+  place: 'inbox', dossier: null, tab: null, mandate: 0, panel: null,
+  palette: false, query: '', psel: 0, inboxSel: 0, openTabs: [], gPending: false,
+};
+const COS = {
+  ACME: {name:'ACME Industrials', cov:'Coverage', price:'— 41.20', theses:[{m:'Quality value', v:'Buy', s:'signed 2 Nov'},{m:'Special situation', v:'Draft', s:'not signed'}], pending:2},
+  BETA: {name:'BETA Bank', cov:'Idea (not in Coverage)', price:'— 7.85', theses:[], pending:0},
+  GAMMA:{name:'GAMMA Retail', cov:'Coverage', price:'— 112.00', theses:[{m:'Quality value', v:'Hold', s:'signed 18 Oct'}], pending:1},
+  DELTA:{name:'DELTA Energy', cov:'Coverage', price:'— 23.10', theses:[{m:'Quality value', v:'Watch', s:'signed 1 Sep'}], pending:0},
+};
+const INBOX = [
+  {k:'Update Proposal', c:'ACME', t:'Q3 results weaken Pillar 2 (margins)', urgent:true},
+  {k:'Conflict item', c:'ACME', t:'Kill criterion 1 edited on two devices', urgent:true},
+  {k:'Update Proposal', c:'GAMMA', t:'New CFO named: Catalyst 1 affected'},
+  {k:'Monitoring error', c:'—', t:'Harness limit reached · resets 14:00 · 6 Events waiting'},
+];
+const SESSIONS = [
+  {st:'Needs you', c:'ACME', t:'Full deep dive · Playbook 4/7 asks a question', h:'studio-mac'},
+  {st:'Working', c:'BETA', t:'Small deep dive · capital review', h:'home-server'},
+  {st:'Working', c:'—', t:'Run a Method across Coverage list "Core"', h:'home-server'},
+  {st:'Settled', c:'GAMMA', t:'Monitor run · 3 Events · no impact', h:'home-server'},
+];
+const PLACES = [['inbox','Inbox','I'],['coverage','Coverage','C'],['ideas','Ideas','D'],['sessions','Sessions','S'],['library','Library','L']];
+const TABS = ['Thesis','Evidence','Timeline','Model','Sessions'];
+
+const ph = w => `<span class="ph" style="width:${w}px"></span>`;
+const bars = (n, w=100) => Array.from({length:n},(_,i)=>`<div class="bar" style="width:${w-(i*7)%30}%"></div>`).join('');
+const navCount = p => p==='inbox' ? INBOX.length : p==='sessions' ? SESSIONS.filter(s=>s.st==='Needs you').length : 0;
+
+function navHTML(cls){
+  return PLACES.map(([id,label])=>{
+    const n = navCount(id); const on = S.place===id && !S.dossier;
+    if (S.variant==='A') return `<div class="nav ${on?'on':''}" data-place="${id}"><div class="ic"></div><div class="small">${label}</div>${n?`<span class="badge">${n}</span>`:''}</div>`;
+    return `<div class="nav ${on?'on':''}" data-place="${id}"><span>${label}</span>${n?`<span class="badge">${n}</span>`:''}</div>`;
+  }).join('');
+}
+function shell(content){
+  const panel = S.panel ? panelHTML() : '';
+  if (S.variant==='A') return `<div class="app"><div class="row">
+      <nav class="rail"><div class="logo"></div>${navHTML()}<div class="spacer"></div>
+      <div class="nav" data-act="palette"><div class="ic"></div><div class="small">⌘K</div></div>
+      <div class="nav"><div class="ic"></div><div class="small">Settings</div></div></nav>
+      <main id="main">${content}</main>${panel}</div></div>`;
+  if (S.variant==='B') return `<div class="app"><div class="row">
+      <nav class="side"><div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><div style="width:22px;height:22px;border-radius:6px;background:var(--dark)"></div><b>Capinaut</b></div>
+      <div class="box muted" data-act="palette" style="padding:5px 8px;cursor:pointer;margin-bottom:10px">Search or jump… <span style="float:right">⌘K</span></div>
+      ${navHTML()}
+      <div class="label">Pinned Dossiers</div>
+      ${['ACME','GAMMA'].map(c=>`<div class="item" data-dossier="${c}"><span>${COS[c].name}</span>${COS[c].pending?`<span class="badge">${COS[c].pending}</span>`:''}</div>`).join('')}
+      <div class="label">Sessions</div>
+      ${SESSIONS.slice(0,3).map(s=>`<div class="item small"><span>${s.c==='—'?'Method run':s.c} · ${s.st}</span></div>`).join('')}
+      <div class="spacer"></div><div class="item muted">Settings · Plugins · Usage</div></nav>
+      <main id="main">${content}</main>${panel}</div></div>`;
+  // C
+  const tabs = S.openTabs.map(c=>`<div class="t ${S.dossier===c?'on':''}" data-dossier="${c}">${COS[c].name} ×</div>`).join('');
+  return `<div class="app"><div class="top"><div style="width:22px;height:22px;border-radius:6px;background:var(--dark);margin-right:8px"></div>
+      ${navHTML()}<div class="cmd" data-act="palette">⌘K  Jump to a company, note, session or command</div><div class="nav muted">Settings</div></div>
+      <div class="tabs">${tabs || '<span class="muted small" style="padding:6px">Open Dossiers appear here as tabs</span>'}</div>
+      <div class="row"><main id="main">${content}</main>${panel}</div></div>`;
+}
+
+function inboxHTML(){
+  const it = INBOX[S.inboxSel];
+  return `<h1>Inbox</h1>
+  <div class="status small"><span><b>Checked 09:12</b> on Monitoring Host <i>home-server</i></span><span>12 Events today</span><span><b>4 need you</b></span><span>8 no impact <u>show</u></span><span class="muted">An empty Inbox does not mean nothing happened</span></div>
+  <div class="split"><div class="list box" style="flex:1.1">
+   ${INBOX.map((x,i)=>`<div class="li ${i===S.inboxSel?'sel':''}" data-inbox="${i}"><span class="kind small">${x.urgent?'<span class="chip solid">urgent</span>':''}${x.k}</span><b style="width:60px">${x.c}</b><span>${x.t}</span></div>`).join('')}
+  </div>
+  <div class="box" style="padding:12px">
+   <div class="label" style="margin-top:0">${it.k} · ${it.c}</div><h2>${it.t}</h2>
+   <div class="label">What happened</div>${bars(2)}
+   <div class="label">Before → proposed</div><div class="box" style="padding:6px">${bars(3)}</div>
+   <div class="label">Sources</div><div class="small">5 of 5 citations verified</div>
+   <div style="margin-top:12px;display:flex;gap:6px"><span class="chip">Accept</span><span class="chip">Edit then accept</span><span class="chip">Dismiss</span>
+   ${it.c!=='—'?`<span class="chip solid" data-dossier="${it.c}" style="cursor:pointer;margin-left:auto">Open Dossier ↵</span>`:''}</div>
+   <div class="small muted" style="margin-top:8px">Card layout is a placeholder (Update Proposal cards are still fog on the map).</div>
+  </div></div>`;
+}
+function coverageHTML(){
+  return `<h1>Coverage</h1><div class="small muted" style="margin-bottom:8px">Lists: <span class="chip solid">Core</span><span class="chip">Banks</span><span class="chip">+ list</span></div>
+  <div class="box"><table><tr><th>Company</th><th>Verdict</th><th>Signed</th><th>Pending</th><th>Last Event</th><th>Citation health</th><th>Price vs levels</th></tr>
+  ${['ACME','GAMMA','DELTA'].map(c=>{const d=COS[c],t=d.theses[0];return `<tr class="click" data-dossier="${c}"><td><b>${d.name}</b></td><td>${t?t.v:'—'}</td><td>${t?t.s.replace('signed ',''):'—'}</td><td>${d.pending||''}</td><td>${ph(80)}</td><td>${ph(50)}</td><td>${ph(90)}</td></tr>`}).join('')}
+  </table></div>`;
+}
+function ideasHTML(){
+  return `<h1>Ideas</h1><div class="small muted" style="margin-bottom:8px">From the idea inbox, saved screens and provider feeds. Researching an idea already creates its Dossier.</div>
+  <div class="box"><table><tr><th>Company</th><th>Source</th><th>Researched</th><th></th></tr>
+  <tr class="click" data-dossier="BETA"><td><b>BETA Bank</b></td><td>Provider feed</td><td>Small deep dive</td><td><span class="chip">Add to Coverage</span></td></tr>
+  <tr><td><b>EPSILON Telecom</b></td><td>Saved screen</td><td>—</td><td><span class="chip">Run a Method</span></td></tr></table></div>`;
+}
+function sessionsHTML(filter){
+  const groups = ['Needs you','Working','Settled'];
+  const rows = SESSIONS.filter(s=>!filter||s.c===filter);
+  return `${filter?'':'<h1>Sessions</h1><div class="small muted" style="margin-bottom:8px">All Harness sessions across your Hosts.</div>'}
+  ${groups.map(g=>{const r=rows.filter(s=>s.st===g); if(!r.length) return ''; return `<div class="label">${g}</div><div class="list box">${r.map(s=>`<div class="li" data-act="session"><b style="width:60px">${s.c}</b><span style="flex:1">${s.t}</span><span class="small muted">on ${s.h}</span></div>`).join('')}</div>`}).join('')}`;
+}
+function libraryHTML(){
+  return `<h1>Library</h1><div class="grid3">
+   ${[['Methods','Small deep dive · Full deep dive · Bank deep dive'],['Playbooks','Capital review · Valuation · Management · …'],['Mandates','Quality value · Special situation']].map(([h,d])=>`<div class="box" style="padding:12px"><h2>${h}</h2><div class="small muted">${d}</div>${bars(3)}</div>`).join('')}
+  </div>`;
+}
+function dossierHTML(){
+  const d = COS[S.dossier];
+  const head = `<div class="dhead"><div style="flex:1"><h1>${d.name}</h1><div class="small muted">${S.dossier} · ${d.cov} · price ${d.price}</div></div>
+    <div>${d.theses.map(t=>`<span class="chip">${t.m}: <b>${t.v}</b></span>`).join('') || '<span class="chip">No Thesis yet</span>'}
+    ${d.pending?`<span class="chip solid">${d.pending} pending</span>`:''}</div></div>`;
+  const tabs = `<div class="dtabs">${TABS.map(t=>`<div class="dt ${S.tab===t?'on':''}" data-tab="${t}">${t}</div>`).join('')}</div>`;
+  let body = '';
+  if (S.tab==='Thesis'){
+    if(!d.theses.length) body = `<div class="box" style="padding:16px" class="muted">No Thesis yet. <span class="chip">Draft a Thesis against a Mandate</span></div>`;
+    else { const t = d.theses[S.mandate]||d.theses[0];
+    body = `${d.theses.length>1?`<div class="seg">${d.theses.map((x,i)=>`<span class="${i===S.mandate?'on':''}" data-mandate="${i}">${x.m}</span>`).join('')}</div>`:''}
+    <div class="split"><div style="flex:2.2"><div class="fields">
+      <div class="field"><div class="label" style="margin-top:0">Verdict</div><b>${t.v}</b> <span class="small muted">${t.s}</span></div>
+      <div class="field"><div class="label" style="margin-top:0">Valuation</div>${bars(1,60)}</div>
+      <div class="field"><div class="label" style="margin-top:0">Pillars</div>${bars(3)}</div>
+      <div class="field"><div class="label" style="margin-top:0">Catalysts</div>${bars(2)}</div>
+      <div class="field"><div class="label" style="margin-top:0">Kill criteria</div>${bars(2)}</div>
+      <div class="field"><div class="label" style="margin-top:0">Strongest objection</div>${bars(2)}</div></div>
+      <div class="label">Prose</div><div class="prose">${ph(320)} ${ph(140)}<span class="cite" data-cite="1">1</span> ${ph(260)} ${ph(200)}<span class="cite" data-cite="2">2</span><br>${ph(300)} ${ph(180)}<span class="cite" data-cite="3" id="cite3">3</span> ${ph(240)}</div>
+      <div class="small muted" style="margin-top:8px">Citation health: 34 of 35 citations verified</div></div>
+      <div style="flex:1"><div class="label" style="margin-top:0">Signed versions</div><div class="box" style="padding:8px">${['v4 · 2 Nov','v3 · 9 Aug','v2 · 1 Jun'].map(v=>`<div class="small" style="padding:3px 0">${v}</div>`).join('')}</div>
+      <div class="label">Actions</div><span class="chip">Log a Decision</span><span class="chip">Revise</span></div></div>`; }
+  } else if (S.tab==='Evidence'){
+    body = `<div class="list box">${[['Capital review','34/35 verified'],['Valuation','18/18 verified'],['Management','12/12 verified'],['Field Note · call with distributor','not sent to agent']].map(([n,h])=>`<div class="li"><span style="flex:1"><b>${n}</b> ${ph(180)}</span><span class="small muted">${h}</span></div>`).join('')}</div>`;
+  } else if (S.tab==='Timeline'){
+    body = `<div class="list box">${[['Event','Q3 results filed'],['Update Proposal','Pillar 2 weakened · pending'],['Signed version','Thesis v4'],['Decision','Add · 2% · 38.50'],['Event','AGM notice · no impact']].map(([k,t])=>`<div class="li"><span class="kind small">${k}</span><span>${t}</span><span class="small muted" style="margin-left:auto">${ph(50)}</span></div>`).join('')}</div>`;
+  } else if (S.tab==='Model'){
+    body = `<div class="split"><div class="box" style="padding:10px"><div class="label" style="margin-top:0">Calculation ledger</div>${bars(6)}</div><div class="box" style="padding:10px"><div class="label" style="margin-top:0">Model (Jupyter backend)</div>${bars(4)}<span class="chip">Export .xlsx</span></div></div>`;
+  } else body = sessionsHTML(S.dossier);
+  return head + tabs + body;
+}
+function panelHTML(){
+  if (S.panel==='doc') return `<aside class="panel"><header><b>Document viewer</b><span class="small muted">ACME 10-Q · p. 14</span><span style="margin-left:auto" class="chip" data-act="close">Esc</span></header>
+    <div class="body"><div class="seg"><span class="on">Original</span><span>Translation</span></div>${bars(5)}<div class="hlpass">${bars(2)}<div class="small">cited passage [3]</div></div>${bars(7)}</div></aside>`;
+  return `<aside class="panel"><header><b>Harness session</b><span class="small muted">ACME · Full deep dive</span><span style="margin-left:auto" class="chip" data-act="close">Esc</span></header>
+    <div class="body">${bars(3)}<div class="box" style="padding:8px;margin:8px 0"><div class="small"><b>Playbook 4/7 asks:</b></div>${bars(2)}</div>${bars(4)}<div class="box muted" style="padding:8px;margin-top:10px">Reply…</div></div></aside>`;
+}
+function paletteHTML(){
+  if(!S.palette) return '';
+  const q = S.query.toLowerCase();
+  const res = [
+    ...Object.entries(COS).map(([k,v])=>({g:'Dossiers', t:v.name, a:{dossier:k}})),
+    {g:'Notes', t:'ACME · Capital review', a:{dossier:'ACME', tab:'Evidence'}},
+    {g:'Sessions', t:'ACME · Full deep dive (needs you)', a:{place:'sessions'}},
+    {g:'Commands', t:'Run a Method…', a:{}}, {g:'Commands', t:'Go to Coverage   G C', a:{place:'coverage'}},
+  ].filter(r=>!q || r.t.toLowerCase().includes(q));
+  S._res = res; let lastG='';
+  return `<div class="scrim" data-act="close"><div class="palette" onclick="event.stopPropagation()"><input id="pq" value="${S.query}" placeholder="Jump to a company, note, session or command"/>
+   ${res.map((r,i)=>{const g = r.g!==lastG?`<div class="grp">${r.g}</div>`:''; lastG=r.g; return g+`<div class="res ${i===S.psel?'sel':''}" data-res="${i}"><span>${r.t}</span><span class="small muted">${i===S.psel?'↵':''}</span></div>`}).join('')}
+   <div class="small muted" style="padding:8px 16px;border-top:1px solid var(--line)">Shortcuts are user-adjustable in Settings</div></div></div>`;
+}
+function render(){
+  let content = S.dossier ? dossierHTML() : {inbox:inboxHTML,coverage:coverageHTML,ideas:ideasHTML,sessions:()=>sessionsHTML(),library:libraryHTML}[S.place]();
+  document.getElementById('root').innerHTML = shell(content) + paletteHTML() +
+    (TOUR ? '' : `<div class="switcher"><button data-act="prev">←</button><span>${S.variant} (${VARIANTS[S.variant]})</span><button data-act="next">→</button></div>`) +
+    `<div class="proto-tag">PROTOTYPE · placeholders only · variant ${S.variant}: ${VARIANTS[S.variant]}</div>`;
+  const pq = document.getElementById('pq'); if (pq){ pq.focus(); pq.setSelectionRange(pq.value.length,pq.value.length); pq.oninput = e=>{S.query=e.target.value;S.psel=0;render();}; }
+}
+// actions
+function openDossier(c, tab){
+  S.dossier=c; S.mandate=0; S.tab = tab || (COS[c].theses.length?'Thesis':'Evidence');
+  if(!S.openTabs.includes(c)) S.openTabs.push(c); render();
+}
+function go(place){ S.place=place; S.dossier=null; S.panel=null; render(); }
+function act(a){ if(a.dossier) openDossier(a.dossier,a.tab); else if(a.place) go(a.place); }
+document.addEventListener('click', e=>{
+  const el = e.target.closest('[data-place],[data-dossier],[data-tab],[data-mandate],[data-cite],[data-inbox],[data-res],[data-act]'); if(!el) return;
+  const d = el.dataset;
+  if (d.res!==undefined){ const r=S._res[+d.res]; S.palette=false; act(r.a); return; }
+  if (d.place) go(d.place);
+  else if (d.dossier) openDossier(d.dossier);
+  else if (d.tab){ S.tab=d.tab; render(); }
+  else if (d.mandate){ S.mandate=+d.mandate; render(); }
+  else if (d.cite){ S.panel='doc'; render(); }
+  else if (d.inbox!==undefined){ S.inboxSel=+d.inbox; render(); }
+  else if (d.act==='palette'){ S.palette=true; S.query=''; S.psel=0; render(); }
+  else if (d.act==='close'){ S.palette=false; S.panel=null; render(); }
+  else if (d.act==='session'){ S.panel='session'; render(); }
+  else if (d.act==='prev'||d.act==='next'){ const k=Object.keys(VARIANTS); const i=(k.indexOf(S.variant)+(d.act==='next'?1:k.length-1))%k.length; setVariant(k[i]); }
+});
+function setVariant(v){ S.variant=v; const u=new URL(location); u.searchParams.set('variant',v); history.replaceState(null,'',u); render(); }
+function key(e){
+  const k = e.key;
+  if ((e.metaKey||e.ctrlKey) && k.toLowerCase()==='k'){ e.preventDefault(); S.palette=!S.palette; S.query=''; S.psel=0; render(); return; }
+  if (S.palette){
+    if (k==='Escape'){ S.palette=false; render(); }
+    else if (k==='ArrowDown'){ S.psel=Math.min(S.psel+1,S._res.length-1); render(); }
+    else if (k==='ArrowUp'){ S.psel=Math.max(S.psel-1,0); render(); }
+    else if (k==='Enter'){ const r=S._res[S.psel]; S.palette=false; if(r) act(r.a); else render(); }
+    return;
+  }
+  if (k==='Escape'){ S.panel=null; render(); return; }
+  if (S.gPending){ S.gPending=false; const p = PLACES.find(x=>x[2]===k.toUpperCase()); if(p) go(p[0]); return; }
+  if (k==='g'||k==='G'){ S.gPending=true; return; }
+  if (!S.dossier && S.place==='inbox'){
+    if (k==='j'){ S.inboxSel=Math.min(S.inboxSel+1,INBOX.length-1); render(); }
+    if (k==='k'){ S.inboxSel=Math.max(S.inboxSel-1,0); render(); }
+    if (k==='Enter' && INBOX[S.inboxSel].c!=='—') openDossier(INBOX[S.inboxSel].c);
+  }
+  if (!TOUR && (k==='ArrowLeft'||k==='ArrowRight')){ const kk=Object.keys(VARIANTS); setVariant(kk[(kk.indexOf(S.variant)+(k==='ArrowRight'?1:kk.length-1))%kk.length]); }
+}
+document.addEventListener('keydown', e=>{ if(e.target.id==='pq' && !['Escape','ArrowDown','ArrowUp','Enter'].includes(e.key) && !((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k')) return; key(e); });
+
+// ---------- tour (prototype chrome) ----------
+const TOUR = P.get('tour')==='1';
+render();
+if (TOUR) runTour();
+async function runTour(){
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  const cur = document.createElement('div'); cur.className='cursor';
+  cur.innerHTML='<svg width="18" height="22" viewBox="0 0 18 22"><path d="M1 1 L1 17 L5.5 13 L9 21 L12 19.5 L8.5 12 L15 12 Z" fill="#fff" stroke="#000" stroke-width="1.5"/></svg>';
+  const cap = document.createElement('div'); cap.className='caption';
+  const keys = document.createElement('div'); keys.className='keys';
+  document.body.append(cur,cap,keys);
+  let n=0;
+  const say = async (t, ms=2600) => { n++; cap.style.opacity=0; await sleep(200); cap.innerHTML=`<span class="step">${n}</span>${t}`; cap.style.opacity=1; await sleep(ms); };
+  const at = sel => document.querySelector(sel);
+  const move = async sel => { const el=at(sel); if(!el) return null; const r=el.getBoundingClientRect(); cur.style.left=(r.left+Math.min(r.width/2,60))+'px'; cur.style.top=(r.top+r.height/2)+'px'; await sleep(650); return el; };
+  const click = async sel => { const el = await move(sel); if(!el) return; const r=document.createElement('div'); r.className='ripple'; r.style.left=cur.style.left; r.style.top=cur.style.top; document.body.append(r); setTimeout(()=>r.remove(),500); await sleep(120); el.click(); await sleep(350); };
+  const press = async (...ks) => { for(const k of ks){ keys.innerHTML=`<kbd>${k.label||k.key}</kbd>`; key(new KeyboardEvent('keydown',{key:k.key, ctrlKey:!!k.ctrl})); await sleep(450);} await sleep(250); keys.innerHTML=''; };
+  const type = async txt => { for(const ch of txt){ S.query+=ch; S.psel=0; render(); await sleep(130);} };
+
+  await sleep(500);
+  await say('The app opens on the <b>Inbox</b>: the one place that needs you. The status line says when the Monitoring Host last checked, so an empty Inbox never pretends nothing happened.', 4200);
+  await move('[data-place="inbox"]');
+  await say('Five places only: <b>Inbox · Coverage · Ideas · Sessions · Library</b>. Settings, Plugins and Usage sit in the footer.', 3400);
+  await press({key:'j',label:'J'}); await press({key:'k',label:'K'});
+  await say('J / K move through the list; the detail sits beside it. Urgent items and conflict items are flagged.', 2800);
+  await click('[data-dossier="ACME"].chip');
+  await say('<b>Open Dossier</b> lands on the company\'s hub. The header always shows Coverage status, price, a verdict per Mandate and pending proposals.', 4000);
+  await move('.dtabs');
+  await say('One Dossier, five tabs: <b>Thesis · Evidence · Timeline · Model · Sessions</b>. With a live Thesis it opens on Thesis.', 3400);
+  await click('[data-mandate="1"]');
+  await say('ACME has two Mandates, so a <b>Mandate switcher</b> appears. Both Theses draw on the same evidence notes.', 3200);
+  await click('[data-mandate="0"]');
+  await click('#cite3');
+  await say('Clicking a citation opens the <b>side panel</b>: the document viewer at the cited passage, next to the note you were reading.', 3800);
+  await click('[data-tab="Evidence"]');
+  await say('The side panel stays while you move between tabs. Evidence lists notes with their citation health.', 3000);
+  await press({key:'Escape',label:'Esc'});
+  await press({key:'k',label:'Ctrl+K',ctrl:true});
+  await say('<b>Ctrl/⌘ K</b> searches Dossiers, notes, sessions and commands. Every screen is reachable by company.', 2600);
+  await type('beta'); await sleep(500);
+  await press({key:'Enter',label:'↵'});
+  await say('BETA Bank is only an idea, but it was researched, so it <b>already has a Dossier</b>. No live Thesis, so it opens on Evidence.', 3800);
+  await press({key:'g',label:'G'},{key:'c',label:'C'});
+  await say('<b>G then C</b> jumps to Coverage: a dense table per Coverage list (verdict, signed date, pending, last Event, citation health).', 3600);
+  await press({key:'g',label:'G'},{key:'s',label:'S'});
+  await say('<b>Sessions</b> shows every Harness session across your Hosts, grouped by Needs you / Working / Settled.', 3000);
+  await click('[data-act="session"]');
+  await say('A session opens in the same side panel. The same sessions also appear on each Dossier\'s Sessions tab.', 3200);
+  await press({key:'Escape',label:'Esc'});
+  await press({key:'g',label:'G'},{key:'l',label:'L'});
+  await say('<b>Library</b> holds Methods, Playbooks and Mandates: yours and the ones the Harness Pack ships.', 3000);
+  await press({key:'g',label:'G'},{key:'i',label:'I'});
+  await say('…and <b>G then I</b> brings you back to the Inbox. All shortcuts are user-adjustable.', 3000);
+  cap.style.opacity=0; await sleep(400);
+  window.__tourDone = true;
+}
+</script>
+</body>
+</html>
