@@ -1,9 +1,9 @@
 # 0009. Notes are edited as their Markdown source, in CodeMirror 6 with live preview
 
 - **Status:** Accepted, 2026-12-07
-- **Sources:** [workspace#4](https://github.com/capinaut/workspace/issues/4) (research), [workspace#11](https://github.com/capinaut/workspace/issues/11) (decision)
+- **Sources:** [workspace#4](https://github.com/capinaut/workspace/issues/4) (research), [workspace#11](https://github.com/capinaut/workspace/issues/11) (decision), [workspace#10](https://github.com/capinaut/workspace/issues/10) (no copy in the editor)
 
-The web UI edits every note (evidence notes, Analyst notes, Field Notes, Thesis prose) in **CodeMirror 6** bound to the note's Automerge text through `@automerge/automerge-codemirror`, so **the stored text is the Markdown file itself**. Formatting is hidden except on the line with the cursor; citations, tables and chart blocks are drawn in place; a toolbar and shortcuts mean nobody needs to know Markdown. We chose this because research-folder files must stay byte-for-byte what harnesses read and write (the folder format's founding promise, SPEC §6.2), and CodeMirror's Automerge binding is the steadier of the only two that exist.
+The web UI edits every note (evidence notes, Analyst notes, Field Notes, Thesis prose) in **CodeMirror 6**, so **the stored text is the Markdown file itself**. The editor holds no copy of the note's data: each edit goes to the Host as a text change made against a known version, and the Host applies it to the note's Automerge text ([ADR 0010](0010-clients-hold-no-replica.md)). Formatting is hidden except on the line with the cursor; citations, tables and chart blocks are drawn in place; a toolbar and shortcuts mean nobody needs to know Markdown. We chose this because research-folder files must stay byte-for-byte what harnesses read and write (the folder format's founding promise, SPEC §6.2), and CodeMirror is the steadier of the only two editors with an Automerge binding, so its text model matches what the Host stores.
 
 ## Considered options
 

@@ -172,6 +172,7 @@ All 13 objects ship in v1, each in a simple form (#481).
 ### 3.5 Connections (#487, #488)
 
 - **One protocol on every route:** HTTPS/WebSocket outside, with an inner connection encrypted and authenticated by device keys (Noise, or mutual TLS with pinned keys: **Open**). This fits the browser Client and lets the iPhone use Apple's HTTPS-only background transfers.
+- **Clients hold no replica:** every Client (browser, iPhone, the desktop window) talks to a Host through one typed contract over one WebSocket: subscriptions (a snapshot, then numbered updates, resumable after a drop) and commands. The Host stamps who and which device on every write. Adding a Client, on any route, is one more connection on the same contract ([workspace#10](https://github.com/capinaut/workspace/issues/10)). See [ADR 0010](docs/adr/0010-clients-hold-no-replica.md).
 - **Routes**, in order of preference:
   1. **The user's own VPN** (Tailscale-style; also Headscale, WireGuard, ZeroTier) is the main, documented route. It is just the network underneath; no Tailscale API is used, and Tailscale is not embedded (that would force a control server).
   2. The **local network**.
@@ -822,7 +823,7 @@ If licences cost more than early subscribers carry, launch with the cheap or fre
 
 ## 11. Build order and first milestones
 
-Only orders that were decided are stated as such; dependencies that follow from them are marked "implied". The internal order of workspace v1 features is decided as eight vertical slices in [workspace#12](https://github.com/capinaut/workspace/issues/12): (1) headline: Dossier, one Method run, checked citations, document viewer; (2) write your own; (3) Thesis and sign-off; (4) monitoring and the Inbox; (5) lists at scale; (6) many devices; (7) Models, charts, memo; (8) plugins, settings, first run.
+Only orders that were decided are stated as such; dependencies that follow from them are marked "implied". The internal order of workspace v1 features is decided as eight vertical slices in [workspace#12](https://github.com/capinaut/workspace/issues/12): (1) headline: Dossier, one Method run, checked citations, document viewer; (2) write your own; (3) Thesis and sign-off; (4) monitoring and the Inbox; (5) lists at scale; (6) many devices; (7) Models, charts, memo; (8) plugins, settings, first run. Slice 6 is done when a phone on mobile data and a browser on another network both use a Host through the relay on the unchanged Client–Host contract, and a dropped connection resumes without a full reload; speed targets come later ([workspace#10](https://github.com/capinaut/workspace/issues/10)).
 
 | # | Milestone | Basis |
 |---|---|---|
