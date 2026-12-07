@@ -99,7 +99,7 @@ A named point in an item's **version history**, such as a signed **Thesis** vers
 One step of the research flow: Discover, Deep dive, Thesis, Decision, Monitor, Revisit.
 
 **Coverage**:
-The companies an analyst actively follows. It belongs to the analyst's identity, not to a device.
+The companies an analyst actively follows; only their **Events** are collected, and only those with a live **Thesis** go through **Monitoring**. It belongs to the analyst's identity, not to a device.
 _Avoid_: watchlist, portfolio
 
 **Idea list**:
@@ -107,7 +107,7 @@ Candidate companies not yet covered, gathered from the idea inbox, saved screens
 _Avoid_: watchlist, screener
 
 **Dossier**:
-Everything about one covered company; the hub of the workspace. There is one per company.
+Everything about one company the analyst has researched, covered or not; the hub of the workspace. There is one per company, and adding the company to **Coverage** moves nothing.
 _Avoid_: company page, project, folder
 
 **Method**:
