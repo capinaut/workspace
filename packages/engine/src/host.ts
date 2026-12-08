@@ -22,6 +22,7 @@ import { createGatewayFromFile } from "@capinaut/gateway";
 import packageJson from "../package.json" with { type: "json" };
 import { makeCitationHealth } from "./citation-health.ts";
 import { makeCommandLog } from "./command-log.ts";
+import { makeCitationViewer } from "./citation-view.ts";
 import { providerReader } from "./document-reader.ts";
 import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
@@ -122,11 +123,10 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   researchFiles.sync();
   const stopWatching = researchFiles.watch();
   // Every evidence note's citations are checked through the gateway, again whenever it changes.
-  const health = makeCitationHealth({
-    store,
-    reader: dataProviders === undefined ? undefined : providerReader(dataProviders),
-    dataDir: options.dataDir,
-  });
+  // One reader for both, so the viewer opens a page the check just read without another call.
+  const reader = dataProviders === undefined ? undefined : providerReader(dataProviders);
+  const health = makeCitationHealth({ store, reader, dataDir: options.dataDir });
+  const citations = makeCitationViewer({ store, reader, health });
 
   const program = Effect.gen(function* () {
     const status = yield* makeSubscriptionHub<HostStatus>({
@@ -139,6 +139,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       gatewayConfigPath: options.gatewayConfigPath,
       researchFolder: options.researchFolder,
       health,
+      citations,
     });
     let port = 0;
 
@@ -211,6 +212,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               }),
             "host.status": ({ resume }) => status.subscribe(resume),
             "company.find": ({ query }) => workspace.findCompany(query),
+            "citation.read": ({ dossierId, path, citationId, figure }) =>
+              workspace.readCitation({ dossierId, path, citationId, figure }),
             "sidebar.watch": ({ resume }) => workspace.watchSidebar(resume),
             "dossier.watch": ({ dossierId, resume }) => workspace.watchDossier(dossierId, resume),
             "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume),

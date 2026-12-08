@@ -14,6 +14,7 @@ import {
   WatchDossierPayload,
 } from "./dossier.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
+import { CitationNotFound, CitationView, ReadCitationPayload } from "./citation-view.ts";
 import { NoteEvent, NoteNotFound, WatchNotePayload } from "./note.ts";
 import {
   AnswerPayload,
@@ -40,6 +41,12 @@ export const FindCompanyRpc = Rpc.make("company.find", {
   payload: FindCompanyPayload,
   success: FindCompanyResult,
   error: Schema.Union([DataProvidersNotSetUp, ProvidersFailed]),
+});
+
+export const ReadCitationRpc = Rpc.make("citation.read", {
+  payload: ReadCitationPayload,
+  success: CitationView,
+  error: Schema.Union([DossierNotFound, NoteNotFound, CitationNotFound]),
 });
 
 // Subscriptions: a snapshot, then numbered updates
@@ -126,6 +133,7 @@ export const ResumeSessionRpc = Rpc.make("session.resume", {
 export class HostRpcs extends RpcGroup.make(
   HostInfoRpc,
   FindCompanyRpc,
+  ReadCitationRpc,
   HostStatusRpc,
   SidebarRpc,
   DossierRpc,

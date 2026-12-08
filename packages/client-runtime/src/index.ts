@@ -15,3 +15,15 @@ export { checkSession, memorySessionStore, signIn, tokenFromHash, type SessionSt
 export { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } from "./subscription-state.ts";
 export { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "./answer-draft.ts";
 export { flaggedInOrder, healthLine, marginMark, sourceLabel, type HealthLine, type MarginMark, type MarkKind, type SourceLabel } from "./note-display.ts";
+export {
+  citationsInOrder,
+  documentBlocks,
+  highlightRuns,
+  languageName,
+  originLabel,
+  parseViewerQuery,
+  passageOf,
+  viewerQuery,
+  type DocumentBlock,
+  type ViewerTarget,
+} from "./document-display.ts";

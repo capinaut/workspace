@@ -1,0 +1,137 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { CitationView } from "@capinaut/contracts";
+import type { DocumentReader, ReadResult } from "../src/citation-check.ts";
+import { makeCitationViewer } from "../src/citation-view.ts";
+import { openStore } from "../src/store.ts";
+
+const agent = { _tag: "Agent", harness: "claude-code" } as const;
+const pages: Record<number, string> = {
+  107: "40. LIABILITIES\nBank loans 33,784 (2025: 42,604).",
+  152: "Interest-rate risk: floating 33,142.",
+};
+
+const reader = (extra: Partial<Extract<ReadResult, { ok: true }>> = {}, state: { down?: boolean } = {}): DocumentReader => ({
+  read: async (_provider, doc, locator) => {
+    if (state.down) return { ok: false, reason: "unreachable", message: "connection refused" };
+    if (doc !== "d1") return { ok: false, reason: "not-found", message: "unknown" };
+    const chosen = locator === undefined ? Object.keys(pages).map(Number) : [Number(locator["page"])];
+    const text = chosen.map((p) => `<!-- PAGE:${p} -->\n${pages[p] ?? ""}`).join("\n");
+    return { ok: true, text, document: { title: "Q3 report (garbled РўСЂ)", url: "https://example.test/q3" }, origin: { kind: "as_filed" }, asOf: "2026-12-03", ...extra };
+  },
+});
+
+const note = [
+  "# Debt",
+  "",
+  "Bank loans were 33,784.[^s1] Floating 33,142.[^s2] Debt with leases.[^c1] My view.[^a1] Close 4.20.[^p1]",
+  "",
+  "[^s1]: provider=ceewire; doc=d1; title=\"Q3 2026 report\"; page=107; as_of=2026-12-03; redistribution=unknown; origin=as_filed",
+  "[^s2]: provider=ceewire; doc=d1; page=107; as_of=2026-12-03; redistribution=unknown; origin=as_filed",
+  "[^c1]: calc=calcs/debt.md#c1",
+  "[^a1]: analyst=Niki; date=2026-12-08",
+  "[^p1]: provider=ceewire; dataset=prices; tool=get_prices; as_of=2026-12-07; redistribution=unknown",
+  "",
+].join("\n");
+const calcs = [
+  "## Inputs",
+  "",
+  "| id | input | value | unit | period | source |",
+  "|---|---|---|---|---|---|",
+  "| i1 | Bank loans | 33,784 | EUR k | 30.09.2026 | [^s1] |",
+  "| i2 | Leases | 1,000 | EUR k | 30.09.2026 | assumption: stated by management |",
+  "",
+  "## Calculations",
+  "",
+  "| id | what | formula | result | unit | exact |",
+  "|---|---|---|---|---|---|",
+  "| c1 | Debt with leases | i1 + i2 | 34,784 | EUR k | 34784 |",
+  "| c2 | Debt doubled | c1 * 2 | 69,568 | EUR k | 69568 |",
+  "",
+  "[^s1]: provider=ceewire; doc=d1; title=\"Q3 2026 report\"; page=107; as_of=2026-12-03; redistribution=unknown; origin=as_filed",
+  "",
+].join("\n");
+
+const setUp = async (documentReader: DocumentReader | undefined = reader()) => {
+  const store = await openStore(mkdtempSync(join(tmpdir(), "capinaut-view-")));
+  store.createDossier({ id: "MICB", name: "MICB", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, { deviceId: "d" });
+  store.writeFile("MICB", "notes/debt.md", note, agent);
+  store.writeFile("MICB", "calcs/debt.md", calcs, agent);
+  return { store, viewer: makeCitationViewer({ store, reader: documentReader, now: () => new Date("2026-12-08T20:00:00Z") }) };
+};
+
+const as = <T extends CitationView["_tag"]>(view: CitationView | undefined, tag: T) => {
+  assert.equal(view?._tag, tag);
+  return view as Extract<CitationView, { _tag: T }>;
+};
+
+test("a document citation opens at its locator, with the figure to highlight and the provider's page", async () => {
+  const { store, viewer } = await setUp();
+  const view = as(await viewer.read("MICB", "notes/debt.md", "s1"), "Document");
+  assert.equal(view.title, "Q3 2026 report", "the source block's title, not the provider's");
+  assert.equal(view.where, "p. 107");
+  assert.equal(view.url, "https://example.test/q3");
+  assert.deepEqual(view.origin, { kind: "as_filed" });
+  assert.deepEqual(view.pages.map((p) => ({ page: p.page, highlights: p.highlights })), [{ page: 107, highlights: ["33,784"] }]);
+  assert.equal(view.citation.health?.state, "verified");
+  assert.equal(view.found, undefined);
+  await store.close();
+});
+
+test("a citation not at its locator brings the page the figure is on", async () => {
+  const { store, viewer } = await setUp();
+  const view = as(await viewer.read("MICB", "notes/debt.md", "s2"), "Document");
+  assert.equal(view.citation.health?.state, "toCheck");
+  assert.deepEqual(view.pages[0]!.highlights, []);
+  assert.deepEqual({ page: view.found?.page, highlights: view.found?.highlights }, { page: 152, highlights: ["33,142"] });
+  await store.close();
+});
+
+test("a translation comes side by side, highlighted too", async () => {
+  const { store, viewer } = await setUp(
+    reader({ translation: { text: "<!-- PAGE:107 -->\nLoans from banks 33,784.", origin: { kind: "translated", method: "machine", fromLanguage: "bg", toLanguage: "en" } } }),
+  );
+  const view = as(await viewer.read("MICB", "notes/debt.md", "s1"), "Document");
+  assert.equal(view.pages[0]!.translation, "\nLoans from banks 33,784.");
+  assert.deepEqual(view.pages[0]!.translationHighlights, ["33,784"]);
+  assert.equal(view.translationOrigin?.method, "machine");
+  await store.close();
+});
+
+test("a calc opens as its formula and inputs; each input links to its own source", async () => {
+  const { store, viewer } = await setUp();
+  const view = as(await viewer.read("MICB", "notes/debt.md", "c1"), "Calc");
+  assert.equal(view.calc.formula, "i1 + i2");
+  assert.deepEqual(
+    view.calc.inputs.map((i) => ({ id: i.id, value: i.value, sources: i.sources, assumption: i.assumption })),
+    [
+      { id: "i1", value: "33,784", sources: [{ id: "s1", title: "Q3 2026 report" }], assumption: false },
+      { id: "i2", value: "1,000", sources: [], assumption: true },
+    ],
+  );
+  // An input's source is a footnote of the calc file, highlighted by that input's value.
+  const source = as(await viewer.read("MICB", "calcs/debt.md", "s1", "33,784"), "Document");
+  assert.deepEqual(source.pages[0]!.highlights, ["33,784"]);
+  // A calc row inside a calc: `#c1`.
+  const nested = as(await viewer.read("MICB", "calcs/debt.md", "#c2"), "Calc");
+  assert.deepEqual(nested.calc.inputs.map((i) => [i.id, i.kind, i.formula]), [["c1", "calc", "i1 + i2"]]);
+  assert.equal(nested.citation.health?.state, "verified");
+  await store.close();
+});
+
+test("datasets, unreachable providers and the analyst's own statements say why there's no text", async () => {
+  const { store, viewer } = await setUp();
+  assert.equal(as(await viewer.read("MICB", "notes/debt.md", "p1"), "Unavailable").reason, "dataset");
+  assert.equal((await viewer.read("MICB", "notes/debt.md", "a1"))?._tag, "Analyst");
+  assert.equal(await viewer.read("MICB", "notes/debt.md", "nope"), undefined);
+  await store.close();
+
+  const down = await setUp(reader({}, { down: true }));
+  const view = as(await down.viewer.read("MICB", "notes/debt.md", "s1"), "Unavailable");
+  assert.equal(view.reason, "unreachable");
+  assert.match(view.message, /keeps no copy/);
+  await down.store.close();
+});

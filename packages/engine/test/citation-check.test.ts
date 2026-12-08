@@ -207,6 +207,13 @@ test("a calc is verified when every input it rests on is; an assumption isn't ch
   assert.match(results.get("c5")!.detail, /calcs\/missing\.md/);
 });
 
+test("a chunk written into the page field is the locator", async () => {
+  reads.length = 0;
+  const body = "Loans 33,784.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=n/a (chunk f9e339bc-d6bf-4e7b-b289-276dc2cea673); as_of=x; redistribution=unknown";
+  await checkNote(body, { reader: reader(), calcFile: () => undefined, now });
+  assert.equal(reads[0], 'ceewire:d1:{"chunk_id":"f9e339bc-d6bf-4e7b-b289-276dc2cea673"}');
+});
+
 test("the same document page is read once for many citations", async () => {
   reads.length = 0;
   const body = [

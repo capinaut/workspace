@@ -28,7 +28,7 @@ export interface DataProviders {
   readonly readDocument: (
     documentId: string,
     options?: { readonly locator?: Record<string, string | number>; readonly cursor?: string; readonly maxChars?: number },
-  ) => Promise<{ readonly text: string; readonly nextCursor?: string }>;
+  ) => Promise<DocumentText>;
   readonly close: () => Promise<void>;
 }
 
@@ -77,6 +77,42 @@ const listingOf = (l: Json): Listing => ({
 const scaled = (value: string, scale: number) => (scale === 0 ? value : String(Number(value) * 10 ** scale));
 
 const isoDate = (date: Date) => date.toISOString().slice(0, 10);
+
+/** What a provider says about a document it returns text from (protocol `read_document`). */
+export interface DocumentMeta {
+  readonly title?: string;
+  /** The provider's page for the document. Protocol v0 gives a URL, not the original file. */
+  readonly url?: string;
+  readonly language?: string;
+}
+
+/** How a text was produced (protocol §4 origin). */
+export interface Origin {
+  readonly kind: string;
+  readonly method?: string;
+  readonly fromLanguage?: string;
+  readonly toLanguage?: string;
+}
+
+export interface DocumentText {
+  readonly text: string;
+  readonly nextCursor?: string;
+  readonly document?: DocumentMeta;
+  readonly origin?: Origin;
+  readonly asOf?: string;
+  /** A translation the provider returns alongside the original, with how it was made. */
+  readonly translation?: { readonly text: string; readonly origin?: Origin };
+}
+
+const originOf = (origin: Json | undefined): Origin | undefined =>
+  origin?.kind === undefined
+    ? undefined
+    : {
+        kind: String(origin.kind),
+        ...(origin.method ? { method: String(origin.method) } : {}),
+        ...(origin.from_language ? { fromLanguage: String(origin.from_language) } : {}),
+        ...(origin.to_language ? { toLanguage: String(origin.to_language) } : {}),
+      };
 
 export const gatewayDataProviders = (gateway: GatewayLike, now: () => Date = () => new Date()): DataProviders => {
   const call = async (tool: string, args: Json): Promise<Json> => {
@@ -148,7 +184,23 @@ export const gatewayDataProviders = (gateway: GatewayLike, now: () => Date = () 
         ...(options.cursor ? { cursor: options.cursor } : {}),
         ...(options.maxChars ? { max_chars: options.maxChars } : {}),
       });
-      return { text: String(data.text ?? ""), ...(data.next_cursor ? { nextCursor: String(data.next_cursor) } : {}) };
+      const document: Json = data.document ?? {};
+      const origin = originOf(data.source?.origin);
+      const translationOrigin = originOf(data.translation?.source?.origin);
+      return {
+        text: String(data.text ?? ""),
+        ...(data.next_cursor ? { nextCursor: String(data.next_cursor) } : {}),
+        document: {
+          ...(document.title ? { title: String(document.title) } : {}),
+          ...(document.url || data.source?.url ? { url: String(document.url ?? data.source.url) } : {}),
+          ...(document.language ? { language: String(document.language) } : {}),
+        },
+        ...(origin ? { origin } : {}),
+        ...(data.source?.as_of ? { asOf: String(data.source.as_of) } : {}),
+        ...(typeof data.translation?.text === "string" && data.translation.text !== ""
+          ? { translation: { text: data.translation.text, ...(translationOrigin ? { origin: translationOrigin } : {}) } }
+          : {}),
+      };
     },
     close: () => gateway.close(),
   };

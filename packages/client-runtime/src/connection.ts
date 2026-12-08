@@ -8,6 +8,8 @@ import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import {
   type DossierNotFound,
+  type CitationNotFound,
+  type CitationView,
   type NoteNotFound,
   type NoteView,
   type DossierView,
@@ -77,6 +79,13 @@ export interface HostConnection {
   readonly findCompany: (
     query: string,
   ) => Promise<Result<FindCompanyResult, DataProvidersNotSetUp | ProvidersFailed | Disconnected>>;
+  /** What the document viewer shows for a footnote of a note or calc file, or a calc row (`#c3`). */
+  readonly readCitation: (input: {
+    readonly dossierId: string;
+    readonly path: string;
+    readonly citationId: string;
+    readonly figure?: string | undefined;
+  }) => Promise<Result<CitationView, DossierNotFound | NoteNotFound | CitationNotFound | Disconnected>>;
   readonly createDossier: (input: {
     readonly issuerId: string;
     readonly listingId?: string | undefined;
@@ -327,6 +336,8 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       Effect.runFork(Fiber.interrupt(fiber));
     },
     findCompany: (query) => read((client) => client["company.find"]({ query })),
+    readCitation: ({ dossierId, path, citationId, figure }) =>
+      read((client) => client["citation.read"]({ dossierId, path, citationId, ...(figure !== undefined ? { figure } : {}) })),
     createDossier: (input) =>
       command((client, payload) => client["dossier.create"](payload), {
         issuerId: input.issuerId,

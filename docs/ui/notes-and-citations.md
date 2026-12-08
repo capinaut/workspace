@@ -71,13 +71,15 @@ The Host reads cited documents through the gateway and holds their text in memor
 - **The header** shows ‹ n of N ›, the document and locator, the state, and **Provider page ↗**. The provider page link exists because protocol v0 gives a URL but not the original file. **Close** is `Esc`.
 - **A source strip** shows the provider, origin, as-of date and when the citation was last checked.
 - **Original and translation:** when the origin is *translated*, they show side by side by default, with a Side by side / original / English toggle and the passage highlighted in both columns. The original is labelled "as filed" and is authoritative. The translation is labelled with who made it and how.
-- **Calcs** open as a formula with its inputs, and each input links to its own citation.
+- **Calcs** open as a formula with its inputs, and each input links to its own citation. An input's source opens with that input's value highlighted; **← Back** returns to the calc.
 - **Table-cell locators** render the table, with the cell highlighted.
+- **The text is the provider's,** shown as it comes. Text a provider extracted from a PDF comes as short lines, and the viewer keeps them as lines. Markdown tables become tables. The highlight is the figure next to the mark, or the quote when the citation gives one, matched the way the citation check matches them.
 - **Getting back to the note:**
   - `Esc` closes the viewer, and the note never scrolls away while the viewer is beside it.
   - The paragraph you came from flashes on return.
   - `J`/`K` step through citations in order.
   - Each opened citation has its own URL, so browser Back works and the link opens on another device.
+- **The Host reads the cited spot when the viewer opens it,** through the same reader as the citation check, so a page the check just read opens without another call. Text is held in memory for an hour.
 - **When the provider is down,** the Host keeps no copy of document text in slice 1. The viewer says it can't show the document and gives the last check result. Offline reading is decided in slice 6, per provider licence.
 
 ### Fixing a flagged citation

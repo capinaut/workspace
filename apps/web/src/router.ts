@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
  *   /                          Sessions
  *   /dossiers/<id>             a Dossier, on Evidence
  *   /dossiers/<id>/sessions    a Dossier, on Sessions
- *   /dossiers/<id>/notes/<f>   a note in the reading view
+ *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer
  *   /sessions/<id>             a Harness session, on Results
  *   /sessions/<id>/transcript  a Harness session, on Transcript
  */
@@ -50,8 +50,9 @@ const notify = () => {
 };
 window.addEventListener("popstate", notify);
 
+/** `path` may carry a query string, e.g. a note with a citation open. */
 export const navigate = (path: string) => {
-  if (path === window.location.pathname) return;
+  if (path === window.location.pathname + window.location.search) return;
   history.pushState(null, "", path);
   notify();
 };
@@ -62,3 +63,4 @@ const subscribe = (listener: () => void) => {
 };
 
 export const usePathname = () => useSyncExternalStore(subscribe, () => window.location.pathname);
+export const useSearch = () => useSyncExternalStore(subscribe, () => window.location.search);

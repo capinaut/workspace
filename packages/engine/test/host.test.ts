@@ -338,6 +338,13 @@ test("a note the harness writes shows on the Evidence tab and opens over the con
   assert.equal(opened().state.value!.citations[0]!.health?.state, "broken");
   await until(() => dossier().state.value?.citations.broken === 1, "the Dossier's count");
 
+  // The viewer asks for the cited spot; the provider doesn't know the document.
+  const read = await connection.readCitation({ dossierId: "EXB", path: "notes/2026-12-08-valuation.md", citationId: "s1" });
+  assert.ok(read.ok);
+  assert.deepEqual(read.value._tag === "Unavailable" && [read.value.reason, read.value.citation.health?.state], ["notFound", "broken"]);
+  const unknown = await connection.readCitation({ dossierId: "EXB", path: "notes/2026-12-08-valuation.md", citationId: "s9" });
+  assert.equal(!unknown.ok && unknown.error._tag, "CitationNotFound");
+
   const missing = keep(connection.watchNote("EXB", "notes/nope.md"));
   await until(() => missing().error !== undefined, "the error");
   assert.equal(missing().error?._tag, "NoteNotFound");
