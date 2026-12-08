@@ -1,18 +1,20 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { marginMark, sourceLabel } from "@capinaut/client-runtime";
-import type { AuthorshipRange, Citation, NoteAuthor, NoteView } from "@capinaut/contracts";
+import { flaggedInOrder, healthLine, marginMark, sourceLabel } from "@capinaut/client-runtime";
+import type { AuthorshipRange, Citation, CitationHealth, HealthCounts, NoteAuthor, NoteView } from "@capinaut/contracts";
+import { health as healthTokens } from "@capinaut/tokens";
+import { Kbd } from "./components/Kbd.tsx";
 import { useWatch } from "./connection.tsx";
 import { formatDay, formatTime, harnessName } from "./format.ts";
 import { dossierPath, navigate, sessionPath } from "./router.ts";
 
 /**
  * The reading view (docs/ui/notes-and-citations.md#reading-a-note): the
- * meta line, the note in a serif column, margin marks from the change record
- * and, on a wide screen, the sources in the margin. Citation health and the
- * document viewer come next (#32, #33); until then the marks are numbered
- * and a click finds the source in the margin.
+ * meta line with citation health, the note in a serif column, margin marks
+ * from the change record and, on a wide screen, the sources in the margin
+ * with what each check found. The document viewer comes next (#33); until
+ * then a click finds the source in the margin.
  */
 export function NoteScreen({ dossierId, path }: { dossierId: string; path: string }) {
   const { state, error } = useWatch((c) => c.watchNote(dossierId, path), `note/${dossierId}/${path}`);
@@ -41,6 +43,31 @@ function Reading({ note }: { note: NoteView }) {
     setActive(id);
     document.getElementById(`source-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, []);
+
+  // Review flagged (⇧C): each press goes to the next flagged citation's mark.
+  const flagged = useMemo(() => flaggedInOrder(note.citations), [note.citations]);
+  const reviewIndex = useRef(-1);
+  const reviewNext = useCallback(() => {
+    if (flagged.length === 0) return;
+    reviewIndex.current = (reviewIndex.current + 1) % flagged.length;
+    const citation = flagged[reviewIndex.current]!;
+    const mark = document.querySelector<HTMLElement>(`[data-cite="${CSS.escape(citation.id)}"]`);
+    mark?.scrollIntoView({ block: "center", behavior: "smooth" });
+    mark?.classList.remove("citation-mark-flash");
+    void mark?.offsetWidth;
+    mark?.classList.add("citation-mark-flash");
+    showSource(citation.id);
+  }, [flagged, showSource]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || !event.shiftKey || event.key.toLowerCase() !== "c") return;
+      if (event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
+      event.preventDefault();
+      reviewNext();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [reviewNext]);
 
   const components = useMemo<Components>(
     () => ({
@@ -79,7 +106,7 @@ function Reading({ note }: { note: NoteView }) {
     <div className="flex h-full">
       <div className="min-w-0 flex-1 overflow-auto">
         <article className="mx-auto max-w-[40rem] px-10 pt-8 pb-24">
-          <MetaLine note={note} />
+          <MetaLine note={note} onReview={reviewNext} />
           <div className="note-body">
             <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
               {body}
@@ -96,16 +123,20 @@ function Reading({ note }: { note: NoteView }) {
       {sources.length > 0 && (
         <aside className="hidden w-80 shrink-0 overflow-auto border-l border-line px-5 py-8 xl:block" aria-label="Sources">
           <Sources sources={sources} active={active} idPrefix="source" />
-          <p className="mt-4 text-[11.5px] text-muted">Each source is shown as written. Checking it against the document comes with citation health.</p>
+          <p className="mt-4 text-[11.5px] text-muted">
+            Each figure is checked against the cited page. Opening the document beside the note comes next.
+          </p>
         </aside>
       )}
     </div>
   );
 }
 
-function MetaLine({ note }: { note: NoteView }) {
+function MetaLine({ note, onReview }: { note: NoteView; onReview: () => void }) {
   const author = note.writtenBy;
+  const line = healthLine(note.health);
   return (
+    <>
     <p className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
       <span className="rounded border border-line px-1.5 py-px text-[11.5px]">{note.status}</span>
       <span>
@@ -120,10 +151,39 @@ function MetaLine({ note }: { note: NoteView }) {
         {note.updatedAt !== note.writtenAt && <> · changed {formatTime(note.updatedAt)}</>}
       </span>
       {note.playbook && <span>Playbook: {note.playbook}</span>}
-      <span>
-        {note.citations.length} citation{note.citations.length === 1 ? "" : "s"}, not checked yet
-      </span>
+      {!line.flagged && <span>{line.text}</span>}
     </p>
+    {line.flagged && <HealthStrip counts={note.health} text={line.text} onReview={onReview} />}
+    </>
+  );
+}
+
+/** Shown when something is flagged: a segment bar and Review flagged. */
+function HealthStrip({ counts, text, onReview }: { counts: HealthCounts; text: string; onReview: () => void }) {
+  const total = counts.verified + counts.toCheck + counts.broken + counts.couldntCheck + counts.checking;
+  const segments: Array<[number, string, string]> = [
+    [counts.verified, "bg-verified/50", "verified"],
+    [counts.toCheck, "bg-to-check", "to check"],
+    [counts.broken, "bg-broken", "broken"],
+    [counts.couldntCheck, "bg-line", "couldn’t check"],
+    [counts.checking, "bg-panel-2", "checking"],
+  ];
+  return (
+    <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded border border-line bg-panel px-3 py-2 text-[12.5px]">
+      <div className="flex h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-panel-2 sm:w-40" aria-hidden>
+        {segments.map(([n, color, name]) => n > 0 && <span key={name} className={color} style={{ width: `${(n / total) * 100}%` }} />)}
+      </div>
+      <span className="min-w-0 flex-1">
+        <span className="text-to-check">{counts.toCheck > 0 && `${counts.toCheck} ${healthTokens.toCheck.symbol} `}</span>
+        <span className="text-broken">{counts.broken > 0 && `${counts.broken} ${healthTokens.broken.symbol} `}</span>
+        <span className="text-muted">
+          {text} · {counts.verified} verified
+        </span>
+      </span>
+      <button type="button" onClick={onReview} className="flex h-6 shrink-0 items-center gap-2 rounded border border-line bg-bg px-2 hover:bg-selected">
+        Review flagged <Kbd>⇧C</Kbd>
+      </button>
+    </div>
   );
 }
 
@@ -139,14 +199,23 @@ function CitationMark({
   onShow: () => void;
 }) {
   const source = citation === undefined ? undefined : sourceLabel(citation);
+  const state = citation === undefined ? "broken" : (citation.health?.state ?? (citation.kind === "note" || citation.kind === "analyst" ? "analyst" : "none"));
+  const symbol = state === "toCheck" ? healthTokens.toCheck.symbol : state === "broken" ? healthTokens.broken.symbol : "";
   return (
     <button
       type="button"
       onClick={onShow}
-      title={source === undefined ? "No source block for this mark" : [source.title, source.detail].filter(Boolean).join("\n")}
-      className={`citation-mark ${active ? "citation-mark-active" : ""} ${citation === undefined ? "text-broken" : ""}`}
+      data-cite={citation?.id}
+      data-state={state}
+      title={
+        source === undefined
+          ? "No source block for this mark"
+          : [source.title, source.detail, citation?.health ? healthText(citation.health) : undefined].filter(Boolean).join("\n")
+      }
+      className={`citation-mark ${active ? "citation-mark-active" : ""}`}
     >
       {label}
+      {symbol}
     </button>
   );
 }
@@ -164,12 +233,35 @@ function Sources({ sources, active, idPrefix }: { sources: ReadonlyArray<Citatio
             className={`border-l-2 pl-2.5 text-[12.5px] leading-snug ${active === citation.id ? "border-accent" : "border-transparent"}`}
           >
             <span className="mr-1.5 font-mono font-semibold">{citation.number || "–"}</span>
-            <span className={citation.kind === "note" ? "text-analyst" : "text-fg"}>{label.title}</span>
+            <span className={citation.kind === "note" || citation.kind === "analyst" ? "text-analyst" : "text-fg"}>{label.title}</span>
             {label.detail && <span className="block text-muted break-words">{label.detail}</span>}
+            {citation.health && <HealthNote health={citation.health} />}
           </li>
         );
       })}
     </ol>
+  );
+}
+
+const stateLabel: Record<CitationHealth["state"], string> = {
+  checking: "checking…",
+  verified: `${healthTokens.verified.symbol} verified`,
+  toCheck: `${healthTokens.toCheck.symbol} not at this locator`,
+  broken: `${healthTokens.broken.symbol} not found`,
+  couldntCheck: "couldn’t check",
+};
+
+const healthText = (health: CitationHealth) => [stateLabel[health.state], health.detail].filter(Boolean).join(": ");
+
+function HealthNote({ health }: { health: CitationHealth }) {
+  const color =
+    health.state === "toCheck" ? "text-to-check" : health.state === "broken" ? "text-broken" : "text-muted";
+  return (
+    <span className={`mt-0.5 block text-[11.5px] ${color}`}>
+      {stateLabel[health.state]}
+      {health.detail && health.state !== "verified" && <span className="text-muted"> · {health.detail}</span>}
+      {health.suggestedPage !== undefined && <span className="text-to-check"> → p. {health.suggestedPage}</span>}
+    </span>
   );
 }
 

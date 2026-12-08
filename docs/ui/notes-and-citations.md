@@ -41,12 +41,20 @@ The headline of v1 is **checked citations you can click through**.
 
 | State | Meaning | Counted as |
 | --- | --- | --- |
-| ✓ verified | The passage is at the locator (a tolerant match) | verified |
-| ? not at this locator | A close match is elsewhere in the document, and the viewer suggests that place | to check |
-| ✗ not found | The passage isn't anywhere in the document | broken |
-| couldn't check | The provider can't be reached. The last result and its time are shown | not broken |
+| ✓ verified | The figure next to the mark is at the locator, or the quote when the citation gives one | verified |
+| ? not at this locator | The figure or quote is elsewhere in the document, and the viewer suggests that page | to check |
+| ✗ not found | The figure or quote isn't anywhere in the document, or the provider doesn't know the document | broken |
+| couldn't check | The provider can't be reached, or the source isn't a document text the Host can read. When the provider can't be reached, the last result and its time are shown, and the Host tries again every 15 minutes | not broken |
 
-In v1, "verified" checks the passage only. Checking that the figure in the sentence also appears in the passage comes after v1: [Check that the cited figure appears in the passage](https://github.com/capinaut/workspace/issues/22).
+### What "verified" checks
+
+- **The figure.** The figures checked are those between the previous mark and this one. In a table, they are the figures in the mark's cell, or in its row when the cell has none. A calc input uses its value. Dates, years and numbers under three digits aren't figures.
+- **Number formats and units are tolerated.** `1 234,5`, `1,234.5` and `1.234,5` are the same number. A figure in units matches a document reporting thousands, millions or billions, within the rounding either side shows (`2,028.6m` matches `2,028,569` thousand). A page number needs at least four significant digits to vouch for a figure.
+- **The quote, when given.** Citation syntax v0 has no quote field. A harness may write `x_quote="…"`, and then the quote is matched loosely (case, spacing and punctuation ignored) instead of the figures.
+- **With no figure and no quote,** the check is that the cited page exists and has text.
+- **Not checked yet:** web pages (the Host doesn't fetch the web), datasets such as prices and FX, and structured facts (`concept=…`) whose figure isn't in the document's text. These show "couldn't check". Checking them comes after v1: [Check citations of datasets and structured facts](https://github.com/capinaut/workspace/issues/40).
+
+The Host reads cited documents through the gateway and holds their text in memory for an hour. It never writes document text to disk. Only the check results are kept.
 
 ## The document viewer
 

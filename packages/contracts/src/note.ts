@@ -29,19 +29,44 @@ export const AuthorshipRange = Schema.Struct({
 export type AuthorshipRange = typeof AuthorshipRange.Type;
 
 /**
+ * What the Host found when it checked a citation (notes-and-citations.md#states).
+ * `checking` until the first check is done. Citations of the analyst's own
+ * notes and statements aren't checked and carry no health.
+ */
+export const CitationHealth = Schema.Struct({
+  state: Schema.Literals(["checking", "verified", "toCheck", "broken", "couldntCheck"]),
+  detail: Schema.optional(Schema.String),
+  /** For "not at this locator": the page where the figure is. */
+  suggestedPage: Schema.optional(Schema.Number),
+  checkedAt: Schema.optional(Schema.String),
+});
+export type CitationHealth = typeof CitationHealth.Type;
+
+/** A note's citations by health. Only provider citations and calcs count. */
+export const HealthCounts = Schema.Struct({
+  verified: Schema.Number,
+  toCheck: Schema.Number,
+  broken: Schema.Number,
+  couldntCheck: Schema.Number,
+  checking: Schema.Number,
+});
+export type HealthCounts = typeof HealthCounts.Type;
+
+/**
  * A footnote's source block (format v0 §3): `key=value` pairs separated by
- * `; `. `provider` cites a document, `calc` a calculation, `note` the
- * analyst's own note.
+ * `; `. `provider` cites a document, `calc` a calculation, `note` and
+ * `analyst` the analyst's own note or statement.
  */
 export const Citation = Schema.Struct({
   /** The footnote label, e.g. `s1`. */
   id: Schema.String,
   /** The mark's number: the order of the first reference in the text; 0 when never referenced. */
   number: Schema.Number,
-  kind: Schema.Literals(["provider", "calc", "note", "other"]),
+  kind: Schema.Literals(["provider", "calc", "note", "analyst", "other"]),
   fields: Schema.Record(Schema.String, Schema.String),
   /** The block as written. */
   text: Schema.String,
+  health: Schema.optional(CitationHealth),
 });
 export type Citation = typeof Citation.Type;
 
@@ -58,6 +83,7 @@ export const NoteSummary = Schema.Struct({
   writtenAt: Schema.String,
   updatedAt: Schema.String,
   citationCount: Schema.Number,
+  health: HealthCounts,
 });
 export type NoteSummary = typeof NoteSummary.Type;
 

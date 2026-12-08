@@ -20,7 +20,9 @@ import {
 } from "@capinaut/contracts";
 import { createGatewayFromFile } from "@capinaut/gateway";
 import packageJson from "../package.json" with { type: "json" };
+import { makeCitationHealth } from "./citation-health.ts";
 import { makeCommandLog } from "./command-log.ts";
+import { providerReader } from "./document-reader.ts";
 import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
 import { makeClaudeCode } from "./harness/claude-code.ts";
@@ -119,6 +121,12 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   sessionsRef = sessions;
   researchFiles.sync();
   const stopWatching = researchFiles.watch();
+  // Every evidence note's citations are checked through the gateway, again whenever it changes.
+  const health = makeCitationHealth({
+    store,
+    reader: dataProviders === undefined ? undefined : providerReader(dataProviders),
+    dataDir: options.dataDir,
+  });
 
   const program = Effect.gen(function* () {
     const status = yield* makeSubscriptionHub<HostStatus>({
@@ -130,6 +138,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       dataProviders,
       gatewayConfigPath: options.gatewayConfigPath,
       researchFolder: options.researchFolder,
+      health,
     });
     let port = 0;
 
@@ -289,6 +298,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     stop: async () => {
       await Effect.runPromise(Fiber.interrupt(fiber));
       stopWatching();
+      health.close();
       await sessions.close();
       await store.close();
       await dataProviders?.close();

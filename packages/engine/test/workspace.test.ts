@@ -134,7 +134,41 @@ test("the Evidence tab lists the latest note per Playbook, with earlier runs beh
     writtenAt: "2026-12-08T10:00:00.000Z",
     updatedAt: "2026-12-08T11:00:00.000Z",
     citationCount: 1,
+    health: { verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 },
   });
+  await store.close();
+});
+
+test("with citation health, each citation carries its state and the Dossier counts its latest notes", async () => {
+  const { makeCitationHealth } = await import("../src/citation-health.ts");
+  const store = await openStore(temp());
+  const reader = { read: async () => ({ ok: true as const, text: "Total 33,784." }) };
+  const health = makeCitationHealth({ store, reader, dataDir: temp() });
+  const workspace = await Effect.runPromise(
+    makeWorkspace({ store, dataProviders: fakeGateway([{ id: "ceewire" }]).dataProviders, gatewayConfigPath: "x", researchFolder: temp(), health }),
+  );
+  await Effect.runPromise(workspace.createDossier({ issuerId: "ceewire:iss-1" }, device));
+  const text = [
+    "---",
+    'playbook: "Capital"',
+    "---",
+    "# Capital",
+    "",
+    "Loans 33,784.[^s1] Deposits 1,856,434.[^s2] As noted.[^n1]",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown; origin=as_filed",
+    "[^s2]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown; origin=as_filed",
+    "[^n1]: note=notes/call.md; origin=as_filed",
+  ].join("\n");
+  store.writeFile("EXB", "notes/2026-12-08-capital.md", text, agentOf("s_bbbbbbbbbb"));
+  await health.idle();
+
+  const [note] = await first(workspace.watchNote("EXB", "notes/2026-12-08-capital.md"));
+  assert.deepEqual(note!.value.citations.map((c) => [c.id, c.health?.state]), [["s1", "verified"], ["s2", "broken"], ["n1", undefined]]);
+  assert.deepEqual(note!.value.health, { verified: 1, toCheck: 0, broken: 1, couldntCheck: 0, checking: 0 });
+  const [dossier] = await first(workspace.watchDossier("EXB"));
+  assert.deepEqual(dossier!.value.citations, { verified: 1, toCheck: 0, broken: 1 });
+  health.close();
   await store.close();
 });
 

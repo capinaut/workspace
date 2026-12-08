@@ -4,7 +4,10 @@ import {
   DataProvidersNotSetUp,
   DossierNotFound,
   type DossierView,
+  type Citation,
+  type CitationHealth,
   type EvidenceGroup,
+  type HealthCounts,
   NoteNotFound,
   type NoteSummary,
   type NoteView,
@@ -17,6 +20,7 @@ import {
 } from "@capinaut/contracts";
 import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
+import type { CitationHealthService } from "./citation-health.ts";
 import { describeNote, type NoteDescription } from "./notes.ts";
 import { writeDossierFile } from "./research-folder.ts";
 import type { DossierRecord, Stamp, Store } from "./store.ts";
@@ -55,7 +59,12 @@ export interface WorkspaceOptions {
   readonly now?: () => Date;
   /** How long a fetched price is shown before it's fetched again. */
   readonly priceTtlMs?: number;
+  /** Citation health; without it, citations carry none. */
+  readonly health?: CitationHealthService;
 }
+
+const COUNTED = new Set(["provider", "calc"]);
+const noHealth = (): { -readonly [K in keyof HealthCounts]: number } => ({ verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 });
 
 const toProvidersFailed = (error: unknown) =>
   error instanceof ProvidersError
@@ -85,7 +94,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     });
 
     // Parsing a note and reading its history is cached until the file changes.
-    const described = new Map<string, { version: string; summary: NoteSummary; description: NoteDescription }>();
+    const described = new Map<string, { version: string; summary: Omit<NoteSummary, "health">; description: NoteDescription }>();
     const describe = (dossierId: string, path: string) => {
       const key = `${dossierId}/${path}`;
       const version = store.fileVersion(dossierId, path);
@@ -95,7 +104,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       if (cached?.version === version) return cached;
       const description = describeNote(path, text);
       const history = store.fileHistory(dossierId, path);
-      const summary: NoteSummary = {
+      const summary: Omit<NoteSummary, "health"> = {
         path,
         title: description.title,
         ...(description.playbook ? { playbook: description.playbook } : {}),
@@ -110,12 +119,44 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       return entry;
     };
 
+    /** Each counted citation's health; citations of the analyst's own notes carry none. */
+    const withHealth = (dossierId: string, path: string, citations: ReadonlyArray<Citation>): Array<Citation> => {
+      if (options.health === undefined) return [...citations];
+      const results = options.health.results(dossierId, path);
+      return citations.map((citation) => {
+        if (!COUNTED.has(citation.kind)) return citation;
+        const result = results?.byId.get(citation.id);
+        const health: CitationHealth =
+          result === undefined
+            ? { state: "checking" }
+            : {
+                state: result.state,
+                detail: result.detail,
+                ...(result.suggestedPage !== undefined ? { suggestedPage: result.suggestedPage } : {}),
+                checkedAt: result.checkedAt,
+              };
+        return { ...citation, health };
+      });
+    };
+
+    const countsOf = (citations: ReadonlyArray<Citation>): HealthCounts => {
+      const counts = noHealth();
+      for (const citation of citations) if (citation.health !== undefined) counts[citation.health.state] += 1;
+      return counts;
+    };
+
+    const summaryOf = (dossierId: string, path: string): NoteSummary | undefined => {
+      const entry = describe(dossierId, path);
+      if (entry === undefined) return undefined;
+      return { ...entry.summary, health: countsOf(withHealth(dossierId, path, entry.description.citations)) };
+    };
+
     /** The latest note per Playbook (or per title, for a note without one), newest first. */
     const evidenceOf = (dossierId: string): Array<EvidenceGroup> => {
       const groups = new Map<string, Array<NoteSummary>>();
       for (const path of store.files(dossierId)) {
         if (!path.startsWith("notes/")) continue;
-        const summary = describe(dossierId, path)?.summary;
+        const summary = summaryOf(dossierId, path);
         if (summary === undefined) continue;
         const key = summary.playbook ?? summary.title;
         groups.set(key, [...(groups.get(key) ?? []), summary]);
@@ -133,20 +174,30 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       const entry = describe(record.id, path);
       const text = store.fileText(record.id, path);
       if (entry === undefined || text === undefined) return undefined;
+      const citations = withHealth(record.id, path, entry.description.citations);
       return {
         ...entry.summary,
+        health: countsOf(citations),
         dossierId: record.id,
         dossierName: record.name,
         ...(entry.description.method ? { method: entry.description.method } : {}),
         text,
         bodyStart: entry.description.bodyStart,
         authorship: [...store.authorship(record.id, path)],
-        citations: [...entry.description.citations],
+        citations,
       };
     };
 
     const dossierView = (record: DossierRecord): DossierView => {
       const listing = primaryListing(record);
+      const evidence = evidenceOf(record.id);
+      // The Dossier's counts cover each Playbook's latest note.
+      const citations = { verified: 0, toCheck: 0, broken: 0 };
+      for (const group of evidence) {
+        citations.verified += group.latest.health.verified;
+        citations.toCheck += group.latest.health.toCheck;
+        citations.broken += group.latest.health.broken;
+      }
       return {
         id: record.id,
         name: record.name,
@@ -155,9 +206,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         ...(listing ? { primaryListing: listing } : {}),
         pinned: store.pinned().includes(record.id),
         price: prices.get(record.id)?.price ?? null,
-        // Citation health arrives with evidence notes (#31, #32).
-        citations: { verified: 0, toCheck: 0, broken: 0 },
-        evidence: evidenceOf(record.id),
+        citations,
+        evidence,
         createdAt: record.createdAt,
       };
     };
@@ -173,7 +223,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
 
     const noteHubs = new Map<string, { readonly dossierId: string; readonly path: string; readonly hub: SubscriptionHub<NoteView> }>();
 
-    store.subscribe(() => {
+    const refreshAll = () => {
       Effect.runSync(sidebar.update(sidebarView));
       for (const id of dossierHubs.keys()) refreshDossier(id);
       for (const { dossierId, path, hub } of noteHubs.values()) {
@@ -182,7 +232,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         // A removed note keeps its last view; the Evidence tab no longer lists it.
         if (view !== undefined) Effect.runSync(hub.update(() => view));
       }
-    });
+    };
+    store.subscribe(refreshAll);
+    options.health?.subscribe(refreshAll);
 
     // The price is provider data, shown, not stored: fetched when someone
     // looks at the Dossier, and again once it's older than the TTL.

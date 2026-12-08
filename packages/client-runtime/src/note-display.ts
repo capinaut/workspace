@@ -1,4 +1,4 @@
-import type { AuthorshipRange, Citation, NoteAuthor } from "@capinaut/contracts";
+import type { AuthorshipRange, Citation, HealthCounts, NoteAuthor } from "@capinaut/contracts";
 
 // How a note reads: margin marks from the change record, and short labels
 // for its source blocks. Pure, so every Client shows the same.
@@ -49,7 +49,42 @@ export const sourceLabel = (citation: Citation): SourceLabel => {
       return { title: "Calculation", detail: f["calc"]! };
     case "note":
       return { title: "Analyst note", detail: f["note"]! };
+    case "analyst":
+      return { title: "Your statement", ...(f["title"] ? { detail: f["title"] } : {}) };
     case "other":
       return { title: citation.text };
   }
 };
+
+export interface HealthLine {
+  /** Something needs checking or is broken: show the strip with Review flagged. */
+  readonly flagged: boolean;
+  readonly text: string;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The meta line's health: "7 of 7 citations verified", or what's flagged. */
+export const healthLine = (counts: HealthCounts): HealthLine => {
+  const total = counts.verified + counts.toCheck + counts.broken + counts.couldntCheck + counts.checking;
+  if (total === 0) return { flagged: false, text: "No citations to check" };
+  const extra = [
+    counts.couldntCheck > 0 ? `${counts.couldntCheck} couldn’t be checked` : undefined,
+    counts.checking > 0 ? `checking ${counts.checking}` : undefined,
+  ].filter((p) => p !== undefined);
+  const flagged = counts.toCheck + counts.broken > 0;
+  const head = flagged
+    ? [counts.toCheck > 0 ? `${counts.toCheck} to check` : undefined, counts.broken > 0 ? `${counts.broken} broken` : undefined]
+        .filter((p) => p !== undefined)
+        .join(" · ")
+    : counts.checking === total
+      ? `Checking ${plural(total, "citation")}…`
+      : `${counts.verified} of ${plural(total, "citation")} verified`;
+  return { flagged, text: [head, ...(counts.checking === total ? [] : extra)].join(" · ") };
+};
+
+/** The flagged citations in reading order, for Review flagged. */
+export const flaggedInOrder = (citations: ReadonlyArray<Citation>): ReadonlyArray<Citation> =>
+  citations
+    .filter((c) => c.health?.state === "toCheck" || c.health?.state === "broken")
+    .sort((a, b) => (a.number || Infinity) - (b.number || Infinity));

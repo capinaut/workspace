@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
-import { marginMark, sourceLabel } from "../src/note-display.ts";
+import { flaggedInOrder, healthLine, marginMark, sourceLabel } from "../src/note-display.ts";
 
 const agent = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" } as const;
 const analyst = { _tag: "Analyst", device: "laptop" } as const;
@@ -42,4 +42,29 @@ test("a source block reads as a short label", () => {
   });
   assert.deepEqual(sourceLabel(citation("n1", { note: "notes/call.md" }, "note")), { title: "Analyst note", detail: "notes/call.md" });
   assert.deepEqual(sourceLabel({ ...citation("x", {}, "other"), text: "see the AGM minutes" }), { title: "see the AGM minutes" });
+});
+
+const counts = (c: Partial<Record<"verified" | "toCheck" | "broken" | "couldntCheck" | "checking", number>>) => ({
+  verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0, ...c,
+});
+
+test("the health line is quiet when nothing is flagged, and says what is when something is", () => {
+  assert.deepEqual(healthLine(counts({ verified: 7 })), { flagged: false, text: "7 of 7 citations verified" });
+  assert.deepEqual(healthLine(counts({ verified: 5, couldntCheck: 2 })), { flagged: false, text: "5 of 7 citations verified · 2 couldn’t be checked" });
+  assert.deepEqual(healthLine(counts({ checking: 3 })), { flagged: false, text: "Checking 3 citations…" });
+  assert.deepEqual(healthLine(counts({ verified: 4, checking: 3 })), { flagged: false, text: "4 of 7 citations verified · checking 3" });
+  assert.deepEqual(healthLine(counts({ verified: 4, toCheck: 1, broken: 2 })), { flagged: true, text: "1 to check · 2 broken" });
+  assert.deepEqual(healthLine(counts({})), { flagged: false, text: "No citations to check" });
+});
+
+test("Review flagged steps through flagged citations in reading order", () => {
+  const c = (id: string, number: number, state?: "verified" | "toCheck" | "broken") => ({
+    ...citation(id, { provider: "x" }),
+    number,
+    ...(state ? { health: { state } } : {}),
+  });
+  assert.deepEqual(
+    flaggedInOrder([c("s1", 3, "broken"), c("s2", 1, "toCheck"), c("s3", 2, "verified"), c("n1", 4)]).map((x) => x.id),
+    ["s2", "s1"],
+  );
 });

@@ -14,4 +14,4 @@ export { connectionLabel, connectionShortLabel } from "./display.ts";
 export { checkSession, memorySessionStore, signIn, tokenFromHash, type SessionStore } from "./sign-in.ts";
 export { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } from "./subscription-state.ts";
 export { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "./answer-draft.ts";
-export { marginMark, sourceLabel, type MarginMark, type MarkKind, type SourceLabel } from "./note-display.ts";
+export { flaggedInOrder, healthLine, marginMark, sourceLabel, type HealthLine, type MarginMark, type MarkKind, type SourceLabel } from "./note-display.ts";

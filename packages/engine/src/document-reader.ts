@@ -1,0 +1,100 @@
+import type { DocumentReader, ReadResult } from "./citation-check.ts";
+import { type DataProviders, ProvidersError } from "./data-providers.ts";
+
+// Reading cited documents through the gateway, for citation health. Text is
+// held in memory for a while so many citations on one page cost one call;
+// it's never written to disk (slice 1 keeps no copy of document text).
+
+/** Characters asked for per call when reading a whole document: fewer calls under a provider's rate limit. */
+const WHOLE_READ_CHARS = 200_000;
+
+export interface ReaderOptions {
+  /** How long a read is reused. Default an hour. */
+  readonly ttlMs?: number;
+  /** Reads held at once. */
+  readonly maxEntries?: number;
+  /** Calls to the provider at once. */
+  readonly concurrency?: number;
+  /** Pages of a whole document read before giving up. */
+  readonly maxCalls?: number;
+  /** Waits after a provider's rate limit before giving up on a read. */
+  readonly maxRetries?: number;
+  readonly now?: () => number;
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+export const providerReader = (providers: DataProviders, options: ReaderOptions = {}): DocumentReader => {
+  const ttlMs = options.ttlMs ?? 60 * 60 * 1000;
+  const maxEntries = options.maxEntries ?? 300;
+  const concurrency = options.concurrency ?? 2;
+  const maxCalls = options.maxCalls ?? 80;
+  const now = options.now ?? Date.now;
+  const maxRetries = options.maxRetries ?? 8;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const cache = new Map<string, { at: number; result: Promise<ReadResult> }>();
+
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  // A provider's per-minute limit pauses every read until it has passed.
+  let pausedUntil = 0;
+  const limited = async <A>(task: () => Promise<A>): Promise<A> => {
+    for (let attempt = 0; ; attempt++) {
+      if (running >= concurrency) await new Promise<void>((resolve) => waiting.push(resolve));
+      running++;
+      try {
+        const wait = pausedUntil - now();
+        if (wait > 0) await sleep(wait);
+        return await task();
+      } catch (error) {
+        if (!(error instanceof ProvidersError) || error.code !== "rate_limited" || attempt >= maxRetries) throw error;
+        pausedUntil = Math.max(pausedUntil, now() + (error.retryAfterSeconds ?? 20) * 1000);
+      } finally {
+        running--;
+        waiting.shift()?.();
+      }
+    }
+  };
+
+  // A provider that isn't set up here isn't the document's fault: that's "couldn't check".
+  const failure = (error: unknown): ReadResult =>
+    error instanceof ProvidersError && error.code === "not_found" && !/not configured/.test(error.message)
+      ? { ok: false, reason: "not-found", message: error.message }
+      : { ok: false, reason: "unreachable", message: error instanceof Error ? error.message : String(error) };
+
+  const fetch = async (documentId: string, locator?: Record<string, string | number>): Promise<ReadResult> => {
+    try {
+      if (locator !== undefined) {
+        const page = await limited(() => providers.readDocument(documentId, { locator }));
+        return { ok: true, text: page.text };
+      }
+      let text = "";
+      let cursor: string | undefined;
+      for (let call = 0; call < maxCalls; call++) {
+        const page = await limited(() => providers.readDocument(documentId, { maxChars: WHOLE_READ_CHARS, ...(cursor ? { cursor } : {}) }));
+        text += `${page.text}\n`;
+        cursor = page.nextCursor;
+        if (cursor === undefined) break;
+      }
+      return { ok: true, text };
+    } catch (error) {
+      return failure(error);
+    }
+  };
+
+  return {
+    read: (provider, doc, locator) => {
+      const documentId = `${provider}:${doc}`;
+      const key = `${documentId}\u0000${JSON.stringify(locator ?? null)}`;
+      const hit = cache.get(key);
+      if (hit !== undefined && now() - hit.at < ttlMs) return hit.result;
+      const result = fetch(documentId, locator);
+      cache.set(key, { at: now(), result });
+      // Failures aren't reused: the next check asks again.
+      void result.then((r) => {
+        if (!r.ok) cache.delete(key);
+      });
+      while (cache.size > maxEntries) cache.delete(cache.keys().next().value!);
+      return result;
+    },
+  };
+};

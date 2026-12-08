@@ -193,7 +193,7 @@ function Results({ session }: { session: SessionView }) {
             <p>
               {collected.contradictions} contradiction{collected.contradictions === 1 ? "" : "s"} found
             </p>
-            <p className="pt-1 text-[11.5px] text-muted">Citation checks arrive with citation health.</p>
+            <p className="pt-1 text-[11.5px] text-muted">Each note shows its citation health when you open it.</p>
           </div>
         </section>
       </div>

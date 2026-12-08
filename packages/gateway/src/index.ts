@@ -15,6 +15,7 @@ export { JsonlProvenanceLog, canonicalJson, sha256, type ProvenanceRecord, type 
 export { gatewayDocumentId, namespace, parseNamespaced } from "./ids.ts";
 export { serveHttp, serveStdio, mcpServer } from "./server.ts";
 export { Ledger } from "./calc/ledger.ts";
+export { parseFields } from "./calc/citation.ts";
 export { Redactor } from "./secrets.ts";
 export type { Upstream, UpstreamResult } from "./upstream.ts";
 

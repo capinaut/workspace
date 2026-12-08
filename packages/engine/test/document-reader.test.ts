@@ -1,0 +1,48 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { providerReader } from "../src/document-reader.ts";
+import { fakeGateway } from "./fake-providers.ts";
+
+test("documents are read through the gateway by their namespaced id, and reused", async () => {
+  const { dataProviders, calls } = fakeGateway([{ id: "ceewire" }]);
+  const reader = providerReader(dataProviders);
+  const first = await reader.read("ceewire", "doc-1", { page: 41 });
+  assert.equal(first.ok, true);
+  assert.match(first.ok ? first.text : "", /\w/);
+  await reader.read("ceewire", "doc-1", { page: 41 });
+  assert.equal(calls.filter((c) => c.tool === "read_document").length, 1);
+  const whole = await reader.read("ceewire", "doc-1");
+  assert.equal(whole.ok, true);
+});
+
+test("a document the provider doesn't know is not-found; a provider that fails is unreachable", async () => {
+  const known = providerReader(fakeGateway([{ id: "ceewire" }]).dataProviders);
+  assert.deepEqual(
+    await known.read("ceewire", "nope", { page: 1 }).then((r) => (r.ok ? "ok" : r.reason)),
+    "not-found",
+  );
+  const failing = providerReader(fakeGateway([{ id: "ceewire", failTools: { read_document: "upstream_unavailable" } }]).dataProviders);
+  assert.equal(await failing.read("ceewire", "doc-1", { page: 1 }).then((r) => (r.ok ? "ok" : r.reason)), "unreachable");
+  // An unknown provider isn't the document's fault either.
+  assert.equal(await known.read("other", "doc-1", { page: 1 }).then((r) => (r.ok ? "ok" : r.reason)), "unreachable");
+});
+
+test("a provider's rate limit is waited out, then the read goes on", async () => {
+  let calls = 0;
+  const { ProvidersError } = await import("../src/data-providers.ts");
+  const slept: Array<number> = [];
+  const reader = providerReader(
+    {
+      readDocument: async () => {
+        calls++;
+        if (calls === 1) throw new ProvidersError([{ provider: "ceewire", message: "Rate limit of 30 calls per minute reached." }], "rate_limited", 7);
+        return { text: "page text 33,784" };
+      },
+    } as never,
+    { sleep: async (ms) => void slept.push(ms), now: () => 0 },
+  );
+  const read = await reader.read("ceewire", "d1", { page: 1 });
+  assert.equal(read.ok, true);
+  assert.deepEqual(slept, [7000]);
+  assert.equal(calls, 2);
+});
