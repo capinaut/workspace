@@ -183,7 +183,7 @@ An **Event** the analyst enters from meetings, calls, channel checks or private 
 _Avoid_: memo, journal entry
 
 **Update Proposal**:
-A suggested change to a **Thesis** (by the agent or a plugin) after an **Event**, with its sources, waiting for the analyst to accept, edit then accept, or dismiss.
+A suggested change to a **Thesis** (by the agent or a plugin) after an **Event**, with its sources, waiting for the analyst to accept, edit then accept, or dismiss. The analyst can leave out any of its changes; one signature turns the rest into one new **Thesis** version. It is *urgent* when it meets a **Kill criterion** or changes the **verdict**.
 _Avoid_: suggestion, diff, alert
 
 **Inbox**:
