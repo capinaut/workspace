@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -161,6 +161,28 @@ test("a deep dive runs the Method; Data Provider calls and Dossier writes need n
   assert.equal(options.harness.windowUsed, 0.41);
   assert.deepEqual(options.slots, { used: 0, cap: 3, queued: 0 });
   assert.deepEqual(options.methods.map((m) => m.name), ["Banks short"]);
+});
+
+test("a rerun that keeps an earlier note shows that Playbook as kept, not waiting", async (t) => {
+  const { sessions, researchFolder } = await setUp({ script: [{ text: "The data hasn't changed, so I kept the existing note." }] });
+  t.after(() => sessions.close());
+  const earlier = join(researchFolder, "dossiers/MICB/notes/2026-12-01-capital.md");
+  mkdirSync(join(researchFolder, "dossiers/MICB/notes"), { recursive: true });
+  writeFileSync(earlier, capitalNote);
+  const then = new Date(Date.now() - 3600_000);
+  utimesSync(earlier, then, then);
+
+  const id = await start(sessions);
+  const done = await statusIs(sessions, id, "finished");
+  assert.deepEqual(
+    done.playbooks.map((p) => [p.name, p.state, p.citations]),
+    [
+      ["Capital, Leverage & Solvency", "kept", 1],
+      ["Valuation", "waiting", 0],
+    ],
+  );
+  assert.equal(done.playbooksDone, 1);
+  assert.equal(done.collected.notes, 1);
 });
 
 test("shell and web wait for the analyst: Allow lets one through, Deny refuses the other", async (t) => {

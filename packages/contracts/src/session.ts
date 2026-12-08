@@ -87,7 +87,11 @@ export type SessionStatus = typeof SessionStatus.Type;
 export const PlaybookProgress = Schema.Struct({
   name: Schema.String,
   path: Schema.String,
-  state: Schema.Literals(["waiting", "writing", "written"]),
+  /**
+   * `written`: this session wrote its note. `kept`: the session kept a note
+   * written earlier (a rerun reuses finished evidence notes).
+   */
+  state: Schema.Literals(["waiting", "writing", "written", "kept"]),
   /** The evidence note in the research folder, once it exists. */
   notePath: Schema.optional(Schema.String),
   /** Footnote definitions in the note; checking them arrives with citation health. */

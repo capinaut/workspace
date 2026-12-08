@@ -51,21 +51,34 @@ const write = (root: string, path: string, text: string, at: Date) => {
   utimesSync(full, at, at);
 };
 
-test("notes written since the session started are matched to their Playbooks", () => {
+test("notes are matched to their Playbooks; a note from before the session counts as kept", () => {
   const root = folder();
   write(root, "notes/2026-12-08-capital.md", capitalNote, after);
   write(root, "calcs/2026-12-08-capital.md", "# calcs", after);
   write(root, "notes/2026-12-08-valuation.md", note("Valuation", "No figures.\n\n## Contradictions\n\nNone found.\n"), after);
-  // An older note from an earlier run doesn't count for this session.
-  write(root, "notes/2026-12-01-profitability.md", note("Profitability & Earnings Quality", "[^s1]: provider=x"), before);
+  // A note from an earlier run that this session left as it was.
+  write(root, "notes/2026-12-01-profitability.md", note("Profitability & Earnings Quality", "x[^s1]\n\n[^s1]: provider=x"), before);
+  write(root, "calcs/2026-12-01-profitability.md", "# calcs", before);
+  // A calc file without a matching note doesn't count.
+  write(root, "calcs/2026-12-08-other.md", "# calcs", after);
 
   const scan = scanEvidence(root, "MICB", playbooks, since);
   assert.deepEqual(scan.playbooks, [
-    { path: "methods/playbooks/capital.md", notePath: "dossiers/MICB/notes/2026-12-08-capital.md", citations: 3 },
-    { path: "methods/playbooks/profitability.md", citations: 0 },
-    { path: "methods/playbooks/valuation.md", notePath: "dossiers/MICB/notes/2026-12-08-valuation.md", citations: 0 },
+    { path: "methods/playbooks/capital.md", notePath: "dossiers/MICB/notes/2026-12-08-capital.md", citations: 3, fresh: true },
+    { path: "methods/playbooks/profitability.md", notePath: "dossiers/MICB/notes/2026-12-01-profitability.md", citations: 1, fresh: false },
+    { path: "methods/playbooks/valuation.md", notePath: "dossiers/MICB/notes/2026-12-08-valuation.md", citations: 0, fresh: true },
   ]);
-  assert.deepEqual(scan.collected, { notes: 2, calcs: 1, citations: 3, openQuestions: 2, contradictions: 1 });
+  assert.deepEqual(scan.collected, { notes: 3, calcs: 2, citations: 4, openQuestions: 2, contradictions: 1 });
+});
+
+test("when a Playbook has an old and a new note, the newest wins", () => {
+  const root = folder();
+  write(root, "notes/2026-12-01-capital.md", note("Capital, Leverage & Solvency", "old"), before);
+  write(root, "notes/2026-12-08-capital.md", capitalNote, after);
+  const scan = scanEvidence(root, "MICB", playbooks, since);
+  assert.equal(scan.playbooks[0]?.notePath, "dossiers/MICB/notes/2026-12-08-capital.md");
+  assert.equal(scan.playbooks[0]?.fresh, true);
+  assert.equal(scan.collected.notes, 1);
 });
 
 test("a note whose front matter names no Playbook matches by its file name", () => {

@@ -201,20 +201,23 @@ function Results({ session }: { session: SessionView }) {
 }
 
 function PlaybookRow({ playbook }: { playbook: PlaybookProgress }) {
-  const icon = { written: "●", writing: "◐", waiting: "◌" }[playbook.state];
+  const icon = { written: "●", kept: "●", writing: "◐", waiting: "◌" }[playbook.state];
+  const citations = `${playbook.citations} citation${playbook.citations === 1 ? "" : "s"}`;
   const detail =
     playbook.state === "written"
-      ? `${playbook.citations} citation${playbook.citations === 1 ? "" : "s"}`
-      : playbook.state === "writing"
-        ? "writing…"
-        : "waiting";
+      ? citations
+      : playbook.state === "kept"
+        ? `${citations} · earlier note, kept`
+        : playbook.state === "writing"
+          ? "writing…"
+          : "waiting";
   return (
     <li className="flex items-center gap-3 px-3 py-2.5">
       <span className={`w-4 text-center ${playbook.state === "waiting" ? "text-muted" : "text-fg"}`} aria-hidden>
         {icon}
       </span>
       <span className="w-64 shrink-0 truncate font-semibold">{playbook.name}</span>
-      <span className="w-24 shrink-0 text-muted">{detail}</span>
+      <span className={`${playbook.state === "kept" ? "w-56" : "w-24"} shrink-0 text-muted`}>{detail}</span>
       <span className="hidden min-w-0 flex-1 truncate text-right font-mono text-[11.5px] text-muted md:block" title={playbook.notePath}>
         {playbook.notePath?.split("/").at(-1)}
       </span>

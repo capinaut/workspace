@@ -258,7 +258,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         return {
           name: ref.name,
           path: ref.path,
-          state: found?.notePath !== undefined ? "written" : index === writing ? "writing" : "waiting",
+          state: found?.notePath !== undefined ? (found.fresh ? "written" : "kept") : index === writing ? "writing" : "waiting",
           ...(found?.notePath !== undefined ? { notePath: found.notePath } : {}),
           citations: found?.citations ?? 0,
         };
