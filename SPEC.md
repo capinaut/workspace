@@ -72,7 +72,7 @@ All 13 objects ship in v1, each in a simple form (#481).
 | Object | Definition and rules | v1 form (#481) |
 |---|---|---|
 | **Coverage** | The companies the analyst actively follows. Belongs to an identity, not a device (#483). | Coverage lists |
-| **Dossier** | Everything about one covered company; the hub of the workspace. Every Event lands in its timeline (#483). | Folder per Dossier (research folder format) |
+| **Dossier** | Everything about one company the analyst has researched, covered or not; the hub of the workspace. Adding the company to Coverage moves nothing. Every Event lands in its timeline (#483, [workspace#8](https://github.com/capinaut/workspace/issues/8)). | Folder per Dossier (research folder format) |
 | **Method** | A reusable research procedure: an ordered set of **Playbooks**. Depth is a property of the Method (small vs full deep dive); promoting a small deep dive to a full one keeps its evidence (#483). | "Run a Method": parallel deep dives in threads |
 | **Mandate** | The investment lens a Thesis is judged against (e.g. "long-term quality value"). Several per analyst. Replaces CEEWire's "investment thesis" (#483). | Example Mandate shipped |
 | **Thesis** | The current view on one company against one Mandate: structured part (verdict, valuation, **Pillars**, **Catalysts**, **Kill criteria**), free prose, history. One live Thesis per Dossier and Mandate; live only when signed (#483). Signed versions are milestones in version history (#487). | Structured fields + prose, real sign-off |
@@ -172,6 +172,7 @@ All 13 objects ship in v1, each in a simple form (#481).
 ### 3.5 Connections (#487, #488)
 
 - **One protocol on every route:** HTTPS/WebSocket outside, with an inner connection encrypted and authenticated by device keys (Noise, or mutual TLS with pinned keys: **Open**). This fits the browser Client and lets the iPhone use Apple's HTTPS-only background transfers.
+- **Clients hold no replica:** every Client (browser, iPhone, the desktop window) talks to a Host through one typed contract over one WebSocket: subscriptions (a snapshot, then numbered updates, resumable after a drop) and commands. The Host stamps who and which device on every write. Adding a Client, on any route, is one more connection on the same contract ([workspace#10](https://github.com/capinaut/workspace/issues/10)). See [ADR 0010](docs/adr/0010-clients-hold-no-replica.md).
 - **Routes**, in order of preference:
   1. **The user's own VPN** (Tailscale-style; also Headscale, WireGuard, ZeroTier) is the main, documented route. It is just the network underneath; no Tailscale API is used, and Tailscale is not embedded (that would force a control server).
   2. The **local network**.
@@ -205,7 +206,7 @@ All 13 objects ship in v1, each in a simple form (#481).
 | Platform | Stack | Distribution |
 |---|---|---|
 | Host engine | TypeScript on **Effect 4**, on Node. One program: headless on Linux, embedded in the desktop app ("engine + window", never a separate code path). Bundles Deno, `uv`, sandbox-runtime. | npm package and Docker image (headless) |
-| Web UI | One **React + TypeScript** codebase, shown in the desktop window and served by Hosts to browsers | Served by the Host |
+| Web UI | One **React + TypeScript** codebase, shown in the desktop window and served by Hosts to browsers ([`docs/ui/`](docs/ui/README.md)) | Served by the Host |
 | macOS | **Electron**, embedding the engine | Direct download, Developer ID + notarization, Homebrew. **No Mac App Store.** |
 | Windows | Electron | Microsoft Artifact Signing (organisation), winget. Microsoft Store later. |
 | Linux desktop | Electron, best-effort | AppImage |
@@ -741,7 +742,7 @@ Rejected: Estonian MTÜ (cost, 2 members, banking), Estonian SA (about 4 people)
 | `harness-pack` | Ships first; backs the Claude marketplace listing |
 | `plugins` | Community index; entries pinned to commits; web page on the project domain with universal links |
 
-This local repository holds the founding spec. Where it lands among the five repos, and the internal layout of the `workspace` monorepo, are **Open**.
+This spec lives in the `workspace` repo. Its layout ([workspace#24](https://github.com/capinaut/workspace/issues/24)): `apps/` for what runs or ships (`web`, `desktop`, `host`, `mobile`), `packages/` for libraries (`contracts`, `client-runtime`, `tokens`, `engine`, `gateway`), `plugins/` for built-in Workspace Plugins. Clients depend on `contracts` and `client-runtime`, never on `engine`; the iPhone app shares those two and `tokens` with the web UI.
 
 ### 9.7 Disclosure of CEEWire's interest, running costs (#482)
 
@@ -822,7 +823,7 @@ If licences cost more than early subscribers carry, launch with the cheap or fre
 
 ## 11. Build order and first milestones
 
-Only orders that were decided are stated as such; dependencies that follow from them are marked "implied". The internal order of workspace v1 features was **not** decided.
+Only orders that were decided are stated as such; dependencies that follow from them are marked "implied". The internal order of workspace v1 features is decided as eight vertical slices in [workspace#12](https://github.com/capinaut/workspace/issues/12): (1) headline: Dossier, one Method run, checked citations, document viewer; (2) write your own; (3) Thesis and sign-off; (4) monitoring and the Inbox; (5) lists at scale; (6) many devices; (7) Models, charts, memo; (8) plugins, settings, first run. Slice 6 is done when a phone on mobile data and a browser on another network both use a Host through the relay on the unchanged Client–Host contract, and a dropped connection resumes without a full reload; speed targets come later ([workspace#10](https://github.com/capinaut/workspace/issues/10)). The web UI for these slices, with slice 1 in full, is specified in [`docs/ui/`](docs/ui/README.md).
 
 | # | Milestone | Basis |
 |---|---|---|
@@ -875,8 +876,7 @@ Parallel tracks during M1–M6: foundation actions after it exists (#490, [§8.4
 | Workspace Plugin manifest schema and plugin API surface | #486 fixed the model, not the schema |
 | Harness Pack installer npm package name | #485 wrote `npx <name>` before the name was chosen |
 | User-Agent Capinaut SEC declares to SEC | #478 (SEC requires a declared User-Agent) |
-| Internal layout of the `workspace` monorepo; which repo this spec moves into | #482 named the repos only |
-| Internal build order of workspace v1 features | Not decided |
+| Internal build order of workspace v1 features | Decided in [workspace#12](https://github.com/capinaut/workspace/issues/12) (see §11) |
 | Relay usage cap | #482 says "capped by usage" |
 
 ### 12.4 Deferred by decision

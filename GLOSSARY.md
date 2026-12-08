@@ -43,6 +43,14 @@ _Avoid_: Cursor
 One conversation or run of a **Harness**, started on one **Host**; its transcript is visible everywhere but it continues only on that Host.
 _Avoid_: thread (in docs), chat
 
+**Side question**:
+A short **Harness session** about what the analyst is looking at, asked on the side; it writes nothing to the **Dossier**, and its answer can be added as context to another session.
+_Avoid_: side chat, quick chat
+
+**Trial run**:
+Running a draft **Playbook** or **Method** on a chosen company to see what it produces; it writes nothing to the **Dossier**, and its output is shown next to the current **evidence note** for comparison.
+_Avoid_: shadow mode, test run, dry run
+
 **Harness Pack**:
 What installs into a stock **Harness** used outside the workspace: skills, **Data Provider** connections and standing instructions.
 _Avoid_: plugin pack, Claude plugin, Workspace Plugin
@@ -59,6 +67,10 @@ _Avoid_: server (alone), node, backend
 **Client**:
 A screen onto a **Host**: the desktop UI, the iPhone app or a browser. A desktop is both a Host and a Client; a phone is only a Client.
 _Avoid_: frontend, device (when the role matters)
+
+**Host-only action**:
+An action that can only be done on the **Host** itself (its window, its command line, or a browser on that machine), because it adds access or code to that Host or needs that machine; for example signing in to a harness, installing a plugin, adding provider keys or pairing a new device. Every other action works from any **Client**.
+_Avoid_: desktop-only, admin action
 
 **Network**:
 All of one user's paired **Hosts** and **Clients**, sharing the same data and access.
@@ -91,7 +103,7 @@ A named point in an item's **version history**, such as a signed **Thesis** vers
 One step of the research flow: Discover, Deep dive, Thesis, Decision, Monitor, Revisit.
 
 **Coverage**:
-The companies an analyst actively follows. It belongs to the analyst's identity, not to a device.
+The companies an analyst actively follows; only their **Events** are collected, and only those with a live **Thesis** go through **Monitoring**. It belongs to the analyst's identity, not to a device.
 _Avoid_: watchlist, portfolio
 
 **Idea list**:
@@ -99,7 +111,7 @@ Candidate companies not yet covered, gathered from the idea inbox, saved screens
 _Avoid_: watchlist, screener
 
 **Dossier**:
-Everything about one covered company; the hub of the workspace. There is one per company.
+Everything about one company the analyst has researched, covered or not; the hub of the workspace. There is one per company, and adding the company to **Coverage** moves nothing.
 _Avoid_: company page, project, folder
 
 **Method**:
@@ -117,6 +129,10 @@ _Avoid_: report, research run
 **Evidence note**:
 A note in a **Dossier** written during a **deep dive**, with every figure cited.
 _Avoid_: report
+
+**Analyst note**:
+A note the analyst writes themselves: dated evidence about one or more companies, or about none, that the agent may read and cite but never change.
+_Avoid_: memo, personal note, Field Note (that is an **Event**)
 
 **Mandate**:
 The investment lens a **Thesis** is judged against, such as "long-term quality value". An analyst may have several.
@@ -171,7 +187,7 @@ An **Event** the analyst enters from meetings, calls, channel checks or private 
 _Avoid_: memo, journal entry
 
 **Update Proposal**:
-A suggested change to a **Thesis** (by the agent or a plugin) after an **Event**, with its sources, waiting for the analyst to accept, edit then accept, or dismiss.
+A suggested change to a **Thesis** (by the agent or a plugin) after an **Event**, with its sources, waiting for the analyst to accept, edit then accept, or dismiss. The analyst can leave out any of its changes; one signature turns the rest into one new **Thesis** version. It is *urgent* when it meets a **Kill criterion** or changes the **verdict**.
 _Avoid_: suggestion, diff, alert
 
 **Inbox**:
@@ -210,7 +226,7 @@ A marker in a note that points to a **source block** or a **calc**.
 The Markdown convention by which an inline marker on a figure links to a footnote holding its full **source block**.
 
 **Citation health**:
-How many of a note's **citations** resolved against their providers, shown as "34 of 35 citations verified".
+How many of a note's or **Thesis**'s **citations** resolved against their providers, shown as "34 of 35 citations verified". A **calc** counts when every input resolves; citations of the analyst's own notes are not counted, because they cite judgement, not a document.
 
 **Document viewer**:
 The view that opens a cited document at its **locator**, highlighted, with original and translation side by side when the **origin** is *translated*.
