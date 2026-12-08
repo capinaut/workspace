@@ -68,6 +68,10 @@ _Avoid_: server (alone), node, backend
 A screen onto a **Host**: the desktop UI, the iPhone app or a browser. A desktop is both a Host and a Client; a phone is only a Client.
 _Avoid_: frontend, device (when the role matters)
 
+**Host-only action**:
+An action that can only be done on the **Host** itself (its window, its command line, or a browser on that machine), because it adds access or code to that Host or needs that machine; for example signing in to a harness, installing a plugin, adding provider keys or pairing a new device. Every other action works from any **Client**.
+_Avoid_: desktop-only, admin action
+
 **Network**:
 All of one user's paired **Hosts** and **Clients**, sharing the same data and access.
 _Avoid_: account, cluster, workspace (for the set of devices)
