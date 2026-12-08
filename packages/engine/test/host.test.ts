@@ -330,6 +330,13 @@ test("a note the harness writes shows on the Evidence tab and opens over the con
   assert.equal(view.text, note);
   assert.deepEqual(view.writtenBy, { _tag: "Agent", harness: "claude-code", sessionId: started.value.sessionId });
   assert.deepEqual(view.citations.map((c) => c.id), ["s1"]);
+  // The Host checks it through the gateway; this provider doesn't know document d1.
+  await until(() => {
+    const state = opened().state.value?.citations[0]?.health?.state;
+    return state !== undefined && state !== "checking";
+  }, "the citation check");
+  assert.equal(opened().state.value!.citations[0]!.health?.state, "broken");
+  await until(() => dossier().state.value?.citations.broken === 1, "the Dossier's count");
 
   const missing = keep(connection.watchNote("EXB", "notes/nope.md"));
   await until(() => missing().error !== undefined, "the error");

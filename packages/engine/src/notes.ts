@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { Citation, NoteStatus } from "@capinaut/contracts";
+import { sourceFields } from "./citation-check.ts";
 import { readFrontMatter, stringField } from "./front-matter.ts";
 
 // Reading an evidence note (format v0 §2.2, §3): its front matter, its title
@@ -9,27 +10,25 @@ import { readFrontMatter, stringField } from "./front-matter.ts";
 const definition = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:\s?(.*)$/;
 const reference = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\](?!:)/g;
 
-const sourceFields = (text: string) => {
-  const fields: Record<string, string> = {};
-  for (const part of text.split(/;\s+/)) {
-    const eq = part.indexOf("=");
-    if (eq > 0) fields[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
-  }
-  return fields;
+/** The first key decides the kind (format v0 §4.2). */
+const kindOf = (fields: Map<string, string>): Citation["kind"] => {
+  const first = fields.keys().next().value;
+  return first === "provider" || first === "calc" || first === "note" || first === "analyst" ? first : "other";
 };
-
-const kindOf = (fields: Record<string, string>): Citation["kind"] =>
-  fields["provider"] !== undefined ? "provider" : fields["calc"] !== undefined ? "calc" : fields["note"] !== undefined ? "note" : "other";
 
 /** The note's citations in the order they're defined, numbered by first reference. */
 export const parseCitations = (body: string): ReadonlyArray<Citation> => {
   const lines = body.split(/\r?\n/);
   const defined: Array<{ id: string; text: string }> = [];
   const order = new Map<string, number>();
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
     const def = definition.exec(line);
     if (def) {
-      defined.push({ id: def[1]!, text: def[2]!.trim() });
+      let text = def[2]!.trim();
+      // A long definition may continue on lines indented by four spaces (format v0 §4.2).
+      while (i + 1 < lines.length && /^ {4}\S/.test(lines[i + 1]!)) text += ` ${lines[++i]!.trim()}`;
+      defined.push({ id: def[1]!, text });
       continue;
     }
     for (const match of line.matchAll(reference)) {
@@ -38,7 +37,7 @@ export const parseCitations = (body: string): ReadonlyArray<Citation> => {
   }
   return defined.map(({ id, text }) => {
     const fields = sourceFields(text);
-    return { id, number: order.get(id) ?? 0, kind: kindOf(fields), fields, text };
+    return { id, number: order.get(id) ?? 0, kind: kindOf(fields), fields: Object.fromEntries(fields), text };
   });
 };
 

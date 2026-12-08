@@ -24,15 +24,26 @@ export interface DataProviders {
   readonly issuer: (issuerId: string) => Promise<IssuerDetails>;
   /** The latest close in the last two weeks, if the provider has prices. */
   readonly latestPrice: (listingId: string) => Promise<Price | undefined>;
+  /** One page of a document's text: at `locator`, or from the start (`cursor` continues). */
+  readonly readDocument: (
+    documentId: string,
+    options?: { readonly locator?: Record<string, string | number>; readonly cursor?: string; readonly maxChars?: number },
+  ) => Promise<{ readonly text: string; readonly nextCursor?: string }>;
   readonly close: () => Promise<void>;
 }
 
 /** Every provider asked failed; `problems` says which and why. */
 export class ProvidersError extends Error {
   readonly problems: ReadonlyArray<ProviderProblem>;
-  constructor(problems: ReadonlyArray<ProviderProblem>) {
+  /** The protocol error code when one provider answered with one, e.g. `not_found`. */
+  readonly code: string | undefined;
+  /** For `rate_limited`: how long the provider asked to wait. */
+  readonly retryAfterSeconds: number | undefined;
+  constructor(problems: ReadonlyArray<ProviderProblem>, code?: string, retryAfterSeconds?: number) {
     super(problems.map((p) => `${p.provider}: ${p.message}`).join("; "));
     this.problems = problems;
+    this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -81,8 +92,13 @@ export const gatewayDataProviders = (gateway: GatewayLike, now: () => Date = () 
       // A call routed to one provider names it in the gateway's metadata.
       const routedTo: unknown = (result._meta as Json | undefined)?.["dev.capinaut/gateway"]?.providers;
       const provider = Array.isArray(routedTo) && routedTo.length === 1 ? String(routedTo[0]) : "gateway";
+      const inner: Json = error.details?.gateway_errors?.[0]?.error ?? error;
+      const code = inner.code ?? error.code;
+      const retryAfter = inner.details?.retry_after_seconds ?? inner.retry_after_seconds ?? error.details?.retry_after_seconds;
       throw new ProvidersError(
         fromProviders.length > 0 ? fromProviders : [{ provider, message: String(error.message ?? result.content[0]?.text) }],
+        typeof code === "string" ? code : undefined,
+        typeof retryAfter === "number" ? retryAfter : undefined,
       );
     }
     return (result.structuredContent ?? {}) as Json;
@@ -124,6 +140,15 @@ export const gatewayDataProviders = (gateway: GatewayLike, now: () => Date = () 
         date: String(latest.date),
         provider: String(latest.source?.provider ?? providerOf(listingId)),
       };
+    },
+    readDocument: async (documentId, options = {}) => {
+      const data = await call("read_document", {
+        document_id: documentId,
+        ...(options.locator ? { locator: options.locator } : {}),
+        ...(options.cursor ? { cursor: options.cursor } : {}),
+        ...(options.maxChars ? { max_chars: options.maxChars } : {}),
+      });
+      return { text: String(data.text ?? ""), ...(data.next_cursor ? { nextCursor: String(data.next_cursor) } : {}) };
     },
     close: () => gateway.close(),
   };

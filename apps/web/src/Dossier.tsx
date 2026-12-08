@@ -151,8 +151,22 @@ function NoteRow({
         <span className="rounded border border-line px-1.5 py-px text-[11.5px]">{note.status}</span>
       </td>
       <td className="py-2 pr-4 text-right align-top font-mono">{note.citationCount}</td>
-      {/* Shows something only once a citation needs checking or is broken (citation health). */}
-      <td className="py-2 pr-4 align-top" />
+      {/* Shows something only when a citation needs checking or is broken. */}
+      <td className="py-2 pr-4 align-top font-mono whitespace-nowrap">
+        {note.health.toCheck > 0 && (
+          <span className="mr-2 text-to-check">
+            {note.health.toCheck} {health.toCheck.symbol}
+          </span>
+        )}
+        {note.health.broken > 0 && (
+          <span className="text-broken">
+            {note.health.broken} {health.broken.symbol}
+          </span>
+        )}
+        {note.health.checking > 0 && note.health.toCheck + note.health.broken === 0 && (
+          <span className="font-ui text-[11.5px] text-muted">checking…</span>
+        )}
+      </td>
       <td className="py-2 align-top whitespace-nowrap text-muted">
         {formatDay(note.writtenAt)} · {by._tag === "Agent" ? harnessName(by.harness) : by._tag === "Analyst" ? "you" : "on disk"}
       </td>

@@ -1,0 +1,191 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkNote, type CheckResult, type DocumentReader } from "./citation-check.ts";
+import type { Store } from "./store.ts";
+
+// Citation health on the Host (docs/ui/notes-and-citations.md#citation-health):
+// every evidence note is checked when it arrives and again whenever it, or a
+// calc file in its Dossier, changes. Results are kept on disk by version, so
+// a restart checks nothing that hasn't changed. Document text is never kept.
+
+export interface NoteHealth {
+  /** A check is running; `byId` holds the previous results meanwhile. */
+  readonly checking: boolean;
+  readonly byId: ReadonlyMap<string, CheckResult>;
+}
+
+export interface CitationHealthService {
+  readonly results: (dossierId: string, path: string) => NoteHealth | undefined;
+  readonly subscribe: (listener: () => void) => () => void;
+  /** Resolves once nothing is waiting to be checked. */
+  readonly idle: () => Promise<void>;
+  readonly close: () => void;
+}
+
+export interface CitationHealthOptions {
+  readonly store: Store;
+  /** Undefined when the Host has no Data Providers. */
+  readonly reader: DocumentReader | undefined;
+  /** Results are kept in `<dataDir>/citation-health.json`. */
+  readonly dataDir: string;
+  readonly now?: () => Date;
+  /** How often notes a provider couldn't be reached for are checked again. Default 15 minutes. */
+  readonly retryMs?: number;
+}
+
+/** Bumped when the checks change, so saved results from older checks are redone. */
+const CHECKS_VERSION = "3";
+
+interface Saved {
+  readonly version: string;
+  readonly byId: Record<string, CheckResult>;
+}
+
+const noProviders: DocumentReader = {
+  read: async () => ({ ok: false, reason: "unreachable", message: "No Data Providers are set up on this Host." }),
+};
+
+const formatTime = (iso: string) => iso.slice(0, 16).replace("T", " ");
+
+export const makeCitationHealth = (options: CitationHealthOptions): CitationHealthService => {
+  const { store } = options;
+  const now = options.now ?? (() => new Date());
+  const reader = options.reader ?? noProviders;
+  const file = join(options.dataDir, "citation-health.json");
+
+  const saved = new Map<string, Saved>(
+    existsSync(file) ? Object.entries(JSON.parse(readFileSync(file, "utf8")) as Record<string, Saved>) : [],
+  );
+  const save = () => {
+    mkdirSync(options.dataDir, { recursive: true });
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(saved)), { mode: 0o600 });
+    renameSync(tmp, file);
+  };
+
+  // Notes with a citation the provider couldn't be reached for: checked again at
+  // start and every `retryMs`, though nothing changed.
+  const unreachable = (entry: Saved | undefined) =>
+    entry !== undefined &&
+    Object.values(entry.byId).some((r) => r.state === "couldntCheck" && r.detail.startsWith("Couldn’t reach"));
+  const retry = new Set<string>();
+  const markRetries = () => {
+    if (options.reader === undefined) return; // nothing to reach: retrying can't help
+    for (const [key, entry] of saved) if (unreachable(entry)) retry.add(key);
+  };
+  markRetries();
+
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+
+  /** A note's version for checking: its own, plus every calc file in its Dossier. */
+  const versionOf = (dossierId: string, path: string) => {
+    const own = store.fileVersion(dossierId, path);
+    if (own === undefined) return undefined;
+    const calcs = store
+      .files(dossierId)
+      .filter((p) => p.startsWith("calcs/"))
+      .map((p) => `${p}@${store.fileVersion(dossierId, p)}`);
+    return [`checks@${CHECKS_VERSION}`, own, ...calcs].join("|");
+  };
+
+  const queue: Array<{ key: string; dossierId: string; path: string; version: string }> = [];
+  const queued = new Map<string, string>();
+  let running: Promise<void> | undefined;
+  let closed = false;
+
+  const check = async (dossierId: string, path: string, version: string) => {
+    const key = `${dossierId}/${path}`;
+    const text = store.fileText(dossierId, path);
+    if (text === undefined) return;
+    const results = await checkNote(text, {
+      reader,
+      calcFile: (calcPath) => store.fileText(dossierId, calcPath),
+      now,
+    });
+    // A provider that can't be reached says what the last check found.
+    const previous = saved.get(key)?.byId ?? {};
+    const byId: Record<string, CheckResult> = {};
+    for (const [id, result] of results) {
+      const before = previous[id];
+      byId[id] =
+        result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.detail.startsWith("Couldn’t reach")
+          ? { ...result, detail: `${result.detail} Last check ${formatTime(before.checkedAt)}: ${before.state}.` }
+          : result;
+    }
+    saved.set(key, { version, byId });
+    save();
+  };
+
+  const drain = async () => {
+    while (queue.length > 0 && !closed) {
+      const next = queue.shift()!;
+      queued.delete(next.key);
+      // Skip work a newer version has made stale.
+      if (versionOf(next.dossierId, next.path) !== next.version) continue;
+      try {
+        await check(next.dossierId, next.path, next.version);
+      } catch {
+        // A bug in one note's check mustn't stop the others; it's retried on its next change.
+      }
+      notify();
+    }
+    running = undefined;
+  };
+
+  const scan = () => {
+    if (closed) return;
+    let added = false;
+    for (const dossierId of store.dossierIds()) {
+      for (const path of store.files(dossierId)) {
+        if (!path.startsWith("notes/")) continue;
+        const key = `${dossierId}/${path}`;
+        const version = versionOf(dossierId, path);
+        if (version === undefined || queued.get(key) === version) continue;
+        if (saved.get(key)?.version === version && !retry.has(key)) continue;
+        retry.delete(key);
+        const stale = queue.findIndex((q) => q.key === key);
+        if (stale >= 0) queue.splice(stale, 1);
+        queue.push({ key, dossierId, path, version });
+        queued.set(key, version);
+        added = true;
+      }
+    }
+    if (added) {
+      notify();
+      running ??= drain();
+    }
+  };
+
+  const unsubscribe = store.subscribe(scan);
+  scan();
+  const retryTimer = setInterval(() => {
+    markRetries();
+    scan();
+  }, options.retryMs ?? 15 * 60_000);
+  retryTimer.unref?.();
+
+  return {
+    results: (dossierId, path) => {
+      const key = `${dossierId}/${path}`;
+      const entry = saved.get(key);
+      const checking = queued.has(key);
+      if (entry === undefined && !checking) return undefined;
+      return { checking, byId: new Map(Object.entries(entry?.byId ?? {})) };
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    idle: async () => {
+      while (running !== undefined) await running;
+    },
+    close: () => {
+      closed = true;
+      clearInterval(retryTimer);
+      unsubscribe();
+    },
+  };
+};

@@ -173,7 +173,7 @@ body {
   left: -22px;
 }
 
-/* Numbered citation marks. Health colours arrive with citation health. */
+/* Numbered citation marks: grey when verified, amber ? to check, red ✗ broken. */
 .note-body sup {
   position: relative;
   top: -0.6em;
@@ -194,4 +194,31 @@ body {
 .citation-mark-active {
   color: var(--cp-fg);
   background: var(--cp-selected);
+}
+
+.citation-mark[data-state="toCheck"] {
+  color: var(--cp-to-check);
+  font-weight: 600;
+}
+.citation-mark[data-state="broken"] {
+  color: var(--cp-broken);
+  font-weight: 600;
+}
+.citation-mark[data-state="checking"],
+.citation-mark[data-state="couldntCheck"] {
+  opacity: 0.55;
+}
+.citation-mark[data-state="analyst"] {
+  color: var(--cp-analyst);
+}
+@keyframes citation-flash {
+  from {
+    background: var(--cp-accent-bg);
+  }
+  to {
+    background: transparent;
+  }
+}
+.citation-mark-flash {
+  animation: citation-flash 1.4s ease-out;
 }
