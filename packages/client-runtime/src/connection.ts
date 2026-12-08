@@ -1,16 +1,27 @@
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import {
+  type DossierNotFound,
+  type DossierView,
+  type FindCompanyResult,
   HostRpcs,
   type HostInfo,
   type HostStatus,
+  type DataProvidersNotSetUp,
+  type ProvidersFailed,
+  type Resume,
+  type SidebarView,
+  type SubscriptionEvent,
   WS_PATH,
   sessionProtocols,
 } from "@capinaut/contracts";
+import { sendCommand } from "./command.ts";
 import { checkSession } from "./sign-in.ts";
 import { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } from "./subscription-state.ts";
 
@@ -29,10 +40,39 @@ export interface ConnectionSnapshot {
   readonly hostStatus: SubscriptionState<HostStatus>;
 }
 
+/** What a watch shows: the subscription's state, or why it can't be watched. */
+export interface WatchSnapshot<A, E> {
+  readonly state: SubscriptionState<A>;
+  readonly error: E | undefined;
+}
+
+/** A subscription on the Host, for `useSyncExternalStore`. It runs while it has listeners. */
+export interface Watch<A, E> {
+  readonly getSnapshot: () => WatchSnapshot<A, E>;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+/** Not connected for long enough that waiting longer would only stall the screen. */
+export interface Disconnected {
+  readonly _tag: "Disconnected";
+}
+
+export type Result<A, E> = { readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: E };
+
 export interface HostConnection {
   readonly getSnapshot: () => ConnectionSnapshot;
   readonly subscribe: (listener: () => void) => () => void;
   readonly close: () => void;
+  readonly findCompany: (
+    query: string,
+  ) => Promise<Result<FindCompanyResult, DataProvidersNotSetUp | ProvidersFailed | Disconnected>>;
+  readonly createDossier: (input: {
+    readonly issuerId: string;
+    readonly listingId?: string | undefined;
+  }) => Promise<Result<{ readonly dossierId: string }, DataProvidersNotSetUp | ProvidersFailed | Disconnected>>;
+  readonly setPinned: (dossierId: string, pinned: boolean) => Promise<Result<void, DossierNotFound | Disconnected>>;
+  readonly watchSidebar: () => Watch<SidebarView, never>;
+  readonly watchDossier: (dossierId: string) => Watch<DossierView, DossierNotFound>;
 }
 
 export interface ConnectOptions {
@@ -42,23 +82,143 @@ export interface ConnectOptions {
   readonly reconnectDelayMs?: { readonly min: number; readonly max: number };
   /** How often to ping; a Host silent for this long counts as dropped. */
   readonly pingIntervalMs?: number;
+  /** How long a read or command waits for a connection before giving up. */
+  readonly waitForConnectionMs?: number;
 }
+
+type HostClient = RpcClient.FromGroup<typeof HostRpcs, RpcClientError.RpcClientError>;
+
+const isTransport = (error: unknown) =>
+  typeof error === "object" && error !== null && (error as { _tag?: unknown })._tag === "RpcClientError";
 
 class Gap {
   readonly _tag = "Gap";
 }
 
+interface WatchEntry {
+  snapshot: WatchSnapshot<any, any>;
+  readonly listeners: Set<() => void>;
+  readonly open: (client: HostClient, resume: Resume | undefined) => Stream.Stream<SubscriptionEvent<any>, any>;
+  fiber: Fiber.Fiber<unknown, unknown> | undefined;
+}
+
 export const connectToHost = (options: ConnectOptions): HostConnection => {
   const listeners = new Set<() => void>();
-  let snapshot: ConnectionSnapshot = {
-    status: "connecting",
-    host: undefined,
-    hostStatus: emptySubscription(),
-  };
+  let snapshot: ConnectionSnapshot = { status: "connecting", host: undefined, hostStatus: emptySubscription() };
   const set = (patch: Partial<ConnectionSnapshot>) => {
     snapshot = { ...snapshot, ...patch };
     for (const listener of listeners) listener();
   };
+
+  // The live client, while connected. Reads and commands wait for the next one.
+  let current: HostClient | undefined;
+  let nextClient = Deferred.makeUnsafe<HostClient>();
+  const watches = new Map<string, WatchEntry>();
+
+  const setWatch = (entry: WatchEntry, patch: Partial<WatchSnapshot<any, any>>) => {
+    entry.snapshot = { ...entry.snapshot, ...patch };
+    for (const listener of entry.listeners) listener();
+  };
+
+  // Runs one watch on one connection. A missing update restarts it from a
+  // snapshot; a dropped connection ends it, and the next connection resumes it.
+  const runWatch = (entry: WatchEntry, client: HostClient) => {
+    const once = Effect.suspend(() =>
+      entry.open(client, resumeFrom(entry.snapshot.state)).pipe(
+        Stream.runForEach((event) => {
+          const next = applyEvent(entry.snapshot.state, event);
+          if (next === "gap") return Effect.fail(new Gap());
+          setWatch(entry, { state: next, error: undefined });
+          return Effect.void;
+        }),
+      ),
+    );
+    const loop: Effect.Effect<void> = once.pipe(
+      Effect.catch((error: unknown) => {
+        if (error instanceof Gap) {
+          setWatch(entry, { state: { ...entry.snapshot.state, position: undefined } });
+          return loop;
+        }
+        if (isTransport(error)) return Effect.void;
+        setWatch(entry, { error });
+        return Effect.void;
+      }),
+    );
+    entry.fiber = Effect.runFork(loop);
+  };
+
+  const startWatch = (entry: WatchEntry) => {
+    if (current !== undefined && entry.fiber === undefined) runWatch(entry, current);
+  };
+  const stopWatch = (entry: WatchEntry) => {
+    if (entry.fiber !== undefined) Effect.runFork(Fiber.interrupt(entry.fiber));
+    entry.fiber = undefined;
+  };
+
+  const watch = <A, E>(
+    key: string,
+    open: (client: HostClient, resume: Resume | undefined) => Stream.Stream<SubscriptionEvent<A>, E | RpcClientError.RpcClientError>,
+  ): Watch<A, E> => ({
+    getSnapshot: () => watches.get(key)?.snapshot ?? EMPTY_WATCH,
+    subscribe: (listener) => {
+      let entry = watches.get(key);
+      if (entry === undefined) {
+        entry = { snapshot: EMPTY_WATCH, listeners: new Set(), open, fiber: undefined };
+        watches.set(key, entry);
+      }
+      entry.listeners.add(listener);
+      startWatch(entry);
+      return () => {
+        entry.listeners.delete(listener);
+        if (entry.listeners.size === 0) {
+          stopWatch(entry);
+          watches.delete(key);
+        }
+      };
+    },
+  });
+
+  const awaitClient = Effect.suspend(() =>
+    current !== undefined ? Effect.succeed(current) : Deferred.await(nextClient),
+  ).pipe(
+    Effect.timeoutOrElse({
+      duration: options.waitForConnectionMs ?? 10_000,
+      orElse: () => Effect.fail<Disconnected>({ _tag: "Disconnected" }),
+    }),
+  );
+
+  const toResult = <A, E>(effect: Effect.Effect<A, E>): Promise<Result<A, E>> =>
+    Effect.runPromiseExit(effect).then((exit) => {
+      if (Exit.isSuccess(exit)) return { ok: true, value: exit.value };
+      const failure = exit.cause.reasons.find((r) => r._tag === "Fail");
+      if (failure !== undefined && failure._tag === "Fail") return { ok: false, error: failure.error };
+      throw new Error(`Unexpected failure: ${String(exit.cause)}`);
+    });
+
+  /** A read: one try, on the current or next connection. */
+  const read = <A, E>(f: (client: HostClient) => Effect.Effect<A, E | RpcClientError.RpcClientError>) =>
+    toResult(
+      awaitClient.pipe(
+        Effect.flatMap(f),
+        Effect.mapError((e) => (isTransport(e) ? ({ _tag: "Disconnected" } as Disconnected) : (e as E | Disconnected))),
+      ),
+    );
+
+  /** A command: one request id, retried on the next connection until it gets an answer. */
+  const command = <P extends object, A, E>(
+    f: (client: HostClient, payload: P & { readonly requestId: any }) => Effect.Effect<A, E | RpcClientError.RpcClientError>,
+    payload: P,
+  ) =>
+    toResult(
+      sendCommand(
+        (withId: P & { readonly requestId: any }) =>
+          awaitClient.pipe(Effect.flatMap((client) => f(client, withId))),
+        payload,
+        { isRetryable: isTransport, retries: 10 },
+      ).pipe(
+        Effect.mapError((e) => (isTransport(e) ? ({ _tag: "Disconnected" } as Disconnected) : (e as E | Disconnected))),
+      ),
+    );
 
   const wsUrl = `${options.origin.replace(/^http/, "ws")}${WS_PATH}`;
   const protocolLayer = RpcClient.layerProtocolSocket({
@@ -70,12 +230,15 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     Layer.provide(RpcSerialization.layerJson),
   );
 
-  // One connection, from open to drop. Subscriptions resume from where the
-  // last connection left off.
+  // One connection, from open to drop. The Host's status is always watched,
+  // so a drop shows even when nothing else is open.
   const connection = Effect.gen(function* () {
     const client = yield* RpcClient.make(HostRpcs);
     const host = yield* client["host.info"]();
+    current = client;
+    yield* Deferred.succeed(nextClient, client);
     set({ status: "connected", host });
+    for (const entry of watches.values()) startWatch(entry);
     yield* client["host.status"]({ resume: resumeFrom(snapshot.hostStatus) }).pipe(
       Stream.runForEach((event) => {
         const next = applyEvent(snapshot.hostStatus, event);
@@ -84,7 +247,17 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
         return Effect.void;
       }),
     );
-  }).pipe(Effect.provide(protocolLayer), Effect.scoped);
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        current = undefined;
+        nextClient = Deferred.makeUnsafe<HostClient>();
+        for (const entry of watches.values()) stopWatch(entry);
+      }),
+    ),
+    Effect.provide(protocolLayer),
+    Effect.scoped,
+  );
 
   const min = options.reconnectDelayMs?.min ?? 250;
   const max = options.reconnectDelayMs?.max ?? 5000;
@@ -94,7 +267,6 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       const exit = yield* Effect.exit(connection);
       const wasConnected = snapshot.status === "connected";
       if (exit._tag === "Failure" && exit.cause.reasons.some((r) => r._tag === "Fail" && r.error instanceof Gap)) {
-        // An update went missing: start over from a snapshot.
         set({ hostStatus: { ...snapshot.hostStatus, position: undefined } });
       }
       const session = yield* Effect.promise(() => checkSession(options.origin, options.sessionSecret));
@@ -119,5 +291,18 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     close: () => {
       Effect.runFork(Fiber.interrupt(fiber));
     },
+    findCompany: (query) => read((client) => client["company.find"]({ query })),
+    createDossier: (input) =>
+      command((client, payload) => client["dossier.create"](payload), {
+        issuerId: input.issuerId,
+        ...(input.listingId ? { listingId: input.listingId } : {}),
+      }),
+    setPinned: (dossierId, pinned) =>
+      command((client, payload) => client["dossier.setPinned"](payload), { dossierId, pinned }),
+    watchSidebar: () => watch<SidebarView, never>("sidebar", (client, resume) => client["sidebar.watch"]({ resume })),
+    watchDossier: (dossierId) =>
+      watch<DossierView, DossierNotFound>(`dossier/${dossierId}`, (client, resume) => client["dossier.watch"]({ dossierId, resume })),
   };
 };
+
+const EMPTY_WATCH: WatchSnapshot<never, never> = { state: emptySubscription(), error: undefined };

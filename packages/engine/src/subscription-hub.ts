@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { Resume, SubscriptionEvent } from "@capinaut/contracts";
 
@@ -12,7 +11,8 @@ import type { Resume, SubscriptionEvent } from "@capinaut/contracts";
  * from the sequence number it last applied. Anything else (another epoch,
  * too far back) gets a fresh snapshot. Updates here carry the whole value,
  * which suits small values like the Host's status; large values (note text)
- * will send changes instead.
+ * will send changes instead. An update equal to the current value is not
+ * sent.
  */
 export interface SubscriptionHub<A> {
   readonly current: Effect.Effect<{ readonly epoch: string; readonly seq: number; readonly value: A }>;
@@ -22,14 +22,22 @@ export interface SubscriptionHub<A> {
 
 type Update<A> = Extract<SubscriptionEvent<A>, { _tag: "Update" }>;
 
+/** Views are plain data, so equal JSON means nothing changed. */
+const sameJson = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
 export const makeSubscriptionHub = <A>(
   initial: A,
-  options: { readonly epoch?: string; readonly bufferSize?: number } = {},
-): Effect.Effect<SubscriptionHub<A>, never, Scope.Scope> =>
+  options: {
+    readonly epoch?: string;
+    readonly bufferSize?: number;
+    readonly equals?: (a: A, b: A) => boolean;
+  } = {},
+): Effect.Effect<SubscriptionHub<A>> =>
   Effect.gen(function* () {
     const epoch = options.epoch ?? randomUUID();
     const bufferSize = options.bufferSize ?? 256;
-    const pubsub = yield* Effect.acquireRelease(PubSub.unbounded<Update<A>>(), PubSub.shutdown);
+    const equals = options.equals ?? sameJson;
+    const pubsub = yield* PubSub.unbounded<Update<A>>();
     let value = initial;
     let seq = 0;
     const buffer: Array<Update<A>> = [];
@@ -47,7 +55,7 @@ export const makeSubscriptionHub = <A>(
       update: (f) =>
         Effect.suspend(() => {
           const next = f(value);
-          if (Object.is(next, value)) return Effect.void;
+          if (equals(next, value)) return Effect.void;
           value = next;
           seq += 1;
           const event: Update<A> = { _tag: "Update", epoch, seq, value };

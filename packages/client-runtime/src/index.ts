@@ -3,6 +3,10 @@ export {
   connectToHost,
   type ConnectOptions,
   type ConnectionSnapshot,
+  type Disconnected,
+  type Result,
+  type Watch,
+  type WatchSnapshot,
   type ConnectionStatus,
   type HostConnection,
 } from "./connection.ts";

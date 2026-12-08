@@ -43,7 +43,11 @@ npm run build   # the web UI, once and after UI changes
 npm run host    # prints a one-time link; open it in a browser on this machine
 ```
 
-The Host listens on `127.0.0.1` only. Each link works once, within an hour. For another browser, run `node apps/host/src/cli.ts link` while the Host runs. The Host keeps its identity and the devices allowed in under `~/.capinaut/host` (change it with `--data-dir`).
+The Host listens on `127.0.0.1` only. Each link works once, within an hour.
+
+- **Data Providers:** ⌘K finds companies through the gateway. The Host reads the gateway configuration at `~/.capinaut/gateway.json` (or `--gateway-config <file>`); see [the gateway's README](packages/gateway/README.md#configuration). Without one, the Host runs, and ⌘K says where to add it.
+- **Research folder:** each new Dossier also gets `dossiers/<ID>/dossier.md` in the research folder, a readable copy for harnesses. The folder is `--research-folder`, else the gateway configuration's `research_folder`, else `~/capinaut-research`. Existing files are never overwritten.
+- **The store:** Dossiers live in Automerge documents under the Host's data directory. For another browser, run `node apps/host/src/cli.ts link` while the Host runs. The Host keeps its identity and the devices allowed in under `~/.capinaut/host` (change it with `--data-dir`).
 
 To work on the UI with hot reload, keep the Host running and start `npm run dev -w @capinaut/web`. Vite passes the API and the WebSocket through to the Host. Open the Host's link with Vite's port in place of the Host's.
 

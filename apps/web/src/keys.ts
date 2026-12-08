@@ -1,0 +1,42 @@
+import { useEffect } from "react";
+
+export const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+
+/** The palette key as the analyst's platform writes it. */
+export const paletteKey = isMac ? "⌘K" : "Ctrl K";
+
+const typing = (target: EventTarget | null) =>
+  target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
+/**
+ * A single-key shortcut such as `P`. It doesn't fire while typing in a
+ * field or with a modifier held. Every shortcut will be changeable (slice 8).
+ */
+export const useKey = (key: string, action: () => void, enabled = true) => {
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
+      if (event.key.toLowerCase() === key.toLowerCase()) {
+        event.preventDefault();
+        action();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [key, action, enabled]);
+};
+
+/** ⌘K or Ctrl+K, which works even while typing. */
+export const usePaletteKey = (action: () => void) => {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        action();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [action]);
+};

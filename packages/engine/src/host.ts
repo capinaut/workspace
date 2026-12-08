@@ -18,9 +18,14 @@ import {
   WS_PATH,
   sessionSecretFromProtocols,
 } from "@capinaut/contracts";
+import { createGatewayFromFile } from "@capinaut/gateway";
 import packageJson from "../package.json" with { type: "json" };
+import { makeCommandLog } from "./command-log.ts";
+import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
+import { openStore } from "./store.ts";
 import { makeSubscriptionHub } from "./subscription-hub.ts";
+import { makeWorkspace } from "./workspace.ts";
 
 export interface HostOptions {
   /** Where the Host keeps its identity and the devices allowed in. */
@@ -30,6 +35,12 @@ export interface HostOptions {
   readonly hostName?: string;
   /** The `apps/web` build to serve. Without one, only the API answers. */
   readonly webRoot?: string;
+  /** The research folder (format v0): the readable copy on disk. */
+  readonly researchFolder: string;
+  /** The gateway configuration, naming the user's Data Providers. A missing file means none. */
+  readonly gatewayConfigPath: string;
+  /** Tests pass their own providers instead of a gateway configuration. */
+  readonly dataProviders?: DataProviders | "none";
 }
 
 export interface RunningHost {
@@ -37,6 +48,8 @@ export interface RunningHost {
   readonly hostName: string;
   readonly port: number;
   readonly origin: string;
+  /** Whether ⌘K can look companies up. */
+  readonly dataProvidersSetUp: boolean;
   /** Makes a new one-time sign-in link. */
   readonly issueLink: () => string;
   readonly stop: () => Promise<void>;
@@ -67,11 +80,26 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const hostId = readHostFile(options.dataDir)?.hostId ?? randomUUID();
   const hostName = options.hostName ?? hostname();
   const listening = Deferred.makeUnsafe<number>();
+  const dataProviders =
+    options.dataProviders === "none"
+      ? undefined
+      : (options.dataProviders ??
+        (existsSync(options.gatewayConfigPath)
+          ? gatewayDataProviders(createGatewayFromFile(options.gatewayConfigPath).gateway)
+          : undefined));
+  const store = await openStore(options.dataDir);
+  const commands = makeCommandLog();
 
   const program = Effect.gen(function* () {
     const status = yield* makeSubscriptionHub<HostStatus>({
       startedAt: new Date().toISOString(),
       clients: 0,
+    });
+    const workspace = yield* makeWorkspace({
+      store,
+      dataProviders,
+      gatewayConfigPath: options.gatewayConfigPath,
+      researchFolder: options.researchFolder,
     });
     let port = 0;
 
@@ -129,6 +157,10 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
           const device = secret === undefined ? undefined : auth.verify(secret);
           if (device === undefined) return json({ error: "session_refused" }, 401);
 
+          // Commands never say who is acting: it's this connection's device.
+          const stamp = (requestId: string) => ({ deviceId: device.id, requestId });
+          const once = <A, E>(requestId: string, command: Effect.Effect<A, E>) =>
+            commands.run(`${device.id}/${requestId}`, command);
           const handlers = HostRpcs.toLayer({
             "host.info": () =>
               Effect.succeed({
@@ -139,6 +171,13 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
                 connection: { deviceId: device.id, onHost: device.onHost },
               }),
             "host.status": ({ resume }) => status.subscribe(resume),
+            "company.find": ({ query }) => workspace.findCompany(query),
+            "sidebar.watch": ({ resume }) => workspace.watchSidebar(resume),
+            "dossier.watch": ({ dossierId, resume }) => workspace.watchDossier(dossierId, resume),
+            "dossier.create": ({ requestId, issuerId, listingId }) =>
+              once(requestId, workspace.createDossier({ issuerId, listingId }, stamp(requestId))),
+            "dossier.setPinned": ({ requestId, dossierId, pinned }) =>
+              once(requestId, workspace.setPinned(dossierId, pinned, stamp(requestId))),
           });
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(HostRpcs, { disableTracing: true, disableFatalDefects: true }).pipe(
@@ -197,7 +236,12 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     hostName,
     port,
     origin,
+    dataProvidersSetUp: dataProviders !== undefined,
     issueLink: () => linkUrl(origin, auth.issueLinkToken()),
-    stop: () => Effect.runPromise(Fiber.interrupt(fiber)).then(() => undefined),
+    stop: async () => {
+      await Effect.runPromise(Fiber.interrupt(fiber));
+      await store.close();
+      await dataProviders?.close();
+    },
   };
 };

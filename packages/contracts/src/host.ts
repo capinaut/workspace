@@ -1,6 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Rpc, RpcGroup } from "effect/rpc";
-import { SubscribePayload, subscriptionEvent } from "./subscription.ts";
+import { subscriptionEvent } from "./subscription.ts";
 
 /** Bumped when a Client and a Host can no longer talk to each other. */
 export const CONTRACT_VERSION = 1;
@@ -32,13 +31,3 @@ export type HostStatus = typeof HostStatus.Type;
 
 export const HostStatusEvent = subscriptionEvent(HostStatus);
 export type HostStatusEvent = typeof HostStatusEvent.Type;
-
-export const HostInfoRpc = Rpc.make("host.info", { success: HostInfo });
-
-export const HostStatusRpc = Rpc.make("host.status", {
-  payload: SubscribePayload,
-  success: HostStatusEvent,
-  stream: true,
-});
-
-export class HostRpcs extends RpcGroup.make(HostInfoRpc, HostStatusRpc) {}
