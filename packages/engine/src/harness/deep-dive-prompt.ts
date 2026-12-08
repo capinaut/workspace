@@ -39,8 +39,8 @@ export const deepDivePrompt = (options: {
     `   - write ${dossier}/notes/${cutoff}-<playbook-slug>.md with front matter: kind: note, company: ${target.dossierId}, method: "${method.name}", playbook: "<the Playbook's name exactly as above>", research_cutoff: ${cutoff}, written_by: agent, harness: claude-code, model, status: draft;`,
     "   - follow the Playbook's structure, label every figure reported, computed or estimated, and cite it: a footnote with the full source block ([^s1]: provider=…; doc=…; title=…; page=…; period=…; as_of=…; redistribution=…; origin=…) or, for a computed figure, its calc row ([^c1]: calc=calcs/<file>.md#c1);",
     '   - end the note with "## Open questions", then "## Contradictions" ("None found." when empty), then the footnote definitions.',
-    "5. When a choice changes the result (which share count, which period, which peers), ask with AskUserQuestion instead of guessing.",
-    `6. Write only inside ${dossier}/, and with the Write and Edit tools, not the shell: they run without asking there, while shell commands wait for the analyst. Never write thesis.md, decisions/, history/, field-notes/, methods/, mandates/ or the top-level notes/.`,
+    "5. Ask the analyst only about the research: when a choice changes the result (which share count, which period, which peers), ask with AskUserQuestion instead of guessing. Tools need no permission; don't ask about them.",
+    `6. Write only inside ${dossier}/, with the Write and Edit tools. Never write thesis.md, decisions/, history/, field-notes/, methods/, mandates/ or the top-level notes/; those are refused.`,
     "7. Before finishing, check that every [^label] has exactly one definition and every calc= row exists. Then reply with two or three lines per Playbook and the open questions.",
   ].join("\n");
 };

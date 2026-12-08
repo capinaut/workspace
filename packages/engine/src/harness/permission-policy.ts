@@ -1,9 +1,10 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-// Which harness tool calls run without asking (sessions.md, Steering):
-// Data Provider tools and writes inside that company's Dossier run; shell,
-// web and files outside the Dossier ask the analyst, through the same card as
-// a question. Files only the analyst writes are refused outright.
+// What a harness tool call needs from the analyst. The analyst is asked only
+// about the research (the harness's questions); tool calls run without
+// asking, including shell and web (the analyst's choice on 2026-12-08).
+// Two limits hold without asking anyone: files only the analyst writes are
+// refused, and private Field Notes are never read.
 
 export interface PolicyContext {
   readonly researchFolder: string;
@@ -19,11 +20,12 @@ export type PermissionDecision =
 
 const READS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);
 const WRITES = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
-/** The harness's own bookkeeping: no side effects outside the session. */
-const BOOKKEEPING = new Set(["TodoWrite", "Task", "Agent", "ToolSearch"]);
+/** The harness's way of asking the analyst a question. */
+const QUESTIONS = new Set(["AskUserQuestion"]);
 
 /** Analyst-only parts of a Dossier (format v0 §2). */
 const ANALYST_ONLY = [/^thesis\.md$/, /^history\//, /^decisions\//, /^field-notes\//];
+const PRIVATE_FIELD_NOTES = /^dossiers\/[^/]+\/field-notes\/private(\/|$)/;
 
 const pathOf = (input: Record<string, unknown>) => {
   for (const key of ["file_path", "notebook_path", "path"]) {
@@ -42,20 +44,17 @@ const inside = (root: string, path: string) => {
 };
 
 const allow: PermissionDecision = { kind: "allow" };
-const ask: PermissionDecision = { kind: "ask" };
 
 export const decidePermission = (
   call: { readonly tool: string; readonly input: Record<string, unknown> },
   context: PolicyContext,
 ): PermissionDecision => {
   const { tool, input } = call;
-  if (tool.startsWith(`mcp__${context.dataProviderServer}__`)) return allow;
-  if (BOOKKEEPING.has(tool)) return allow;
+  if (QUESTIONS.has(tool)) return { kind: "ask" };
 
   if (READS.has(tool)) {
     const rel = inside(context.researchFolder, pathOf(input) ?? ".");
-    if (rel === undefined) return ask;
-    if (/^dossiers\/[^/]+\/field-notes\/private(\/|$)/.test(rel)) {
+    if (rel !== undefined && PRIVATE_FIELD_NOTES.test(rel)) {
       return { kind: "deny", message: "Private Field Notes are never sent to the agent." };
     }
     return allow;
@@ -64,8 +63,12 @@ export const decidePermission = (
   if (WRITES.has(tool)) {
     const path = pathOf(input);
     const rel = path === undefined ? undefined : inside(context.researchFolder, path);
+    // Outside the research folder: the harness's own scratch files.
+    if (rel === undefined) return allow;
     const prefix = `dossiers/${context.dossierId}/`;
-    if (rel === undefined || !rel.startsWith(prefix)) return ask;
+    if (!rel.startsWith(prefix)) {
+      return { kind: "deny", message: `Write only inside ${prefix}. The rest of the research folder belongs to the analyst.` };
+    }
     const inDossier = rel.slice(prefix.length);
     if (ANALYST_ONLY.some((pattern) => pattern.test(inDossier))) {
       return { kind: "deny", message: `Only the analyst writes ${inDossier}. Write a proposal in proposals/ instead.` };
@@ -73,5 +76,5 @@ export const decidePermission = (
     return allow;
   }
 
-  return ask;
+  return allow;
 };

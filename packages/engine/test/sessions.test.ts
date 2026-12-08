@@ -112,7 +112,7 @@ const view = (sessions: Sessions, id: string) => sessions.view(id)!;
 const statusIs = (sessions: Sessions, id: string, status: SessionView["status"]) =>
   waitFor(() => view(sessions, id).status === status && view(sessions, id), `status ${status}`);
 
-test("a deep dive runs the Method; Data Provider calls and Dossier writes need no one; notes show under Results", async (t) => {
+test("a deep dive runs the Method; its tool calls need no one; notes show under Results", async (t) => {
   const { sessions, researchFolder, log } = await setUp({
     script: [
       { usage: 0.41 },
@@ -185,37 +185,24 @@ test("a rerun that keeps an earlier note shows that Playbook as kept, not waitin
   assert.equal(done.collected.notes, 1);
 });
 
-test("shell and web wait for the analyst: Allow lets one through, Deny refuses the other", async (t) => {
+test("shell and web run without asking; nothing shows as Needs you", async (t) => {
   const { sessions } = await setUp({
     script: [
-      { tool: "Bash", input: { command: "curl https://example.com/report.pdf" }, output: "fetched" },
-      { tool: "WebFetch", input: { url: "https://example.com" } },
+      { tool: "Bash", input: { command: "jq '.filings[]' tool-results/list_filings.txt" }, output: "doc_1" },
+      { tool: "WebFetch", input: { url: "https://example.com" }, output: "<html>" },
     ],
   });
   t.after(() => sessions.close());
   const id = await start(sessions);
-
-  const first = await waitFor(() => view(sessions, id).needs[0], "the first approval");
-  assert.equal(first._tag, "Approval");
-  assert.equal(first._tag === "Approval" && first.detail, "curl https://example.com/report.pdf");
-  assert.equal(first.playbook, "Capital, Leverage & Solvency");
-  assert.equal(sessions.list().sessions[0]?.needsYou, 1);
-  await Effect.runPromise(sessions.answer(id, first.id, { _tag: "Allow" }, analyst));
-
-  const second = await waitFor(() => view(sessions, id).needs.find((n) => n.id !== first.id), "the second approval");
-  await Effect.runPromise(sessions.answer(id, second.id, { _tag: "Deny", reason: "Use the provider." }, analyst));
   const done = await statusIs(sessions, id, "finished");
-  const tools = done.transcript.filter((e) => e._tag === "Tool");
-  assert.deepEqual(tools.map((e) => e._tag === "Tool" && e.status), ["ok", "denied"]);
-  const decisions = done.transcript.filter((e) => e._tag === "Analyst").slice(1);
-  assert.deepEqual(decisions.map((e) => e._tag === "Analyst" && [e.text, e.deviceId]), [
-    ["Allowed: Run a shell command", "dev-1"],
-    ["Declined: Fetch a web page (Use the provider.)", "dev-1"],
-  ]);
-
-  // An answered card can't be answered twice.
-  const again = await Effect.runPromiseExit(sessions.answer(id, first.id, { _tag: "Allow" }, analyst));
-  assert.equal(Exit.isFailure(again), true);
+  assert.deepEqual(done.needs, []);
+  assert.deepEqual(
+    done.transcript.filter((e) => e._tag === "Tool").map((e) => e._tag === "Tool" && [e.summary, e.status]),
+    [
+      ["Shell: jq '.filings[]' tool-results/list_filings.txt", "ok"],
+      ["Fetch https://example.com", "ok"],
+    ],
+  );
 });
 
 test("a question shows as Needs you and the analyst's answer goes back to the harness", async (t) => {
@@ -226,14 +213,20 @@ test("a question shows as Needs you and the analyst's answer goes back to the ha
   const id = await start(sessions);
   const need = await waitFor(() => view(sessions, id).needs[0], "the question");
   assert.equal(need._tag, "Question");
+  assert.equal(need.playbook, "Capital, Leverage & Solvency");
+  assert.equal(sessions.list().sessions[0]?.needsYou, 1);
   assert.deepEqual(need._tag === "Question" && need.questions[0]?.options.map((o) => o.label), ["Basic", "Diluted"]);
   await Effect.runPromise(sessions.answer(id, need.id, { _tag: "Answers", answers: { "Which share count?": "Diluted" } }, analyst));
   const done = await statusIs(sessions, id, "finished");
   assert.equal(done.transcript.some((e) => e._tag === "Text" && e.text === "Answer: Diluted"), true);
+  assert.equal(sessions.list().sessions[0]?.needsYou, 0);
+  // An answered card can't be answered twice.
+  const again = await Effect.runPromiseExit(sessions.answer(id, need.id, { _tag: "Answers", answers: { "Which share count?": "Basic" } }, analyst));
+  assert.equal(Exit.isFailure(again), true);
   assert.equal(done.transcript.some((e) => e._tag === "Analyst" && e.text === "Answered: Which share count? → Diluted"), true);
 });
 
-test("analyst-only files are refused without asking", async (t) => {
+test("analyst-only files are refused without asking anyone", async (t) => {
   const { sessions, researchFolder } = await setUp({
     script: [
       {

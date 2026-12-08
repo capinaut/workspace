@@ -155,7 +155,7 @@ export function NewSession({ dossier, onClose }: { dossier: DossierView; onClose
         </div>
         <div className="flex items-center gap-4 border-t border-line px-5 py-3">
           <p className="flex-1 text-[12px] text-muted">
-            Data Provider tools and writes inside this Dossier run without asking; anything else asks.
+            It asks you only about the research. Tools run without asking; your Thesis, Decisions and Methods are never written.
           </p>
           <button
             type="button"
