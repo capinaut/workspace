@@ -9,6 +9,11 @@ export const formatTime = (iso: string) => {
   return date.toDateString() === new Date().toDateString() ? timeFormat.format(date) : dayTimeFormat.format(date);
 };
 
+const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+/** Dec 8 */
+export const formatDay = (iso: string) => dayFormat.format(new Date(iso));
+
 export const harnessName = (harness: string) => (harness === "claude-code" ? "Claude Code" : harness);
 
 const windowNames: Record<string, string> = {

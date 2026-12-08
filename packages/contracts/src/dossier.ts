@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { commandPayload } from "./command.ts";
+import { EvidenceGroup } from "./note.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
 /**
@@ -69,6 +70,8 @@ export const DossierView = Schema.Struct({
   /** The latest close, when the provider returns one. */
   price: Schema.NullOr(Price),
   citations: CitationCounts,
+  /** The latest evidence note per Playbook, newest first. */
+  evidence: Schema.Array(EvidenceGroup),
   createdAt: Schema.String,
 });
 export type DossierView = typeof DossierView.Type;

@@ -34,3 +34,164 @@ body {
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
+
+/* ---- The reading view: a serif column (design-direction.md) ---------------- */
+
+.note-body {
+  font-family: var(--cp-font-read);
+  font-size: var(--cp-size-read, 18.5px);
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+.note-body > * + * {
+  margin-top: 0.85em;
+}
+.note-body h1 {
+  font-size: 1.65em;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.note-body h2 {
+  margin-top: 1.6em;
+  font-size: 1.2em;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.note-body h3,
+.note-body h4 {
+  margin-top: 1.3em;
+  font-size: 1em;
+  font-weight: 600;
+}
+.note-body ul,
+.note-body ol {
+  padding-left: 1.3em;
+}
+.note-body ul {
+  list-style: disc;
+}
+.note-body ol {
+  list-style: decimal;
+}
+.note-body li + li {
+  margin-top: 0.35em;
+}
+.note-body blockquote {
+  padding-left: 1em;
+  border-left: 2px solid var(--cp-line);
+  color: var(--cp-muted);
+}
+.note-body code {
+  font-family: var(--cp-font-mono);
+  font-size: 0.8em;
+  padding: 0.05em 0.3em;
+  border-radius: 3px;
+  background: var(--cp-panel);
+}
+.note-body pre {
+  overflow-x: auto;
+  padding: 0.75em 1em;
+  border-radius: 4px;
+  background: var(--cp-panel);
+}
+.note-body pre code {
+  padding: 0;
+  background: none;
+}
+.note-body hr {
+  border-color: var(--cp-line);
+}
+.note-body strong {
+  font-weight: 600;
+}
+
+/* Tables read in the UI face, with figures in columns. */
+.note-table-scroll {
+  overflow-x: auto;
+}
+.note-body table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--cp-font-ui);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.note-body th {
+  padding: 0.35em 0.6em;
+  border-bottom: 1px solid var(--cp-line);
+  color: var(--cp-muted);
+  font-weight: 500;
+  text-align: left;
+}
+.note-body td {
+  padding: 0.4em 0.6em;
+  border-bottom: 1px solid var(--cp-line);
+  vertical-align: top;
+}
+
+/* Margin marks: dotted for the agent, solid purple for the analyst. */
+.note-body > *,
+.note-body li {
+  position: relative;
+}
+.margin-mark {
+  position: absolute;
+  top: 0.2em;
+  bottom: 0.2em;
+  left: -22px;
+  width: 8px;
+  cursor: default;
+}
+.note-body li > .margin-mark {
+  left: calc(-22px - 1.3em);
+}
+.margin-mark::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  border-left: 2px dotted var(--cp-muted);
+  opacity: 0.6;
+}
+.margin-mark:hover::before {
+  opacity: 1;
+}
+.margin-mark[data-mark="analyst"]::before {
+  border-left: 2px solid var(--cp-analyst);
+  opacity: 1;
+}
+.margin-mark[data-mark="mixed"]::before {
+  border-left: 2px dashed var(--cp-analyst);
+  opacity: 1;
+}
+.margin-mark[data-mark="disk"]::before {
+  border-left-style: dashed;
+}
+.note-table > .margin-mark {
+  left: -22px;
+}
+
+/* Numbered citation marks. Health colours arrive with citation health. */
+.note-body sup {
+  position: relative;
+  top: -0.6em;
+  font-size: 0.62em;
+  line-height: 0;
+  vertical-align: baseline;
+}
+.citation-mark {
+  display: inline-block;
+  line-height: 1.3;
+  padding: 0 0.12em;
+  border-radius: 3px;
+  font-family: var(--cp-font-ui);
+  color: var(--cp-muted);
+  cursor: pointer;
+}
+.citation-mark:hover,
+.citation-mark-active {
+  color: var(--cp-fg);
+  background: var(--cp-selected);
+}

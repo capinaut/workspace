@@ -1,11 +1,12 @@
 import { useCallback, useState } from "react";
-import type { DossierView } from "@capinaut/contracts";
+import type { DossierView, EvidenceGroup, NoteSummary } from "@capinaut/contracts";
 import { health } from "@capinaut/tokens";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection, useWatch } from "./connection.tsx";
 import { useKey } from "./keys.ts";
 import { NewSession } from "./NewSession.tsx";
-import { dossierPath, navigate } from "./router.ts";
+import { formatDay, harnessName } from "./format.ts";
+import { dossierPath, navigate, notePath } from "./router.ts";
 import { SessionList } from "./SessionList.tsx";
 
 /**
@@ -43,15 +44,119 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence"
       </nav>
       <div className="flex-1 overflow-auto px-6 py-6">
         {tab === "evidence" ? (
-          <Empty title="No evidence notes yet">
-            Run a Method on {dossier.name} (<Kbd>R</Kbd>) and each Playbook’s evidence note shows up here, with its citation health.
-          </Empty>
+          dossier.evidence.length === 0 ? (
+            <Empty title="No evidence notes yet">
+              Run a Method on {dossier.name} (<Kbd>R</Kbd>) and each Playbook’s evidence note shows up here, with its citation health.
+            </Empty>
+          ) : (
+            <Evidence dossierId={dossier.id} groups={dossier.evidence} />
+          )
         ) : (
           <DossierSessions dossierId={dossier.id} name={dossier.name} />
         )}
       </div>
       {running && <NewSession dossier={dossier} onClose={() => setRunning(false)} />}
     </div>
+  );
+}
+
+/** The latest evidence note per Playbook; earlier runs are one click away. */
+function Evidence({ dossierId, groups }: { dossierId: string; groups: ReadonlyArray<EvidenceGroup> }) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (playbook: string) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (next.has(playbook)) next.delete(playbook);
+      else next.add(playbook);
+      return next;
+    });
+  return (
+    <table className="w-full max-w-5xl border-collapse text-left">
+      <thead>
+        <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
+          <th className="py-1.5 pr-4 font-medium">Playbook</th>
+          <th className="py-1.5 pr-4 font-medium">Note</th>
+          <th className="py-1.5 pr-4 font-medium">Status</th>
+          <th className="py-1.5 pr-4 text-right font-medium">Citations</th>
+          <th className="py-1.5 pr-4 font-medium">Needs a look</th>
+          <th className="py-1.5 font-medium">Written</th>
+        </tr>
+      </thead>
+      <tbody>
+        {groups.map((group) => (
+          <EvidenceRows
+            key={group.playbook}
+            dossierId={dossierId}
+            group={group}
+            open={open.has(group.playbook)}
+            onToggle={() => toggle(group.playbook)}
+          />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function EvidenceRows({ dossierId, group, open, onToggle }: { dossierId: string; group: EvidenceGroup; open: boolean; onToggle: () => void }) {
+  return (
+    <>
+      <NoteRow dossierId={dossierId} note={group.latest} first={group.playbook}>
+        {group.earlier.length > 0 && (
+          <button type="button" onClick={onToggle} aria-expanded={open} className="ml-2 text-[11.5px] text-muted hover:text-fg">
+            {open ? "hide" : `${group.earlier.length} earlier run${group.earlier.length === 1 ? "" : "s"}`}
+          </button>
+        )}
+      </NoteRow>
+      {open && group.earlier.map((note) => <NoteRow key={note.path} dossierId={dossierId} note={note} earlier />)}
+    </>
+  );
+}
+
+function NoteRow({
+  dossierId,
+  note,
+  first,
+  earlier = false,
+  children,
+}: {
+  dossierId: string;
+  note: NoteSummary;
+  first?: string;
+  earlier?: boolean;
+  children?: React.ReactNode;
+}) {
+  const to = notePath(dossierId, note.path);
+  const by = note.writtenBy;
+  return (
+    <tr className={`border-b border-line ${earlier ? "text-muted" : ""}`}>
+      <td className="py-2 pr-4 align-top font-semibold">
+        {first}
+        {children}
+      </td>
+      <td className="max-w-80 py-2 pr-4 align-top">
+        <a
+          href={to}
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+            event.preventDefault();
+            navigate(to);
+          }}
+          className="block truncate hover:underline"
+          title={note.path}
+        >
+          {note.title}
+        </a>
+      </td>
+      <td className="py-2 pr-4 align-top">
+        <span className="rounded border border-line px-1.5 py-px text-[11.5px]">{note.status}</span>
+      </td>
+      <td className="py-2 pr-4 text-right align-top font-mono">{note.citationCount}</td>
+      {/* Shows something only once a citation needs checking or is broken (citation health). */}
+      <td className="py-2 pr-4 align-top" />
+      <td className="py-2 align-top whitespace-nowrap text-muted">
+        {formatDay(note.writtenAt)} · {by._tag === "Agent" ? harnessName(by.harness) : by._tag === "Analyst" ? "you" : "on disk"}
+      </td>
+    </tr>
   );
 }
 

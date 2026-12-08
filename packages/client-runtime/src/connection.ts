@@ -8,6 +8,8 @@ import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import {
   type DossierNotFound,
+  type NoteNotFound,
+  type NoteView,
   type DossierView,
   type FindCompanyResult,
   HostRpcs,
@@ -104,6 +106,8 @@ export interface HostConnection {
   ) => Promise<Result<void, SessionNotFound | SessionStateConflict | HarnessNotReady | Disconnected>>;
   readonly watchSessions: () => Watch<SessionListView, never>;
   readonly watchSession: (sessionId: string) => Watch<SessionView, SessionNotFound>;
+  /** A note or calc file in a Dossier, by its path in the Dossier's folder. */
+  readonly watchNote: (dossierId: string, path: string) => Watch<NoteView, DossierNotFound | NoteNotFound>;
 }
 
 export interface ConnectOptions {
@@ -344,6 +348,10 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     watchSessions: () => watch<SessionListView, never>("sessions", (client, resume) => client["session.list"]({ resume })),
     watchSession: (sessionId) =>
       watch<SessionView, SessionNotFound>(`session/${sessionId}`, (client, resume) => client["session.watch"]({ sessionId, resume })),
+    watchNote: (dossierId, path) =>
+      watch<NoteView, DossierNotFound | NoteNotFound>(`note/${dossierId}/${path}`, (client, resume) =>
+        client["note.watch"]({ dossierId, path, resume }),
+      ),
   };
 };
 

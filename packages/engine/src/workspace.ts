@@ -4,6 +4,10 @@ import {
   DataProvidersNotSetUp,
   DossierNotFound,
   type DossierView,
+  type EvidenceGroup,
+  NoteNotFound,
+  type NoteSummary,
+  type NoteView,
   type FindCompanyResult,
   type Price,
   ProvidersFailed,
@@ -13,6 +17,7 @@ import {
 } from "@capinaut/contracts";
 import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
+import { describeNote, type NoteDescription } from "./notes.ts";
 import { writeDossierFile } from "./research-folder.ts";
 import type { DossierRecord, Stamp, Store } from "./store.ts";
 import { makeSubscriptionHub, type SubscriptionHub } from "./subscription-hub.ts";
@@ -30,7 +35,15 @@ export interface Workspace {
   readonly setPinned: (dossierId: string, pinned: boolean, stamp: Stamp) => Effect.Effect<void, DossierNotFound>;
   readonly watchSidebar: (resume?: Resume) => Stream.Stream<SubscriptionEvent<SidebarView>>;
   readonly watchDossier: (dossierId: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<DossierView>, DossierNotFound>;
+  readonly watchNote: (
+    dossierId: string,
+    path: string,
+    resume?: Resume,
+  ) => Stream.Stream<SubscriptionEvent<NoteView>, DossierNotFound | NoteNotFound>;
 }
+
+/** What a Client may open: a note or calc file directly in the Dossier's folder. */
+const READABLE = /^(notes|calcs)\/[^/\\]+\.md$/;
 
 export interface WorkspaceOptions {
   readonly store: Store;
@@ -71,6 +84,67 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       }),
     });
 
+    // Parsing a note and reading its history is cached until the file changes.
+    const described = new Map<string, { version: string; summary: NoteSummary; description: NoteDescription }>();
+    const describe = (dossierId: string, path: string) => {
+      const key = `${dossierId}/${path}`;
+      const version = store.fileVersion(dossierId, path);
+      const text = store.fileText(dossierId, path);
+      if (version === undefined || text === undefined) return undefined;
+      const cached = described.get(key);
+      if (cached?.version === version) return cached;
+      const description = describeNote(path, text);
+      const history = store.fileHistory(dossierId, path);
+      const summary: NoteSummary = {
+        path,
+        title: description.title,
+        ...(description.playbook ? { playbook: description.playbook } : {}),
+        status: description.status,
+        writtenBy: history[0]?.author ?? { _tag: "Disk" },
+        writtenAt: history[0]?.at ?? new Date(0).toISOString(),
+        updatedAt: history.at(-1)?.at ?? new Date(0).toISOString(),
+        citationCount: description.citationCount,
+      };
+      const entry = { version, summary, description };
+      described.set(key, entry);
+      return entry;
+    };
+
+    /** The latest note per Playbook (or per title, for a note without one), newest first. */
+    const evidenceOf = (dossierId: string): Array<EvidenceGroup> => {
+      const groups = new Map<string, Array<NoteSummary>>();
+      for (const path of store.files(dossierId)) {
+        if (!path.startsWith("notes/")) continue;
+        const summary = describe(dossierId, path)?.summary;
+        if (summary === undefined) continue;
+        const key = summary.playbook ?? summary.title;
+        groups.set(key, [...(groups.get(key) ?? []), summary]);
+      }
+      const newestFirst = (a: NoteSummary, b: NoteSummary) => b.writtenAt.localeCompare(a.writtenAt) || b.path.localeCompare(a.path);
+      return [...groups.entries()]
+        .map(([playbook, notes]) => {
+          const [latest, ...earlier] = notes.sort(newestFirst);
+          return { playbook, latest: latest!, earlier };
+        })
+        .sort((a, b) => newestFirst(a.latest, b.latest));
+    };
+
+    const noteView = (record: DossierRecord, path: string): NoteView | undefined => {
+      const entry = describe(record.id, path);
+      const text = store.fileText(record.id, path);
+      if (entry === undefined || text === undefined) return undefined;
+      return {
+        ...entry.summary,
+        dossierId: record.id,
+        dossierName: record.name,
+        ...(entry.description.method ? { method: entry.description.method } : {}),
+        text,
+        bodyStart: entry.description.bodyStart,
+        authorship: [...store.authorship(record.id, path)],
+        citations: [...entry.description.citations],
+      };
+    };
+
     const dossierView = (record: DossierRecord): DossierView => {
       const listing = primaryListing(record);
       return {
@@ -83,6 +157,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         price: prices.get(record.id)?.price ?? null,
         // Citation health arrives with evidence notes (#31, #32).
         citations: { verified: 0, toCheck: 0, broken: 0 },
+        evidence: evidenceOf(record.id),
         createdAt: record.createdAt,
       };
     };
@@ -96,9 +171,17 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       if (hub !== undefined && record !== undefined) Effect.runSync(hub.update(() => dossierView(record)));
     };
 
+    const noteHubs = new Map<string, { readonly dossierId: string; readonly path: string; readonly hub: SubscriptionHub<NoteView> }>();
+
     store.subscribe(() => {
       Effect.runSync(sidebar.update(sidebarView));
       for (const id of dossierHubs.keys()) refreshDossier(id);
+      for (const { dossierId, path, hub } of noteHubs.values()) {
+        const record = store.dossier(dossierId);
+        const view = record === undefined ? undefined : noteView(record, path);
+        // A removed note keeps its last view; the Evidence tab no longer lists it.
+        if (view !== undefined) Effect.runSync(hub.update(() => view));
+      }
     });
 
     // The price is provider data, shown, not stored: fetched when someone
@@ -186,6 +269,23 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         const hub = hubFor(record);
         fetchPrice(record);
         return hub.subscribe(resume);
+      },
+
+      watchNote: (dossierId, path, resume) => {
+        const record = store.dossier(dossierId);
+        if (record === undefined) return Stream.fail(new DossierNotFound({ dossierId }));
+        const notFound = new NoteNotFound({ dossierId, path });
+        if (!READABLE.test(path)) return Stream.fail(notFound);
+        const key = `${dossierId}/${path}`;
+        let entry = noteHubs.get(key);
+        if (entry === undefined) {
+          const view = noteView(record, path);
+          if (view === undefined) return Stream.fail(notFound);
+          // Note text is large; keep fewer updates for resuming.
+          entry = { dossierId, path, hub: Effect.runSync(makeSubscriptionHub(view, { bufferSize: 16 })) };
+          noteHubs.set(key, entry);
+        }
+        return entry.hub.subscribe(resume);
       },
     };
   });

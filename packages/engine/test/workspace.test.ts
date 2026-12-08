@@ -101,3 +101,82 @@ test("watching or pinning an unknown Dossier fails with DossierNotFound", async 
   assert.match(JSON.stringify(pinned), /DossierNotFound/);
   await store.close();
 });
+
+// ---- Evidence notes ------------------------------------------------------------
+
+const agentOf = (sessionId: string) => ({ _tag: "Agent", harness: "claude-code", sessionId }) as const;
+const evidenceNote = (playbook: string, title: string, refs = "") =>
+  `---\nkind: note\nplaybook: "${playbook}"\nmethod: "Banks short"\nstatus: draft\n---\n\n# ${title}\n\nText${refs}.\n\n[^s1]: provider=ceewire; doc=d1; page=4\n`;
+
+test("the Evidence tab lists the latest note per Playbook, with earlier runs behind it", async () => {
+  const { store, workspace } = await setUp();
+  await Effect.runPromise(workspace.createDossier({ issuerId: "ceewire:iss-1" }, device));
+  const at = (h: number) => new Date(Date.UTC(2026, 11, 8, h));
+  store.writeFile("EXB", "notes/2026-12-01-capital.md", evidenceNote("Capital", "Capital, first run"), agentOf("s_aaaaaaaaaa"), at(1));
+  store.writeFile("EXB", "notes/2026-12-08-capital.md", evidenceNote("Capital", "Capital", "[^s1]"), agentOf("s_bbbbbbbbbb"), at(9));
+  store.writeFile("EXB", "notes/2026-12-08-valuation.md", evidenceNote("Valuation", "Valuation"), agentOf("s_bbbbbbbbbb"), at(10));
+  store.writeFile("EXB", "notes/2026-12-08-valuation.md", evidenceNote("Valuation", "Valuation, edited"), { _tag: "Disk" }, at(11));
+  // Calcs aren't evidence notes of their own.
+  store.writeFile("EXB", "calcs/2026-12-08-capital.md", "# Calcs\n", agentOf("s_bbbbbbbbbb"), at(9));
+
+  const [snapshot] = await first(workspace.watchDossier("EXB"));
+  const evidence = snapshot!.value.evidence;
+  assert.deepEqual(evidence.map((g) => [g.playbook, g.latest.path, g.earlier.map((n) => n.path)]), [
+    ["Valuation", "notes/2026-12-08-valuation.md", []],
+    ["Capital", "notes/2026-12-08-capital.md", ["notes/2026-12-01-capital.md"]],
+  ]);
+  assert.deepEqual(evidence[0]!.latest, {
+    path: "notes/2026-12-08-valuation.md",
+    title: "Valuation, edited",
+    playbook: "Valuation",
+    status: "draft",
+    writtenBy: agentOf("s_bbbbbbbbbb"),
+    writtenAt: "2026-12-08T10:00:00.000Z",
+    updatedAt: "2026-12-08T11:00:00.000Z",
+    citationCount: 1,
+  });
+  await store.close();
+});
+
+test("a note subscription sends its text, authorship and citations, then its changes", async () => {
+  const { store, workspace } = await setUp();
+  await Effect.runPromise(workspace.createDossier({ issuerId: "ceewire:iss-1" }, device));
+  const path = "notes/2026-12-08-capital.md";
+  const text = evidenceNote("Capital", "Capital", "[^s1]");
+  store.writeFile("EXB", path, text, agentOf("s_bbbbbbbbbb"), new Date("2026-12-08T09:00:00Z"));
+
+  const events = Effect.runPromise(workspace.watchNote("EXB", path).pipe(Stream.take(2), Stream.runCollect));
+  await new Promise((r) => setTimeout(r, 10));
+  store.writeFile("EXB", path, `${text}More.\n`, { _tag: "Disk" }, new Date("2026-12-08T10:00:00Z"));
+  const [snapshot, update] = await events;
+
+  const note = snapshot!.value;
+  assert.equal(note.dossierName, "Example Bank AD (ceewire)");
+  assert.equal(note.title, "Capital");
+  assert.equal(note.method, "Banks short");
+  assert.equal(note.text, text);
+  assert.equal(text.slice(note.bodyStart).startsWith("\n# Capital"), true);
+  assert.deepEqual(note.authorship, [{ from: 0, to: text.length, author: agentOf("s_bbbbbbbbbb"), at: "2026-12-08T09:00:00.000Z" }]);
+  assert.deepEqual(note.citations.map((c) => [c.id, c.number, c.kind]), [["s1", 1, "provider"]]);
+
+  assert.equal(update!._tag, "Update");
+  assert.equal(update!.value.text, `${text}More.\n`);
+  assert.deepEqual(update!.value.authorship.at(-1), { from: text.length, to: text.length + 6, author: { _tag: "Disk" }, at: "2026-12-08T10:00:00.000Z" });
+  await store.close();
+});
+
+test("a note that isn't there, or a path outside the Dossier's notes, is not found", async () => {
+  const { store, workspace } = await setUp();
+  await Effect.runPromise(workspace.createDossier({ issuerId: "ceewire:iss-1" }, device));
+  for (const [dossierId, path, tag] of [
+    ["EXB", "notes/missing.md", "NoteNotFound"],
+    ["EXB", "../../etc/passwd", "NoteNotFound"],
+    ["EXB", "thesis.md", "NoteNotFound"],
+    ["NOPE", "notes/x.md", "DossierNotFound"],
+  ] as const) {
+    const exit = await Effect.runPromiseExit(workspace.watchNote(dossierId, path).pipe(Stream.take(1), Stream.runCollect));
+    assert.ok(Exit.isFailure(exit), path);
+    assert.match(JSON.stringify(exit.cause), new RegExp(tag), path);
+  }
+  await store.close();
+});

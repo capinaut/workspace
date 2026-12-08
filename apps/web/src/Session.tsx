@@ -3,7 +3,7 @@ import { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type A
 import type { NeedsYou, PlaybookProgress, Question, SessionView, TranscriptEntry } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
 import { describeError, formatTime, harnessName, statusLabel } from "./format.ts";
-import { dossierPath, navigate, sessionPath } from "./router.ts";
+import { dossierPath, navigate, notePath, sessionPath } from "./router.ts";
 
 /**
  * A Harness session (sessions.md): it opens on Results, with Needs you
@@ -212,8 +212,11 @@ function PlaybookRow({ playbook }: { playbook: PlaybookProgress }) {
         : playbook.state === "writing"
           ? "writing…"
           : "waiting";
-  return (
-    <li className="flex items-center gap-3 px-3 py-2.5">
+  // `dossiers/<id>/notes/<file>` opens in the reading view.
+  const where = /^dossiers\/([^/]+)\/(notes\/[^/]+)$/.exec(playbook.notePath ?? "");
+  const to = where ? notePath(where[1]!, where[2]!) : undefined;
+  const content = (
+    <>
       <span className={`w-4 text-center ${playbook.state === "waiting" ? "text-muted" : "text-fg"}`} aria-hidden>
         {icon}
       </span>
@@ -222,6 +225,31 @@ function PlaybookRow({ playbook }: { playbook: PlaybookProgress }) {
       <span className="hidden min-w-0 flex-1 truncate text-right font-mono text-[11.5px] text-muted md:block" title={playbook.notePath}>
         {playbook.notePath?.split("/").at(-1)}
       </span>
+      {to && (
+        <span className="shrink-0 text-muted" aria-hidden>
+          ›
+        </span>
+      )}
+    </>
+  );
+  return (
+    <li>
+      {to ? (
+        <a
+          href={to}
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+            event.preventDefault();
+            navigate(to);
+          }}
+          className="flex items-center gap-3 px-3 py-2.5 hover:bg-selected"
+          title="Read the note"
+        >
+          {content}
+        </a>
+      ) : (
+        <div className="flex items-center gap-3 px-3 py-2.5">{content}</div>
+      )}
     </li>
   );
 }

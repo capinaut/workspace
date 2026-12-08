@@ -17,6 +17,7 @@ The headline of v1 is **checked citations you can click through**.
 - **Agent-written notes open in reading view** with **Edit**. These are evidence notes and proposals.
 - **The analyst's own writing opens ready to edit.** This covers Analyst notes, Field Notes and Thesis drafts.
 - **Authorship shows as margin marks:** dotted for the agent, solid purple for the analyst. Hovering shows who, when and which device; **History** has the full diffs. Margin marks come from the change record.
+  - **How the change record is kept (chosen while building slice 1):** the Host keeps every note and calc file in the Dossier's folder as Automerge text. When a file changes on disk, the Host records the change: a change made while a Harness session runs on that Dossier is the session's. Any other change, such as an edit in a text editor, is recorded as "changed on disk" and gets a dashed mark.
 - **A meta line** shows status (draft or reviewed), who wrote the note and when, the Playbook, and citation health.
 - **Mark reviewed** (`⇧R`) is its own act: "I checked this".
 - **A rerun never overwrites.** It writes a new dated evidence note.

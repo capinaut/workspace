@@ -1,0 +1,55 @@
+import type { AuthorshipRange, Citation, NoteAuthor } from "@capinaut/contracts";
+
+// How a note reads: margin marks from the change record, and short labels
+// for its source blocks. Pure, so every Client shows the same.
+
+export type MarkKind = "agent" | "analyst" | "disk" | "mixed";
+
+export interface MarginMark {
+  readonly kind: MarkKind;
+  /** Each distinct author, in the order they appear in the block. */
+  readonly authors: ReadonlyArray<NoteAuthor>;
+  /** The latest change to the block. */
+  readonly at: string;
+}
+
+const sameAuthor = (a: NoteAuthor, b: NoteAuthor) => JSON.stringify(a) === JSON.stringify(b);
+const kindOf = (author: NoteAuthor): Exclude<MarkKind, "mixed"> =>
+  author._tag === "Agent" ? "agent" : author._tag === "Analyst" ? "analyst" : "disk";
+
+/** The mark for the text between `from` and `to` (offsets into the note's text). */
+export const marginMark = (ranges: ReadonlyArray<AuthorshipRange>, from: number, to: number): MarginMark | undefined => {
+  const authors: Array<NoteAuthor> = [];
+  let at = "";
+  for (const range of ranges) {
+    if (range.to <= from || range.from >= to) continue;
+    if (!authors.some((a) => sameAuthor(a, range.author))) authors.push(range.author);
+    if (range.at > at) at = range.at;
+  }
+  if (authors.length === 0) return undefined;
+  const kinds = new Set(authors.map(kindOf));
+  return { kind: kinds.size === 1 ? kindOf(authors[0]!) : "mixed", authors, at };
+};
+
+export interface SourceLabel {
+  readonly title: string;
+  readonly detail?: string;
+}
+
+/** `Q3 2026 interim report` / `p. 4 · “Revenue”`, from a footnote's source block. */
+export const sourceLabel = (citation: Citation): SourceLabel => {
+  const f = citation.fields;
+  switch (citation.kind) {
+    case "provider": {
+      const parts = [f["page"] && f["page"] !== "n/a" ? `p. ${f["page"]}` : f["locator"], f["period"], f["quote"] ? `“${f["quote"]}”` : undefined];
+      const detail = parts.filter((p): p is string => p !== undefined && p !== "").join(" · ");
+      return { title: f["title"] ?? f["doc"] ?? f["provider"]!, ...(detail ? { detail } : {}) };
+    }
+    case "calc":
+      return { title: "Calculation", detail: f["calc"]! };
+    case "note":
+      return { title: "Analyst note", detail: f["note"]! };
+    case "other":
+      return { title: citation.text };
+  }
+};

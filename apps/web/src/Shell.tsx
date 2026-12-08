@@ -4,8 +4,9 @@ import { Kbd } from "./components/Kbd.tsx";
 import { useWatch } from "./connection.tsx";
 import { Dossier } from "./Dossier.tsx";
 import { paletteKey, usePaletteKey } from "./keys.ts";
+import { NoteScreen } from "./Note.tsx";
 import { Palette } from "./Palette.tsx";
-import { dossierPath, navigate, parseRoute, sessionPath, usePathname, type Route } from "./router.ts";
+import { dossierPath, navigate, notePath, parseRoute, sessionPath, usePathname, type Route } from "./router.ts";
 import { SessionScreen } from "./Session.tsx";
 import { NeedsBadge, SessionList } from "./SessionList.tsx";
 
@@ -29,6 +30,8 @@ export function Shell({ snapshot }: { snapshot: ConnectionSnapshot }) {
         <main className="min-h-0 flex-1 overflow-auto">
           {route.name === "dossier" ? (
             <Dossier dossierId={route.dossierId} tab={route.tab} />
+          ) : route.name === "note" ? (
+            <NoteScreen key={`${route.dossierId}/${route.path}`} dossierId={route.dossierId} path={route.path} />
           ) : route.name === "session" ? (
             <SessionScreen sessionId={route.sessionId} tab={route.tab} />
           ) : (
@@ -77,7 +80,7 @@ function Sidebar({ snapshot, route, onFind }: { snapshot: ConnectionSnapshot; ro
             {sidebar.pinned.map((pin) => (
               <NavItem
                 key={pin.dossierId}
-                active={route.name === "dossier" && route.dossierId === pin.dossierId}
+                active={(route.name === "dossier" || route.name === "note") && route.dossierId === pin.dossierId}
                 onClick={() => navigate(dossierPath(pin.dossierId))}
                 icon={<span className="w-12 shrink-0 truncate font-mono text-[11.5px] text-muted">{pin.ticker ?? pin.dossierId}</span>}
               >
@@ -155,6 +158,8 @@ function TopBar({ route }: { route: Route }) {
     <header className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line px-4 text-muted">
       {route.name === "dossier" ? (
         <DossierCrumbs dossierId={route.dossierId} tab={route.tab} />
+      ) : route.name === "note" ? (
+        <NoteCrumbs dossierId={route.dossierId} path={route.path} />
       ) : route.name === "session" ? (
         <SessionCrumbs sessionId={route.sessionId} />
       ) : (
@@ -177,6 +182,34 @@ function DossierCrumbs({ dossierId, tab }: { dossierId: string; tab: "evidence" 
           <span className="text-fg">Sessions</span>
         </>
       )}
+    </>
+  );
+}
+
+function NoteCrumbs({ dossierId, path }: { dossierId: string; path: string }) {
+  const name = useWatch((c) => c.watchDossier(dossierId), dossierId).state.value?.name ?? dossierId;
+  const title = useWatch((c) => c.watchNote(dossierId, path), `note/${dossierId}/${path}`).state.value?.title ?? "…";
+  const link = (to: string, text: string) => (
+    <a
+      href={to}
+      onClick={(event) => {
+        event.preventDefault();
+        navigate(to);
+      }}
+      className="truncate hover:text-fg"
+    >
+      {text}
+    </a>
+  );
+  return (
+    <>
+      {link(dossierPath(dossierId), name)}
+      <span aria-hidden>/</span>
+      {link(dossierPath(dossierId), "Evidence")}
+      <span aria-hidden>/</span>
+      <span className="truncate text-fg" title={notePath(dossierId, path)}>
+        {title}
+      </span>
     </>
   );
 }

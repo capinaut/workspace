@@ -184,6 +184,10 @@ test("the Host serves the web build, with unknown paths falling back to the app"
   assert.match(await index.text(), /Capinaut/);
   assert.equal(await (await fetch(`${host.origin}/assets/app.js`)).text(), "console.log(1)");
   assert.match(await (await fetch(`${host.origin}/sessions/s1`, { headers: { accept: "text/html" } })).text(), /Capinaut/);
+  // A note's URL ends in .md, and is still the app's.
+  const note = await fetch(`${host.origin}/dossiers/DUH/notes/2026-12-08-valuation.md`, { headers: { accept: "text/html" } });
+  assert.equal(note.status, 200);
+  assert.match(await note.text(), /Capinaut/);
 });
 
 const signedIn = async (host: RunningHost) => {
@@ -291,4 +295,43 @@ test("run a Method from a Dossier: the session asks, the analyst answers over th
   const missing = keep(connection.watchSession("s_doesnotexist"));
   await until(() => missing().error !== undefined, "the error");
   assert.equal(missing().error?._tag, "SessionNotFound");
+});
+
+test("a note the harness writes shows on the Evidence tab and opens over the contract, credited to its session", async () => {
+  const researchFolder = temp("capinaut-research-");
+  mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });
+  writeFileSync(join(researchFolder, "methods", "quick.md"), "---\nkind: method\nname: Quick look\nplaybooks:\n  - playbooks/valuation.md\n---\n");
+  writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), "---\nkind: playbook\nname: Valuation\n---\n");
+  const note = '---\nkind: note\nplaybook: "Valuation"\n---\n\n# Valuation\n\nP/B is 0.6x[^s1].\n\n[^s1]: provider=ceewire; doc=d1; page=4\n';
+  const host = await start({
+    researchFolder,
+    harness: fakeClaude([
+      {
+        tool: "Write",
+        input: { file_path: "dossiers/EXB/notes/2026-12-08-valuation.md" },
+        writeFile: { path: "dossiers/EXB/notes/2026-12-08-valuation.md", content: note },
+      },
+    ]),
+  });
+  const { connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const dossier = keep(connection.watchDossier("EXB"));
+  const started = await connection.startSession({ dossierId: "EXB", methodPath: "methods/quick.md", harness: "claude-code" });
+  assert.ok(started.ok);
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "the note on the Evidence tab");
+  assert.equal(dossier().state.value!.evidence[0]!.latest.path, "notes/2026-12-08-valuation.md");
+
+  const opened = keep(connection.watchNote("EXB", "notes/2026-12-08-valuation.md"));
+  await until(() => opened().state.value !== undefined, "the note");
+  const view = opened().state.value!;
+  assert.equal(view.title, "Valuation");
+  assert.equal(view.text, note);
+  assert.deepEqual(view.writtenBy, { _tag: "Agent", harness: "claude-code", sessionId: started.value.sessionId });
+  assert.deepEqual(view.citations.map((c) => c.id), ["s1"]);
+
+  const missing = keep(connection.watchNote("EXB", "notes/nope.md"));
+  await until(() => missing().error !== undefined, "the error");
+  assert.equal(missing().error?._tag, "NoteNotFound");
 });

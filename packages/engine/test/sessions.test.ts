@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type { SessionView } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
+import { makeResearchFiles } from "../src/research-files.ts";
 import { makeSessions, type Sessions } from "../src/sessions.ts";
 import { openStore, type Store } from "../src/store.ts";
 
@@ -69,6 +70,13 @@ const setUp = async (
     },
     analyst,
   );
+  // What sessions write comes into the store, as the Host wires it.
+  let current: Sessions | undefined;
+  const files = makeResearchFiles({
+    researchFolder,
+    store,
+    attribute: (dossierId, _path, mtime) => current?.authorOf(dossierId, mtime) ?? { _tag: "Disk" },
+  });
   const open = () =>
     makeSessions({
       dataDir,
@@ -88,8 +96,9 @@ const setUp = async (
       gatewayConfigPath,
       gatewayCommand: ["capinaut-gateway"],
       idleEndMs: 50,
+      onFilesWritten: (dossierId) => files.sync(dossierId),
       ...(options.cap !== undefined ? { cap: options.cap } : {}),
-    });
+    }).then((s) => (current = s));
   const sessions = await open();
   return { store, sessions, dataDir, researchFolder, log, reopen: open };
 };
@@ -162,6 +171,32 @@ test("a deep dive runs the Method; its tool calls need no one; notes show under 
   assert.equal(options.harness.windowUsed, 0.41);
   assert.deepEqual(options.slots, { used: 0, cap: 3, queued: 0 });
   assert.deepEqual(options.methods.map((m) => m.name), ["Banks short"]);
+});
+
+test("what a session writes comes into the store as that session's changes", async (t) => {
+  const { sessions, store } = await setUp({
+    script: [
+      {
+        tool: "Write",
+        input: { file_path: "dossiers/MICB/notes/2026-12-08-capital.md" },
+        writeFile: { path: "dossiers/MICB/notes/2026-12-08-capital.md", content: capitalNote },
+      },
+      { sleep: 100 },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await waitFor(() => store.fileText("MICB", "notes/2026-12-08-capital.md") !== undefined, "the note in the store");
+  assert.equal(store.fileText("MICB", "notes/2026-12-08-capital.md"), capitalNote);
+  assert.deepEqual(
+    store.fileHistory("MICB", "notes/2026-12-08-capital.md").map((c) => c.author),
+    [{ _tag: "Agent", harness: "claude-code", sessionId: id }],
+  );
+  await statusIs(sessions, id, "finished");
+  // After the session, a file it wrote is still credited to it; a later edit isn't.
+  assert.deepEqual(sessions.authorOf("MICB", new Date(Date.now() - 50)), { _tag: "Agent", harness: "claude-code", sessionId: id });
+  assert.equal(sessions.authorOf("MICB", new Date(Date.now() + 60 * 60 * 1000)), undefined);
+  assert.equal(sessions.authorOf("OTHER", new Date()), undefined);
 });
 
 test("a rerun that keeps an earlier note shows that Playbook as kept, not waiting", async (t) => {
