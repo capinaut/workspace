@@ -155,6 +155,9 @@ function Reading({ note }: { note: NoteView }) {
   const drag = (event: React.PointerEvent<HTMLDivElement>) => {
     const element = container.current;
     if (element === null) return;
+    // Dragging mustn't select the text it passes over.
+    event.preventDefault();
+    document.body.classList.add("dragging-divider");
     event.currentTarget.setPointerCapture(event.pointerId);
     const right = element.getBoundingClientRect().right;
     const move = (moved: PointerEvent) => {
@@ -167,6 +170,7 @@ function Reading({ note }: { note: NoteView }) {
       remember(Math.max(MIN_VIEWER, next));
     };
     const up = () => {
+      document.body.classList.remove("dragging-divider");
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     };

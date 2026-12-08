@@ -104,46 +104,49 @@ export function Viewer(props: ViewerProps) {
 
   return (
     <section className="flex h-full min-w-0 flex-col bg-bg" aria-label="Document viewer">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3 text-[12.5px]">
-        {mode === "page" && props.onBeside !== undefined && (
-          <button type="button" onClick={props.onBeside} className="viewer-button">
-            ⇤ Show the note beside it
-          </button>
-        )}
-        {props.position !== undefined && (
-          <span className="flex shrink-0 items-center gap-1 text-muted">
-            <button type="button" className="viewer-icon" onClick={() => props.onStep(-1)} title="Previous citation (K)" aria-label="Previous citation">
-              ‹
+      <header className="shrink-0 border-b border-line px-3 pt-2 pb-2 text-[12.5px]">
+        <div className="flex flex-wrap items-center gap-2">
+          {mode === "page" && props.onBeside !== undefined && (
+            <button type="button" onClick={props.onBeside} className="viewer-button">
+              ⇤ Show the note beside it
             </button>
-            <span className="tabular-nums">
-              {props.position.index + 1} of {props.position.total}
+          )}
+          {props.position !== undefined && (
+            <span className="flex shrink-0 items-center gap-1 text-muted">
+              <button type="button" className="viewer-icon" onClick={() => props.onStep(-1)} title="Previous citation (K)" aria-label="Previous citation">
+                ‹
+              </button>
+              <span className="tabular-nums">
+                {props.position.index + 1} of {props.position.total}
+              </span>
+              <button type="button" className="viewer-icon" onClick={() => props.onStep(1)} title="Next citation (J)" aria-label="Next citation">
+                ›
+              </button>
             </span>
-            <button type="button" className="viewer-icon" onClick={() => props.onStep(1)} title="Next citation (J)" aria-label="Next citation">
-              ›
+          )}
+          {nested && (
+            <button type="button" className="viewer-button" onClick={() => history.back()} title="Back (browser Back)">
+              ← Back
             </button>
-          </span>
-        )}
-        {nested && (
-          <button type="button" className="viewer-button" onClick={() => history.back()} title="Back (browser Back)">
-            ← Back
+          )}
+          <span className="flex-1" />
+          {citation?.health && <StatePill health={citation.health} />}
+          <button type="button" onClick={props.onPage} className="viewer-icon" title={mode === "page" ? "Show the note beside it" : "Open as the document page"}>
+            ⤢
           </button>
-        )}
-        <span className="min-w-0 flex-1 truncate">
+          {view?._tag === "Document" && view.url && (
+            <a href={view.url} target="_blank" rel="noreferrer noopener" className="viewer-button">
+              Provider page ↗
+            </a>
+          )}
+          <button type="button" onClick={props.onClose} className="viewer-button">
+            Close <Kbd>Esc</Kbd>
+          </button>
+        </div>
+        <p className="mt-1.5 line-clamp-2 leading-snug" title={headerTitle(view, citation)}>
           <span className="font-semibold">{headerTitle(view, citation)}</span>
-          {view?._tag === "Document" && <span className="text-muted"> {view.where}</span>}
-        </span>
-        {citation?.health && <StatePill health={citation.health} />}
-        <button type="button" onClick={props.onPage} className="viewer-icon" title={mode === "page" ? "Show the note beside it" : "Open as the document page"}>
-          ⤢
-        </button>
-        {view?._tag === "Document" && view.url && (
-          <a href={view.url} target="_blank" rel="noreferrer noopener" className="viewer-button">
-            Provider page ↗
-          </a>
-        )}
-        <button type="button" onClick={props.onClose} className="viewer-button">
-          Close <Kbd>Esc</Kbd>
-        </button>
+          {view?._tag === "Document" && <span className="text-muted"> · {view.where}</span>}
+        </p>
       </header>
       {view?._tag === "Document" && <SourceStrip view={view} citation={citation} />}
       <div className="flex min-h-0 flex-1">
