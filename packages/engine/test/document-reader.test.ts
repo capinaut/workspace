@@ -48,3 +48,31 @@ test("a provider's rate limit is waited out, then the read goes on", async () =>
   assert.deepEqual(slept, [7000]);
   assert.equal(calls, 2);
 });
+
+test("an urgent read (the viewer's) goes ahead of reads already waiting for the provider", async () => {
+  const order: Array<string> = [];
+  const gates = new Map<string, () => void>();
+  const reader = providerReader(
+    {
+      readDocument: (documentId: string) =>
+        new Promise((resolve) => {
+          order.push(documentId);
+          gates.set(documentId, () => resolve({ text: documentId }));
+        }),
+    } as never,
+    { concurrency: 1 },
+  );
+  const running = reader.read("ceewire", "check-1", { page: 1 });
+  const queued = reader.read("ceewire", "check-2", { page: 1 });
+  const viewer = reader.read("ceewire", "viewer", { page: 1 }, { urgent: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  gates.get("ceewire:check-1")!();
+  await running;
+  await new Promise((resolve) => setImmediate(resolve));
+  gates.get("ceewire:viewer")?.();
+  await viewer;
+  await new Promise((resolve) => setImmediate(resolve));
+  gates.get("ceewire:check-2")!();
+  await queued;
+  assert.deepEqual(order, ["ceewire:check-1", "ceewire:viewer", "ceewire:check-2"]);
+});

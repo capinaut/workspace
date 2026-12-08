@@ -24,7 +24,13 @@ export type ReadResult =
 
 export interface DocumentReader {
   /** The text at `locator`, or the whole document when there's none. */
-  readonly read: (provider: string, doc: string, locator?: Record<string, string | number>) => Promise<ReadResult>;
+  readonly read: (
+    provider: string,
+    doc: string,
+    locator?: Record<string, string | number>,
+    /** `urgent`: someone is waiting to see it (the viewer); it goes ahead of queued checks. */
+    options?: { readonly urgent?: boolean },
+  ) => Promise<ReadResult>;
 }
 
 export interface CheckOptions {

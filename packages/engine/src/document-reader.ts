@@ -37,9 +37,10 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
   const waiting: Array<() => void> = [];
   // A provider's per-minute limit pauses every read until it has passed.
   let pausedUntil = 0;
-  const limited = async <A>(task: () => Promise<A>): Promise<A> => {
+  const limited = async <A>(task: () => Promise<A>, urgent = false): Promise<A> => {
     for (let attempt = 0; ; attempt++) {
-      if (running >= concurrency) await new Promise<void>((resolve) => waiting.push(resolve));
+      // The viewer's reads go ahead of the checks queued for the provider.
+      if (running >= concurrency) await new Promise<void>((resolve) => (urgent ? waiting.unshift(resolve) : waiting.push(resolve)));
       running++;
       try {
         const wait = pausedUntil - now();
@@ -61,17 +62,20 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
       ? { ok: false, reason: "not-found", message: error.message }
       : { ok: false, reason: "unreachable", message: error instanceof Error ? error.message : String(error) };
 
-  const fetch = async (documentId: string, locator?: Record<string, string | number>): Promise<ReadResult> => {
+  const fetch = async (documentId: string, locator: Record<string, string | number> | undefined, urgent: boolean): Promise<ReadResult> => {
     try {
       if (locator !== undefined) {
-        const { nextCursor: _next, ...page } = await limited(() => providers.readDocument(documentId, { locator }));
+        const { nextCursor: _next, ...page } = await limited(() => providers.readDocument(documentId, { locator }), urgent);
         return { ok: true, ...page };
       }
       let text = "";
       let first: Omit<DocumentText, "nextCursor" | "text" | "translation"> = {};
       let cursor: string | undefined;
       for (let call = 0; call < maxCalls; call++) {
-        const page = await limited(() => providers.readDocument(documentId, { maxChars: WHOLE_READ_CHARS, ...(cursor ? { cursor } : {}) }));
+        const page = await limited(
+          () => providers.readDocument(documentId, { maxChars: WHOLE_READ_CHARS, ...(cursor ? { cursor } : {}) }),
+          urgent,
+        );
         if (call === 0) first = { ...(page.document ? { document: page.document } : {}), ...(page.origin ? { origin: page.origin } : {}), ...(page.asOf ? { asOf: page.asOf } : {}) };
         text += `${page.text}\n`;
         cursor = page.nextCursor;
@@ -84,12 +88,12 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
   };
 
   return {
-    read: (provider, doc, locator) => {
+    read: (provider, doc, locator, options) => {
       const documentId = `${provider}:${doc}`;
       const key = `${documentId}\u0000${JSON.stringify(locator ?? null)}`;
       const hit = cache.get(key);
       if (hit !== undefined && now() - hit.at < ttlMs) return hit.result;
-      const result = fetch(documentId, locator);
+      const result = fetch(documentId, locator, options?.urgent ?? false);
       cache.set(key, { at: now(), result });
       // Failures aren't reused: the next check asks again.
       void result.then((r) => {

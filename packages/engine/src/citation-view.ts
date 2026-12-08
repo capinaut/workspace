@@ -56,7 +56,9 @@ const titleOf = (fields: Map<string, string> | undefined, fallback: string) =>
 
 export const makeCitationViewer = (options: CitationViewerOptions): CitationViewer => {
   const { store } = options;
-  const reader = options.reader ?? noProviders;
+  const shared = options.reader ?? noProviders;
+  // Someone is waiting on the viewer: its reads go ahead of queued checks.
+  const reader: DocumentReader = { read: (provider, doc, locator) => shared.read(provider, doc, locator, { urgent: true }) };
   const now = options.now ?? (() => new Date());
 
   return {
