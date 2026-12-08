@@ -25,7 +25,8 @@ import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
 import { makeClaudeCode } from "./harness/claude-code.ts";
 import type { Harness } from "./harness/harness.ts";
-import { makeSessions } from "./sessions.ts";
+import { makeResearchFiles } from "./research-files.ts";
+import { makeSessions, type Sessions } from "./sessions.ts";
 import { openStore } from "./store.ts";
 import { makeSubscriptionHub } from "./subscription-hub.ts";
 import { makeWorkspace } from "./workspace.ts";
@@ -96,6 +97,14 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
           : undefined));
   const store = await openStore(options.dataDir);
   const commands = makeCommandLog();
+  // Notes and calcs written in the research folder come in as changes: a
+  // session's writes are credited to it, anything else to "on disk".
+  let sessionsRef: Sessions | undefined;
+  const researchFiles = makeResearchFiles({
+    researchFolder: options.researchFolder,
+    store,
+    attribute: (dossierId, _path, mtime) => sessionsRef?.authorOf(dossierId, mtime) ?? { _tag: "Disk" },
+  });
   const sessions = await makeSessions({
     dataDir: options.dataDir,
     researchFolder: options.researchFolder,
@@ -105,7 +114,11 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     harness: options.harness ?? makeClaudeCode({ disallowedTools: ["Read(./dossiers/*/field-notes/private/**)"] }),
     gatewayConfigPath: options.gatewayConfigPath,
     ...(options.sessionCap !== undefined ? { cap: options.sessionCap } : {}),
+    onFilesWritten: (dossierId) => researchFiles.sync(dossierId),
   });
+  sessionsRef = sessions;
+  researchFiles.sync();
+  const stopWatching = researchFiles.watch();
 
   const program = Effect.gen(function* () {
     const status = yield* makeSubscriptionHub<HostStatus>({
@@ -191,6 +204,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "company.find": ({ query }) => workspace.findCompany(query),
             "sidebar.watch": ({ resume }) => workspace.watchSidebar(resume),
             "dossier.watch": ({ dossierId, resume }) => workspace.watchDossier(dossierId, resume),
+            "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume),
             "dossier.create": ({ requestId, issuerId, listingId }) =>
               once(requestId, workspace.createDossier({ issuerId, listingId }, stamp(requestId))),
             "dossier.setPinned": ({ requestId, dossierId, pinned }) =>
@@ -226,6 +240,11 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
         ? HttpRouter.use((router) =>
             Effect.gen(function* () {
               const serveFile = yield* HttpStaticServer.make({ root: options.webRoot!, spa: true });
+              // The app's own routes, including note URLs that end in `.md`, which the
+              // static server would take for a missing file.
+              const app = guarded(HttpServerResponse.file(join(options.webRoot!, "index.html")).pipe(Effect.orDie));
+              yield* router.add("GET", "/dossiers/*", app);
+              yield* router.add("GET", "/sessions/*", app);
               yield* router.add("GET", "/*", guarded(serveFile));
             }),
           )
@@ -269,6 +288,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     issueLink: () => linkUrl(origin, auth.issueLinkToken()),
     stop: async () => {
       await Effect.runPromise(Fiber.interrupt(fiber));
+      stopWatching();
       await sessions.close();
       await store.close();
       await dataProviders?.close();

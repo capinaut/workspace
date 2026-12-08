@@ -12,6 +12,7 @@ import {
   type HarnessState,
   MethodNotFound,
   type NeedsYou,
+  type NoteAuthor,
   type PlaybookRef,
   type Resume,
   SessionNotFound,
@@ -57,8 +58,13 @@ export interface SessionsOptions {
   readonly cap?: number;
   /** How long the harness must be idle, with nothing in the background, before its input is closed. */
   readonly idleEndMs?: number;
+  /** Called after the harness may have written files in a Dossier's folder. */
+  readonly onFilesWritten?: (dossierId: string) => void;
   readonly now?: () => Date;
 }
+
+/** A file changed this long after a session's last activity is no longer credited to it. */
+const AUTHOR_SLACK_MS = 10_000;
 
 export interface Sessions {
   readonly options: (dossierId: string) => Effect.Effect<SessionOptions, DossierNotFound>;
@@ -87,6 +93,8 @@ export interface Sessions {
   readonly watch: (sessionId: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<SessionView>, SessionNotFound>;
   readonly list: () => SessionListView;
   readonly view: (sessionId: string) => SessionView | undefined;
+  /** The session that changed a file in this Dossier at `at`: a running one, else the one that was running then. */
+  readonly authorOf: (dossierId: string, at: Date) => NoteAuthor | undefined;
   /** Ends every run (the sessions show as stopped next time) and saves. */
   readonly close: () => Promise<void>;
 }
@@ -442,7 +450,10 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             status: state.denied.has(event.id) ? "denied" : event.ok ? "ok" : "error",
             ...(event.output !== "" ? { output: event.output } : {}),
           };
-          if (["Write", "Edit", "MultiEdit"].includes(entry.name)) scanFor(record);
+          if (["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"].includes(entry.name)) {
+            options.onFilesWritten?.(record.dossierId);
+            scanFor(record);
+          }
         }
         break;
       }
@@ -521,6 +532,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         break;
       }
       case "exit": {
+        options.onFilesWritten?.(record.dossierId);
         live.delete(record.id);
         if (state.killTimer !== undefined) clearTimeout(state.killTimer);
         if (state.idleTimer !== undefined) clearTimeout(state.idleTimer);
@@ -794,6 +806,21 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     view: (sessionId) => {
       const record = records.get(sessionId);
       return record === undefined ? undefined : sessionView(record);
+    },
+
+    authorOf: (dossierId, at) => {
+      const onDossier = [...records.values()]
+        .filter((r) => r.dossierId === dossierId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const running = onDossier.find((r) => live.has(r.id));
+      const then = at.getTime();
+      const chosen =
+        running ??
+        onDossier.find((r) => {
+          const last = r.transcript.at(-1)?.at ?? r.createdAt;
+          return Date.parse(r.createdAt) <= then && then <= Date.parse(last) + AUTHOR_SLACK_MS;
+        });
+      return chosen === undefined ? undefined : { _tag: "Agent", harness: chosen.harness, sessionId: chosen.id };
     },
 
     close: async () => {

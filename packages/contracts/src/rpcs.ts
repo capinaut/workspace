@@ -14,6 +14,7 @@ import {
   WatchDossierPayload,
 } from "./dossier.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
+import { NoteEvent, NoteNotFound, WatchNotePayload } from "./note.ts";
 import {
   AnswerPayload,
   HarnessNotReady,
@@ -56,6 +57,13 @@ export const DossierRpc = Rpc.make("dossier.watch", {
   payload: WatchDossierPayload,
   success: DossierEvent,
   error: DossierNotFound,
+  stream: true,
+});
+
+export const NoteRpc = Rpc.make("note.watch", {
+  payload: WatchNotePayload,
+  success: NoteEvent,
+  error: Schema.Union([DossierNotFound, NoteNotFound]),
   stream: true,
 });
 
@@ -121,6 +129,7 @@ export class HostRpcs extends RpcGroup.make(
   HostStatusRpc,
   SidebarRpc,
   DossierRpc,
+  NoteRpc,
   CreateDossierRpc,
   SetPinnedRpc,
   SessionOptionsRpc,

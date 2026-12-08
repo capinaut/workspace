@@ -62,3 +62,56 @@ test("a Dossier id can only be used once", async () => {
   assert.throws(() => store.createDossier(micb, { deviceId: "d" }));
   await store.close();
 });
+
+// ---- Research folder files ---------------------------------------------------
+
+const agent = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" } as const;
+const disk = { _tag: "Disk" } as const;
+
+test("a Dossier's files are kept as text with who wrote each change, across a restart", async () => {
+  const dir = tempDir();
+  const store = await openStore(dir);
+  store.createDossier(micb, { deviceId: "dev-1" });
+  assert.equal(store.writeFile("MICB", "notes/2026-12-08-capital.md", "CET1 was 18.2%.\n", agent, new Date("2026-12-08T10:00:00Z")), true);
+  // The same text again is no change.
+  assert.equal(store.writeFile("MICB", "notes/2026-12-08-capital.md", "CET1 was 18.2%.\n", agent), false);
+  assert.equal(store.writeFile("MICB", "notes/2026-12-08-capital.md", "CET1 was 18.2% in Q3.\n", disk, new Date("2026-12-08T11:00:00Z")), true);
+  assert.deepEqual(store.files("MICB"), ["notes/2026-12-08-capital.md"]);
+  assert.deepEqual(store.fileHistory("MICB", "notes/2026-12-08-capital.md"), [
+    { author: agent, at: "2026-12-08T10:00:00.000Z" },
+    { author: disk, at: "2026-12-08T11:00:00.000Z" },
+  ]);
+  await store.close();
+
+  const reopened = await openStore(dir);
+  assert.equal(reopened.fileText("MICB", "notes/2026-12-08-capital.md"), "CET1 was 18.2% in Q3.\n");
+  await reopened.close();
+});
+
+test("authorship gives each run of text the change that wrote it", async () => {
+  const store = await openStore(tempDir());
+  store.createDossier(micb, { deviceId: "dev-1" });
+  const path = "notes/x.md";
+  store.writeFile("MICB", path, "Alpha. Gamma.", agent, new Date("2026-12-08T10:00:00Z"));
+  store.writeFile("MICB", path, "Alpha. Beta. Gamma.", disk, new Date("2026-12-08T11:00:00Z"));
+  assert.deepEqual(store.authorship("MICB", path), [
+    { from: 0, to: 7, author: agent, at: "2026-12-08T10:00:00.000Z" },
+    { from: 7, to: 13, author: disk, at: "2026-12-08T11:00:00.000Z" },
+    { from: 13, to: 19, author: agent, at: "2026-12-08T10:00:00.000Z" },
+  ]);
+  await store.close();
+});
+
+test("a removed file leaves the list but keeps its history", async () => {
+  const store = await openStore(tempDir());
+  store.createDossier(micb, { deviceId: "dev-1" });
+  store.writeFile("MICB", "notes/x.md", "x", agent);
+  store.removeFile("MICB", "notes/x.md", disk);
+  assert.deepEqual(store.files("MICB"), []);
+  assert.equal(store.fileText("MICB", "notes/x.md"), undefined);
+  assert.equal(store.fileHistory("MICB", "notes/x.md").length, 2);
+  // Written again, it's back.
+  store.writeFile("MICB", "notes/x.md", "y", agent);
+  assert.deepEqual(store.files("MICB"), ["notes/x.md"]);
+  await store.close();
+});
