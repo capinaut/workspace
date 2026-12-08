@@ -87,6 +87,7 @@ const setUp = async (
       }),
       gatewayConfigPath,
       gatewayCommand: ["capinaut-gateway"],
+      idleEndMs: 50,
       ...(options.cap !== undefined ? { cap: options.cap } : {}),
     });
   const sessions = await open();
@@ -224,6 +225,21 @@ test("a question shows as Needs you and the analyst's answer goes back to the ha
   const again = await Effect.runPromiseExit(sessions.answer(id, need.id, { _tag: "Answers", answers: { "Which share count?": "Basic" } }, analyst));
   assert.equal(Exit.isFailure(again), true);
   assert.equal(done.transcript.some((e) => e._tag === "Analyst" && e.text === "Answered: Which share count? → Diluted"), true);
+});
+
+test("a run waits for background subagents before it ends", async (t) => {
+  const { sessions } = await setUp({
+    script: [
+      { text: "Starting the four Playbooks as background subagents." },
+      { background: { after: 300, tool: "mcp__capinaut__get_facts", input: { issuer_id: "ceewire:iss_1" } } },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  const done = await statusIs(sessions, id, "finished");
+  const subagentCall = done.transcript.find((e) => e._tag === "Tool" && e.name === "mcp__capinaut__get_facts");
+  assert.equal(subagentCall?._tag === "Tool" && subagentCall.status, "ok");
+  assert.equal(done.transcript.some((e) => e._tag === "Text" && e.text === "The subagent finished: ok."), true);
 });
 
 test("a card with two questions sends both answers together", async (t) => {

@@ -83,9 +83,14 @@ export const translateClaudeMessage = (message: unknown): ReadonlyArray<HarnessE
   const m = record(message);
   switch (m["type"]) {
     case "system":
-      return m["subtype"] === "init" && typeof m["session_id"] === "string"
-        ? [{ type: "started", harnessSessionId: m["session_id"], ...(typeof m["model"] === "string" ? { model: m["model"] } : {}) }]
-        : [];
+      // claude sends init at the start of every turn.
+      if (m["subtype"] === "init" && typeof m["session_id"] === "string") {
+        return [{ type: "started", harnessSessionId: m["session_id"], ...(typeof m["model"] === "string" ? { model: m["model"] } : {}) }];
+      }
+      if (m["subtype"] === "background_tasks_changed" && Array.isArray(m["tasks"])) {
+        return [{ type: "background", running: m["tasks"].length }];
+      }
+      return [];
     case "assistant": {
       const content = record(m["message"])["content"];
       if (!Array.isArray(content)) return [];

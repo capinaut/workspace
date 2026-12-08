@@ -48,6 +48,16 @@ test("stream-json messages become Host events", () => {
   );
 });
 
+test("background work is counted from claude's background_tasks_changed", () => {
+  assert.deepEqual(
+    translateClaudeMessage({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "a" }, { task_id: "b" }] }),
+    [{ type: "background", running: 2 }],
+  );
+  assert.deepEqual(translateClaudeMessage({ type: "system", subtype: "background_tasks_changed", tasks: [] }), [
+    { type: "background", running: 0 },
+  ]);
+});
+
 test("the harness's usage signal names its fullest window and when a refusal resets", () => {
   assert.deepEqual(
     translateClaudeMessage({

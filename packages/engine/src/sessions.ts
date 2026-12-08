@@ -55,6 +55,8 @@ export interface SessionsOptions {
   readonly gatewayCommand?: ReadonlyArray<string>;
   /** Harness sessions running at once on this Host. Default 3. */
   readonly cap?: number;
+  /** How long the harness must be idle, with nothing in the background, before its input is closed. */
+  readonly idleEndMs?: number;
   readonly now?: () => Date;
 }
 
@@ -121,6 +123,14 @@ interface Live {
   readonly run: HarnessRun;
   /** Messages sent that the harness hasn't finished yet. */
   pendingTurns: number;
+  /** Between a turn's start and its result. */
+  inTurn: boolean;
+  /**
+   * Subagents or shells the harness runs in the background. The main turn
+   * can end while they work; the harness starts a new turn when they report.
+   */
+  background: number;
+  idleTimer?: ReturnType<typeof setTimeout>;
   /** Input closed: the harness exits once it's done. */
   ending: boolean;
   stopping: boolean;
@@ -146,6 +156,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
   const { store, harness, researchFolder } = options;
   const now = options.now ?? (() => new Date());
   const cap = options.cap ?? 3;
+  const idleEndMs = options.idleEndMs ?? 3000;
   const dir = join(options.dataDir, "sessions");
   mkdirSync(dir, { recursive: true });
 
@@ -383,10 +394,38 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     }
   };
 
+  /**
+   * Closes the harness's input once it's done: no turn running, nothing in
+   * the background, no message waiting, and quiet for a moment (a turn the
+   * harness starts by itself, when background work reports, comes quickly).
+   * Closing it earlier would cut off subagents still asking for tools.
+   */
+  const endWhenIdle = (state: Live) => {
+    if (state.idleTimer !== undefined) clearTimeout(state.idleTimer);
+    state.idleTimer = undefined;
+    if (state.ending || state.inTurn || state.background > 0 || state.pendingTurns > 0) return;
+    state.idleTimer = setTimeout(() => {
+      state.idleTimer = undefined;
+      if (state.ending || state.inTurn || state.background > 0 || state.pendingTurns > 0) return;
+      state.ending = true;
+      state.run.end();
+    }, idleEndMs);
+  };
+
   const onEvent = (record: SessionRecord, state: Live, event: HarnessEvent) => {
+    // Any sign of life postpones closing the input.
+    if (state.idleTimer !== undefined && event.type !== "usage") {
+      clearTimeout(state.idleTimer);
+      state.idleTimer = undefined;
+    }
     switch (event.type) {
       case "started":
         record.harnessSessionId = event.harnessSessionId;
+        state.inTurn = true;
+        break;
+      case "background":
+        state.background = event.running;
+        endWhenIdle(state);
         break;
       case "text":
         add(record, { _tag: "Text", at: at(), text: event.text });
@@ -464,7 +503,9 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             ? { costUsd: (record.usage.costUsd ?? 0) + (event.costUsd ?? 0) }
             : {}),
         };
-        state.pendingTurns -= 1;
+        // Turns the harness starts by itself also end with a result.
+        state.pendingTurns = Math.max(0, state.pendingTurns - 1);
+        state.inTurn = false;
         if (state.limit !== undefined) {
           record.status = "limit";
           if (state.limit.resetsAt !== undefined) record.resetsAt = state.limit.resetsAt;
@@ -476,15 +517,13 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           break;
         }
         if (!event.ok && !state.stopping) add(record, { _tag: "Notice", at: at(), text: event.error ?? "The harness reported an error." });
-        if (state.pendingTurns <= 0 && !state.ending) {
-          state.ending = true;
-          state.run.end();
-        }
+        endWhenIdle(state);
         break;
       }
       case "exit": {
         live.delete(record.id);
         if (state.killTimer !== undefined) clearTimeout(state.killTimer);
+        if (state.idleTimer !== undefined) clearTimeout(state.idleTimer);
         // When the Host itself ends the run, the session stays "running" on
         // disk and shows as stopped next time.
         if (record.status === "running" && !closing) {
@@ -526,7 +565,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       ...(mcpConfigPath !== undefined ? { mcpConfigPath } : {}),
       onEvent: (event) => (state === undefined ? buffered.push(event) : onEvent(record, state, event)),
     });
-    state = { run, pendingTurns: 1, ending: false, stopping: false, needs: [], denied: new Set(), later: [] };
+    state = { run, pendingTurns: 1, inTurn: false, background: 0, ending: false, stopping: false, needs: [], denied: new Set(), later: [] };
     live.set(record.id, state);
     for (const event of buffered) onEvent(record, state, event);
     changed(record.id);

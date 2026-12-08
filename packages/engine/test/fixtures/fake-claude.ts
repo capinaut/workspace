@@ -17,7 +17,9 @@ type Step =
   | { limit: { resetsAt: number } }
   | { wait: "interrupt" }
   | { fail: string }
-  | { sleep: number };
+  | { sleep: number }
+  /** A background subagent: the main turn ends, the subagent asks to use a tool later, then a new turn reports back. */
+  | { background: { after: number; tool: string; input: Record<string, unknown> } };
 
 const argv = process.argv.slice(2);
 if (process.env["FAKE_CLAUDE_LOG"]) appendFileSync(process.env["FAKE_CLAUDE_LOG"], `${JSON.stringify({ argv, cwd: process.cwd() })}\n`);
@@ -64,14 +66,34 @@ const askPermission = (tool: string, input: Record<string, unknown>, toolUseId: 
     send({ type: "control_request", request_id: requestId, request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: toolUseId } });
   });
 
-let started = false;
+// Like claude, each turn starts with an init message.
+const init = () => send({ type: "system", subtype: "init", session_id: sessionId, model: "claude-fake-1", cwd: process.cwd() });
+const tasks = (list: unknown[]) => send({ type: "system", subtype: "background_tasks_changed", tasks: list });
+let background: Promise<void> | undefined;
+
 const runSteps = async (steps: Step[]) => {
-  if (!started) {
-    started = true;
-    send({ type: "system", subtype: "init", session_id: sessionId, model: "claude-fake-1", cwd: process.cwd() });
-  }
+  init();
   for (const step of steps) {
-    if ("text" in step) assistant([{ type: "text", text: step.text }]);
+    if ("background" in step) {
+      const taskUse = `toolu_${++requests}`;
+      assistant([{ type: "tool_use", id: taskUse, name: "Agent", input: { description: "a Playbook", run_in_background: true } }]);
+      tasks([{ task_id: "t1", task_type: "local_agent", description: "a Playbook" }]);
+      toolResult(taskUse, "Async agent launched successfully.", false);
+      const { after, tool, input } = step.background;
+      background = (async () => {
+        await new Promise((r) => setTimeout(r, after));
+        // The subagent's own tool call still needs the Host's permission.
+        const id = `toolu_${++requests}`;
+        send({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: tool, input }] }, parent_tool_use_id: taskUse, session_id: sessionId });
+        const response = await askPermission(tool, input, id);
+        const ok = response["behavior"] === "allow";
+        send({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: ok ? "ok" : "denied", is_error: !ok }] }, parent_tool_use_id: taskUse, session_id: sessionId });
+        tasks([]);
+        init();
+        assistant([{ type: "text", text: `The subagent finished: ${ok ? "ok" : "denied"}.` }]);
+        result(true, "Done");
+      })();
+    } else if ("text" in step) assistant([{ type: "text", text: step.text }]);
     else if ("sleep" in step) await new Promise((r) => setTimeout(r, step.sleep));
     else if ("usage" in step) {
       send({ type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: step.resetsAt ?? 1796749200, rateLimitType: "five_hour", unifiedWindows: { five_hour: { utilization: step.usage, resetsAt: step.resetsAt ?? 1796749200, status: "allowed" }, seven_day: { utilization: 0.04, resetsAt: 1797210000, status: "allowed" } } } });
@@ -133,7 +155,10 @@ const pump = async () => {
     first = false;
   }
   busy = false;
-  if (inputEnded) process.exit(0);
+  if (inputEnded) {
+    await background;
+    process.exit(0);
+  }
 };
 
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -156,5 +181,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
 }).on("close", () => {
   inputEnded = true;
-  if (!busy) process.exit(0);
+  // Like claude, a permission request after the input closed fails.
+  for (const [id, resolveAsk] of waiting) {
+    resolveAsk({ behavior: "deny", message: "Tool permission request failed: AbortError: Stream closed" });
+    waiting.delete(id);
+  }
+  if (!busy) void Promise.resolve(background).then(() => process.exit(0));
 });
