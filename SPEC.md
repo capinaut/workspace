@@ -742,7 +742,7 @@ Rejected: Estonian MTÜ (cost, 2 members, banking), Estonian SA (about 4 people)
 | `harness-pack` | Ships first; backs the Claude marketplace listing |
 | `plugins` | Community index; entries pinned to commits; web page on the project domain with universal links |
 
-This local repository holds the founding spec. Where it lands among the five repos, and the internal layout of the `workspace` monorepo, are **Open**.
+This spec lives in the `workspace` repo. Its layout ([workspace#24](https://github.com/capinaut/workspace/issues/24)): `apps/` for what runs or ships (`web`, `desktop`, `host`, `mobile`), `packages/` for libraries (`contracts`, `client-runtime`, `tokens`, `engine`, `gateway`), `plugins/` for built-in Workspace Plugins. Clients depend on `contracts` and `client-runtime`, never on `engine`; the iPhone app shares those two and `tokens` with the web UI.
 
 ### 9.7 Disclosure of CEEWire's interest, running costs (#482)
 
@@ -876,7 +876,6 @@ Parallel tracks during M1–M6: foundation actions after it exists (#490, [§8.4
 | Workspace Plugin manifest schema and plugin API surface | #486 fixed the model, not the schema |
 | Harness Pack installer npm package name | #485 wrote `npx <name>` before the name was chosen |
 | User-Agent Capinaut SEC declares to SEC | #478 (SEC requires a declared User-Agent) |
-| Internal layout of the `workspace` monorepo; which repo this spec moves into | #482 named the repos only |
 | Internal build order of workspace v1 features | Decided in [workspace#12](https://github.com/capinaut/workspace/issues/12) (see §11) |
 | Relay usage cap | #482 says "capped by usage" |
 
