@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { NeedsYou, PlaybookProgress, SessionView, TranscriptEntry } from "@capinaut/contracts";
+import { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "@capinaut/client-runtime";
+import type { NeedsYou, PlaybookProgress, Question, SessionView, TranscriptEntry } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
 import { describeError, formatTime, harnessName, statusLabel } from "./format.ts";
 import { dossierPath, navigate, sessionPath } from "./router.ts";
@@ -229,7 +230,6 @@ function NeedCard({ sessionId, need }: { sessionId: string; need: NeedsYou }) {
   const connection = useConnection();
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
-  const [reply, setReply] = useState<string | undefined>();
   const [reason, setReason] = useState<string | undefined>();
 
   const send = async (answer: Parameters<typeof connection.answer>[2]) => {
@@ -243,44 +243,7 @@ function NeedCard({ sessionId, need }: { sessionId: string; need: NeedsYou }) {
   return (
     <section className="rounded-[8px] border-2 border-fg px-4 py-3" aria-label="Needs you">
       {need._tag === "Question" ? (
-        need.questions.map((q) => (
-          <div key={q.question}>
-            <p className="text-[12px] font-semibold">{who} asks you:</p>
-            <p className="mt-1">{q.question}</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {q.options.map((option) => (
-                <Chip key={option.label} disabled={sending} title={option.description} onClick={() => void send({ _tag: "Answers", answers: { [q.question]: option.label } })}>
-                  {option.label}
-                </Chip>
-              ))}
-              {reply === undefined && (
-                <Chip disabled={sending} onClick={() => setReply("")}>
-                  Reply…
-                </Chip>
-              )}
-            </div>
-            {reply !== undefined && (
-              <form
-                className="mt-2 flex gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (reply.trim() !== "") void send({ _tag: "Answers", answers: { [q.question]: reply.trim() } });
-                }}
-              >
-                <input
-                  autoFocus
-                  value={reply}
-                  onChange={(event) => setReply(event.target.value)}
-                  placeholder="Your answer"
-                  className="h-8 flex-1 rounded border border-line bg-bg px-2 outline-none"
-                />
-                <Chip disabled={sending || reply.trim() === ""} submit>
-                  Answer
-                </Chip>
-              </form>
-            )}
-          </div>
-        ))
+        <QuestionForm who={who} questions={need.questions} sending={sending} onSend={(answers) => void send({ _tag: "Answers", answers })} />
       ) : (
         <div>
           <p className="text-[12px] font-semibold">
@@ -325,14 +288,108 @@ function NeedCard({ sessionId, need }: { sessionId: string; need: NeedsYou }) {
   );
 }
 
-function Chip(props: { onClick?: () => void; disabled?: boolean; submit?: boolean; title?: string | undefined; children: React.ReactNode }) {
+function QuestionForm(props: {
+  who: string;
+  questions: ReadonlyArray<Question>;
+  sending: boolean;
+  onSend: (answers: Record<string, string>) => void;
+}) {
+  const { questions, sending } = props;
+  const [draft, setDraft] = useState<AnswerDraft>(emptyDraft);
+  const [replying, setReplying] = useState<ReadonlySet<string>>(new Set());
+  const oneClick = sendsOnClick(questions);
+  const answers = answersFrom(questions, draft);
+  const several = questions.length > 1;
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (answers !== undefined) props.onSend(answers);
+      }}
+    >
+      <p className="text-[12px] font-semibold">
+        {props.who} asks you{several ? ` ${questions.length} questions` : ""}:
+      </p>
+      {questions.map((q, index) => {
+        const chosen = draft[q.question]?.chosen ?? [];
+        const open = replying.has(q.question);
+        return (
+          <fieldset key={q.question} className={index > 0 ? "mt-4" : "mt-1"}>
+            <legend className="contents">
+              {q.header && several && <span className="mr-1.5 text-[11px] uppercase tracking-wide text-muted">{q.header}</span>}
+              <span>{q.question}</span>
+              {q.multiSelect && <span className="ml-1.5 text-[12px] text-muted">(pick any)</span>}
+            </legend>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {q.options.map((option) => (
+                <Chip
+                  key={option.label}
+                  disabled={sending}
+                  title={option.description}
+                  pressed={!oneClick && chosen.includes(option.label)}
+                  onClick={() =>
+                    oneClick
+                      ? props.onSend({ [q.question]: option.label })
+                      : setDraft((d) => chooseOption(d, q, option.label))
+                  }
+                >
+                  {option.label}
+                </Chip>
+              ))}
+              {!open && (
+                <Chip disabled={sending} onClick={() => setReplying((r) => new Set(r).add(q.question))}>
+                  Reply…
+                </Chip>
+              )}
+            </div>
+            {open && (
+              <input
+                autoFocus
+                value={draft[q.question]?.reply ?? ""}
+                onChange={(event) => setDraft((d) => writeReply(d, q, event.target.value))}
+                placeholder="Your answer, in your own words"
+                aria-label={`Your answer: ${q.question}`}
+                className="mt-2 h-8 w-full rounded border border-line bg-bg px-2 outline-none"
+              />
+            )}
+          </fieldset>
+        );
+      })}
+      {(!oneClick || replying.size > 0) && (
+        <div className="mt-3 flex items-center gap-3">
+          <button
+            type="submit"
+            disabled={sending || answers === undefined}
+            className="h-7 rounded bg-fg px-3 font-medium text-bg disabled:opacity-40"
+          >
+            {several ? "Send answers" : "Send answer"}
+          </button>
+          {several && answers === undefined && <span className="text-[12px] text-muted">Answer each question to send.</span>}
+        </div>
+      )}
+    </form>
+  );
+}
+
+function Chip(props: {
+  onClick?: () => void;
+  disabled?: boolean;
+  submit?: boolean;
+  pressed?: boolean;
+  title?: string | undefined;
+  children: React.ReactNode;
+}) {
   return (
     <button
       type={props.submit ? "submit" : "button"}
       onClick={props.onClick}
       disabled={props.disabled}
       title={props.title}
-      className="h-7 rounded-full border border-line bg-panel px-3 hover:bg-selected disabled:opacity-40"
+      aria-pressed={props.pressed}
+      className={`h-7 rounded-full border px-3 disabled:opacity-40 ${
+        props.pressed ? "border-fg bg-fg text-bg" : "border-line bg-panel hover:bg-selected"
+      }`}
     >
       {props.children}
     </button>

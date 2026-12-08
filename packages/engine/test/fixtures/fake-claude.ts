@@ -12,6 +12,7 @@ type Step =
   | { text: string }
   | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string } }
   | { question: { question: string; header?: string; options: Array<{ label: string }> } }
+  | { questions: Array<{ question: string; header?: string; options: Array<{ label: string }>; multiSelect?: boolean }> }
   | { usage: number; resetsAt?: number }
   | { limit: { resetsAt: number } }
   | { wait: "interrupt" }
@@ -87,8 +88,14 @@ const runSteps = async (steps: Step[]) => {
       result(false, "Interrupted by the user");
       return;
     } else {
-      const tool = "question" in step ? "AskUserQuestion" : step.tool;
-      const input = "question" in step ? { questions: [{ ...step.question, multiSelect: false }] } : step.input;
+      const asks = "question" in step || "questions" in step;
+      const tool = asks ? "AskUserQuestion" : step.tool;
+      const input =
+        "question" in step
+          ? { questions: [{ ...step.question, multiSelect: false }] }
+          : "questions" in step
+            ? { questions: step.questions.map((q) => ({ multiSelect: false, ...q })) }
+            : step.input;
       const id = `toolu_${++requests}`;
       assistant([{ type: "tool_use", id, name: tool, input }]);
       const response = await askPermission(tool, input, id);
@@ -96,7 +103,7 @@ const runSteps = async (steps: Step[]) => {
         toolResult(id, String(response["message"] ?? "denied"), true);
         continue;
       }
-      if ("question" in step) {
+      if (asks) {
         const answers = (response["updatedInput"] as { answers?: Record<string, string> }).answers ?? {};
         toolResult(id, JSON.stringify(answers), false);
         assistant([{ type: "text", text: `Answer: ${Object.values(answers).join(", ")}` }]);

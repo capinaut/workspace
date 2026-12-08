@@ -226,6 +226,29 @@ test("a question shows as Needs you and the analyst's answer goes back to the ha
   assert.equal(done.transcript.some((e) => e._tag === "Analyst" && e.text === "Answered: Which share count? → Diluted"), true);
 });
 
+test("a card with two questions sends both answers together", async (t) => {
+  const { sessions } = await setUp({
+    script: [
+      {
+        questions: [
+          { question: "Which share count?", options: [{ label: "Basic" }, { label: "Diluted" }] },
+          { question: "Which peers?", options: [{ label: "OTP" }, { label: "PKO" }], multiSelect: true },
+        ],
+      },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  const need = await waitFor(() => view(sessions, id).needs[0], "the questions");
+  assert.equal(need._tag === "Question" && need.questions.length, 2);
+  assert.equal(need._tag === "Question" && need.questions[1]?.multiSelect, true);
+  await Effect.runPromise(
+    sessions.answer(id, need.id, { _tag: "Answers", answers: { "Which share count?": "Diluted", "Which peers?": "OTP, PKO" } }, analyst),
+  );
+  const done = await statusIs(sessions, id, "finished");
+  assert.equal(done.transcript.some((e) => e._tag === "Text" && e.text === "Answer: Diluted, OTP, PKO"), true);
+});
+
 test("analyst-only files are refused without asking anyone", async (t) => {
   const { sessions, researchFolder } = await setUp({
     script: [
