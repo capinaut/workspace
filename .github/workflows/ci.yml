@@ -10,12 +10,12 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     strategy:
       matrix:
         node: ["22.19", "24"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
@@ -29,15 +29,15 @@ jobs:
     # The protocol's conformance suite against the gateway, the vendored tool
     # definitions against the protocol's, and the Harness Pack checker against
     # the calc files the gateway writes.
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
+      - uses: useblacksmith/checkout@v1
         with:
           repository: capinaut/protocol
           ref: main
           path: .deps/protocol
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
         with:
           repository: capinaut/harness-pack
           ref: main
