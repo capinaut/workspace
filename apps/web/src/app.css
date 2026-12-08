@@ -1,0 +1,36 @@
+@import "tailwindcss";
+@import "@capinaut/tokens/theme.css";
+
+@theme inline {
+  --color-bg: var(--cp-bg);
+  --color-panel: var(--cp-panel);
+  --color-panel-2: var(--cp-panel-2);
+  --color-line: var(--cp-line);
+  --color-fg: var(--cp-fg);
+  --color-muted: var(--cp-muted);
+  --color-accent: var(--cp-accent);
+  --color-accent-bg: var(--cp-accent-bg);
+  --color-selected: var(--cp-selected);
+  --color-analyst: var(--cp-analyst);
+  --color-verified: var(--cp-verified);
+  --color-to-check: var(--cp-to-check);
+  --color-broken: var(--cp-broken);
+  --font-ui: var(--cp-font-ui);
+  --font-read: var(--cp-font-read);
+  --font-mono: var(--cp-font-mono);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--cp-bg);
+  color: var(--cp-fg);
+  font-family: var(--cp-font-ui);
+  font-size: var(--cp-size-ui);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}

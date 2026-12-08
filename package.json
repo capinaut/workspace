@@ -5,14 +5,17 @@
   "license": "Apache-2.0",
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/*"
   ],
   "engines": {
-    "node": ">=22.18"
+    "node": ">=22.19"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "npm test --workspaces --if-present"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json",
+    "test": "npm test --workspaces --if-present",
+    "build": "npm run build -w @capinaut/web",
+    "host": "node apps/host/src/cli.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",

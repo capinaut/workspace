@@ -1,0 +1,25 @@
+{
+  "name": "@capinaut/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Host engine: serves the contract to Clients; later Automerge, harness adapters and monitoring",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@capinaut/contracts": "0.1.0",
+    "@effect/platform-node": "4.2.1",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@capinaut/client-runtime": "0.1.0"
+  }
+}

@@ -1,0 +1,41 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as Schema from "effect/Schema";
+import {
+  HostStatusEvent,
+  RequestId,
+  commandPayload,
+  sessionProtocols,
+  sessionSecretFromProtocols,
+} from "../src/index.ts";
+
+test("the session secret round-trips through the WebSocket subprotocols", () => {
+  const header = sessionProtocols("abc_DEF-123").join(", ");
+  assert.equal(sessionSecretFromProtocols(header), "abc_DEF-123");
+});
+
+test("no session subprotocol means no secret", () => {
+  assert.equal(sessionSecretFromProtocols(undefined), undefined);
+  assert.equal(sessionSecretFromProtocols("capinaut.v1"), undefined);
+  assert.equal(sessionSecretFromProtocols("capinaut.v1, capinaut.session."), undefined);
+});
+
+test("a command payload requires a well-formed request id", () => {
+  const Pin = commandPayload({ dossierId: Schema.String });
+  const decode = Schema.decodeUnknownSync(Pin);
+  assert.deepEqual(decode({ requestId: "r_0123456789abcdef", dossierId: "d1" }), {
+    requestId: "r_0123456789abcdef",
+    dossierId: "d1",
+  });
+  assert.throws(() => decode({ dossierId: "d1" }));
+  assert.throws(() => decode({ requestId: "short", dossierId: "d1" }));
+  assert.equal(Schema.is(RequestId)("r_0123456789abcdef"), true);
+});
+
+test("subscription events are a snapshot or a numbered update", () => {
+  const decode = Schema.decodeUnknownSync(HostStatusEvent);
+  const value = { startedAt: "2026-12-08T10:00:00.000Z", clients: 1 };
+  assert.equal(decode({ _tag: "Snapshot", epoch: "e1", seq: 0, value })._tag, "Snapshot");
+  assert.equal(decode({ _tag: "Update", epoch: "e1", seq: 1, value })._tag, "Update");
+  assert.throws(() => decode({ _tag: "Other", epoch: "e1", seq: 1, value }));
+});
