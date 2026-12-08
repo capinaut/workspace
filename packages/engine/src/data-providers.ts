@@ -1,0 +1,145 @@
+import { existsSync } from "node:fs";
+import type { CompanyMatch, Listing, Price, ProviderProblem } from "@capinaut/contracts";
+import { loadConfig } from "@capinaut/gateway";
+
+/**
+ * What the Host asks of the user's Data Providers, through the gateway
+ * (founding spec §3.10). The gateway holds the keys, namespaces ids
+ * (`<provider>:<id>`) and records every call for provenance.
+ */
+export interface IssuerDetails {
+  readonly issuerId: string;
+  readonly name: string;
+  readonly legalName?: string;
+  readonly sector?: string;
+  readonly country?: string;
+  readonly lei?: string;
+  readonly listings: ReadonlyArray<Listing>;
+}
+
+export interface DataProviders {
+  readonly findCompany: (
+    query: string,
+  ) => Promise<{ matches: ReadonlyArray<Omit<CompanyMatch, "dossierId">>; problems: ReadonlyArray<ProviderProblem> }>;
+  readonly issuer: (issuerId: string) => Promise<IssuerDetails>;
+  /** The latest close in the last two weeks, if the provider has prices. */
+  readonly latestPrice: (listingId: string) => Promise<Price | undefined>;
+  readonly close: () => Promise<void>;
+}
+
+/** Every provider asked failed; `problems` says which and why. */
+export class ProvidersError extends Error {
+  readonly problems: ReadonlyArray<ProviderProblem>;
+  constructor(problems: ReadonlyArray<ProviderProblem>) {
+    super(problems.map((p) => `${p.provider}: ${p.message}`).join("; "));
+    this.problems = problems;
+  }
+}
+
+/** The part of the gateway this adapter uses. */
+export interface GatewayLike {
+  callTool(
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<{ content: Array<{ text: string }>; structuredContent?: unknown; isError?: boolean; _meta?: unknown }>;
+  close(): Promise<void>;
+}
+
+type Json = Record<string, any>;
+
+const providerOf = (namespacedId: string) => namespacedId.slice(0, Math.max(0, namespacedId.indexOf(":"))) || "gateway";
+
+const problemsIn = (data: Json): Array<ProviderProblem> =>
+  Array.isArray(data.gateway_errors)
+    ? data.gateway_errors.map((e: Json) => ({ provider: String(e.provider), message: String(e.error?.message ?? e.error?.code) }))
+    : [];
+
+const listingOf = (l: Json): Listing => ({
+  listingId: String(l.listing_id),
+  mic: String(l.mic),
+  ticker: String(l.ticker),
+  ...(l.isin ? { isin: String(l.isin) } : {}),
+  ...(l.trading_currency ? { currency: String(l.trading_currency) } : {}),
+});
+
+/** A decimal string times 10^scale, without going through floating point when scale is 0. */
+const scaled = (value: string, scale: number) => (scale === 0 ? value : String(Number(value) * 10 ** scale));
+
+const isoDate = (date: Date) => date.toISOString().slice(0, 10);
+
+export const gatewayDataProviders = (gateway: GatewayLike, now: () => Date = () => new Date()): DataProviders => {
+  const call = async (tool: string, args: Json): Promise<Json> => {
+    const result = await gateway.callTool(tool, args);
+    if (result.isError) {
+      let error: Json = {};
+      try {
+        error = JSON.parse(result.content[0]?.text ?? "{}").error ?? {};
+      } catch {
+        // not JSON: use the text as it is
+      }
+      const fromProviders = problemsIn({ gateway_errors: error.details?.gateway_errors });
+      // A call routed to one provider names it in the gateway's metadata.
+      const routedTo: unknown = (result._meta as Json | undefined)?.["dev.capinaut/gateway"]?.providers;
+      const provider = Array.isArray(routedTo) && routedTo.length === 1 ? String(routedTo[0]) : "gateway";
+      throw new ProvidersError(
+        fromProviders.length > 0 ? fromProviders : [{ provider, message: String(error.message ?? result.content[0]?.text) }],
+      );
+    }
+    return (result.structuredContent ?? {}) as Json;
+  };
+
+  return {
+    findCompany: async (query) => {
+      const data = await call("resolve", { query, limit: 20 });
+      const matches = (data.matches ?? []).map((m: Json) => ({
+        issuerId: String(m.issuer.issuer_id),
+        name: String(m.issuer.name),
+        ...(m.issuer.country ? { country: String(m.issuer.country) } : {}),
+        provider: providerOf(String(m.issuer.issuer_id)),
+        listings: (m.listings ?? []).map(listingOf),
+      }));
+      return { matches, problems: problemsIn(data) };
+    },
+    issuer: async (issuerId) => {
+      const { issuer } = await call("get_issuer", { issuer_id: issuerId });
+      return {
+        issuerId: String(issuer.issuer_id),
+        name: String(issuer.name),
+        ...(issuer.legal_name ? { legalName: String(issuer.legal_name) } : {}),
+        ...(issuer.sector ? { sector: String(issuer.sector) } : {}),
+        ...(issuer.country ? { country: String(issuer.country) } : {}),
+        ...(issuer.lei ? { lei: String(issuer.lei) } : {}),
+        listings: (issuer.listings ?? []).map(listingOf),
+      };
+    },
+    latestPrice: async (listingId) => {
+      const from = isoDate(new Date(now().getTime() - 14 * 24 * 60 * 60 * 1000));
+      const data = await call("get_prices", { listing_id: listingId, from, limit: 50 });
+      const prices: Array<Json> = data.prices ?? [];
+      const latest = prices.reduce<Json | undefined>((a, p) => (a === undefined || p.date > a.date ? p : a), undefined);
+      if (latest === undefined) return undefined;
+      return {
+        close: scaled(String(latest.close.value), Number(latest.close.scale ?? 0)),
+        ...(latest.close.currency ? { currency: String(latest.close.currency) } : {}),
+        date: String(latest.date),
+        provider: String(latest.source?.provider ?? providerOf(listingId)),
+      };
+    },
+    close: () => gateway.close(),
+  };
+};
+
+/**
+ * What a gateway configuration sets up: its providers' ids and its research
+ * folder. Undefined when there's no file; throws when the file is invalid.
+ */
+export const readGatewaySetUp = (
+  path: string,
+): { readonly providers: ReadonlyArray<string>; readonly researchFolder?: string } | undefined => {
+  if (!existsSync(path)) return undefined;
+  const config = loadConfig(path);
+  return {
+    providers: config.providers.map((p) => p.id),
+    ...(config.research_folder ? { researchFolder: config.research_folder } : {}),
+  };
+};

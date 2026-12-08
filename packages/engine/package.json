@@ -15,7 +15,11 @@
     "test": "node --test --test-concurrency=1 \"test/*.test.ts\""
   },
   "dependencies": {
+    "@automerge/automerge": "3.5.0",
+    "@automerge/automerge-repo": "2.5.6",
+    "@automerge/automerge-repo-storage-nodefs": "2.5.6",
     "@capinaut/contracts": "0.1.0",
+    "@capinaut/gateway": "0.1.0",
     "@effect/platform-node": "4.2.1",
     "effect": "4.2.1"
   },

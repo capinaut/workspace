@@ -3,11 +3,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { linkUrl, openDeviceAuth, readHostFile, startHost } from "@capinaut/engine";
+import { linkUrl, openDeviceAuth, readGatewaySetUp, readHostFile, startHost } from "@capinaut/engine";
 
 const USAGE = `Usage:
   capinaut-host [start] [--port 7317] [--name <host name>] [--data-dir <dir>]
+                       [--gateway-config <file>] [--research-folder <dir>]
       Start the Host. It listens on this machine only and prints a one-time sign-in link.
+      --gateway-config   your Data Providers (default ~/.capinaut/gateway.json)
+      --research-folder  the readable copy on disk (default: the gateway's research_folder,
+                         else ~/capinaut-research)
   capinaut-host link [--data-dir <dir>]
       Print a new one-time link for another browser on this machine, while the Host runs.`;
 
@@ -17,6 +21,8 @@ const { values, positionals } = parseArgs({
     port: { type: "string", default: "7317" },
     name: { type: "string" },
     "data-dir": { type: "string", default: join(homedir(), ".capinaut", "host") },
+    "gateway-config": { type: "string", default: join(homedir(), ".capinaut", "gateway.json") },
+    "research-folder": { type: "string" },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -48,9 +54,31 @@ if (values.help === true) {
     console.error(`Not a port: ${values.port}`);
     process.exit(2);
   }
+  const gatewayConfigPath = values["gateway-config"];
+  let gateway: ReturnType<typeof readGatewaySetUp>;
   try {
-    const host = await startHost({ dataDir, port, webRoot, ...(values.name ? { hostName: values.name } : {}) });
+    gateway = readGatewaySetUp(gatewayConfigPath);
+  } catch (error) {
+    console.error(`The gateway configuration ${gatewayConfigPath} is invalid: ${(error as Error).message}`);
+    process.exit(1);
+  }
+  const researchFolder = values["research-folder"] ?? gateway?.researchFolder ?? join(homedir(), "capinaut-research");
+  try {
+    const host = await startHost({
+      dataDir,
+      port,
+      webRoot,
+      researchFolder,
+      gatewayConfigPath,
+      ...(values.name ? { hostName: values.name } : {}),
+    });
+    const providers =
+      gateway === undefined
+        ? `none yet. Finding companies needs ${gatewayConfigPath} (see packages/gateway/README.md).`
+        : `${gateway.providers.join(", ")} (${gatewayConfigPath})`;
     console.log(`Capinaut Host "${host.hostName}" is running on this machine only (127.0.0.1:${host.port}).
+  Data Providers:   ${providers}
+  Research folder:  ${researchFolder}
 
 ${linkBlock(host.issueLink())}
 For another browser later: capinaut-host link

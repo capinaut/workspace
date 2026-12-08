@@ -73,6 +73,7 @@ test("an update that changes nothing is not sent", () =>
     Effect.gen(function* () {
       const hub = yield* makeSubscriptionHub({ n: 0 }, { epoch: "e1" });
       yield* hub.update((s) => s);
+      yield* hub.update(() => ({ n: 0 }));
       assert.deepEqual(yield* hub.current, { epoch: "e1", seq: 0, value: { n: 0 } });
     }),
   ));

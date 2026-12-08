@@ -1,13 +1,15 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import * as Http from "node:http";
 import * as Net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectToHost, signIn, tokenFromHash, type HostConnection } from "@capinaut/client-runtime";
 import { sessionProtocols } from "@capinaut/contracts";
-import { startHost, type RunningHost } from "../src/host.ts";
+import { startHost, type HostOptions, type RunningHost } from "../src/host.ts";
+import { openStore } from "../src/store.ts";
+import { fakeGateway } from "./fake-providers.ts";
 
 const hosts: Array<RunningHost> = [];
 const connections: Array<HostConnection> = [];
@@ -16,8 +18,20 @@ after(async () => {
   for (const h of hosts) await h.stop();
 });
 
-const start = async (options: { webRoot?: string } = {}) => {
-  const host = await startHost({ dataDir: mkdtempSync(join(tmpdir(), "capinaut-host-")), port: 0, hostName: "test-box", ...options });
+const temp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
+
+const hostOptions = (options: Partial<HostOptions> = {}): HostOptions => ({
+  dataDir: temp("capinaut-host-"),
+  port: 0,
+  hostName: "test-box",
+  researchFolder: temp("capinaut-research-"),
+  gatewayConfigPath: "/nowhere/gateway.json",
+  dataProviders: fakeGateway([{ id: "ceewire" }]).dataProviders,
+  ...options,
+});
+
+const start = async (options: Partial<HostOptions> = {}) => {
+  const host = await startHost(hostOptions(options));
   hosts.push(host);
   return host;
 };
@@ -143,12 +157,12 @@ test("a dropped connection resumes with the missed updates and no new snapshot",
 
 test("a Client whose device the Host no longer knows is told it's signed out", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "capinaut-host-"));
-  const first = await startHost({ dataDir, port: 0 });
+  const first = await startHost(hostOptions({ dataDir }));
   const grant = await signIn(first.origin, tokenOf(first.issueLink()));
   if (grant === "refused") throw new Error("refused");
   await first.stop();
   // Same port, but a Host with a fresh data directory: the device is unknown.
-  const second = await startHost({ dataDir: mkdtempSync(join(tmpdir(), "capinaut-host-")), port: first.port });
+  const second = await startHost(hostOptions({ port: first.port }));
   hosts.push(second);
   const connection = connect(second.origin, grant.sessionSecret);
   await until(() => connection.getSnapshot().status === "refused", "refused");
@@ -165,4 +179,71 @@ test("the Host serves the web build, with unknown paths falling back to the app"
   assert.match(await index.text(), /Capinaut/);
   assert.equal(await (await fetch(`${host.origin}/assets/app.js`)).text(), "console.log(1)");
   assert.match(await (await fetch(`${host.origin}/sessions/s1`, { headers: { accept: "text/html" } })).text(), /Capinaut/);
+});
+
+const signedIn = async (host: RunningHost) => {
+  const grant = await signIn(host.origin, tokenOf(host.issueLink()));
+  if (grant === "refused") throw new Error("refused");
+  return { grant, connection: connect(host.origin, grant.sessionSecret) };
+};
+
+/** Keeps a watch running and returns a function reading its latest snapshot. */
+const keep = <A, E>(watch: { subscribe: (l: () => void) => () => void; getSnapshot: () => A }) => {
+  const stop = watch.subscribe(() => {});
+  after(stop);
+  return () => watch.getSnapshot();
+};
+
+test("find a company, create its Dossier and pin it: the sidebar and the Dossier update", async () => {
+  const dataDir = temp("capinaut-host-");
+  const researchFolder = temp("capinaut-research-");
+  const host = await start({ dataDir, researchFolder });
+  const { grant, connection } = await signedIn(host);
+
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  const match = found.value.matches[0]!;
+  assert.equal(match.dossierId, undefined);
+
+  const created = await connection.createDossier({ issuerId: match.issuerId, listingId: match.listings[0]?.listingId });
+  assert.deepEqual(created, { ok: true, value: { dossierId: "EXB" } });
+  const again = await connection.findCompany("Example");
+  assert.equal(again.ok && again.value.matches[0]?.dossierId, "EXB");
+
+  const sidebar = keep(connection.watchSidebar());
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => dossier().state.value?.price != null, "the Dossier with its price");
+  assert.equal(dossier().state.value?.name, "Example Bank AD (ceewire)");
+  assert.equal(dossier().state.value?.pinned, false);
+
+  assert.deepEqual(await connection.setPinned("EXB", true), { ok: true, value: undefined });
+  await until(() => sidebar().state.value?.pinned.length === 1, "the pinned Dossier in the sidebar");
+  await until(() => dossier().state.value?.pinned === true, "the Dossier marked pinned");
+  assert.deepEqual(sidebar().state.value?.pinned, [{ dossierId: "EXB", name: "Example Bank AD (ceewire)", ticker: "EXB" }]);
+
+  // The Host stamped the connection's device on the change, and wrote the readable copy.
+  await host.stop();
+  hosts.splice(hosts.indexOf(host), 1);
+  const store = await openStore(dataDir);
+  assert.equal(store.history("EXB")[0]?.device, grant.deviceId);
+  await store.close();
+  assert.ok(existsSync(join(researchFolder, "dossiers", "EXB", "dossier.md")));
+});
+
+test("watching a Dossier that doesn't exist says so", async () => {
+  const host = await start();
+  const { connection } = await signedIn(host);
+  const missing = keep(connection.watchDossier("NOPE"));
+  await until(() => missing().error !== undefined, "the error");
+  assert.equal(missing().error?._tag, "DossierNotFound");
+});
+
+test("without a gateway configuration, ⌘K says where the Host looked for one", async () => {
+  const host = await start({ dataProviders: "none", gatewayConfigPath: "/home/me/.capinaut/gateway.json" });
+  const { connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.equal(found.ok, false);
+  const error = !found.ok ? found.error : undefined;
+  assert.equal(error?._tag, "DataProvidersNotSetUp");
+  assert.equal(error?._tag === "DataProvidersNotSetUp" && error.configPath, "/home/me/.capinaut/gateway.json");
 });

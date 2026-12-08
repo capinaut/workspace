@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { HostConnection } from "@capinaut/client-runtime";
+import { ConnectionContext } from "./connection.tsx";
 import { SignedOut } from "./SignedOut.tsx";
 import { Shell } from "./Shell.tsx";
 import { sessionStore, type Start } from "./session.ts";
@@ -21,5 +22,9 @@ function Connected({ connection }: { connection: HostConnection }) {
     sessionStore.clear();
     return <SignedOut reason="session-refused" />;
   }
-  return <Shell snapshot={snapshot} />;
+  return (
+    <ConnectionContext value={connection}>
+      <Shell snapshot={snapshot} />
+    </ConnectionContext>
+  );
 }

@@ -1,0 +1,206 @@
+import { useEffect, useRef, useState } from "react";
+import type { CompanyMatch, FindCompanyResult } from "@capinaut/contracts";
+import { Kbd } from "./components/Kbd.tsx";
+import { useConnection } from "./connection.tsx";
+import { dossierPath, navigate } from "./router.ts";
+
+type Search =
+  | { readonly kind: "idle" }
+  | { readonly kind: "searching" }
+  | { readonly kind: "found"; readonly result: FindCompanyResult }
+  | { readonly kind: "failed"; readonly message: string };
+
+/**
+ * ⌘K: find a company through the Host's gateway, then open its Dossier or
+ * create one. Slice 1 finds companies only; Dossiers, notes, sessions and
+ * commands join the palette later.
+ */
+export function Palette({ onClose }: { onClose: () => void }) {
+  const connection = useConnection();
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState<Search>({ kind: "idle" });
+  const [selected, setSelected] = useState(0);
+  const [creating, setCreating] = useState<string | undefined>();
+  const [createError, setCreateError] = useState<string | undefined>();
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => input.current?.focus(), []);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) {
+      setSearch({ kind: "idle" });
+      return;
+    }
+    let current = true;
+    setSearch({ kind: "searching" });
+    const timer = setTimeout(() => {
+      void connection.findCompany(q).then((result) => {
+        if (!current) return;
+        setSelected(0);
+        if (result.ok) setSearch({ kind: "found", result: result.value });
+        else setSearch({ kind: "failed", message: describeError(result.error) });
+      });
+    }, 200);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [connection, query]);
+
+  const matches = search.kind === "found" ? search.result.matches : [];
+
+  const choose = async (match: CompanyMatch) => {
+    if (match.dossierId !== undefined) {
+      navigate(dossierPath(match.dossierId));
+      onClose();
+      return;
+    }
+    setCreating(match.issuerId);
+    setCreateError(undefined);
+    const result = await connection.createDossier({ issuerId: match.issuerId, listingId: match.listings[0]?.listingId });
+    setCreating(undefined);
+    if (result.ok) {
+      navigate(dossierPath(result.value.dossierId));
+      onClose();
+    } else {
+      setCreateError(describeError(result.error));
+    }
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === "Escape") onClose();
+    else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setSelected((i) => Math.min(i + 1, matches.length - 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setSelected((i) => Math.max(i - 1, 0));
+    } else if (event.key === "Enter" && matches[selected] !== undefined && creating === undefined) {
+      event.preventDefault();
+      void choose(matches[selected]);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-4 pt-[12vh]" onMouseDown={onClose}>
+      <div
+        role="dialog"
+        aria-label="Find a company"
+        className="w-full max-w-xl overflow-hidden rounded-[10px] border border-line bg-panel shadow-2xl"
+        onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={onKeyDown}
+      >
+        <div className="flex items-center gap-2 border-b border-line px-3">
+          <SearchIcon />
+          <input
+            ref={input}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Find a company: name, ticker or ISIN"
+            className="h-11 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted"
+            aria-label="Company"
+          />
+          <Kbd>Esc</Kbd>
+        </div>
+        <div className="max-h-[50vh] overflow-auto py-1">
+          {search.kind === "idle" && <Hint>Type at least two letters. Matches come from the Data Providers on this Host.</Hint>}
+          {search.kind === "searching" && <Hint>Searching…</Hint>}
+          {search.kind === "failed" && <Hint tone="broken">{search.message}</Hint>}
+          {search.kind === "found" && matches.length === 0 && <Hint>No company matches “{query.trim()}”.</Hint>}
+          {matches.map((match, index) => (
+            <Row
+              key={match.issuerId}
+              match={match}
+              active={index === selected}
+              creating={creating === match.issuerId}
+              onHover={() => setSelected(index)}
+              onChoose={() => void choose(match)}
+            />
+          ))}
+          {search.kind === "found" &&
+            search.result.problems.map((p) => (
+              <Hint key={p.provider} tone="to-check">
+                {p.provider} didn’t answer: {p.message}
+              </Hint>
+            ))}
+          {createError !== undefined && <Hint tone="broken">Couldn’t create the Dossier: {createError}</Hint>}
+        </div>
+        <div className="flex items-center gap-3 border-t border-line px-3 py-1.5 text-[11.5px] text-muted">
+          <span>
+            <Kbd>↑</Kbd> <Kbd>↓</Kbd> to move
+          </span>
+          <span>
+            <Kbd>↵</Kbd> to open or create
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Row(props: {
+  match: CompanyMatch;
+  active: boolean;
+  creating: boolean;
+  onHover: () => void;
+  onChoose: () => void;
+}) {
+  const { match } = props;
+  const listing = match.listings[0];
+  return (
+    <button
+      type="button"
+      onMouseMove={props.onHover}
+      onClick={props.onChoose}
+      aria-selected={props.active}
+      className={`flex w-full items-center gap-3 px-3 py-1.5 text-left ${props.active ? "bg-selected" : ""}`}
+    >
+      <span className="w-20 shrink-0 truncate font-mono text-[12px]">{listing?.ticker ?? "—"}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{match.name}</span>
+        <span className="block truncate text-[11.5px] text-muted">
+          {[listing?.mic, match.country, match.provider].filter(Boolean).join(" · ")}
+        </span>
+      </span>
+      <span className={`shrink-0 text-[12px] ${props.active ? "text-fg" : "text-muted"}`}>
+        {props.creating ? "Creating…" : match.dossierId !== undefined ? "Open Dossier" : "Create Dossier"}
+        {props.active && !props.creating && (
+          <>
+            {" "}
+            <Kbd>↵</Kbd>
+          </>
+        )}
+      </span>
+    </button>
+  );
+}
+
+function Hint({ children, tone }: { children: React.ReactNode; tone?: "broken" | "to-check" }) {
+  const color = tone === "broken" ? "text-broken" : tone === "to-check" ? "text-to-check" : "text-muted";
+  return <div className={`px-3 py-2 text-[12.5px] ${color}`}>{children}</div>;
+}
+
+const describeError = (error: { readonly _tag: string }): string => {
+  switch (error._tag) {
+    case "DataProvidersNotSetUp":
+      return `No Data Provider is set up on this Host. Add yours to ${(error as unknown as { configPath: string }).configPath} (see packages/gateway/README.md), then restart the Host.`;
+    case "ProvidersFailed":
+      return (error as unknown as { problems: ReadonlyArray<{ provider: string; message: string }> }).problems
+        .map((p) => `${p.provider}: ${p.message}`)
+        .join("; ");
+    case "Disconnected":
+      return "Not connected to the Host.";
+    default:
+      return error._tag;
+  }
+};
+
+function SearchIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-4 text-muted" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5L14 14" strokeLinecap="round" />
+    </svg>
+  );
+}
