@@ -1,0 +1,405 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway. Citation click-through and document viewer (capinaut/workspace#14).
+     Three variants on the D·Mixed note screen from #13: A beside the note, B a document page, C peek then open.
+     URL: ?v=A|B|C&t=light|dark&scn=normal|checking|offline&c=<citation>
+     Keys: ←/→ variant, click a mark or C, J/K step, ⇧C review flagged, Enter use the suggested page, O open (C), Esc back, S scenario, T theme, H hints -->
+<html lang="en"><head><meta charset="utf-8"><title>Citation Viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--ui);font-size:var(--fs);line-height:1.45;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}
+.kbd{font-family:var(--mono);font-size:10.5px;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--mut);background:var(--panel);white-space:nowrap}
+.mono{font-family:var(--mono)}.mut{color:var(--mut)}
+.ana{color:var(--ana)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;vertical-align:1px}
+/* ---------- theme tokens ---------- */
+.vA{--ui:Inter,system-ui,sans-serif;--read:Inter,system-ui,sans-serif;--mono:"JetBrains Mono",monospace;--fs:13px}
+.vA.dark{--bg:#0c0d0f;--panel:#131418;--panel2:#1a1c21;--line:#24262c;--fg:#e4e5e8;--mut:#868b95;--acc:#8b93ff;--accbg:#22244a;--ok:#4cc38a;--warn:#e5a83b;--bad:#f06a6a;--sel:#1d1f26;--ana:#c58bff}
+.vA.light{--bg:#fbfbfc;--panel:#f3f4f6;--panel2:#ebedf0;--line:#e1e3e7;--fg:#16181d;--mut:#6b7280;--acc:#4f56d6;--accbg:#e8e9fd;--ok:#16825d;--warn:#b26b00;--bad:#d03838;--sel:#eceef3;--ana:#8a3fd1}
+.vB{--ui:Inter,system-ui,sans-serif;--read:Newsreader,Georgia,serif;--mono:"JetBrains Mono",monospace;--fs:13px}
+.vB.light{--bg:#f6f3ec;--panel:#efebe2;--panel2:#e7e2d6;--line:#ddd6c7;--fg:#211e1a;--mut:#7a7266;--acc:#9b3a1c;--accbg:#f1e1d6;--ok:#3f7a3a;--warn:#a86a10;--bad:#b3261e;--sel:#ebe5d8;--ana:#6b4aa0}
+.vB.dark{--bg:#181613;--panel:#1f1c18;--panel2:#26231e;--line:#332f28;--fg:#e8e1d4;--mut:#958b7b;--acc:#e08a63;--accbg:#3a2a20;--ok:#8cbf7f;--warn:#e0a948;--bad:#ef7a6f;--sel:#24211c;--ana:#b79be6}
+.vC{--ui:"IBM Plex Sans",system-ui,sans-serif;--read:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",monospace;--fs:12.5px}
+.vC.light{--bg:#eef0f3;--panel:#ffffff;--panel2:#f6f7f9;--line:#d9dde3;--fg:#111827;--mut:#5f6b7a;--acc:#0f766e;--accbg:#d9f2ee;--ok:#15803d;--warn:#b45309;--bad:#c62828;--sel:#e6f4f2;--ana:#7c3aed}
+.vC.dark{--bg:#0b1016;--panel:#111821;--panel2:#16202b;--line:#223041;--fg:#dde4ec;--mut:#8293a6;--acc:#2dd4bf;--accbg:#0f2f2c;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--sel:#13262a;--ana:#a78bfa}
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:var(--sbw) 1fr;height:100vh}
+.main{min-width:0;display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.sb{background:var(--sbbg,var(--panel));border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.sb .grp{padding:6px 8px}.sb .h{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:10px 8px 4px}
+.sb .it{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.sb .it:hover{background:var(--sel)}.sb .it.on{background:var(--sel);font-weight:600}
+.sb .it .n{margin-left:auto;font-size:11px;color:var(--mut)}.sb .it .n.need{color:var(--acc);font-weight:600}
+.ic{width:15px;text-align:center;opacity:.75;font-size:12px}
+.sb .foot{margin-top:auto;border-top:1px solid var(--line);padding:8px 12px;font-size:11px;color:var(--mut);display:flex;justify-content:space-between}
+.status{border-top:1px solid var(--line);padding:4px 14px;font-size:11px;color:var(--mut);display:flex;gap:16px;background:var(--panel);flex:0 0 auto}
+.status b{color:var(--fg);font-weight:500}
+.cite{cursor:pointer;white-space:nowrap}
+/* ================= A · DESK ================= */
+.vA{--sbw:228px}
+.vA .top{height:40px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 14px;flex:0 0 auto}
+.vA .crumb{color:var(--mut)}.vA .crumb b{color:var(--fg);font-weight:600}
+.vA .top .sp{flex:1}
+.vA .srch{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:6px;padding:3px 8px;color:var(--mut);width:260px;background:var(--panel)}
+.vA .split{display:grid;grid-template-columns:420px 1fr;flex:1;min-height:0}
+.vA .list{border-right:1px solid var(--line);overflow:auto}
+.vA .row{display:grid;grid-template-columns:16px 1fr auto;gap:8px;padding:7px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.vA .row.on{background:var(--sel);box-shadow:inset 2px 0 var(--acc)}
+.vA .row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vA .row .s{color:var(--mut);font-size:12px;grid-column:2/4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vA .row .a{color:var(--mut);font-size:11px}
+.vA .pane{overflow:auto;padding:18px 24px}
+.vA .pane h2{font-size:16px;margin:0 0 4px}
+.vA .tag{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 6px;color:var(--mut)}
+.vA .tag.acc{color:var(--acc);border-color:var(--acc)}
+.vA .diff{border:1px solid var(--line);border-radius:6px;margin:12px 0;overflow:hidden}
+.vA .diff div{padding:6px 10px;font-size:12.5px}
+.vA .diff .del{background:color-mix(in srgb,var(--bad) 10%,transparent);text-decoration:line-through;color:var(--mut)}
+.vA .diff .add{background:color-mix(in srgb,var(--ok) 12%,transparent)}
+.vA .diff .lab{font-size:11px;color:var(--mut);background:var(--panel);border-bottom:1px solid var(--line)}
+.vA .acts{display:flex;gap:6px;margin-top:14px;flex-wrap:wrap}
+.vA .btn{border:1px solid var(--line);border-radius:6px;padding:4px 10px;background:var(--panel);display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.vA .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.vA .btn.pri .kbd{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
+.vA .q{border-left:2px solid var(--line);padding:2px 10px;color:var(--mut);margin:10px 0}
+.vA .sect{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:18px 0 6px}
+.vA .dhead{padding:14px 20px 0;border-bottom:1px solid var(--line);flex:0 0 auto}
+.vA .dhead h1{font-size:18px;margin:0;display:flex;gap:10px;align-items:baseline}
+.vA .facts{display:flex;gap:18px;color:var(--mut);font-size:12px;margin:4px 0 10px}
+.vA .facts b{color:var(--fg);font-weight:500}
+.vA .tabs{display:flex;gap:2px}
+.vA .tabs span{padding:6px 10px;border-bottom:2px solid transparent;color:var(--mut);cursor:pointer}
+.vA .tabs span.on{color:var(--fg);border-color:var(--acc)}
+.vA table.g{width:100%;border-collapse:collapse}
+.vA table.g td,.vA table.g th{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.vA table.g th{font-weight:500;color:var(--mut);font-size:11.5px}
+.vA table.g tr.on td{background:var(--sel)}
+.vA table.g tr{cursor:pointer}
+.vA .note{display:grid;grid-template-columns:1fr 300px;flex:1;min-height:0}
+.vA .prose{overflow:auto;padding:22px 40px 60px}
+.vA .prose .inner{max-width:680px;font-size:14.5px;line-height:1.65}
+.vA .prose h1{font-size:20px;margin:0 0 4px;line-height:1.3}
+.vA .prose h2{font-size:15px;margin:22px 0 6px}
+.vA .ref{font-family:var(--mono);font-size:10.5px;border-radius:4px;padding:0 4px;margin-left:1px;vertical-align:2px;border:1px solid}
+.vA .ref.ok{border-color:color-mix(in srgb,var(--ok) 50%,transparent);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.vA .ref.warn{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.vA .ref.calc{border-color:var(--line);color:var(--mut)}
+.vA .ref.ana{border-color:var(--ana);color:var(--ana)}
+.vA .anap{border-left:2px solid var(--ana);margin-left:-14px;padding-left:12px}
+.vA .side{border-left:1px solid var(--line);overflow:auto;padding:14px;background:var(--panel)}
+.vA .pop{position:absolute;width:380px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 30px rgba(0,0,0,.35);padding:10px 12px;font-size:12.5px;line-height:1.5;z-index:5}
+.vA table.seg{border-collapse:collapse;font-size:13px;margin:10px 0}
+.vA table.seg td,.vA table.seg th{border-bottom:1px solid var(--line);padding:4px 14px 4px 0;text-align:right}
+.vA table.seg td:first-child,.vA table.seg th:first-child{text-align:left}
+/* ================= D · MIXED (A shell, C facts + viewer, B reading) ================= */
+.vD{--read:Newsreader,Georgia,serif}
+.nohints .kbd{display:none}
+.vD .kv{display:flex;gap:0;border-bottom:1px solid var(--line);margin:0 -20px;padding:0 20px}
+.vD .kv div{padding:8px 22px 8px 0;margin-right:22px;border-right:1px solid var(--line)}.vD .kv div:last-child{border-right:none}
+.vD .kv small{display:block;color:var(--mut);font-size:10.5px}
+.vD .kv b{font-family:var(--mono);font-size:14px;font-weight:500}
+.vD .srcx{border:1px solid var(--line);border-radius:6px;margin-top:14px;background:var(--panel);overflow:hidden}
+.vD .srcx .h{display:flex;justify-content:space-between;padding:5px 10px;font-size:11.5px;color:var(--mut);border-bottom:1px solid var(--line)}
+.vD .srcx p{font-family:var(--read);font-size:15px;line-height:1.6;margin:0;padding:10px 12px}
+.vD mark{background:color-mix(in srgb,var(--acc) 24%,transparent);color:inherit;box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 30%,transparent);border-radius:2px}
+.vD .rd{display:grid;grid-template-columns:minmax(0,1fr) 250px;flex:1;min-height:0}
+.vD .rd.open{grid-template-columns:minmax(0,1fr) minmax(0,.95fr)}
+.vD .rcol{overflow:auto;padding:30px 44px 80px}
+.vD .rcol .inner{max-width:640px;margin:0 auto;font-family:var(--read);font-size:18.5px;line-height:1.68}
+.vD .rcol h1{font-family:var(--read);font-weight:500;font-size:32px;line-height:1.15;margin:4px 0 8px}
+.vD .rcol h2{font-family:var(--read);font-weight:600;font-size:20px;margin:28px 0 8px}
+.vD .rcol p{margin:0 0 16px}
+.vD .meta{font-family:var(--ui);font-size:12px;color:var(--mut);display:flex;gap:12px;flex-wrap:wrap;margin-bottom:22px}
+.vD sup.m{font-family:var(--ui);font-size:10.5px;font-weight:600;margin-left:1px;color:var(--mut);cursor:pointer}
+.vD sup.m.warn{color:var(--warn)}.vD sup.m.bad{color:var(--bad)}.vD sup.m.ana{color:var(--ana)}
+.vD sup.m.warn::after{content:"?"}.vD sup.m.bad::after{content:"✗"}
+.vD sup.m.hot{color:var(--acc);background:var(--accbg);border-radius:3px;padding:0 2px}
+.vD .anap{border-left:2px solid var(--ana);margin-left:-16px!important;padding-left:14px}
+.vD table.seg{font-family:var(--ui);font-size:13.5px;border-collapse:collapse;margin:4px 0 20px;width:100%}
+.vD table.seg td,.vD table.seg th{padding:5px 0;border-bottom:1px solid var(--line);text-align:right}
+.vD table.seg th{font-weight:500;color:var(--mut);font-size:11.5px}
+.vD table.seg td:first-child,.vD table.seg th:first-child{text-align:left}
+.vD .mgn{border-left:1px solid var(--line);overflow:auto;padding:30px 14px 40px;font-size:12px;line-height:1.45}
+.vD .mn{padding:6px 0 6px 8px;border-left:2px solid transparent;margin-bottom:6px;color:var(--mut)}
+.vD .mn b{color:var(--fg)}
+.vD .mn.warn{border-color:var(--warn);color:var(--fg)}.vD .mn.ana{border-color:var(--ana)}
+.vD .viewer{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--panel)}
+.vD .viewer .vh{display:flex;gap:8px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px}
+.vD .viewer .vb{overflow:auto;padding:16px 22px;font-family:var(--read);font-size:15.5px;line-height:1.6}
+.vD .viewer .pg{font-family:var(--mono);font-size:10.5px;color:var(--mut);border-top:1px dashed var(--line);padding-top:4px;margin:14px 0 8px}
+.vD .viewer p{margin:0 0 10px}
+/* ---------- palette, help, switcher ---------- */
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;justify-content:center;align-items:flex-start;padding-top:14vh;z-index:50}
+.pal{width:560px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 24px 60px rgba(0,0,0,.4);overflow:hidden;font-family:var(--ui)}
+.pal input{width:100%;border:none;border-bottom:1px solid var(--line);background:transparent;color:var(--fg);font:inherit;font-size:15px;padding:12px 14px;outline:none}
+.pal .g{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:8px 14px 2px}
+.pal .o{display:flex;gap:10px;padding:6px 14px;align-items:center}.pal .o.on{background:var(--sel)}
+.pal .o .kbd{margin-left:auto}
+.help{width:520px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;font-family:var(--ui);columns:2;column-gap:28px}
+.help div{display:flex;justify-content:space-between;padding:3px 0;break-inside:avoid}
+.help h4{margin:0 0 6px;column-span:all;font-size:13px}
+#sw{position:fixed;bottom:34px;border:1px solid #555;left:50%;transform:translateX(-50%);background:#111;color:#fff;border-radius:999px;display:flex;align-items:center;gap:6px;padding:5px 8px;font:12px/1 Inter,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:60}
+#sw button{background:#2a2a2a;border:none;color:#fff;border-radius:999px;padding:5px 10px;cursor:pointer}
+#sw button.on{background:#fff;color:#111}
+#sw .lab{padding:0 8px;min-width:150px;text-align:center;font-weight:600}
+#sw .sep{width:1px;height:16px;background:#444;margin:0 2px}
+#cap{position:fixed;bottom:34px;right:12px;font:11px Inter,sans-serif;color:#888;z-index:60;background:rgba(127,127,127,.12);padding:2px 8px;border-radius:4px}
+/* ================= citation viewer prototype ================= */
+.vD sup.m.chk{color:var(--mut);animation:pulse 1s infinite alternate}
+.vD sup.m.chk::after{content:"·"}
+.vD sup.m.fix{color:var(--mut)}
+.vD sup.m.fix::before{content:"";display:inline-block;width:4px;height:4px;border-radius:50%;background:var(--ana);margin-right:2px;vertical-align:5px}
+@keyframes pulse{from{opacity:.35}to{opacity:1}}
+.hlp{background:color-mix(in srgb,var(--acc) 7%,transparent);box-shadow:0 0 0 8px color-mix(in srgb,var(--acc) 7%,transparent);border-radius:3px}
+.was{animation:was 1.8s ease-out}
+@keyframes was{0%{background:var(--accbg);box-shadow:0 0 0 8px var(--accbg)}100%{background:transparent;box-shadow:0 0 0 8px transparent}}
+.hm{cursor:pointer;border-bottom:1px dotted var(--mut)}
+.cvp{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--panel)}
+.cvh{display:flex;gap:8px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);font-size:12px;flex-wrap:nowrap;font-family:var(--ui);white-space:nowrap;min-width:0}.cvh>.mut{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.cvh .sp{flex:1}
+.nav{display:inline-flex;align-items:center;gap:4px;font-family:var(--mono);font-size:11px;color:var(--mut)}
+.nav button{border:1px solid var(--line);background:var(--bg);border-radius:4px;padding:0 6px;cursor:pointer;line-height:18px}
+.pill{font-size:11px;border-radius:999px;padding:0 8px;border:1px solid currentColor;white-space:nowrap}
+.pill.mut{color:var(--mut)}
+.cvs{font-size:11px;color:var(--mut);padding:5px 12px;border-bottom:1px solid var(--line);display:flex;gap:6px 14px;flex-wrap:wrap;font-family:var(--ui)}
+.cvs b{color:var(--fg);font-weight:500}
+.cvb{overflow:auto;padding:14px 22px 70px;font-family:var(--read);font-size:15.5px;line-height:1.6;flex:1;min-height:0}
+.cvb .pg{font-family:var(--mono);font-size:10.5px;color:var(--mut);border-top:1px dashed var(--line);padding-top:4px;margin:16px 0 8px}
+.cvb .pg:first-child{margin-top:0}
+.cvb p{margin:0 0 10px}
+.cvb h4{font-family:var(--ui);font-size:13px;margin:0 0 8px}
+.gap{font-family:var(--ui);font-size:11px;color:var(--mut);text-align:center;margin:14px 0}
+.cand{outline:2px dashed var(--warn);outline-offset:2px;border-radius:2px;background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.ban{font-family:var(--ui);font-size:12.5px;border:1px solid;border-radius:6px;padding:9px 11px;margin:0 0 14px;line-height:1.45}
+.ban.warn{border-color:color-mix(in srgb,var(--warn) 55%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent)}
+.ban.bad{border-color:color-mix(in srgb,var(--bad) 55%,transparent);background:color-mix(in srgb,var(--bad) 7%,transparent)}
+.ban.na{border-color:var(--line);background:var(--panel2)}
+.ban.done{border-color:color-mix(in srgb,var(--ana) 50%,transparent);background:color-mix(in srgb,var(--ana) 7%,transparent)}
+.ban .t{font-weight:600}
+.ban .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ban q{font-family:var(--read);font-style:italic}
+.tw{display:grid;grid-template-columns:1fr 1fr;gap:0 20px}
+.tw .hd{font-family:var(--ui);font-size:10.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid var(--line);padding-bottom:4px;margin-bottom:8px}
+.tw p{margin:0 0 12px}
+.tw .row{display:contents}
+.seg3{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg3 span{padding:1px 8px;cursor:pointer;color:var(--mut);font-size:11.5px}
+.seg3 span.on{background:var(--bg);color:var(--fg);font-weight:600}
+table.dt{font-family:var(--ui);font-size:13px;border-collapse:collapse;width:100%;margin:6px 0 12px}
+table.dt td,table.dt th{border-bottom:1px solid var(--line);padding:5px 8px;text-align:right}
+table.dt th{font-weight:500;color:var(--mut);font-size:11.5px}
+table.dt td:first-child,table.dt th:first-child{text-align:left}
+.calc{font-family:var(--ui);font-size:13px}
+.calc .f{font-family:var(--mono);font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:6px 0 12px;line-height:1.7}
+.calc table td{padding:5px 8px;border-bottom:1px solid var(--line)}
+.calc .lnk{color:var(--acc);cursor:pointer}
+.anote{border-left:2px solid var(--ana);padding-left:12px}
+/* A · beside */
+.vD .rd.cvo{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}
+.vD .rd.cvo .rcol{padding:26px 30px 80px}
+/* B · document page */
+.hs{font-family:var(--ui);font-size:12px;display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin:0 0 22px;background:var(--panel)}
+.bar{display:inline-flex;gap:2px}.bar i{display:block;width:14px;height:6px;border-radius:2px;background:var(--line)}
+.bar i.ok{background:color-mix(in srgb,var(--mut) 55%,transparent)}.bar i.warn{background:var(--warn)}.bar i.bad{background:var(--bad)}
+.dp{flex:1;min-height:0;display:flex;flex-direction:column}
+.dpbar{display:flex;align-items:center;gap:10px;padding:6px 14px;border-bottom:1px solid var(--line);background:var(--panel);font-size:12px}
+.dpbar .back{border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:3px 10px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.dpg{display:grid;grid-template-columns:300px minmax(0,1fr);flex:1;min-height:0}
+.rail{border-right:1px solid var(--line);overflow:auto;padding:16px;font-size:12px}
+.rail .say{font-family:var(--read);font-size:15px;line-height:1.55;border-left:2px solid var(--acc);padding-left:10px;margin:6px 0 16px}
+.rail dl{display:grid;grid-template-columns:72px 1fr;gap:4px 8px;margin:6px 0 16px}
+.rail dt{color:var(--mut)}.rail dd{margin:0}
+.rail .chips{display:flex;gap:4px;flex-wrap:wrap}
+.rail .chip{border:1px solid var(--line);border-radius:4px;padding:0 6px;cursor:pointer;font-family:var(--mono);font-size:11px}
+.rail .chip.on{border-color:var(--acc);color:var(--acc)}
+.dpdoc{overflow:auto;min-height:0}
+.dpdoc .cvb{max-width:1000px;margin:0 auto;font-size:17px;padding:22px 34px 80px;overflow:visible}
+/* C · peek */
+.peek{font-family:var(--ui);font-size:13px;line-height:1.5;border:1px solid var(--line);border-left:3px solid var(--acc);border-radius:6px;background:var(--panel);margin:-6px 0 18px;overflow:hidden}
+.peek.warn{border-left-color:var(--warn)}.peek.bad{border-left-color:var(--bad)}.peek.ana{border-left-color:var(--ana)}
+.peek .ph{display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12px;flex-wrap:wrap}
+.peek .ph .sp{flex:1}
+.peek .pb{padding:10px 12px;font-family:var(--read);font-size:15.5px;line-height:1.6}
+.peek .pb .ctx{color:var(--mut)}
+.peek .pb .ban{margin:0 0 10px}
+.peek .pf{display:flex;gap:6px;align-items:center;padding:6px 10px;border-top:1px solid var(--line);flex-wrap:wrap}
+.hbox{font-family:var(--ui);font-size:12px;border:1px solid var(--line);border-radius:8px;padding:9px 10px;margin-bottom:14px;background:var(--panel)}
+.hbox .fl{display:flex;gap:6px;padding:4px 0;cursor:pointer;border-top:1px solid var(--line);margin-top:4px}
+.offl{font-family:var(--ui);font-size:12px;background:var(--panel2);border-bottom:1px solid var(--line);padding:5px 14px;color:var(--fg)}
+</style></head><body><div id="root"></div><div id="cap">PROTOTYPE · throwaway</div><div id="sw"></div><script>
+const P=new URLSearchParams(location.search);
+const OSDARK=matchMedia('(prefers-color-scheme: dark)').matches;
+let st={v:P.get('v')||'A',t:P.get('t')||(OSDARK?'dark':'light'),c:P.get('c')||null,scn:P.get('scn')||'normal',lang:'both',plang:'en',fixed:{},review:false,full:false,last:null};
+let hints=true;
+const NAMES={A:'Beside the note',B:'Document page',C:'Peek, then open'};
+const SCN={normal:'Checked',checking:'Rechecking after an edit',offline:'Provider unreachable'};
+/* ---------------- data ---------------- */
+const ORDER=['s1','c1','s2','s3','a1','c2','s4','s5'];
+const CIT={
+ s1:{kind:'src',st:'ok',doc:'q3',title:'Q3 2026 interim report',loc:'p. 4, "Revenue"',origin:'as filed',asof:'2026-11-14',say:'ACME\'s revenue grew 8.2% in the first nine months of 2026 to PLN 1.84bn',
+  ctx:['','Group revenue for the nine months ended 30 September 2026 amounted to PLN 1,840.2m (9M 2025: PLN 1,700.4m), an increase of 8.2%.',' The increase was driven by Aftermarket services and by the consolidation of Kraków Tooling…']},
+ c1:{kind:'calc',st:'ok',title:'Calculation c1',loc:'calcs/revenue-quality.md#c1',say:'organic growth was only 3.1% once the Q1 acquisition of Kraków Tooling is stripped out',
+  f:'organic growth = (revenue 9M 2026 − Kraków Tooling contribution) ÷ revenue 9M 2025 − 1<br>= (1,840.2 − 87.0) ÷ 1,700.4 − 1 = <b>3.1%</b>',
+  inputs:[['revenue 9M 2026','1,840.2','s1'],['Kraków Tooling contribution','87.0',null,'Q3 2026 interim report, p. 4'],['revenue 9M 2025','1,700.4','s1']]},
+ s2:{kind:'src',st:'ok',doc:'q3',title:'Q3 2026 interim report',loc:'note 5, p. 22',origin:'as filed',asof:'2026-11-14',say:'Aftermarket services, the highest-margin segment, rose to 31% of revenue from 27% a year earlier',
+  ctx:['Equipment revenue amounted to PLN 1,270.1m (9M 2025: PLN 1,241.4m). ','Aftermarket services revenue amounted to PLN 570.1m (9M 2025: PLN 459.0m), representing 31.0% of Group revenue.',' Segment operating profit is measured before central costs…']},
+ s3:{kind:'src',st:'ok',doc:'rb12',title:'Current report 12/2025',loc:'p. 1, para. 2',origin:'translated · machine (CEEWire), Polish → English',asof:'2025-10-14',tr:true,say:'Management attributes this to the five long-term service agreements signed in 2025',
+  ctx:['… for the servicing of passenger-car bogies. ','In total, in 2025 the Company concluded five long-term service agreements with rail operators in Poland and Czechia, with a combined estimated value of PLN 1.1bn.',' The agreements allow early termination…'],
+  ctxpl:['… na serwis wózków wagonowych na okres 8 lat. ','Łącznie w 2025 r. Spółka zawarła pięć długoterminowych umów serwisowych z przewoźnikami kolejowymi w Polsce i Czechach, o łącznej szacunkowej wartości 1,1 mld zł.',' Umowy przewidują możliwość…']},
+ a1:{kind:'ana',st:'ana',title:'Analyst note · Call with IR',loc:'2026-11-28',say:'two of the five agreements can be broken after 2027',
+  ctx:['','Two of the five contracts (PKP Intercity, České dráhy) can be terminated by either side after 2027 with 12 months\' notice. IR confirmed on the call.','']},
+ c2:{kind:'calc',st:'ok',title:'Calculation c2',loc:'calcs/revenue-quality.md#c2',say:'Receivable days rose from 61 to 74',
+  f:'receivable days (Q3 run-rate) = trade receivables ÷ (Q3 revenue × 4) × 365<br>= 372.6 ÷ (459.6 × 4) × 365 = <b>74</b>',
+  inputs:[['trade receivables, 30 Sep 2026','372.6',null,'Q3 2026 interim report, p. 11'],['Q3 revenue','459.6',null,'Q3 2026 interim report, p. 5']]},
+ s4:{kind:'src',st:'warn',doc:'q3',title:'Q3 2026 interim report',loc:'p. 9',found:'p. 11',origin:'as filed',asof:'2026-11-14',say:'which the report explains as the timing of a large rail order',
+  quote:'The increase reflects the timing of invoicing on the PKP Intercity bogie order delivered in September 2026.',
+  ctx:['Trade receivables rose to PLN 372.6m (31 December 2025: PLN 284.3m). ','The increase reflects the timing of invoicing on the PKP Intercity bogie order, delivered in September 2026.',' Inventories were broadly stable…']},
+ s5:{kind:'src',st:'bad',doc:'q3',title:'Q3 2026 interim report',loc:'p. 30, table 7, row "Overdue over 180 days"',origin:'extracted',asof:'2026-11-14',say:'Receivables overdue by more than 180 days doubled to PLN 41m',
+  quote:'Overdue over 180 days: 41.0 (31 Dec 2025: 20.5)',ctx:['','','']},
+};
+const num=k=>ORDER.indexOf(k)+1;
+const FLAGGED=()=>ORDER.filter(k=>['warn','bad'].includes(stat(k)));
+function stat(k){const c=CIT[k];if(c.kind==='ana')return 'ana';if(st.scn==='checking')return 'chk';if(st.fixed[k])return 'fix';return c.st}
+function health(){let ok=0,warn=0,bad=0,tot=0;ORDER.forEach(k=>{const s=stat(k);if(s==='ana')return;tot++;if(s==='ok'||s==='fix')ok++;else if(s==='warn')warn++;else if(s==='bad')bad++});return {ok,warn,bad,tot}}
+const pillFor=k=>{const s=stat(k);if(st.scn==='offline'&&CIT[k].kind==='src')return `<span class="pill mut">${s==='ok'||s==='fix'?'✓':s==='warn'?'?':'✗'} at 08:02</span>`;
+ return {ok:'<span class="pill ok">✓ verified</span>',fix:'<span class="pill ana">✓ verified · re-anchored by you</span>',warn:'<span class="pill warn">? not at this locator</span>',bad:'<span class="pill bad">✗ not found</span>',chk:'<span class="pill mut">checking…</span>',ana:'<span class="pill ana">your note</span>'}[s]};
+/* ---------------- document bodies ---------------- */
+const mk=(on,txt,cls='')=>on?`<mark class="${cls}">${txt}</mark>`:txt;
+function q3(k){
+ const p4=`<div class="pg">p. 4 · Directors' report · Revenue</div><p>${mk(k==='s1','Group revenue for the nine months ended 30 September 2026 amounted to PLN 1,840.2m (9M 2025: PLN 1,700.4m), an increase of 8.2%.')} The increase was driven by Aftermarket services and by the consolidation of Kraków Tooling sp. z o.o. from 1 February 2026, which contributed PLN 87.0m.</p><p>Excluding the acquisition, revenue grew by 3.1%. Order intake in the period amounted to PLN 1,512.6m.</p>`;
+ const p9=`<div class="pg">p. 9 · Directors' report · Outlook and risks</div><p>The Management Board expects deliveries under the PKP Intercity framework agreement to continue through the first half of 2027.</p><p>The Group remains exposed to steel prices and to the timing of tenders by state-owned rail operators in Poland and Czechia.</p>`;
+ const fixed=st.fixed.s4;
+ const p11=`<div class="pg">p. 11 · Directors' report · Working capital</div><p>Trade receivables rose to PLN 372.6m (31 December 2025: PLN 284.3m). ${k==='s4'?(fixed?`<mark>${CIT.s4.ctx[1]}</mark>`:`<span class="cand">${CIT.s4.ctx[1]}</span>`):CIT.s4.ctx[1]} Inventories were broadly stable at PLN 301.8m.</p>`;
+ const p22=`<div class="pg">p. 22 · Notes · Note 5. Operating segments</div><p>The Group reports two operating segments: Equipment, which designs and manufactures rolling-stock components and industrial drives, and Aftermarket services, which provides maintenance, spare parts and refurbishment under long-term and ad-hoc agreements.</p><p>Equipment revenue amounted to PLN 1,270.1m (9M 2025: PLN 1,241.4m). ${mk(k==='s2',CIT.s2.ctx[1])}</p><p>Segment operating profit is measured before central costs, which amounted to PLN 18.4m in the period (9M 2025: PLN 16.9m).</p>`;
+ const p30=`<div class="pg">p. 30 · Notes · Note 14. Trade receivables</div><h4>Table 7. Ageing of trade receivables</h4><table class="dt"><tr><th>PLN m</th><th>30 Sep 2026</th><th>31 Dec 2025</th></tr><tr><td>Not yet due</td><td>290.4</td><td>231.0</td></tr><tr><td>Overdue up to 90 days</td><td>61.6</td><td>32.7</td></tr><tr><td>Overdue over 90 days</td><td>20.6</td><td>20.6</td></tr><tr><td><b>Total</b></td><td><b>372.6</b></td><td><b>284.3</b></td></tr></table><p>Expected credit losses are measured using a provision matrix based on historical default rates.</p>`;
+ if(k==='s1')return p4+p9.replace(/<p>.*$/,'<p class="mut">…</p>');
+ if(k==='s2')return p22;
+ if(k==='s4')return fixed?p11:p9+`<div class="gap">· · · p. 10 · · ·</div>`+p11;
+ if(k==='s5')return p30;
+}
+function rb12(lang){
+ const PL=['Zarząd ACME Industrials S.A. („Spółka”) informuje, że w dniu 14 października 2025 r. Spółka zawarła z PKP Intercity S.A. umowę na serwis wózków wagonowych na okres 8 lat.',CIT.s3.ctxpl[1],'Umowy przewidują możliwość wcześniejszego rozwiązania przez każdą ze stron po upływie 2027 r., z zachowaniem 12-miesięcznego okresu wypowiedzenia.'];
+ const EN=['The Management Board of ACME Industrials S.A. (the "Company") announces that on 14 October 2025 the Company concluded an 8-year agreement with PKP Intercity S.A. for the servicing of passenger-car bogies.',CIT.s3.ctx[1],'The agreements allow early termination by either party after 2027, subject to a 12-month notice period.'];
+ const head=`<div class="pg">p. 1 · Raport bieżący nr 12/2025 · Current report 12/2025: Service agreements</div>`;
+ if(lang==='pl')return head+PL.map((t,i)=>`<p>${mk(i===1,t)}</p>`).join('');
+ if(lang==='en')return head+EN.map((t,i)=>`<p>${mk(i===1,t)}</p>`).join('');
+ return head+`<div class="tw"><div class="hd">Polish · original, as filed</div><div class="hd">English · machine translation (CEEWire)</div>${PL.map((t,i)=>`<p>${mk(i===1,t)}</p><p>${mk(i===1,EN[i])}</p>`).join('')}</div>`;
+}
+function banner(k,where){
+ const c=CIT[k],s=stat(k);
+ if(st.scn==='offline'&&c.kind==='src')return `<div class="ban na"><span class="t">CEEWire is unreachable</span>, so this document can't be shown. Last check at 08:02 today: ${s==='ok'||s==='fix'?'verified':s==='warn'?'not at this locator':'not found'}. The Host checks again when CEEWire is back.</div>`;
+ if(s==='chk')return `<div class="ban na"><span class="t">Checking…</span> The note changed, so the Host is checking all 7 citations again.</div>`;
+ if(st.fixed[k])return `<div class="ban done"><span class="t">Re-anchored by you</span> to ${c.found} just now. The footnote now points to ${c.found}; the change is in the note's history.</div>`;
+ if(s==='warn')return `<div class="ban warn"><span class="t">? Not found on ${c.loc}.</span> A 97% match is on <b>${c.found}</b> (only a comma differs), so the page number is probably wrong.<div class="acts"><span class="btn pri" onclick="fix('${k}')">Use ${c.found} <span class="kbd">↵</span></span><span class="btn">Pick another source</span><span class="btn">Ask the agent</span></div></div>`;
+ if(s==='bad')return `<div class="ban bad"><span class="t">✗ Not found in this document.</span> The footnote cites ${c.loc} as <q>${c.quote}</q>. Table 7 has no such row and PLN 41.0m appears nowhere in the report.<div class="acts"><span class="btn">Pick another source</span><span class="btn">Ask the agent</span><span class="btn">Edit the sentence <span class="kbd">E</span></span></div></div>`;
+ return '';
+}
+function docBody(k){
+ const c=CIT[k];
+ if(st.scn==='offline'&&c.kind==='src')return banner(k);
+ if(c.kind==='calc')return `<div class="calc"><div class="mut">The workspace re-runs this when an input changes. It counts as verified when every input is.</div><div class="f">${c.f}</div><table style="width:100%;border-collapse:collapse">${c.inputs.map(([n,v,ref,src])=>`<tr><td>${n}</td><td class="mono" style="text-align:right">${v}</td><td>${ref?`<span class="lnk" onclick="openC('${ref}')">${CIT[ref].title}, ${CIT[ref].loc} →</span>`:`<span class="mut">${src}</span>`}</td><td class="ok">✓</td></tr>`).join('')}</table></div>`;
+ if(c.kind==='ana')return `<div class="anote"><p class="mut" style="font-family:var(--ui);font-size:12px">Analyst note · Call with IR · 2026-11-28 · written by you</p><p>Spoke to Marta (IR). <mark>${c.ctx[1]}</mark></p><p>She would not comment on renewal talks.</p></div>`;
+ return banner(k)+(c.doc==='q3'?q3(k):rb12(st.lang));
+}
+function srcStrip(k){const c=CIT[k];if(c.kind!=='src')return '';return `<div class="cvs"><span>Provider <b>CEEWire</b></span><span>Origin <b>${c.origin}</b></span><span>As of <b>${c.asof}</b></span><span>${st.scn==='offline'?'Last checked <b>08:02</b>':st.scn==='checking'?'<b>checking…</b>':'Checked <b>2 min ago</b>'}</span></div>`}
+const langSeg=()=>`<span class="seg3">${[['both','Side by side'],['pl','Polish'],['en','English']].map(([k,n])=>`<span class="${st.lang===k?'on':''}" onclick="st.lang='${k}';render()">${n}</span>`).join('')}</span>`;
+function navCtl(){const list=st.review?FLAGGED():ORDER;const i=list.indexOf(st.c);return `<span class="nav"><button onclick="step(-1)">‹</button>${st.review?'flagged ':''}${i+1} of ${list.length}<button onclick="step(1)">›</button></span>`}
+function viewerPane(k){const c=CIT[k];return `<div class="cvp"><div class="cvh">${navCtl()}<b>${c.title}</b><span class="mut">${c.loc}</span>${pillFor(k)}<span class="sp"></span>${c.tr&&st.scn!=='offline'?langSeg():''}${c.kind==='src'?'<span class="btn" title="Open on the provider\'s site">↗</span>':''}<span class="btn" onclick="closeC()">Close <span class="kbd">Esc</span></span></div>${srcStrip(k)}<div class="cvb" id="cvb">${docBody(k)}</div></div>`}
+/* ---------------- note ---------------- */
+function mark(k){const s=stat(k);const cls={ok:'',fix:'fix',warn:'warn',bad:'bad',chk:'chk',ana:'ana'}[s];return `<sup class="m ${cls} ${st.c===k?'hot':''}" data-k="${k}" onclick="event.stopPropagation();openC('${k}')">${num(k)}</sup>`}
+const BLOCKS=[
+ {h:'',keys:['s1','c1'],html:()=>`<p>ACME's revenue grew 8.2% in the first nine months of 2026 to PLN 1.84bn${mark('s1')}, but organic growth was only 3.1% once the Q1 acquisition of Kraków Tooling is stripped out${mark('c1')}.</p>`},
+ {keys:[],html:()=>`<h2>Mix is shifting to services</h2>`},
+ {keys:['s2','s3'],html:()=>`<p>Aftermarket services, the highest-margin segment, rose to 31% of revenue from 27% a year earlier${mark('s2')}. Management attributes this to the five long-term service agreements signed in 2025${mark('s3')}.</p>`},
+ {keys:['a1'],html:()=>`<p class="anap">I'd discount part of the mix shift: two of the five agreements can be broken after 2027${mark('a1')}.</p>`},
+ {keys:[],html:()=>`<table class="seg"><tr><th>PLN m</th><th>9M 2025</th><th>9M 2026</th><th>Change</th></tr><tr><td>Equipment</td><td>1,241.4</td><td>1,270.1</td><td>+2.3%</td></tr><tr><td>Aftermarket services</td><td>459.0</td><td>570.1</td><td>+24.2%</td></tr><tr><td><b>Group</b></td><td><b>1,700.4</b></td><td><b>1,840.2</b></td><td><b>+8.2%</b></td></tr></table><h2>Working capital</h2>`},
+ {keys:['c2','s4','s5'],html:()=>`<p>Receivable days rose from 61 to 74${mark('c2')}, which the report explains as the timing of a large rail order${mark('s4')}. Receivables overdue by more than 180 days doubled to PLN 41m${mark('s5')}.</p>`},
+];
+function healthText(click){const h=health();if(st.scn==='checking')return `<span class="mut">Checking 7 citations…</span>`;
+ const parts=`${h.ok} of ${h.tot} citations verified${h.warn?` · <span class="warn">? ${h.warn} to check</span>`:''}${h.bad?` · <span class="bad">✗ ${h.bad} broken</span>`:''}`;
+ return click?`<span class="hm" onclick="openFirstFlag()">${parts}</span>`:parts}
+function bar(){return `<span class="bar">${ORDER.filter(k=>stat(k)!=='ana').map(k=>`<i class="${{ok:'ok',fix:'ok',warn:'warn',bad:'bad'}[stat(k)]||''}"></i>`).join('')}</span>`}
+function noteHtml(peekAfter){
+ const meta=`<div class="meta"><span class="tag">draft</span><span>Written by the agent, Dec 5</span><span>Playbook: Revenue quality</span>${st.v==='A'?`<span>${healthText(true)}</span>`:''}</div>`;
+ const strip=st.v==='B'?`<div class="hs">${bar()}<span>${healthText(false)}</span><span style="margin-left:auto"></span>${FLAGGED().length&&st.scn!=='checking'?`<span class="btn pri" onclick="startReview()">Review flagged <span class="kbd">⇧C</span></span>`:''}</div>`:'';
+ const body=BLOCKS.map(b=>{let h=b.html();if(st.c&&b.keys.includes(st.c)&&st.v==='A')h=h.replace(/^<p( class="anap")?>/,(m,a)=>`<p class="${a?'anap ':''}hlp">`);
+  if(st.last&&!st.c&&b.keys.includes(st.last))h=h.replace(/^<p( class="anap")?>/,(m,a)=>`<p class="${a?'anap ':''}was">`);
+  if(peekAfter&&b.keys.includes(peekAfter))h+=peek(peekAfter);return h}).join('');
+ return `<div class="rcol" id="rcol"><div class="inner">${meta}<h1>Revenue quality</h1>${strip}${body}</div></div>`;
+}
+function margin(){
+ const items=ORDER.map(k=>{const c=CIT[k],s=stat(k);const cl=s==='warn'?'warn':s==='ana'?'ana':s==='bad'?'warn':'';return `<div class="mn ${cl}" style="${s==='bad'?'border-color:var(--bad)':''};cursor:pointer" onclick="openC('${k}')"><b>${num(k)}</b> ${c.title}, ${c.loc}${s==='warn'?` <span class="warn">· ? found on ${c.found}</span>`:s==='bad'?' <span class="bad">· ✗ not found</span>':s==='fix'?' <span class="ana">· re-anchored by you</span>':''}</div>`}).join('');
+ const box=st.v==='C'?`<div class="hbox"><div style="margin-bottom:6px">${bar()}</div>${healthText(false)}${FLAGGED().map(k=>`<div class="fl" onclick="openC('${k}')"><span class="${stat(k)}">${stat(k)==='warn'?'?':'✗'} ${num(k)}</span><span>${CIT[k].say.slice(0,46)}…</span></div>`).join('')}</div>`:'';
+ return `<aside class="mgn">${box}${items}<div class="mut" style="margin-top:14px;font-size:11px">Click a mark or press <span class="kbd">C</span>. <span class="kbd">J</span>/<span class="kbd">K</span> step through citations.</div></aside>`;
+}
+function peek(k){const c=CIT[k],s=stat(k);const tr=c.tr;const ctx=tr&&st.plang==='pl'?c.ctxpl:c.ctx;
+ let pb;if(st.scn==='offline'&&c.kind==='src')pb=banner(k);else if(c.kind==='calc')pb=`<div class="calc"><div class="f" style="margin:0">${c.f}</div></div>`;else if(s==='bad')pb=banner(k);else pb=banner(k)+`<span class="ctx">${ctx[0]}</span>${s==='warn'&&!st.fixed[k]?`<span class="cand">${ctx[1]}</span>`:`<mark>${ctx[1]}</mark>`}<span class="ctx">${ctx[2]}</span>`;
+ const tog=tr&&st.scn!=='offline'?`<span class="seg3"><span class="${st.plang==='en'?'on':''}" onclick="event.stopPropagation();st.plang='en';render()">English</span><span class="${st.plang==='pl'?'on':''}" onclick="event.stopPropagation();st.plang='pl';render()">Polish original</span></span>`:'';
+ return `<div class="peek ${s}"><div class="ph">${pillFor(k)}<b>${c.title}</b><span class="mut">${c.loc}</span><span class="sp"></span>${tog}</div><div class="pb">${pb}</div><div class="pf">${navCtl()}<span style="flex:1"></span>${c.kind!=='ana'?`<span class="btn pri" onclick="st.full=true;render()">Open ${c.kind==='calc'?'calculation':'document'} <span class="kbd">O</span></span>`:''}<span class="btn" onclick="closeC()">Close <span class="kbd">Esc</span></span></div></div>`}
+/* ---------------- B document page ---------------- */
+function docPage(k){const c=CIT[k];const same=ORDER.filter(x=>CIT[x].doc&&CIT[x].doc===c.doc);
+ return `<div class="dp"><div class="dpbar"><span class="back" onclick="closeC()">← Back to <b>Revenue quality</b> <span class="kbd">Esc</span></span><span class="mut">citation ${num(k)}</span>${navCtl()}<span style="flex:1"></span>${pillFor(k)}${c.tr&&st.scn!=='offline'?langSeg():''}${c.kind==='src'?'<span class="btn">Provider page ↗</span>':''}</div>
+ <div class="dpg"><aside class="rail"><div class="mut">What the note says</div><div class="say">…${c.say}<sup class="m ${stat(k)}" style="font-family:var(--ui)">${num(k)}</sup></div>
+ <div class="mut">Source block</div><dl><dt>Document</dt><dd>${c.title}</dd><dt>Locator</dt><dd>${c.loc}</dd>${c.kind==='src'?`<dt>Provider</dt><dd>CEEWire</dd><dt>Origin</dt><dd>${c.origin}</dd><dt>As of</dt><dd>${c.asof}</dd>`:''}<dt>Checked</dt><dd>${st.scn==='offline'?'08:02 (CEEWire unreachable now)':st.scn==='checking'?'checking…':'2 min ago'}</dd></dl>
+ ${same.length>1?`<div class="mut">This note cites this document ${same.length} times</div><div class="chips" style="margin-top:6px">${same.map(x=>`<span class="chip ${x===k?'on':''} ${stat(x)}" onclick="openC('${x}')">${num(x)}${stat(x)==='warn'?' ?':stat(x)==='bad'?' ✗':''}</span>`).join('')}</div>`:''}</aside>
+ <div class="dpdoc" id="cvb">${srcStrip(k)}<div class="cvb">${docBody(k)}</div></div></div></div>`}
+/* ---------------- shell ---------------- */
+function sidebar(){
+ return `<aside class="sb"><div class="grp" style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px 4px"><b>Capinaut</b><span class="kbd">⌘K</span></div>
+ <div class="grp">${[['Inbox','⌂',5],['Coverage','◎',23],['Ideas','✦',41],['Sessions','▶',3],['Library','▤']].map(([n,i,c])=>`<div class="it"><span class="ic">${i}</span>${n}${c?`<span class="n ${n==='Inbox'?'need':''}">${c}</span>`:''}</div>`).join('')}</div>
+ <div class="h">Pinned</div><div class="grp" style="padding-top:0"><div class="it on"><span class="ic">◆</span>ACME Industrials</div><div class="it"><span class="ic">◆</span>Northwind Bank</div><div class="it"><span class="ic">◆</span>Vistula Foods</div></div>
+ <div class="h">Live sessions</div><div class="grp" style="padding-top:0"><div class="it"><span class="ic ok"><span class="dot"></span></span>ACME · Full deep dive<span class="n">5/7</span></div><div class="it"><span class="ic warn"><span class="dot"></span></span>Vistula · Capital alloc.<span class="n need">Needs you</span></div></div>
+ <div class="foot"><span>Mandate: CEE value</span><span class="ok"><span class="dot"></span> studio-mac</span></div></aside>`}
+const topBar=()=>`<div class="top"><span class="crumb">ACME Industrials › Evidence › <b>Revenue quality</b>${st.c&&st.v==='B'?` › <b>${CIT[st.c].title}</b>`:''}</span><span class="sp"></span><span class="btn">Mark reviewed <span class="kbd">⇧R</span></span><span class="btn">Edit <span class="kbd">E</span></span></div>`;
+const status=()=>`<div class="status"><span>${st.scn==='offline'?'<b class="warn">CEEWire unreachable</b> since 09:14 · showing the 08:02 check':st.scn==='checking'?'<b>Rechecking citations</b> · the note changed on studio-mac':'<b>Citations</b> checked 2 min ago against CEEWire'}</span><span style="margin-left:auto">Claude Code · 41% of 5-hour window</span><span>Host: studio-mac</span></div>`;
+function mainHtml(){
+ const off=st.scn==='offline'?`<div class="offl"><span class="warn">●</span> CEEWire is unreachable. Marks show the last check (08:02 today); the Host checks again when it's back.</div>`:'';
+ const k=st.c;
+ if(st.v==='B'&&k)return topBar()+off+docPage(k);
+ if(st.v==='C'&&k&&!st.full)return topBar()+off+`<div class="rd">${noteHtml(k)}${margin()}</div>`;
+ if(k)return topBar()+off+`<div class="rd cvo">${noteHtml()}${viewerPane(k)}</div>`;
+ return topBar()+off+`<div class="rd">${noteHtml()}${margin()}</div>`;
+}
+/* ---------------- actions ---------------- */
+function openC(k,push=true){if(st.c===k)return;const was=st.c;st.c=k;st.last=k;if(st.v==='C'&&!was)st.full=false;if(push)history.pushState({c:k},'',url());render(true)}
+function closeC(){if(!st.c)return;st.c=null;st.full=false;st.review=false;history.pushState({c:null},'',url());render(false,true)}
+function step(d){const list=st.review?FLAGGED():ORDER;if(!list.length)return;let i=list.indexOf(st.c);i=i<0?0:(i+d+list.length)%list.length;st.c=null;openC(list[i])}
+function openFirstFlag(){const f=FLAGGED();if(f.length)openC(f[0])}
+function startReview(){st.review=true;const f=FLAGGED();if(f.length){st.c=null;openC(f[0])}}
+function fix(k){st.fixed[k]=true;render(true)}
+const url=()=>'?'+new URLSearchParams(Object.fromEntries(Object.entries({v:st.v,t:st.t,scn:st.scn,c:st.c||''}).filter(([a,b])=>b)));
+addEventListener('popstate',()=>{const q=new URLSearchParams(location.search);st.c=q.get('c')||null;if(!st.c){st.full=false;st.review=false}render(!!st.c,!st.c)});
+/* ---------------- render ---------------- */
+function render(opened,closed){
+ if(closed)setTimeout(()=>{st.last=null},1900);
+ const rc=document.getElementById('rcol');const sc=rc?rc.scrollTop:0;
+ document.body.className=`vA vD ${st.t}`+(hints?'':' nohints');
+ document.getElementById('root').innerHTML=`<div class="app">${sidebar()}<main class="main">${mainHtml()}${status()}</main></div>`;
+ history.replaceState(history.state,'',url());
+ const rc2=document.getElementById('rcol');if(rc2)rc2.scrollTop=sc;
+ if(opened){const m=document.querySelector('#cvb mark,#cvb .cand,#cvb .ban');if(m)m.scrollIntoView({block:'center'});const hm=document.querySelector('sup.m.hot');if(hm&&rc2){const r=hm.getBoundingClientRect(),R=rc2.getBoundingClientRect();if(r.top<R.top+40||r.bottom>R.bottom-40)rc2.scrollTop+=r.top-R.top-R.height/3}
+  if(st.v==='C'&&!st.full){const p=document.querySelector('.peek');if(p&&rc2){const r=p.getBoundingClientRect(),R=rc2.getBoundingClientRect();if(r.bottom>R.bottom-20)rc2.scrollTop+=r.bottom-R.bottom+40}}}
+ document.getElementById('sw').innerHTML=`<button onclick="cyc(-1)">←</button><span class="lab">${st.v} · ${NAMES[st.v]}</span><button onclick="cyc(1)">→</button><span class="sep"></span><button onclick="scn()">${SCN[st.scn]}</button><span class="sep"></span><button onclick="tog()">${st.t==='dark'?'☾ Dark':'☀ Light'}</button><span class="sep"></span><span style="color:#aaa;padding:0 6px;font-family:monospace">${url().replace(/^\?/,'')}</span>`;
+}
+const cyc=d=>{const k=['A','B','C'];st.v=k[(k.indexOf(st.v)+d+3)%3];st.full=false;render(!!st.c)};
+const tog=()=>{st.t=st.t==='dark'?'light':'dark';render()};
+const scn=()=>{const k=Object.keys(SCN);st.scn=k[(k.indexOf(st.scn)+1)%k.length];render()};
+addEventListener('keydown',e=>{
+ if(e.target.matches('input,textarea,[contenteditable]'))return;
+ const key=e.key;
+ if(key==='Escape'){closeC();return}
+ if(key==='ArrowRight')cyc(1);else if(key==='ArrowLeft')cyc(-1);
+ else if(key==='j'){st.c?step(1):openC(ORDER[0])}
+ else if(key==='k'){st.c?step(-1):openC(ORDER[ORDER.length-1])}
+ else if(key==='C'){startReview()}
+ else if(key==='c'){st.c?closeC():openFirstFlag()}
+ else if(key==='o'&&st.v==='C'&&st.c){st.full=true;render(true)}
+ else if(key==='Enter'&&st.c&&stat(st.c)==='warn')fix(st.c);
+ else if(key==='t')tog();
+ else if(key==='s')scn();
+ else if(key==='h'){hints=!hints;render()}
+});
+render(!!st.c);
+</script></body></html>
