@@ -206,7 +206,7 @@ All 13 objects ship in v1, each in a simple form (#481).
 | Platform | Stack | Distribution |
 |---|---|---|
 | Host engine | TypeScript on **Effect 4**, on Node. One program: headless on Linux, embedded in the desktop app ("engine + window", never a separate code path). Bundles Deno, `uv`, sandbox-runtime. | npm package and Docker image (headless) |
-| Web UI | One **React + TypeScript** codebase, shown in the desktop window and served by Hosts to browsers | Served by the Host |
+| Web UI | One **React + TypeScript** codebase, shown in the desktop window and served by Hosts to browsers ([`docs/ui/`](docs/ui/README.md)) | Served by the Host |
 | macOS | **Electron**, embedding the engine | Direct download, Developer ID + notarization, Homebrew. **No Mac App Store.** |
 | Windows | Electron | Microsoft Artifact Signing (organisation), winget. Microsoft Store later. |
 | Linux desktop | Electron, best-effort | AppImage |
@@ -823,7 +823,7 @@ If licences cost more than early subscribers carry, launch with the cheap or fre
 
 ## 11. Build order and first milestones
 
-Only orders that were decided are stated as such; dependencies that follow from them are marked "implied". The internal order of workspace v1 features is decided as eight vertical slices in [workspace#12](https://github.com/capinaut/workspace/issues/12): (1) headline: Dossier, one Method run, checked citations, document viewer; (2) write your own; (3) Thesis and sign-off; (4) monitoring and the Inbox; (5) lists at scale; (6) many devices; (7) Models, charts, memo; (8) plugins, settings, first run. Slice 6 is done when a phone on mobile data and a browser on another network both use a Host through the relay on the unchanged Client–Host contract, and a dropped connection resumes without a full reload; speed targets come later ([workspace#10](https://github.com/capinaut/workspace/issues/10)).
+Only orders that were decided are stated as such; dependencies that follow from them are marked "implied". The internal order of workspace v1 features is decided as eight vertical slices in [workspace#12](https://github.com/capinaut/workspace/issues/12): (1) headline: Dossier, one Method run, checked citations, document viewer; (2) write your own; (3) Thesis and sign-off; (4) monitoring and the Inbox; (5) lists at scale; (6) many devices; (7) Models, charts, memo; (8) plugins, settings, first run. Slice 6 is done when a phone on mobile data and a browser on another network both use a Host through the relay on the unchanged Client–Host contract, and a dropped connection resumes without a full reload; speed targets come later ([workspace#10](https://github.com/capinaut/workspace/issues/10)). The web UI for these slices, with slice 1 in full, is specified in [`docs/ui/`](docs/ui/README.md).
 
 | # | Milestone | Basis |
 |---|---|---|
