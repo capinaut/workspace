@@ -9,6 +9,8 @@ test("documents are read through the gateway by their namespaced id, and reused"
   const first = await reader.read("ceewire", "doc-1", { page: 41 });
   assert.equal(first.ok, true);
   assert.match(first.ok ? first.text : "", /\w/);
+  // What the viewer shows with the text: the document and how the text was made.
+  assert.deepEqual(first.ok && [first.document?.title, first.document?.language, first.origin?.kind], ["Annual report 2025", "en", "as_filed"]);
   await reader.read("ceewire", "doc-1", { page: 41 });
   assert.equal(calls.filter((c) => c.tool === "read_document").length, 1);
   const whole = await reader.read("ceewire", "doc-1");

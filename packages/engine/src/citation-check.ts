@@ -1,4 +1,5 @@
 import { parseFields } from "@capinaut/gateway";
+import type { DocumentText } from "./data-providers.ts";
 
 // Checking a note's citations against their Data Providers (docs/ui/
 // notes-and-citations.md#citation-health). Citation syntax v0 has no quoted
@@ -18,7 +19,7 @@ export interface CheckResult {
 }
 
 export type ReadResult =
-  | { readonly ok: true; readonly text: string }
+  | ({ readonly ok: true } & Omit<DocumentText, "nextCursor">)
   | { readonly ok: false; readonly reason: "not-found" | "unreachable"; readonly message: string };
 
 export interface DocumentReader {
@@ -174,8 +175,22 @@ const hasFigure = (figure: string, numbers: ReadonlyArray<string>): boolean => {
 };
 const loose = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
+/**
+ * The strings in a text a viewer should mark for a citation: the numbers that
+ * match its figures, or the quoted passage as the text writes it.
+ */
+export const highlightsIn = (text: string, figures: ReadonlyArray<string>, quote?: string): Array<string> => {
+  if (quote !== undefined) {
+    const words = quote.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (words.length === 0) return [];
+    const found = new RegExp(words.join("[^\\p{L}\\p{N}]+"), "iu").exec(text);
+    return found ? [found[0]] : [];
+  }
+  return unique(numbersIn(text).filter((token) => figures.some((figure) => hasFigure(figure, [token]))));
+};
+
 /** The document split at CEEWire-style `<!-- PAGE:n -->` markers; one unnumbered page when there are none. */
-const pagesOf = (text: string): Array<{ page?: number; text: string }> => {
+export const pagesOf = (text: string): Array<{ page?: number; text: string }> => {
   const parts = text.split(/<!--\s*PAGE:(\d+)\s*-->/);
   if (parts.length === 1) return [{ text }];
   const pages: Array<{ page?: number; text: string }> = [];
@@ -187,7 +202,7 @@ const pagesOf = (text: string): Array<{ page?: number; text: string }> => {
 const LOCATOR_KEYS = ["page", "page_end", "section", "table", "row", "column", "cell", "char_start", "char_end", "chunk_id"];
 const NUMERIC = new Set(["page", "page_end", "char_start", "char_end"]);
 
-const locatorOf = (fields: Map<string, string>): Record<string, string | number> | undefined => {
+export const locatorOf = (fields: Map<string, string>): Record<string, string | number> | undefined => {
   const locator: Record<string, string | number> = {};
   for (const key of LOCATOR_KEYS) {
     const value = fields.get(key);
@@ -202,10 +217,15 @@ const locatorOf = (fields: Map<string, string>): Record<string, string | number>
       locator[key] = value;
     }
   }
+  // Harnesses write the chunk into the page field: `page=n/a (chunk 1b96…)`.
+  if (locator["page"] === undefined && locator["chunk_id"] === undefined) {
+    const chunk = /\bchunk[\s:=]+([0-9a-f][0-9a-f-]{7,})/i.exec(fields.get("page") ?? "");
+    if (chunk) locator["chunk_id"] = chunk[1]!;
+  }
   return Object.keys(locator).length === 0 ? undefined : locator;
 };
 
-const describeLocator = (locator: Record<string, string | number> | undefined) => {
+export const describeLocator = (locator: Record<string, string | number> | undefined) => {
   if (locator === undefined) return "the document";
   if (locator["page"] !== undefined) {
     return locator["page_end"] !== undefined && locator["page_end"] !== locator["page"]
@@ -217,13 +237,59 @@ const describeLocator = (locator: Record<string, string | number> | undefined) =
   return "the cited spot";
 };
 
+// ---- Calc files -----------------------------------------------------------------
+
+/**
+ * A row of a calc file (harness pack FORMAT.md §5). Inputs are
+ * `| id | input | value | unit | period | source |`; calculations
+ * `| id | what | formula | result | unit | exact |`.
+ */
+export interface CalcRow {
+  readonly kind: "input" | "calc";
+  readonly cells: ReadonlyArray<string>;
+}
+
+export const calcRowsOf = (file: string): Map<string, CalcRow> => {
+  const rows = new Map<string, CalcRow>();
+  let section: "input" | "calc" | undefined;
+  for (const line of file.split(/\r?\n/)) {
+    if (/^##\s+inputs/i.test(line)) section = "input";
+    else if (/^##\s+calculations/i.test(line)) section = "calc";
+    else if (/^##\s/.test(line)) section = undefined;
+    if (section === undefined || !/^\s*\|/.test(line)) continue;
+    const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+    if (/^[ic]\d+[a-z]?$/.test(cells[0] ?? "")) rows.set(cells[0]!, { kind: section, cells });
+  }
+  return rows;
+};
+
+/** The labels a cell cites, e.g. `[^s1] [^s2]` → `s1`, `s2`. */
+export const marksIn = (cell: string) => [...cell.matchAll(marker)].map((m) => m[1]!);
+
 // ---- Checking --------------------------------------------------------------------
 
 const DATASET_TOOLS = /^get_(prices|fx|estimates|events)$/;
 
+/**
+ * A source with no document to read: no `doc`, or one that describes a
+ * dataset or tool call ("get_prices (listing …)"), as some harnesses write.
+ */
+export const isDataset = (fields: Map<string, string>) => {
+  const doc = fields.get("doc");
+  return doc === undefined || /\s/.test(doc.trim()) || /^get_/.test(doc) || DATASET_TOOLS.test(fields.get("tool") ?? "");
+};
+
 const ORDER: Record<CheckState, number> = { verified: 0, couldntCheck: 1, toCheck: 2, broken: 3 };
 
-export const checkNote = async (text: string, options: CheckOptions): Promise<Map<string, CheckResult>> => {
+export interface Checker {
+  /** A provider citation's source block, with the figures it vouches for. */
+  readonly checkSource: (fields: Map<string, string>, figures: ReadonlyArray<string>) => Promise<CheckResult>;
+  /** A calc row, `calcs/x.md#c1`: the worst of what it rests on; undefined when only assumptions. */
+  readonly checkCalc: (ref: string) => Promise<CheckResult | undefined>;
+}
+
+/** Checks that share reads: one read per document spot, however many citations point at it. */
+export const makeChecker = (options: CheckOptions): Checker => {
   const { reader, calcFile, now } = options;
   const at = () => now().toISOString();
   const result = (state: CheckState, detail: string, suggestedPage?: number): CheckResult => ({
@@ -258,10 +324,7 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
     const provider = fields.get("provider")!;
     const doc = fields.get("doc");
     if (provider === "web") return result("couldntCheck", "A web page: the Host doesn’t fetch the web to check it.");
-    // Some harnesses describe a dataset or a tool call in `doc` ("get_prices (listing …)"): not a document id.
-    if (doc === undefined || /\s/.test(doc.trim()) || /^get_/.test(doc) || DATASET_TOOLS.test(fields.get("tool") ?? "")) {
-      return result("couldntCheck", "No document to read: the source is a dataset.");
-    }
+    if (doc === undefined || isDataset(fields)) return result("couldntCheck", "No document to read: the source is a dataset.");
     const locator = locatorOf(fields);
     const where = describeLocator(locator);
     const there = await read(provider, doc, locator);
@@ -308,24 +371,11 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
   };
 
   // Calcs: a calc row rests on the rows its formula names; an input on its source.
-  const calcRows = new Map<string, Map<string, { kind: "input" | "calc"; cells: Array<string> }> | undefined>();
+  const calcRows = new Map<string, Map<string, CalcRow> | undefined>();
   const rowsOf = (path: string) => {
     if (!calcRows.has(path)) {
       const file = calcFile(path);
-      if (file === undefined) calcRows.set(path, undefined);
-      else {
-        const rows = new Map<string, { kind: "input" | "calc"; cells: Array<string> }>();
-        let section: "input" | "calc" | undefined;
-        for (const line of file.split(/\r?\n/)) {
-          if (/^##\s+inputs/i.test(line)) section = "input";
-          else if (/^##\s+calculations/i.test(line)) section = "calc";
-          else if (/^##\s/.test(line)) section = undefined;
-          if (section === undefined || !/^\s*\|/.test(line)) continue;
-          const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
-          if (/^[ic]\d+[a-z]?$/.test(cells[0] ?? "")) rows.set(cells[0]!, { kind: section, cells });
-        }
-        calcRows.set(path, rows);
-      }
+      calcRows.set(path, file === undefined ? undefined : calcRowsOf(file));
     }
     return calcRows.get(path);
   };
@@ -374,13 +424,23 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
     return bad;
   };
 
+  return { checkSource, checkCalc: (ref) => checkCalc(ref, new Set()) };
+};
+
+export const checkNote = async (text: string, options: CheckOptions): Promise<Map<string, CheckResult>> => {
+  const checker = makeChecker(options);
+  const assumptionsOnly = (): CheckResult => ({
+    state: "verified",
+    detail: "Rests only on stated assumptions; nothing to check.",
+    checkedAt: options.now().toISOString(),
+  });
   const out = new Map<string, CheckResult>();
   const entries = [...footnotes(text).entries()];
   const checked = await Promise.all(
     entries.map(async ([id, fields]) => {
       const calc = fields.get("calc");
-      if (calc !== undefined) return [id, (await checkCalc(calc, new Set())) ?? result("verified", "Rests only on stated assumptions; nothing to check.")] as const;
-      if (fields.get("provider") !== undefined) return [id, await checkSource(fields, figuresIn(text, id))] as const;
+      if (calc !== undefined) return [id, (await checker.checkCalc(calc)) ?? assumptionsOnly()] as const;
+      if (fields.get("provider") !== undefined) return [id, await checker.checkSource(fields, figuresIn(text, id))] as const;
       return undefined; // Analyst notes and statements cite judgement: not checked.
     }),
   );

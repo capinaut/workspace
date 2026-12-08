@@ -1,0 +1,256 @@
+import type { CalcInput, CalcView, Citation, CitationHealth, CitationView, DocumentPage } from "@capinaut/contracts";
+import {
+  type CheckResult,
+  type DocumentReader,
+  calcRowsOf,
+  describeLocator,
+  figuresIn,
+  footnotes,
+  highlightsIn,
+  isDataset,
+  locatorOf,
+  makeChecker,
+  marksIn,
+  pagesOf,
+} from "./citation-check.ts";
+import type { CitationHealthService } from "./citation-health.ts";
+import { describeNote } from "./notes.ts";
+import type { Store } from "./store.ts";
+
+// The document viewer's reads (docs/ui/notes-and-citations.md#the-document-viewer):
+// the text at a citation's locator, read through the same cached reader the
+// citation check uses, with the strings to highlight. Nothing is kept on disk.
+
+export interface CitationViewerOptions {
+  readonly store: Store;
+  /** Undefined when the Host has no Data Providers. */
+  readonly reader: DocumentReader | undefined;
+  readonly health?: CitationHealthService | undefined;
+  readonly now?: () => Date;
+}
+
+export interface CitationViewer {
+  /**
+   * A footnote of a note or calc file, or a row of a calc file (`#c3`).
+   * Undefined when the file has no such citation.
+   */
+  readonly read: (dossierId: string, path: string, citationId: string, figure?: string) => Promise<CitationView | undefined>;
+}
+
+/** Shown when no provider citation in the cited document can be found by figure: the opening of the text. */
+const OPENING_CHARS = 20_000;
+
+const noProviders: DocumentReader = {
+  read: async () => ({ ok: false, reason: "unreachable", message: "No Data Providers are set up on this Host." }),
+};
+
+const healthOf = (result: CheckResult): CitationHealth => ({
+  state: result.state,
+  detail: result.detail,
+  ...(result.suggestedPage !== undefined ? { suggestedPage: result.suggestedPage } : {}),
+  checkedAt: result.checkedAt,
+});
+
+const titleOf = (fields: Map<string, string> | undefined, fallback: string) =>
+  fields?.get("title") ?? fields?.get("dataset") ?? fields?.get("doc") ?? fields?.get("url") ?? fallback;
+
+export const makeCitationViewer = (options: CitationViewerOptions): CitationViewer => {
+  const { store } = options;
+  const reader = options.reader ?? noProviders;
+  const now = options.now ?? (() => new Date());
+
+  return {
+    read: async (dossierId, path, citationId, figure) => {
+      const text = store.fileText(dossierId, path);
+      if (text === undefined) return undefined;
+      const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
+
+      // A calc row has no footnote of its own: `#c3` in a calc file.
+      if (citationId.startsWith("#")) {
+        const calc = calcView(store, dossierId, path, citationId.slice(1));
+        if (calc === undefined) return undefined;
+        const result = await checker.checkCalc(`${path}${citationId}`);
+        const citation: Citation = {
+          id: citationId,
+          number: 0,
+          kind: "calc",
+          fields: { calc: `${path}${citationId}` },
+          text: "",
+          ...(result ? { health: healthOf(result) } : {}),
+        };
+        return { _tag: "Calc", citation, calc };
+      }
+
+      const described = describeNote(path, text).citations.find((c) => c.id === citationId);
+      const fields = footnotes(text).get(citationId);
+      if (described === undefined || fields === undefined) return undefined;
+      // The note's own check, when there is one; otherwise checked now (a calc file's footnote).
+      const stored = options.health?.results(dossierId, path)?.byId.get(citationId);
+      const withHealth = (result: CheckResult | undefined): Citation =>
+        result === undefined ? described : { ...described, health: healthOf(result) };
+
+      if (described.kind === "note" || described.kind === "analyst") {
+        const note = fields.get("note");
+        return { _tag: "Analyst", citation: described, ...(note ? { notePath: note } : {}) };
+      }
+
+      const calcRef = fields.get("calc");
+      if (calcRef !== undefined) {
+        const [calcPath = "", rowId = ""] = calcRef.split("#");
+        const calc = calcView(store, dossierId, calcPath, rowId);
+        const result = stored ?? (await checker.checkCalc(calcRef));
+        if (calc === undefined) {
+          return { _tag: "Unavailable", citation: withHealth(result), reason: "notFound", message: `${calcRef} isn’t in the Dossier.` };
+        }
+        return { _tag: "Calc", citation: withHealth(result), calc };
+      }
+
+      const provider = fields.get("provider");
+      if (provider === undefined) {
+        return { _tag: "Unavailable", citation: described, reason: "dataset", message: "Not a source the Host can open." };
+      }
+      const url = fields.get("url");
+      if (provider === "web") {
+        return {
+          _tag: "Unavailable",
+          citation: described,
+          reason: "web",
+          message: "A web page: open it at its address.",
+          ...(url ? { url } : {}),
+        };
+      }
+      const figures = figure !== undefined ? [figure] : figuresIn(text, citationId);
+      const citation = withHealth(stored ?? (await checker.checkSource(fields, figures)));
+      if (isDataset(fields)) {
+        return {
+          _tag: "Unavailable",
+          citation,
+          reason: "dataset",
+          message: "A dataset, not a document: there’s no text to show.",
+          ...(url ? { url } : {}),
+        };
+      }
+
+      const doc = fields.get("doc")!;
+      const quote = fields.get("x_quote") ?? fields.get("quote");
+      const locator = locatorOf(fields);
+      const there = await reader.read(provider, doc, locator);
+      if (!there.ok) {
+        return {
+          _tag: "Unavailable",
+          citation,
+          reason: there.reason === "not-found" ? "notFound" : "unreachable",
+          message:
+            there.reason === "not-found"
+              ? `${provider} doesn’t know this document.`
+              : `Couldn’t reach ${provider}, and the Host keeps no copy of document text: ${there.message}`,
+        };
+      }
+
+      const pageOf = (page: { page?: number; text: string }, translation: string | undefined): DocumentPage => {
+        const highlights = highlightsIn(page.text, figures, quote);
+        const translationHighlights =
+          translation === undefined
+            ? undefined
+            : highlightsIn(translation, figures, quote).length > 0
+              ? highlightsIn(translation, figures, quote)
+              : highlightsIn(translation, figures);
+        return {
+          ...(page.page !== undefined ? { page: page.page } : {}),
+          text: page.text,
+          highlights,
+          ...(translation !== undefined ? { translation, translationHighlights: translationHighlights ?? [] } : {}),
+        };
+      };
+      const paired = (original: string, translation: string | undefined) => {
+        const pages = pagesOf(original);
+        const translated = translation === undefined ? [] : pagesOf(translation);
+        return pages.map((page, i) => {
+          const match =
+            translated.find((t) => t.page !== undefined && t.page === page.page) ??
+            (translated.length === pages.length ? translated[i] : pages.length === 1 ? { text: translation! } : undefined);
+          return pageOf(page, match?.text);
+        });
+      };
+
+      // With no locator the reader returns the whole document: show the page with the figure, or the opening.
+      let pages = paired(there.text, there.translation?.text);
+      if (locator === undefined) {
+        const hit = pages.find((p) => p.highlights.length > 0);
+        pages = hit !== undefined ? [hit] : [{ ...pages[0]!, text: pages[0]!.text.slice(0, OPENING_CHARS), highlights: [] }];
+      }
+
+      let found: DocumentPage | undefined;
+      const suggested = citation.health?.suggestedPage;
+      if (citation.health?.state === "toCheck" && suggested !== undefined) {
+        const elsewhere = await reader.read(provider, doc, { page: suggested });
+        if (elsewhere.ok) found = paired(elsewhere.text, elsewhere.translation?.text)[0];
+        if (found !== undefined && found.page === undefined) found = { ...found, page: suggested };
+      }
+
+      const meta = there.document;
+      return {
+        _tag: "Document",
+        citation,
+        provider,
+        // The source block's title first: it's what the note shows, and providers' titles can be garbled.
+        title: fields.get("title") ?? meta?.title ?? doc,
+        where: describeLocator(locator),
+        ...(meta?.url ?? url ? { url: meta?.url ?? url } : {}),
+        ...(meta?.language ? { language: meta.language } : {}),
+        ...(there.origin ? { origin: there.origin } : {}),
+        ...(there.translation?.origin ? { translationOrigin: there.translation.origin } : {}),
+        ...(there.asOf ?? fields.get("as_of") ? { asOf: there.asOf ?? fields.get("as_of") } : {}),
+        pages,
+        ...(found ? { found } : {}),
+      };
+    },
+  };
+};
+
+/** A calc row and the rows it rests on, each input with the sources it cites. */
+const calcView = (store: Store, dossierId: string, path: string, rowId: string): CalcView | undefined => {
+  const file = store.fileText(dossierId, path);
+  if (file === undefined) return undefined;
+  const rows = calcRowsOf(file);
+  const row = rows.get(rowId);
+  if (row === undefined) return undefined;
+  const notes = footnotes(file);
+  const optional = (key: string, value: string | undefined) => (value ? { [key]: value } : {});
+
+  const inputOf = (id: string): CalcInput | undefined => {
+    const input = rows.get(id);
+    if (input === undefined) return undefined;
+    const [, label = id, value = "", unit, period, source = ""] = input.cells;
+    if (input.kind === "calc") {
+      const [, what = id, formula = "", result = "", calcUnit] = input.cells;
+      return { id, kind: "calc", label: what, value: result, ...optional("unit", calcUnit), formula, sources: [], assumption: false };
+    }
+    return {
+      id,
+      kind: "input",
+      label,
+      value,
+      ...optional("unit", unit),
+      ...optional("period", period),
+      sources: marksIn(source).map((label) => ({ id: label, title: titleOf(notes.get(label), label) })),
+      assumption: /^assumption\b/i.test(source),
+    };
+  };
+
+  if (row.kind === "input") {
+    const input = inputOf(rowId)!;
+    return { path, id: rowId, what: input.label, formula: rowId, result: input.value, ...optional("unit", input.unit), inputs: [input] };
+  }
+  const [, what = rowId, formula = "", result = "", unit] = row.cells;
+  const ids = [...new Set([...formula.matchAll(/\b([ic]\d+[a-z]?)\b/g)].map((m) => m[1]!))];
+  return {
+    path,
+    id: rowId,
+    what,
+    formula,
+    result,
+    ...optional("unit", unit),
+    inputs: ids.map(inputOf).filter((i): i is CalcInput => i !== undefined),
+  };
+};

@@ -1,5 +1,5 @@
 import type { DocumentReader, ReadResult } from "./citation-check.ts";
-import { type DataProviders, ProvidersError } from "./data-providers.ts";
+import { type DataProviders, type DocumentText, ProvidersError } from "./data-providers.ts";
 
 // Reading cited documents through the gateway, for citation health. Text is
 // held in memory for a while so many citations on one page cost one call;
@@ -64,18 +64,20 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
   const fetch = async (documentId: string, locator?: Record<string, string | number>): Promise<ReadResult> => {
     try {
       if (locator !== undefined) {
-        const page = await limited(() => providers.readDocument(documentId, { locator }));
-        return { ok: true, text: page.text };
+        const { nextCursor: _next, ...page } = await limited(() => providers.readDocument(documentId, { locator }));
+        return { ok: true, ...page };
       }
       let text = "";
+      let first: Omit<DocumentText, "nextCursor" | "text" | "translation"> = {};
       let cursor: string | undefined;
       for (let call = 0; call < maxCalls; call++) {
         const page = await limited(() => providers.readDocument(documentId, { maxChars: WHOLE_READ_CHARS, ...(cursor ? { cursor } : {}) }));
+        if (call === 0) first = { ...(page.document ? { document: page.document } : {}), ...(page.origin ? { origin: page.origin } : {}), ...(page.asOf ? { asOf: page.asOf } : {}) };
         text += `${page.text}\n`;
         cursor = page.nextCursor;
         if (cursor === undefined) break;
       }
-      return { ok: true, text };
+      return { ok: true, ...first, text };
     } catch (error) {
       return failure(error);
     }

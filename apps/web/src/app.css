@@ -222,3 +222,161 @@ body {
 .citation-mark-flash {
   animation: citation-flash 1.4s ease-out;
 }
+
+/* ---- The document viewer (notes-and-citations.md#the-document-viewer) ------- */
+
+.viewer-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.4rem;
+  height: 1.6rem;
+  padding: 0 0.55rem;
+  border: 1px solid var(--cp-line);
+  border-radius: 4px;
+  background: var(--cp-bg);
+  white-space: nowrap;
+}
+.viewer-button:hover,
+.viewer-icon:hover {
+  background: var(--cp-selected);
+}
+.viewer-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.6rem;
+  height: 1.6rem;
+  border: 1px solid var(--cp-line);
+  border-radius: 4px;
+}
+.viewer-link {
+  color: var(--cp-fg);
+  text-decoration: underline;
+  text-decoration-color: var(--cp-line);
+  text-underline-offset: 2px;
+}
+.viewer-link:hover {
+  text-decoration-color: var(--cp-fg);
+}
+.viewer-toggle {
+  padding: 0.1rem 0.5rem;
+  border-radius: 4px;
+  color: var(--cp-muted);
+}
+.viewer-toggle[data-on="true"] {
+  background: var(--cp-selected);
+  color: var(--cp-fg);
+  font-weight: 600;
+}
+.viewer-divider {
+  width: 6px;
+  margin: 0 -3px;
+  z-index: 1;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: linear-gradient(to right, transparent 2.5px, var(--cp-line) 2.5px, var(--cp-line) 3.5px, transparent 3.5px);
+  touch-action: none;
+}
+.viewer-divider:hover {
+  background: linear-gradient(to right, transparent 1.5px, var(--cp-accent) 1.5px, var(--cp-accent) 4.5px, transparent 4.5px);
+}
+[data-pill][data-state="verified"] {
+  border-color: var(--cp-line);
+  color: var(--cp-muted);
+}
+[data-pill][data-state="toCheck"] {
+  border-color: var(--cp-to-check);
+  color: var(--cp-to-check);
+}
+[data-pill][data-state="broken"] {
+  border-color: var(--cp-broken);
+  color: var(--cp-broken);
+}
+[data-pill][data-state="checking"],
+[data-pill][data-state="couldntCheck"] {
+  border-color: var(--cp-line);
+  color: var(--cp-muted);
+}
+.viewer-banner[data-tone="to-check"] {
+  border-color: var(--cp-to-check);
+  background: color-mix(in srgb, var(--cp-to-check) 9%, transparent);
+}
+.viewer-banner[data-tone="to-check"] > p:first-child {
+  color: var(--cp-to-check);
+}
+.viewer-banner[data-tone="broken"] {
+  border-color: var(--cp-broken);
+  background: color-mix(in srgb, var(--cp-broken) 8%, transparent);
+}
+.viewer-banner[data-tone="broken"] > p:first-child {
+  color: var(--cp-broken);
+}
+.viewer-banner[data-tone="muted"] {
+  border-color: var(--cp-line);
+  background: var(--cp-panel);
+}
+
+/* Provider text: lines as the provider gives them, in the reading face. */
+.doc-text {
+  font-family: var(--cp-font-read);
+  font-size: 15.5px;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+.doc-line + .doc-line {
+  margin-top: 0.15rem;
+}
+.doc-heading {
+  margin: 0.9rem 0 0.3rem;
+  font-family: var(--cp-font-ui);
+  font-size: 13px;
+  font-weight: 600;
+}
+.doc-table {
+  font-family: var(--cp-font-ui);
+  font-size: 12.5px;
+  border-collapse: collapse;
+}
+.doc-table td {
+  padding: 0.2rem 0.6rem;
+  border-bottom: 1px solid var(--cp-line);
+  font-variant-numeric: tabular-nums;
+}
+.doc-cell-hit {
+  outline: 1.5px solid var(--cp-accent);
+  outline-offset: -1.5px;
+}
+.doc-hit {
+  padding: 0 0.1em;
+  border-radius: 2px;
+  background: var(--cp-accent-bg);
+  color: inherit;
+  box-shadow: 0 0 0 1.5px var(--cp-accent);
+}
+
+/* The note's paragraph the open citation is in, and its flash on return. */
+.note-block-active {
+  background: var(--cp-accent-bg);
+  border-radius: 6px;
+  box-shadow: 0 0 0 0.45rem var(--cp-accent-bg);
+}
+@keyframes note-block-flash {
+  from {
+    background: var(--cp-accent-bg);
+    box-shadow: 0 0 0 0.45rem var(--cp-accent-bg);
+  }
+  to {
+    background: transparent;
+    box-shadow: 0 0 0 0.45rem transparent;
+  }
+}
+.note-block-flash {
+  border-radius: 6px;
+  animation: note-block-flash 1.6s ease-out;
+}
+body.dragging-divider {
+  cursor: col-resize;
+  user-select: none;
+}

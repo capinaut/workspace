@@ -1,20 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { flaggedInOrder, healthLine, marginMark, sourceLabel } from "@capinaut/client-runtime";
+import {
+  citationsInOrder,
+  flaggedInOrder,
+  healthLine,
+  marginMark,
+  parseViewerQuery,
+  passageOf,
+  sourceLabel,
+  viewerQuery,
+  type ViewerTarget,
+} from "@capinaut/client-runtime";
 import type { AuthorshipRange, Citation, CitationHealth, HealthCounts, NoteAuthor, NoteView } from "@capinaut/contracts";
 import { health as healthTokens } from "@capinaut/tokens";
 import { Kbd } from "./components/Kbd.tsx";
 import { useWatch } from "./connection.tsx";
 import { formatDay, formatTime, harnessName } from "./format.ts";
-import { dossierPath, navigate, sessionPath } from "./router.ts";
+import { useKey } from "./keys.ts";
+import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
+import { Viewer } from "./Viewer.tsx";
 
 /**
  * The reading view (docs/ui/notes-and-citations.md#reading-a-note): the
  * meta line with citation health, the note in a serif column, margin marks
  * from the change record and, on a wide screen, the sources in the margin
- * with what each check found. The document viewer comes next (#33); until
- * then a click finds the source in the margin.
+ * with what each check found. A mark opens its source in the document
+ * viewer beside the note; `?c=s3` in the URL says which.
  */
 export function NoteScreen({ dossierId, path }: { dossierId: string; path: string }) {
   const { state, error } = useWatch((c) => c.watchNote(dossierId, path), `note/${dossierId}/${path}`);
@@ -34,30 +46,54 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
   return <Reading note={note} />;
 }
 
+/** Below this the note is too narrow to read beside the viewer: the viewer becomes the document page. */
+const MIN_NOTE = 380;
+const MIN_VIEWER = 360;
+const WIDTH_KEY = "capinaut.viewerWidth";
+
+const storedWidth = () => {
+  try {
+    const value = Number(localStorage.getItem(WIDTH_KEY));
+    return Number.isFinite(value) && value >= MIN_VIEWER ? value : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 function Reading({ note }: { note: NoteView }) {
-  const [active, setActive] = useState<string | undefined>();
   const citations = useMemo(() => new Map(note.citations.map((c) => [c.id.toLowerCase(), c])), [note.citations]);
   const body = note.text.slice(note.bodyStart);
 
-  const showSource = useCallback((id: string) => {
-    setActive(id);
-    document.getElementById(`source-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, []);
+  // The open citation lives in the URL, so Back works and a link opens it elsewhere.
+  const search = useSearch();
+  const target = useMemo(() => parseViewerQuery(search, note.path), [search, note.path]);
+  const base = notePath(note.dossierId, note.path);
+  const open = useCallback((next: ViewerTarget) => navigate(base + viewerQuery(next, note.path)), [base, note.path]);
+  const close = useCallback(() => navigate(base), [base]);
+  const order = useMemo(() => citationsInOrder(note.citations), [note.citations]);
+  const current = target === undefined ? undefined : (target.from ?? (target.path === note.path ? target.citationId : undefined));
+  const index = current === undefined ? -1 : order.findIndex((c) => c.id === current);
+  const step = useCallback(
+    (delta: 1 | -1) => {
+      if (order.length === 0) return;
+      const next = index < 0 ? (delta > 0 ? 0 : order.length - 1) : (index + delta + order.length) % order.length;
+      open({ path: note.path, citationId: order[next]!.id });
+    },
+    [order, index, open, note.path],
+  );
+  const stepNext = useCallback(() => step(1), [step]);
+  const stepBack = useCallback(() => step(-1), [step]);
+  useKey("j", stepNext);
+  useKey("k", stepBack);
+  useKey("Escape", close, target !== undefined);
 
-  // Review flagged (⇧C): each press goes to the next flagged citation's mark.
+  // Review flagged (⇧C): each press opens the next flagged citation.
   const flagged = useMemo(() => flaggedInOrder(note.citations), [note.citations]);
-  const reviewIndex = useRef(-1);
   const reviewNext = useCallback(() => {
     if (flagged.length === 0) return;
-    reviewIndex.current = (reviewIndex.current + 1) % flagged.length;
-    const citation = flagged[reviewIndex.current]!;
-    const mark = document.querySelector<HTMLElement>(`[data-cite="${CSS.escape(citation.id)}"]`);
-    mark?.scrollIntoView({ block: "center", behavior: "smooth" });
-    mark?.classList.remove("citation-mark-flash");
-    void mark?.offsetWidth;
-    mark?.classList.add("citation-mark-flash");
-    showSource(citation.id);
-  }, [flagged, showSource]);
+    const at = flagged.findIndex((c) => c.id === current);
+    open({ path: note.path, citationId: flagged[(at + 1) % flagged.length]!.id });
+  }, [flagged, current, open, note.path]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || !event.shiftKey || event.key.toLowerCase() !== "c") return;
@@ -68,6 +104,79 @@ function Reading({ note }: { note: NoteView }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [reviewNext]);
+
+  // The paragraph the open citation is in stays tinted; it flashes when the viewer closes.
+  const previous = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    for (const element of document.querySelectorAll(".note-block-active")) element.classList.remove("note-block-active");
+    const id = current ?? previous.current;
+    const mark = id === undefined ? null : document.querySelector<HTMLElement>(`.note-body [data-cite="${CSS.escape(id)}"]`);
+    const block = mark?.closest<HTMLElement>(".note-body li, .note-body tr, .note-body > *");
+    if (current !== undefined) {
+      block?.classList.add("note-block-active");
+      const box = mark?.getBoundingClientRect();
+      if (mark && box && (box.top < 0 || box.bottom > window.innerHeight)) mark.scrollIntoView({ block: "center" });
+    } else if (block) {
+      block.classList.remove("note-block-flash");
+      void block.offsetWidth;
+      block.classList.add("note-block-flash");
+    }
+    previous.current = current;
+  }, [current, note]);
+
+  // The divider: the viewer's width, and the document page when the note would get too narrow.
+  const container = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const element = container.current;
+    if (element === null) return;
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    observer.observe(element);
+    setWidth(element.clientWidth);
+    return () => observer.disconnect();
+  }, []);
+  const [viewerWidth, setViewerWidth] = useState(() => storedWidth() ?? Math.round(window.innerWidth * 0.42));
+  const [pageChosen, setPageChosen] = useState(false);
+  const tooNarrow = width > 0 && width < MIN_NOTE + MIN_VIEWER;
+  const mode: "beside" | "page" = pageChosen || tooNarrow || (width > 0 && width - viewerWidth < MIN_NOTE) ? "page" : "beside";
+  const shownWidth = Math.max(MIN_VIEWER, Math.min(viewerWidth, width - MIN_NOTE));
+  const remember = (value: number) => {
+    setViewerWidth(value);
+    try {
+      localStorage.setItem(WIDTH_KEY, String(Math.round(value)));
+    } catch {
+      // A private window: the width is only for this visit.
+    }
+  };
+  const beside = () => {
+    setPageChosen(false);
+    if (width - viewerWidth < MIN_NOTE) remember(Math.round(width * 0.42));
+  };
+  const drag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const element = container.current;
+    if (element === null) return;
+    // Dragging mustn't select the text it passes over.
+    event.preventDefault();
+    document.body.classList.add("dragging-divider");
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const right = element.getBoundingClientRect().right;
+    const move = (moved: PointerEvent) => {
+      const next = right - moved.clientX;
+      if (element.clientWidth - next < MIN_NOTE) {
+        setPageChosen(true);
+        up();
+        return;
+      }
+      remember(Math.max(MIN_VIEWER, next));
+    };
+    const up = () => {
+      document.body.classList.remove("dragging-divider");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
 
   const components = useMemo<Components>(
     () => ({
@@ -80,8 +189,8 @@ function Reading({ note }: { note: NoteView }) {
             <CitationMark
               citation={citation}
               label={String(children)}
-              active={citation !== undefined && active === citation.id}
-              onShow={() => citation && showSource(citation.id)}
+              active={citation !== undefined && current === citation.id}
+              onShow={() => citation && open({ path: note.path, citationId: citation.id })}
             />
           );
         }
@@ -96,15 +205,16 @@ function Reading({ note }: { note: NoteView }) {
       section: ({ node: _node, children, ...props }) =>
         (props as Record<string, unknown>)["data-footnotes"] !== undefined ? null : <section>{children}</section>,
     }),
-    [citations, active, showSource],
+    [citations, current, open, note.path],
   );
 
   const rehypePlugins = useMemo(() => [marginMarks(note.authorship, note.bodyStart)], [note.authorship, note.bodyStart]);
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
+  const openSource = (id: string) => open({ path: note.path, citationId: id });
 
   return (
-    <div className="flex h-full">
-      <div className="min-w-0 flex-1 overflow-auto">
+    <div ref={container} className="flex h-full">
+      <div className={`min-w-0 flex-1 overflow-auto ${target !== undefined && mode === "page" ? "hidden" : ""}`}>
         <article className="mx-auto max-w-[40rem] px-10 pt-8 pb-24">
           <MetaLine note={note} onReview={reviewNext} />
           <div className="note-body">
@@ -113,20 +223,50 @@ function Reading({ note }: { note: NoteView }) {
             </Markdown>
           </div>
           {sources.length > 0 && (
-            <section className="mt-12 border-t border-line pt-4 xl:hidden" aria-label="Sources">
+            <section className={`mt-12 border-t border-line pt-4 ${target === undefined ? "xl:hidden" : ""}`} aria-label="Sources">
               <h2 className="mb-2 text-[11px] uppercase tracking-wide text-muted">Sources</h2>
-              <Sources sources={sources} active={active} idPrefix="below" />
+              <Sources sources={sources} active={current} idPrefix="below" onOpen={openSource} />
             </section>
           )}
         </article>
       </div>
-      {sources.length > 0 && (
-        <aside className="hidden w-80 shrink-0 overflow-auto border-l border-line px-5 py-8 xl:block" aria-label="Sources">
-          <Sources sources={sources} active={active} idPrefix="source" />
-          <p className="mt-4 text-[11.5px] text-muted">
-            Each figure is checked against the cited page. Opening the document beside the note comes next.
-          </p>
-        </aside>
+      {target !== undefined ? (
+        <>
+          {mode === "beside" && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Drag to resize the viewer"
+              onPointerDown={drag}
+              className="viewer-divider"
+            />
+          )}
+          <div className="min-w-0 shrink-0" style={mode === "page" ? { flex: 1 } : { width: shownWidth }}>
+            <Viewer
+              dossierId={note.dossierId}
+              notePath={note.path}
+              target={target}
+              noteCitation={target.path === note.path ? note.citations.find((c) => c.id === target.citationId) : undefined}
+              position={index >= 0 ? { index, total: order.length } : undefined}
+              mode={mode}
+              onBeside={tooNarrow ? undefined : beside}
+              onPage={() => (mode === "page" ? beside() : setPageChosen(true))}
+              onOpen={open}
+              onStep={step}
+              onClose={close}
+              passage={current === undefined ? undefined : passageOf(body, current)}
+            />
+          </div>
+        </>
+      ) : (
+        sources.length > 0 && (
+          <aside className="hidden w-80 shrink-0 overflow-auto border-l border-line px-5 py-8 xl:block" aria-label="Sources">
+            <Sources sources={sources} active={current} idPrefix="source" onOpen={openSource} />
+            <p className="mt-4 text-[11.5px] text-muted">
+              Each figure is checked against the cited page. Click a mark or a source to open it beside the note; J and K step through them.
+            </p>
+          </aside>
+        )
       )}
     </div>
   );
@@ -220,7 +360,17 @@ function CitationMark({
   );
 }
 
-function Sources({ sources, active, idPrefix }: { sources: ReadonlyArray<Citation>; active: string | undefined; idPrefix: string }) {
+function Sources({
+  sources,
+  active,
+  idPrefix,
+  onOpen,
+}: {
+  sources: ReadonlyArray<Citation>;
+  active: string | undefined;
+  idPrefix: string;
+  onOpen: (id: string) => void;
+}) {
   return (
     <ol className="space-y-3">
       {sources.map((citation) => {
@@ -230,7 +380,8 @@ function Sources({ sources, active, idPrefix }: { sources: ReadonlyArray<Citatio
             key={citation.id}
             id={`${idPrefix}-${citation.id}`}
             title={citation.text}
-            className={`border-l-2 pl-2.5 text-[12.5px] leading-snug ${active === citation.id ? "border-accent" : "border-transparent"}`}
+            onClick={() => onOpen(citation.id)}
+            className={`cursor-pointer border-l-2 pl-2.5 text-[12.5px] leading-snug hover:bg-panel ${active === citation.id ? "border-accent" : "border-transparent"}`}
           >
             <span className="mr-1.5 font-mono font-semibold">{citation.number || "–"}</span>
             <span className={citation.kind === "note" || citation.kind === "analyst" ? "text-analyst" : "text-fg"}>{label.title}</span>

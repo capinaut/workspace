@@ -5,6 +5,8 @@ import {
   DossierNotFound,
   type DossierView,
   type Citation,
+  CitationNotFound,
+  type CitationView,
   type CitationHealth,
   type EvidenceGroup,
   type HealthCounts,
@@ -21,6 +23,7 @@ import {
 import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
 import type { CitationHealthService } from "./citation-health.ts";
+import type { CitationViewer } from "./citation-view.ts";
 import { describeNote, type NoteDescription } from "./notes.ts";
 import { writeDossierFile } from "./research-folder.ts";
 import type { DossierRecord, Stamp, Store } from "./store.ts";
@@ -44,6 +47,13 @@ export interface Workspace {
     path: string,
     resume?: Resume,
   ) => Stream.Stream<SubscriptionEvent<NoteView>, DossierNotFound | NoteNotFound>;
+  /** What the document viewer shows for a citation in a note or calc file. */
+  readonly readCitation: (input: {
+    readonly dossierId: string;
+    readonly path: string;
+    readonly citationId: string;
+    readonly figure?: string | undefined;
+  }) => Effect.Effect<CitationView, DossierNotFound | NoteNotFound | CitationNotFound>;
 }
 
 /** What a Client may open: a note or calc file directly in the Dossier's folder. */
@@ -61,6 +71,8 @@ export interface WorkspaceOptions {
   readonly priceTtlMs?: number;
   /** Citation health; without it, citations carry none. */
   readonly health?: CitationHealthService;
+  /** Reads cited documents for the viewer. */
+  readonly citations?: CitationViewer;
 }
 
 const COUNTED = new Set(["provider", "calc"]);
@@ -322,6 +334,16 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         fetchPrice(record);
         return hub.subscribe(resume);
       },
+
+      readCitation: ({ dossierId, path, citationId, figure }) =>
+        Effect.gen(function* () {
+          if (store.dossier(dossierId) === undefined) return yield* new DossierNotFound({ dossierId });
+          if (!READABLE.test(path) || store.fileText(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
+          const viewer = options.citations;
+          const view = viewer === undefined ? undefined : yield* Effect.promise(() => viewer.read(dossierId, path, citationId, figure));
+          if (view === undefined) return yield* new CitationNotFound({ dossierId, path, citationId });
+          return view;
+        }),
 
       watchNote: (dossierId, path, resume) => {
         const record = store.dossier(dossierId);
