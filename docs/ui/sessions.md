@@ -17,14 +17,15 @@
   - **Results** shows each Playbook's evidence note with citation health. Several rows can be "writing" at once.
   - It also shows what's been collected so far: notes, calcs, open questions and contradictions.
   - **Draft a Thesis** appears once the Method completes.
-- **Needs you** (questions and approvals) shows at the top of Results and as a badge in the sidebar's live list. It never goes to the Inbox.
+- **Needs you** (the harness's questions about the research) shows at the top of Results and as a badge in the sidebar's live list. It never goes to the Inbox.
 
 ## Steering
 
 - **Steering in v1 is Answer, Message and Stop.** A message is handled after the current step. There is no pause, edit or rewind; rewinding comes after v1 in [Pause, rewind or fork a research run](https://github.com/capinaut/workspace/issues/20).
-- **Permissions by default:**
-  - Data Provider tools, and writes inside that company's Dossier, run without asking.
-  - Shell, web, and files outside the Dossier ask, through the same card as a question.
+- **Permissions by default** (changed while building slice 1: the analyst wants to be asked about the research, not about tools):
+  - Tool calls run without asking: Data Provider tools, reading files, the web and the shell.
+  - Writes inside that company's Dossier run. Writes elsewhere in the research folder and to analyst-only files (`thesis.md`, `decisions/`, `history/`, `field-notes/`) are refused, and private Field Notes are never read.
+  - Needs you holds the harness's questions about the research.
 
 ## Method grid
 

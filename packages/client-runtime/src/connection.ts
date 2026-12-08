@@ -15,6 +15,15 @@ import {
   type HostStatus,
   type DataProvidersNotSetUp,
   type ProvidersFailed,
+  type Answer,
+  type HarnessId,
+  type HarnessNotReady,
+  type MethodNotFound,
+  type SessionListView,
+  type SessionNotFound,
+  type SessionOptions,
+  type SessionStateConflict,
+  type SessionView,
   type Resume,
   type SidebarView,
   type SubscriptionEvent,
@@ -73,6 +82,28 @@ export interface HostConnection {
   readonly setPinned: (dossierId: string, pinned: boolean) => Promise<Result<void, DossierNotFound | Disconnected>>;
   readonly watchSidebar: () => Watch<SidebarView, never>;
   readonly watchDossier: (dossierId: string) => Watch<DossierView, DossierNotFound>;
+  readonly sessionOptions: (dossierId: string) => Promise<Result<SessionOptions, DossierNotFound | Disconnected>>;
+  readonly startSession: (input: {
+    readonly dossierId: string;
+    readonly methodPath: string;
+    readonly harness: HarnessId;
+  }) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | MethodNotFound | HarnessNotReady | Disconnected>>;
+  readonly answer: (
+    sessionId: string,
+    needId: string,
+    answer: Answer,
+  ) => Promise<Result<void, SessionNotFound | SessionStateConflict | Disconnected>>;
+  readonly message: (
+    sessionId: string,
+    text: string,
+  ) => Promise<Result<void, SessionNotFound | SessionStateConflict | HarnessNotReady | Disconnected>>;
+  readonly stopSession: (sessionId: string) => Promise<Result<void, SessionNotFound | Disconnected>>;
+  readonly resumeSession: (
+    sessionId: string,
+    when: "now" | "reset",
+  ) => Promise<Result<void, SessionNotFound | SessionStateConflict | HarnessNotReady | Disconnected>>;
+  readonly watchSessions: () => Watch<SessionListView, never>;
+  readonly watchSession: (sessionId: string) => Watch<SessionView, SessionNotFound>;
 }
 
 export interface ConnectOptions {
@@ -302,6 +333,17 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     watchSidebar: () => watch<SidebarView, never>("sidebar", (client, resume) => client["sidebar.watch"]({ resume })),
     watchDossier: (dossierId) =>
       watch<DossierView, DossierNotFound>(`dossier/${dossierId}`, (client, resume) => client["dossier.watch"]({ dossierId, resume })),
+    sessionOptions: (dossierId) => read((client) => client["session.options"]({ dossierId })),
+    startSession: (input) => command((client, payload) => client["session.start"](payload), { ...input }),
+    answer: (sessionId, needId, answer) =>
+      command((client, payload) => client["session.answer"](payload), { sessionId, needId, answer }),
+    message: (sessionId, text) => command((client, payload) => client["session.message"](payload), { sessionId, text }),
+    stopSession: (sessionId) => command((client, payload) => client["session.stop"](payload), { sessionId }),
+    resumeSession: (sessionId, when) =>
+      command((client, payload) => client["session.resume"](payload), { sessionId, when }),
+    watchSessions: () => watch<SessionListView, never>("sessions", (client, resume) => client["session.list"]({ resume })),
+    watchSession: (sessionId) =>
+      watch<SessionView, SessionNotFound>(`session/${sessionId}`, (client, resume) => client["session.watch"]({ sessionId, resume })),
   };
 };
 

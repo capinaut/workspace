@@ -13,3 +13,4 @@ export {
 export { connectionLabel, connectionShortLabel } from "./display.ts";
 export { checkSession, memorySessionStore, signIn, tokenFromHash, type SessionStore } from "./sign-in.ts";
 export { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } from "./subscription-state.ts";
+export { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "./answer-draft.ts";

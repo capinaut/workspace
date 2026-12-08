@@ -1,10 +1,12 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import type { DossierView } from "@capinaut/contracts";
 import { health } from "@capinaut/tokens";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection, useWatch } from "./connection.tsx";
 import { useKey } from "./keys.ts";
+import { NewSession } from "./NewSession.tsx";
 import { dossierPath, navigate } from "./router.ts";
+import { SessionList } from "./SessionList.tsx";
 
 /**
  * A Dossier in slice 1: the header, the key-facts strip, and the Evidence
@@ -13,6 +15,9 @@ import { dossierPath, navigate } from "./router.ts";
 export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence" | "sessions" }) {
   const { state, error } = useWatch((c) => c.watchDossier(dossierId), dossierId);
   const dossier = state.value;
+  const [running, setRunning] = useState(false);
+  const openRun = useCallback(() => setRunning(true), []);
+  useKey("r", openRun, dossier !== undefined && !running);
 
   if (error !== undefined) {
     return (
@@ -26,7 +31,7 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence"
 
   return (
     <div className="flex h-full flex-col">
-      <Header dossier={dossier} />
+      <Header dossier={dossier} onRun={openRun} />
       <KeyFacts dossier={dossier} />
       <nav className="flex shrink-0 gap-4 border-b border-line px-6" aria-label="Dossier">
         <Tab active={tab === "evidence"} onClick={() => navigate(dossierPath(dossier.id))}>
@@ -39,17 +44,32 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence"
       <div className="flex-1 overflow-auto px-6 py-6">
         {tab === "evidence" ? (
           <Empty title="No evidence notes yet">
-            Run a Method on {dossier.name} and each Playbook’s evidence note shows up here, with its citation health.
+            Run a Method on {dossier.name} (<Kbd>R</Kbd>) and each Playbook’s evidence note shows up here, with its citation health.
           </Empty>
         ) : (
-          <Empty title="No sessions for this company yet">Harness sessions run on {dossier.name} are listed here.</Empty>
+          <DossierSessions dossierId={dossier.id} name={dossier.name} />
         )}
       </div>
+      {running && <NewSession dossier={dossier} onClose={() => setRunning(false)} />}
     </div>
   );
 }
 
-function Header({ dossier }: { dossier: DossierView }) {
+function DossierSessions({ dossierId, name }: { dossierId: string; name: string }) {
+  const list = useWatch((c) => c.watchSessions(), "sessions").state.value;
+  const sessions = list?.sessions.filter((s) => s.dossierId === dossierId) ?? [];
+  if (list === undefined) return null;
+  if (sessions.length === 0) {
+    return (
+      <Empty title="No sessions for this company yet">
+        Run a Method (<Kbd>R</Kbd>) and the Harness sessions run on {name} are listed here.
+      </Empty>
+    );
+  }
+  return <SessionList sessions={sessions} showCompany={false} />;
+}
+
+function Header({ dossier, onRun }: { dossier: DossierView; onRun: () => void }) {
   const connection = useConnection();
   const togglePin = useCallback(() => {
     void connection.setPinned(dossier.id, !dossier.pinned);
@@ -67,14 +87,23 @@ function Header({ dossier }: { dossier: DossierView }) {
           ))}
         </p>
       </div>
-      <button
-        type="button"
-        onClick={togglePin}
-        aria-pressed={dossier.pinned}
-        className="flex h-7 shrink-0 items-center gap-2 rounded border border-line bg-panel px-2.5 hover:bg-selected"
-      >
-        {dossier.pinned ? "Pinned" : "Pin"} <Kbd>P</Kbd>
-      </button>
+      <div className="flex shrink-0 gap-2">
+        <button
+          type="button"
+          onClick={togglePin}
+          aria-pressed={dossier.pinned}
+          className="flex h-7 items-center gap-2 rounded border border-line bg-panel px-2.5 hover:bg-selected"
+        >
+          {dossier.pinned ? "Pinned" : "Pin"} <Kbd>P</Kbd>
+        </button>
+        <button
+          type="button"
+          onClick={onRun}
+          className="flex h-7 items-center gap-2 rounded bg-fg px-2.5 font-medium text-bg hover:opacity-90"
+        >
+          Run a Method <kbd className="rounded border border-bg/30 px-1 font-mono text-[10.5px]">R</kbd>
+        </button>
+      </div>
     </header>
   );
 }

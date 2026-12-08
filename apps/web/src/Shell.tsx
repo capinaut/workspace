@@ -5,7 +5,9 @@ import { useWatch } from "./connection.tsx";
 import { Dossier } from "./Dossier.tsx";
 import { paletteKey, usePaletteKey } from "./keys.ts";
 import { Palette } from "./Palette.tsx";
-import { dossierPath, navigate, parseRoute, usePathname, type Route } from "./router.ts";
+import { dossierPath, navigate, parseRoute, sessionPath, usePathname, type Route } from "./router.ts";
+import { SessionScreen } from "./Session.tsx";
+import { NeedsBadge, SessionList } from "./SessionList.tsx";
 
 /**
  * The compact shell: sidebar, breadcrumb top bar, main area. Slice 1 has
@@ -27,8 +29,10 @@ export function Shell({ snapshot }: { snapshot: ConnectionSnapshot }) {
         <main className="min-h-0 flex-1 overflow-auto">
           {route.name === "dossier" ? (
             <Dossier dossierId={route.dossierId} tab={route.tab} />
+          ) : route.name === "session" ? (
+            <SessionScreen sessionId={route.sessionId} tab={route.tab} />
           ) : (
-            <SessionsEmpty />
+            <SessionsPlace />
           )}
         </main>
       </div>
@@ -39,6 +43,10 @@ export function Shell({ snapshot }: { snapshot: ConnectionSnapshot }) {
 
 function Sidebar({ snapshot, route, onFind }: { snapshot: ConnectionSnapshot; route: Route; onFind: () => void }) {
   const sidebar = useWatch((c) => c.watchSidebar(), "sidebar").state.value;
+  const list = useWatch((c) => c.watchSessions(), "sessions").state.value;
+  const needsYou = list?.sessions.reduce((sum, s) => sum + s.needsYou, 0) ?? 0;
+  // The live list: what's running, waiting or stopped by a limit.
+  const active = list?.sessions.filter((s) => s.status === "running" || s.status === "queued" || s.status === "limit") ?? [];
   return (
     <nav className="flex w-56 shrink-0 flex-col border-r border-line bg-panel">
       <div className="px-4 pt-3 pb-2 text-[13px] font-semibold tracking-tight">Capinaut</div>
@@ -53,7 +61,12 @@ function Sidebar({ snapshot, route, onFind }: { snapshot: ConnectionSnapshot; ro
         </button>
       </div>
       <ul className="px-2">
-        <NavItem active={route.name === "sessions"} onClick={() => navigate("/")} icon={<SessionsIcon />}>
+        <NavItem
+          active={route.name === "sessions"}
+          onClick={() => navigate("/")}
+          icon={<SessionsIcon />}
+          badge={needsYou > 0 ? <NeedsBadge count={needsYou} /> : undefined}
+        >
           Sessions
         </NavItem>
       </ul>
@@ -74,13 +87,50 @@ function Sidebar({ snapshot, route, onFind }: { snapshot: ConnectionSnapshot; ro
           </ul>
         </>
       )}
+      {list !== undefined && active.length > 0 && (
+        <>
+          <div className="px-4 pt-4 pb-1 text-[11px] uppercase tracking-wide text-muted">
+            Sessions · {list.slots.used} of {list.slots.cap} slots
+          </div>
+          <ul className="px-2">
+            {active.map((s) => (
+              <NavItem
+                key={s.id}
+                active={route.name === "session" && route.sessionId === s.id}
+                onClick={() => navigate(sessionPath(s.id))}
+                icon={<span className="w-12 shrink-0 truncate font-mono text-[11.5px] text-muted">{s.ticker ?? s.dossierId}</span>}
+                badge={
+                  s.needsYou > 0 ? (
+                    <NeedsBadge count={s.needsYou} />
+                  ) : s.status !== "running" ? (
+                    <span className="shrink-0 text-[11px] text-muted">{s.status === "queued" ? "queued" : "limit"}</span>
+                  ) : (
+                    <span className="shrink-0 text-[11px] text-muted">
+                      {s.playbooksDone}/{s.playbooksTotal}
+                    </span>
+                  )
+                }
+              >
+                {s.methodName}
+              </NavItem>
+            ))}
+          </ul>
+          {list.queuePaused && <p className="px-4 pt-1 text-[11.5px] text-to-check">Queue paused by a usage limit</p>}
+        </>
+      )}
       <div className="flex-1" />
       <Footer snapshot={snapshot} />
     </nav>
   );
 }
 
-function NavItem(props: { active: boolean; onClick: () => void; icon: React.ReactNode; children: React.ReactNode }) {
+function NavItem(props: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  badge?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <li>
       <a
@@ -93,7 +143,8 @@ function NavItem(props: { active: boolean; onClick: () => void; icon: React.Reac
         className={`flex h-7 items-center gap-2 rounded px-2 ${props.active ? "bg-selected text-fg" : "text-fg hover:bg-selected"}`}
       >
         {props.icon}
-        <span className="truncate">{props.children}</span>
+        <span className="flex-1 truncate">{props.children}</span>
+        {props.badge}
       </a>
     </li>
   );
@@ -104,6 +155,8 @@ function TopBar({ route }: { route: Route }) {
     <header className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line px-4 text-muted">
       {route.name === "dossier" ? (
         <DossierCrumbs dossierId={route.dossierId} tab={route.tab} />
+      ) : route.name === "session" ? (
+        <SessionCrumbs sessionId={route.sessionId} />
       ) : (
         <span className="text-fg">Sessions</span>
       )}
@@ -124,6 +177,26 @@ function DossierCrumbs({ dossierId, tab }: { dossierId: string; tab: "evidence" 
           <span className="text-fg">Sessions</span>
         </>
       )}
+    </>
+  );
+}
+
+function SessionCrumbs({ sessionId }: { sessionId: string }) {
+  const session = useWatch((c) => c.watchSession(sessionId), `session/${sessionId}`).state.value;
+  return (
+    <>
+      <a
+        href="/"
+        onClick={(event) => {
+          event.preventDefault();
+          navigate("/");
+        }}
+        className="hover:text-fg"
+      >
+        Sessions
+      </a>
+      <span aria-hidden>/</span>
+      <span className="truncate text-fg">{session ? `${session.dossierName} · ${session.methodName}` : "…"}</span>
     </>
   );
 }
@@ -157,6 +230,24 @@ function DisconnectedBanner({ snapshot }: { snapshot: ConnectionSnapshot }) {
         !
       </span>
       <span>{connectionLabel(snapshot)}. Trying to reconnect; this page picks up where it left off.</span>
+    </div>
+  );
+}
+
+function SessionsPlace() {
+  const list = useWatch((c) => c.watchSessions(), "sessions").state.value;
+  if (list === undefined) return null;
+  if (list.sessions.length === 0) return <SessionsEmpty />;
+  return (
+    <div className="px-6 py-5">
+      <div className="mb-3 flex items-baseline justify-between">
+        <h1 className="text-[15px] font-semibold">Sessions</h1>
+        <span className="text-muted">
+          {list.slots.used} of {list.slots.cap} slots in use{list.slots.queued > 0 ? ` · ${list.slots.queued} queued` : ""}
+          {list.queuePaused ? " · queue paused by a usage limit" : ""}
+        </span>
+      </div>
+      <SessionList sessions={list.sessions} />
     </div>
   );
 }

@@ -14,6 +14,23 @@ import {
   WatchDossierPayload,
 } from "./dossier.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
+import {
+  AnswerPayload,
+  HarnessNotReady,
+  MessagePayload,
+  MethodNotFound,
+  ResumeSessionPayload,
+  SessionEvent,
+  SessionId,
+  SessionListEvent,
+  SessionNotFound,
+  SessionOptions,
+  SessionOptionsPayload,
+  SessionStateConflict,
+  StartSessionPayload,
+  StopSessionPayload,
+  WatchSessionPayload,
+} from "./session.ts";
 import { SubscribePayload } from "./subscription.ts";
 
 // Reads
@@ -54,6 +71,49 @@ export const SetPinnedRpc = Rpc.make("dossier.setPinned", {
   error: DossierNotFound,
 });
 
+// Harness sessions
+export const SessionOptionsRpc = Rpc.make("session.options", {
+  payload: SessionOptionsPayload,
+  success: SessionOptions,
+  error: DossierNotFound,
+});
+export const SessionListRpc = Rpc.make("session.list", {
+  payload: SubscribePayload,
+  success: SessionListEvent,
+  stream: true,
+});
+export const SessionRpc = Rpc.make("session.watch", {
+  payload: WatchSessionPayload,
+  success: SessionEvent,
+  error: SessionNotFound,
+  stream: true,
+});
+export const StartSessionRpc = Rpc.make("session.start", {
+  payload: StartSessionPayload,
+  success: Schema.Struct({ sessionId: SessionId }),
+  error: Schema.Union([DossierNotFound, MethodNotFound, HarnessNotReady]),
+});
+export const AnswerRpc = Rpc.make("session.answer", {
+  payload: AnswerPayload,
+  success: Schema.Void,
+  error: Schema.Union([SessionNotFound, SessionStateConflict]),
+});
+export const MessageRpc = Rpc.make("session.message", {
+  payload: MessagePayload,
+  success: Schema.Void,
+  error: Schema.Union([SessionNotFound, SessionStateConflict, HarnessNotReady]),
+});
+export const StopSessionRpc = Rpc.make("session.stop", {
+  payload: StopSessionPayload,
+  success: Schema.Void,
+  error: SessionNotFound,
+});
+export const ResumeSessionRpc = Rpc.make("session.resume", {
+  payload: ResumeSessionPayload,
+  success: Schema.Void,
+  error: Schema.Union([SessionNotFound, SessionStateConflict, HarnessNotReady]),
+});
+
 /** Everything a Client can ask of a Host, over one WebSocket. */
 export class HostRpcs extends RpcGroup.make(
   HostInfoRpc,
@@ -63,4 +123,12 @@ export class HostRpcs extends RpcGroup.make(
   DossierRpc,
   CreateDossierRpc,
   SetPinnedRpc,
+  SessionOptionsRpc,
+  SessionListRpc,
+  SessionRpc,
+  StartSessionRpc,
+  AnswerRpc,
+  MessageRpc,
+  StopSessionRpc,
+  ResumeSessionRpc,
 ) {}
