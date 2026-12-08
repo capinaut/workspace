@@ -1,0 +1,21 @@
+{
+  "name": "@capinaut/host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The headless Host: the engine as a command line, serving the web UI to a browser on this machine",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "capinaut-host": "src/cli.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@capinaut/engine": "0.1.0"
+  }
+}

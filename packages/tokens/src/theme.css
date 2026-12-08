@@ -1,0 +1,40 @@
+/* Capinaut design tokens as CSS custom properties. Keep in step with index.ts. */
+:root {
+  color-scheme: light dark;
+  --cp-bg: #fbfbfc;
+  --cp-panel: #f3f4f6;
+  --cp-panel-2: #ebedf0;
+  --cp-line: #e1e3e7;
+  --cp-fg: #16181d;
+  --cp-muted: #6b7280;
+  --cp-accent: #4f56d6;
+  --cp-accent-bg: #e8e9fd;
+  --cp-selected: #eceef3;
+  --cp-analyst: #8a3fd1;
+  --cp-verified: #6b7280;
+  --cp-to-check: #b26b00;
+  --cp-broken: #d03838;
+  --cp-font-ui: "Inter Variable", system-ui, sans-serif;
+  --cp-font-read: "Newsreader Variable", Georgia, serif;
+  --cp-font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --cp-size-ui: 13px;
+  --cp-size-read: 18.5px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cp-bg: #0c0d0f;
+    --cp-panel: #131418;
+    --cp-panel-2: #1a1c21;
+    --cp-line: #24262c;
+    --cp-fg: #e4e5e8;
+    --cp-muted: #868b95;
+    --cp-accent: #8b93ff;
+    --cp-accent-bg: #22244a;
+    --cp-selected: #1d1f26;
+    --cp-analyst: #c58bff;
+    --cp-verified: #868b95;
+    --cp-to-check: #e5a83b;
+    --cp-broken: #f06a6a;
+  }
+}

@@ -8,7 +8,7 @@ Website: [capinaut.com](https://capinaut.com)
 
 ## Status
 
-**Founding spec, first code.** The spec is accepted; the first package, the gateway, is in progress.
+**Founding spec, first code.** The spec is accepted. The gateway is in progress, and slice 1 of the Workspace is being built ([#27](https://github.com/capinaut/workspace/issues/27)).
 
 - [SPEC.md](SPEC.md): the founding spec: principles, research flow, architecture, plugins, protocol, v1 scope, governance, build order, open questions.
 - [GLOSSARY.md](GLOSSARY.md): the domain vocabulary.
@@ -18,17 +18,34 @@ The spec was worked out in the wayfinder map [CeeWire/ceewire-app#472](https://g
 
 ## Code
 
-An npm workspaces monorepo (`packages/*`), TypeScript run directly by Node.js 22.18+ (type stripping; no build step yet).
+An npm workspaces monorepo (`apps/*`, `packages/*`). TypeScript runs directly in Node.js 22.18+ (type stripping); only the web UI has a build step. The layout is described in [docs/ui/codebase.md](docs/ui/codebase.md).
 
 | Package | What it is |
 |---|---|
-| [`packages/gateway`](packages/gateway) | The gateway (spec §3.10): one local Data Provider in front of all of the user's providers. Holds the keys, namespaces ids across providers, records every result in a provenance log, and offers the `calc` tool that writes the Dossier's calculation ledger. |
+| [`apps/host`](apps/host) | The headless Host: the engine as a command line, `capinaut-host`. |
+| [`apps/web`](apps/web) | The web UI (Vite, React, Tailwind v4, React Compiler). A Host serves it to the browser. |
+| [`packages/contracts`](packages/contracts) | The one typed Client–Host contract: Effect Schema shapes and the RPC group. |
+| [`packages/client-runtime`](packages/client-runtime) | What every Client shares: sign-in, the connection, snapshot and numbered updates, resume, request ids, display wording. |
+| [`packages/tokens`](packages/tokens) | Colours, type and health symbols, shared by the web UI and the iPhone app. |
+| [`packages/engine`](packages/engine) | The Host engine. It serves the contract over one WebSocket and holds the devices allowed in. |
+| [`packages/gateway`](packages/gateway) | The gateway (spec §3.10): one local Data Provider in front of all of the user's providers. It holds the keys, namespaces ids across providers, records every result in a provenance log, and offers the `calc` tool that writes the Dossier's calculation ledger. |
 
 ```sh
 npm install
 npm run typecheck
 npm test
 ```
+
+### Run a Host
+
+```sh
+npm run build   # the web UI, once and after UI changes
+npm run host    # prints a one-time link; open it in a browser on this machine
+```
+
+The Host listens on `127.0.0.1` only. Each link works once, within an hour. For another browser, run `node apps/host/src/cli.ts link` while the Host runs. The Host keeps its identity and the devices allowed in under `~/.capinaut/host` (change it with `--data-dir`).
+
+To work on the UI with hot reload, keep the Host running and start `npm run dev -w @capinaut/web`. Vite passes the API and the WebSocket through to the Host. Open the Host's link with Vite's port in place of the Host's.
 
 ## Disclosure
 

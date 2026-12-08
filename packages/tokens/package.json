@@ -1,0 +1,18 @@
+{
+  "name": "@capinaut/tokens",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Colours, type and symbols every Client shares: one accent, purple for the analyst's writing, citation health as a symbol and a colour",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./theme.css": "./src/theme.css"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\""
+  }
+}
