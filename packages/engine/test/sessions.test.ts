@@ -1,0 +1,337 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import type { SessionView } from "@capinaut/contracts";
+import { makeClaudeCode } from "../src/harness/claude-code.ts";
+import { makeSessions, type Sessions } from "../src/sessions.ts";
+import { openStore, type Store } from "../src/store.ts";
+
+const FAKE = join(import.meta.dirname, "fixtures", "fake-claude.ts");
+const temp = (name: string) => mkdtempSync(join(tmpdir(), `capinaut-${name}-`));
+const analyst = { deviceId: "dev-1", requestId: "r_0123456789abcdef" };
+
+const capitalNote = [
+  "---",
+  "kind: note",
+  "company: MICB",
+  'playbook: "Capital, Leverage & Solvency"',
+  "---",
+  "CET1 was 18.2%[^s1].",
+  "",
+  "## Open questions",
+  "",
+  "- Why did RWA fall?",
+  "",
+  "## Contradictions",
+  "",
+  "None found.",
+  "",
+  "[^s1]: provider=ceewire; doc=doc_1; as_of=2026-11-21; redistribution=allowed; origin=as_filed",
+].join("\n");
+
+interface Fixture {
+  readonly store: Store;
+  readonly sessions: Sessions;
+  readonly dataDir: string;
+  readonly researchFolder: string;
+  readonly log: string;
+  readonly reopen: () => Promise<Sessions>;
+}
+
+const setUp = async (
+  options: { script?: unknown[]; resumeScript?: unknown[]; cap?: number; signedOut?: boolean } = {},
+): Promise<Fixture> => {
+  const dataDir = temp("host");
+  const researchFolder = temp("research");
+  mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });
+  writeFileSync(
+    join(researchFolder, "methods", "banks-short.md"),
+    '---\nkind: method\nname: "Banks short"\nplaybooks:\n  - playbooks/capital.md\n  - playbooks/valuation.md\n---\n',
+  );
+  writeFileSync(join(researchFolder, "methods", "playbooks", "capital.md"), '---\nkind: playbook\nname: "Capital, Leverage & Solvency"\n---\n');
+  writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), '---\nkind: playbook\nname: "Valuation"\n---\n');
+  const gatewayConfigPath = join(dataDir, "gateway.json");
+  writeFileSync(gatewayConfigPath, "{}");
+  const log = join(dataDir, "claude-argv.jsonl");
+  const store = await openStore(dataDir);
+  store.createDossier(
+    {
+      id: "MICB",
+      name: "Moldindconbank",
+      issuerIds: ["ceewire:iss_1"],
+      listings: [{ listingId: "ceewire:lst_1", mic: "XMOL", ticker: "MICB" }],
+      primaryListingId: "ceewire:lst_1",
+      createdAt: "2026-12-08T10:00:00.000Z",
+    },
+    analyst,
+  );
+  const open = () =>
+    makeSessions({
+      dataDir,
+      researchFolder,
+      hostName: "studio-mac",
+      store,
+      harness: makeClaudeCode({
+        command: [process.execPath, FAKE],
+        env: {
+          ...process.env,
+          FAKE_CLAUDE_SCRIPT: JSON.stringify(options.script ?? []),
+          ...(options.resumeScript ? { FAKE_CLAUDE_RESUME_SCRIPT: JSON.stringify(options.resumeScript) } : {}),
+          FAKE_CLAUDE_LOG: log,
+          ...(options.signedOut ? { FAKE_CLAUDE_SIGNED_OUT: "1" } : {}),
+        },
+      }),
+      gatewayConfigPath,
+      gatewayCommand: ["capinaut-gateway"],
+      ...(options.cap !== undefined ? { cap: options.cap } : {}),
+    });
+  const sessions = await open();
+  return { store, sessions, dataDir, researchFolder, log, reopen: open };
+};
+
+const start = (sessions: Sessions) =>
+  Effect.runPromise(sessions.start({ dossierId: "MICB", methodPath: "methods/banks-short.md", harness: "claude-code" }, analyst)).then(
+    (r) => r.sessionId,
+  );
+
+const waitFor = async <A>(read: () => A | undefined | false, what: string, ms = 8000): Promise<A> => {
+  const until = Date.now() + ms;
+  for (;;) {
+    const value = read();
+    if (value !== undefined && value !== false) return value;
+    if (Date.now() > until) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+
+const view = (sessions: Sessions, id: string) => sessions.view(id)!;
+const statusIs = (sessions: Sessions, id: string, status: SessionView["status"]) =>
+  waitFor(() => view(sessions, id).status === status && view(sessions, id), `status ${status}`);
+
+test("a deep dive runs the Method; Data Provider calls and Dossier writes need no one; notes show under Results", async (t) => {
+  const { sessions, researchFolder, log } = await setUp({
+    script: [
+      { usage: 0.41 },
+      { text: "Plan: capital first, then valuation." },
+      { tool: "mcp__capinaut__get_facts", input: { issuer_id: "ceewire:iss_1", concepts: ["CET1"] }, output: '{"facts":[]}' },
+      {
+        tool: "Write",
+        input: { file_path: "dossiers/MICB/notes/2026-12-08-capital.md" },
+        writeFile: { path: "dossiers/MICB/notes/2026-12-08-capital.md", content: capitalNote },
+      },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  assert.match(id, /^s_/);
+  const done = await statusIs(sessions, id, "finished");
+
+  assert.equal(done.methodName, "Banks short");
+  assert.equal(done.dossierName, "Moldindconbank");
+  assert.deepEqual(
+    done.playbooks.map((p) => [p.name, p.state, p.citations]),
+    [
+      ["Capital, Leverage & Solvency", "written", 1],
+      ["Valuation", "waiting", 0],
+    ],
+  );
+  assert.equal(done.playbooks[0]?.notePath, "dossiers/MICB/notes/2026-12-08-capital.md");
+  assert.deepEqual(done.collected, { notes: 1, calcs: 0, citations: 1, openQuestions: 1, contradictions: 0 });
+  assert.deepEqual(done.needs, []);
+  assert.deepEqual(
+    done.transcript.map((e) => (e._tag === "Tool" ? `${e._tag}:${e.name}:${e.status}` : e._tag)),
+    ["Analyst", "Text", "Tool:mcp__capinaut__get_facts:ok", "Tool:Write:ok", "Notice"],
+  );
+  assert.deepEqual(done.usage, { inputTokens: 115, outputTokens: 20, costUsd: 0.01 });
+
+  // claude ran in the research folder with only the Host's Data Providers.
+  const [run] = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.argv.includes("-p"));
+  assert.equal(run.cwd, researchFolder);
+  assert.equal(run.argv.includes("--strict-mcp-config"), true);
+  const mcp = JSON.parse(readFileSync(run.argv[run.argv.indexOf("--mcp-config") + 1], "utf8"));
+  assert.deepEqual(Object.keys(mcp.mcpServers), ["capinaut"]);
+
+  // The usage window claude reported shows in the dialog.
+  const options = await Effect.runPromise(sessions.options("MICB"));
+  assert.equal(options.harness.state, "ready");
+  assert.equal(options.harness.windowUsed, 0.41);
+  assert.deepEqual(options.slots, { used: 0, cap: 3, queued: 0 });
+  assert.deepEqual(options.methods.map((m) => m.name), ["Banks short"]);
+});
+
+test("shell and web wait for the analyst: Allow lets one through, Deny refuses the other", async (t) => {
+  const { sessions } = await setUp({
+    script: [
+      { tool: "Bash", input: { command: "curl https://example.com/report.pdf" }, output: "fetched" },
+      { tool: "WebFetch", input: { url: "https://example.com" } },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+
+  const first = await waitFor(() => view(sessions, id).needs[0], "the first approval");
+  assert.equal(first._tag, "Approval");
+  assert.equal(first._tag === "Approval" && first.detail, "curl https://example.com/report.pdf");
+  assert.equal(first.playbook, "Capital, Leverage & Solvency");
+  assert.equal(sessions.list().sessions[0]?.needsYou, 1);
+  await Effect.runPromise(sessions.answer(id, first.id, { _tag: "Allow" }, analyst));
+
+  const second = await waitFor(() => view(sessions, id).needs.find((n) => n.id !== first.id), "the second approval");
+  await Effect.runPromise(sessions.answer(id, second.id, { _tag: "Deny", reason: "Use the provider." }, analyst));
+  const done = await statusIs(sessions, id, "finished");
+  const tools = done.transcript.filter((e) => e._tag === "Tool");
+  assert.deepEqual(tools.map((e) => e._tag === "Tool" && e.status), ["ok", "denied"]);
+  const decisions = done.transcript.filter((e) => e._tag === "Analyst").slice(1);
+  assert.deepEqual(decisions.map((e) => e._tag === "Analyst" && [e.text, e.deviceId]), [
+    ["Allowed: Run a shell command", "dev-1"],
+    ["Declined: Fetch a web page (Use the provider.)", "dev-1"],
+  ]);
+
+  // An answered card can't be answered twice.
+  const again = await Effect.runPromiseExit(sessions.answer(id, first.id, { _tag: "Allow" }, analyst));
+  assert.equal(Exit.isFailure(again), true);
+});
+
+test("a question shows as Needs you and the analyst's answer goes back to the harness", async (t) => {
+  const { sessions } = await setUp({
+    script: [{ question: { question: "Which share count?", header: "Shares", options: [{ label: "Basic" }, { label: "Diluted" }] } }],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  const need = await waitFor(() => view(sessions, id).needs[0], "the question");
+  assert.equal(need._tag, "Question");
+  assert.deepEqual(need._tag === "Question" && need.questions[0]?.options.map((o) => o.label), ["Basic", "Diluted"]);
+  await Effect.runPromise(sessions.answer(id, need.id, { _tag: "Answers", answers: { "Which share count?": "Diluted" } }, analyst));
+  const done = await statusIs(sessions, id, "finished");
+  assert.equal(done.transcript.some((e) => e._tag === "Text" && e.text === "Answer: Diluted"), true);
+  assert.equal(done.transcript.some((e) => e._tag === "Analyst" && e.text === "Answered: Which share count? → Diluted"), true);
+});
+
+test("analyst-only files are refused without asking", async (t) => {
+  const { sessions, researchFolder } = await setUp({
+    script: [
+      {
+        tool: "Write",
+        input: { file_path: "dossiers/MICB/thesis.md" },
+        writeFile: { path: "dossiers/MICB/thesis.md", content: "verdict: buy" },
+      },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  const done = await statusIs(sessions, id, "finished");
+  assert.equal(existsSync(join(researchFolder, "dossiers/MICB/thesis.md")), false);
+  assert.equal(done.transcript.some((e) => e._tag === "Tool" && e.status === "denied"), true);
+});
+
+test("a message to a finished session continues it in the same harness session", async (t) => {
+  const { sessions, log } = await setUp({ script: [{ text: "All done." }] });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await statusIs(sessions, id, "finished");
+  await Effect.runPromise(sessions.message(id, "And the dividend policy?", analyst));
+  await waitFor(() => view(sessions, id).transcript.some((e) => e._tag === "Text" && e.text === "Heard: And the dividend policy?"), "the reply");
+  await statusIs(sessions, id, "finished");
+
+  const runs = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.argv.includes("-p"));
+  assert.equal(runs.length, 2);
+  const harnessSessionId = runs[1].argv[runs[1].argv.indexOf("--resume") + 1];
+  assert.equal(typeof harnessSessionId, "string");
+  assert.equal(runs[0].argv.includes("--resume"), false);
+});
+
+test("Stop ends a running session and frees its slot", async (t) => {
+  const { sessions } = await setUp({ script: [{ wait: "interrupt" }] });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await waitFor(() => view(sessions, id).transcript.some((e) => e._tag === "Text"), "the session to start working");
+  assert.equal(sessions.list().slots.used, 1);
+  await Effect.runPromise(sessions.stop(id, analyst));
+  assert.equal(view(sessions, id).status, "stopped");
+  await waitFor(() => sessions.list().slots.used === 0, "the slot to free");
+  assert.equal(view(sessions, id).status, "stopped");
+});
+
+test("beyond the cap a session queues, and starts when a slot frees", async (t) => {
+  const { sessions } = await setUp({ script: [{ wait: "interrupt" }], cap: 2 });
+  t.after(() => sessions.close());
+  const a = await start(sessions);
+  const b = await start(sessions);
+  const c = await start(sessions);
+  assert.deepEqual([a, b, c].map((id) => view(sessions, id).status), ["running", "running", "queued"]);
+  assert.deepEqual(sessions.list().slots, { used: 2, cap: 2, queued: 1 });
+  await Effect.runPromise(sessions.stop(a, analyst));
+  await statusIs(sessions, c, "running");
+  // Stopping a queued session just takes it off the queue.
+  await Effect.runPromise(sessions.stop(b, analyst));
+  await Effect.runPromise(sessions.stop(c, analyst));
+});
+
+test("a usage limit stops the session with its reset time; nothing resumes until the analyst says so", async (t) => {
+  const resetsAt = Math.ceil(Date.now() / 1000) + 2;
+  const { sessions, log } = await setUp({ script: [{ limit: { resetsAt } }], resumeScript: [{ text: "Picking up where I stopped." }], cap: 1 });
+  t.after(() => sessions.close());
+  const a = await start(sessions);
+  const b = await start(sessions);
+  const limited = await statusIs(sessions, a, "limit");
+  assert.equal(limited.resetsAt, new Date(resetsAt * 1000).toISOString());
+  assert.equal(sessions.list().queuePaused, true);
+  // The slot is free, but the queue waits for the analyst.
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(view(sessions, b).status, "queued");
+
+  const options = await Effect.runPromise(sessions.options("MICB"));
+  assert.equal(options.harness.state, "limit");
+  // Resume now can't work before the reset; a new session can't start either.
+  assert.equal(Exit.isFailure(await Effect.runPromiseExit(sessions.resume(a, "now", analyst))), true);
+  assert.equal(
+    Exit.isFailure(await Effect.runPromiseExit(sessions.start({ dossierId: "MICB", methodPath: "methods/banks-short.md", harness: "claude-code" }, analyst))),
+    true,
+  );
+
+  await Effect.runPromise(sessions.resume(a, "reset", analyst));
+  assert.equal(view(sessions, a).resumeAt, limited.resetsAt);
+  await waitFor(() => view(sessions, a).transcript.some((e) => e._tag === "Text" && e.text === "Picking up where I stopped."), "the resumed run");
+  await statusIs(sessions, a, "finished");
+  // Resuming unpauses the queue.
+  await waitFor(() => view(sessions, b).status !== "queued", "the queued session to start");
+  const runs = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.argv.includes("-p"));
+  assert.equal(runs.filter((r) => r.argv.includes("--resume")).length >= 1, true);
+});
+
+test("sessions survive a Host restart; one that was running shows as stopped, ready to resume", async () => {
+  const { sessions, reopen } = await setUp({ script: [{ text: "Starting." }, { wait: "interrupt" }] });
+  const id = await start(sessions);
+  await waitFor(() => view(sessions, id).transcript.some((e) => e._tag === "Text"), "the session to start working");
+  await sessions.close();
+
+  const again = await reopen();
+  try {
+    const restored = view(again, id);
+    assert.equal(restored.status, "stopped");
+    assert.match(restored.statusDetail ?? "", /Host stopped/);
+    assert.equal(restored.transcript.some((e) => e._tag === "Text" && e.text === "Starting."), true);
+    assert.deepEqual(again.list().sessions.map((s) => s.id), [id]);
+  } finally {
+    await again.close();
+  }
+});
+
+test("a session needs a known Method and a harness that is signed in", async (t) => {
+  const { sessions } = await setUp({ signedOut: true });
+  t.after(() => sessions.close());
+  const notSignedIn = await Effect.runPromiseExit(
+    sessions.start({ dossierId: "MICB", methodPath: "methods/banks-short.md", harness: "claude-code" }, analyst),
+  );
+  assert.equal(Exit.isFailure(notSignedIn) && JSON.stringify(notSignedIn.cause).includes("HarnessNotReady"), true);
+  const unknown = await Effect.runPromiseExit(
+    sessions.start({ dossierId: "MICB", methodPath: "methods/nope.md", harness: "claude-code" }, analyst),
+  );
+  assert.equal(Exit.isFailure(unknown) && JSON.stringify(unknown.cause).includes("MethodNotFound"), true);
+  const noDossier = await Effect.runPromiseExit(sessions.options("NOPE"));
+  assert.equal(Exit.isFailure(noDossier), true);
+});

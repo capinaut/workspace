@@ -39,3 +39,18 @@ test("subscription events are a snapshot or a numbered update", () => {
   assert.equal(decode({ _tag: "Update", epoch: "e1", seq: 1, value })._tag, "Update");
   assert.throws(() => decode({ _tag: "Other", epoch: "e1", seq: 1, value }));
 });
+
+test("a session answer is Allow, Deny with an optional reason, or answers keyed by question", async () => {
+  const { AnswerPayload, SessionId } = await import("../src/index.ts");
+  const decode = Schema.decodeUnknownSync(AnswerPayload);
+  const base = { requestId: "r_0123456789abcdef", sessionId: "s_0123456789abcdef", needId: "n_1" };
+  assert.equal(decode({ ...base, answer: { _tag: "Allow" } }).answer._tag, "Allow");
+  assert.deepEqual(decode({ ...base, answer: { _tag: "Deny", reason: "Use the provider" } }).answer, { _tag: "Deny", reason: "Use the provider" });
+  assert.deepEqual(decode({ ...base, answer: { _tag: "Answers", answers: { "Which share count?": "Diluted" } } }).answer, {
+    _tag: "Answers",
+    answers: { "Which share count?": "Diluted" },
+  });
+  assert.throws(() => decode({ ...base, answer: { _tag: "Maybe" } }));
+  assert.equal(Schema.is(SessionId)("s_0123456789abcdef"), true);
+  assert.equal(Schema.is(SessionId)("0123456789abcdef"), false);
+});

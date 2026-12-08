@@ -1,0 +1,153 @@
+// A stand-in for the `claude` CLI that speaks the same stream-json protocol
+// (recorded from claude 2.1.339 with -p --input-format/--output-format
+// stream-json --permission-prompt-tool stdio). What it does with the first
+// message comes from FAKE_CLAUDE_SCRIPT (JSON steps); later messages are
+// echoed. FAKE_CLAUDE_LOG gets one JSON line per process with its argv.
+import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { createInterface } from "node:readline";
+
+type Step =
+  | { text: string }
+  | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string } }
+  | { question: { question: string; header?: string; options: Array<{ label: string }> } }
+  | { usage: number; resetsAt?: number }
+  | { limit: { resetsAt: number } }
+  | { wait: "interrupt" }
+  | { fail: string }
+  | { sleep: number };
+
+const argv = process.argv.slice(2);
+if (process.env["FAKE_CLAUDE_LOG"]) appendFileSync(process.env["FAKE_CLAUDE_LOG"], `${JSON.stringify({ argv, cwd: process.cwd() })}\n`);
+
+if (argv[0] === "--version") {
+  process.stdout.write("2.1.339 (Claude Code)\n");
+  process.exit(0);
+}
+if (argv[0] === "auth" && argv[1] === "status") {
+  process.stdout.write(`${JSON.stringify({ loggedIn: process.env["FAKE_CLAUDE_SIGNED_OUT"] !== "1", authMethod: "claude.ai" })}\n`);
+  process.exit(0);
+}
+
+const resumeAt = argv.indexOf("--resume");
+const sessionId = resumeAt >= 0 ? argv[resumeAt + 1]! : randomUUID();
+// A resumed run echoes unless FAKE_CLAUDE_RESUME_SCRIPT says otherwise.
+const scriptText = resumeAt >= 0 ? process.env["FAKE_CLAUDE_RESUME_SCRIPT"] : (process.env["FAKE_CLAUDE_SCRIPT"] ?? "[]");
+const firstScript: Step[] | undefined = scriptText === undefined ? undefined : JSON.parse(scriptText);
+
+const send = (message: unknown) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const assistant = (content: unknown[]) =>
+  send({ type: "assistant", message: { role: "assistant", content }, parent_tool_use_id: null, session_id: sessionId });
+const toolResult = (id: string, content: string, isError: boolean) =>
+  send({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] }, parent_tool_use_id: null, session_id: sessionId });
+const result = (ok: boolean, text: string) =>
+  send({
+    type: "result",
+    subtype: ok ? "success" : "error_during_execution",
+    is_error: !ok,
+    result: text,
+    session_id: sessionId,
+    total_cost_usd: 0.01,
+    usage: { input_tokens: 10, cache_creation_input_tokens: 5, cache_read_input_tokens: 100, output_tokens: 20 },
+  });
+
+const waiting = new Map<string, (response: Record<string, unknown>) => void>();
+let interrupted: (() => void) | undefined;
+let requests = 0;
+
+const askPermission = (tool: string, input: Record<string, unknown>, toolUseId: string) =>
+  new Promise<Record<string, unknown>>((resolveAsk) => {
+    const requestId = `req-${++requests}`;
+    waiting.set(requestId, resolveAsk);
+    send({ type: "control_request", request_id: requestId, request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: toolUseId } });
+  });
+
+let started = false;
+const runSteps = async (steps: Step[]) => {
+  if (!started) {
+    started = true;
+    send({ type: "system", subtype: "init", session_id: sessionId, model: "claude-fake-1", cwd: process.cwd() });
+  }
+  for (const step of steps) {
+    if ("text" in step) assistant([{ type: "text", text: step.text }]);
+    else if ("sleep" in step) await new Promise((r) => setTimeout(r, step.sleep));
+    else if ("usage" in step) {
+      send({ type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: step.resetsAt ?? 1796749200, rateLimitType: "five_hour", unifiedWindows: { five_hour: { utilization: step.usage, resetsAt: step.resetsAt ?? 1796749200, status: "allowed" }, seven_day: { utilization: 0.04, resetsAt: 1797210000, status: "allowed" } } } });
+    } else if ("limit" in step) {
+      send({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: step.limit.resetsAt, rateLimitType: "five_hour", unifiedWindows: { five_hour: { utilization: 1, resetsAt: step.limit.resetsAt, status: "rejected" } } } });
+      result(false, "Claude usage limit reached");
+      return;
+    } else if ("fail" in step) {
+      process.stderr.write(`${step.fail}\n`);
+      process.exit(3);
+    } else if ("wait" in step) {
+      assistant([{ type: "text", text: "Working on it…" }]);
+      await new Promise<void>((done) => (interrupted = done));
+      result(false, "Interrupted by the user");
+      return;
+    } else {
+      const tool = "question" in step ? "AskUserQuestion" : step.tool;
+      const input = "question" in step ? { questions: [{ ...step.question, multiSelect: false }] } : step.input;
+      const id = `toolu_${++requests}`;
+      assistant([{ type: "tool_use", id, name: tool, input }]);
+      const response = await askPermission(tool, input, id);
+      if (response["behavior"] !== "allow") {
+        toolResult(id, String(response["message"] ?? "denied"), true);
+        continue;
+      }
+      if ("question" in step) {
+        const answers = (response["updatedInput"] as { answers?: Record<string, string> }).answers ?? {};
+        toolResult(id, JSON.stringify(answers), false);
+        assistant([{ type: "text", text: `Answer: ${Object.values(answers).join(", ")}` }]);
+        continue;
+      }
+      if (step.writeFile) {
+        const path = resolve(process.cwd(), step.writeFile.path);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, step.writeFile.content);
+      }
+      toolResult(id, step.output ?? "ok", false);
+    }
+  }
+  result(true, "Done");
+};
+
+const queue: string[] = [];
+let busy = false;
+let inputEnded = false;
+let first = true;
+const pump = async () => {
+  if (busy) return;
+  busy = true;
+  while (queue.length > 0) {
+    const content = queue.shift()!;
+    await runSteps(first && firstScript !== undefined ? firstScript : [{ text: `Heard: ${content}` }]);
+    first = false;
+  }
+  busy = false;
+  if (inputEnded) process.exit(0);
+};
+
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line) as Record<string, any>;
+  if (message["type"] === "control_request") {
+    const subtype = message["request"]?.["subtype"];
+    send({ type: "control_response", response: { subtype: "success", request_id: message["request_id"], response: {} } });
+    if (subtype === "interrupt") interrupted?.();
+    return;
+  }
+  if (message["type"] === "control_response") {
+    const response = message["response"];
+    waiting.get(response["request_id"])?.(response["response"]);
+    waiting.delete(response["request_id"]);
+    return;
+  }
+  if (message["type"] === "user") {
+    queue.push(String(message["message"]?.["content"] ?? ""));
+    void pump();
+  }
+}).on("close", () => {
+  inputEnded = true;
+  if (!busy) process.exit(0);
+});

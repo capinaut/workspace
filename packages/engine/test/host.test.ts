@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectToHost, signIn, tokenFromHash, type HostConnection } from "@capinaut/client-runtime";
 import { sessionProtocols } from "@capinaut/contracts";
+import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { startHost, type HostOptions, type RunningHost } from "../src/host.ts";
 import { openStore } from "../src/store.ts";
 import { fakeGateway } from "./fake-providers.ts";
@@ -19,6 +20,9 @@ after(async () => {
 });
 
 const temp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
+const FAKE_CLAUDE = join(import.meta.dirname, "fixtures", "fake-claude.ts");
+const fakeClaude = (script: unknown[] = []) =>
+  makeClaudeCode({ command: [process.execPath, FAKE_CLAUDE], env: { ...process.env, FAKE_CLAUDE_SCRIPT: JSON.stringify(script) } });
 
 const hostOptions = (options: Partial<HostOptions> = {}): HostOptions => ({
   dataDir: temp("capinaut-host-"),
@@ -27,6 +31,7 @@ const hostOptions = (options: Partial<HostOptions> = {}): HostOptions => ({
   researchFolder: temp("capinaut-research-"),
   gatewayConfigPath: "/nowhere/gateway.json",
   dataProviders: fakeGateway([{ id: "ceewire" }]).dataProviders,
+  harness: fakeClaude(),
   ...options,
 });
 
@@ -246,4 +251,44 @@ test("without a gateway configuration, ⌘K says where the Host looked for one",
   const error = !found.ok ? found.error : undefined;
   assert.equal(error?._tag, "DataProvidersNotSetUp");
   assert.equal(error?._tag === "DataProvidersNotSetUp" && error.configPath, "/home/me/.capinaut/gateway.json");
+});
+
+test("run a Method from a Dossier: the session asks, the analyst answers over the contract, it finishes", async () => {
+  const researchFolder = temp("capinaut-research-");
+  mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });
+  writeFileSync(join(researchFolder, "methods", "quick.md"), "---\nkind: method\nname: Quick look\nplaybooks:\n  - playbooks/valuation.md\n---\n");
+  writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), "---\nkind: playbook\nname: Valuation\n---\n");
+  const host = await start({
+    researchFolder,
+    harness: fakeClaude([{ question: { question: "Which share count?", options: [{ label: "Basic" }, { label: "Diluted" }] } }]),
+  });
+  const { grant, connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  const created = await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  assert.ok(created.ok);
+
+  const options = await connection.sessionOptions("EXB");
+  assert.ok(options.ok);
+  assert.equal(options.value.harness.state, "ready");
+  assert.deepEqual(options.value.methods.map((m) => m.path), ["methods/quick.md"]);
+
+  const list = keep(connection.watchSessions());
+  const started = await connection.startSession({ dossierId: "EXB", methodPath: "methods/quick.md", harness: "claude-code" });
+  assert.ok(started.ok);
+  const session = keep(connection.watchSession(started.value.sessionId));
+  await until(() => (session().state.value?.needs.length ?? 0) === 1, "the question");
+  await until(() => list().state.value?.sessions[0]?.needsYou === 1, "the Needs you badge in the list");
+  const need = session().state.value!.needs[0]!;
+  assert.deepEqual(
+    await connection.answer(started.value.sessionId, need.id, { _tag: "Answers", answers: { "Which share count?": "Basic" } }),
+    { ok: true, value: undefined },
+  );
+  await until(() => session().state.value?.status === "finished", "the session to finish");
+  const answered = session().state.value!.transcript.find((e) => e._tag === "Analyst" && e.text.startsWith("Answered"));
+  assert.equal(answered?._tag === "Analyst" && answered.deviceId, grant.deviceId);
+
+  const missing = keep(connection.watchSession("s_doesnotexist"));
+  await until(() => missing().error !== undefined, "the error");
+  assert.equal(missing().error?._tag, "SessionNotFound");
 });

@@ -23,6 +23,9 @@ import packageJson from "../package.json" with { type: "json" };
 import { makeCommandLog } from "./command-log.ts";
 import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
+import { makeClaudeCode } from "./harness/claude-code.ts";
+import type { Harness } from "./harness/harness.ts";
+import { makeSessions } from "./sessions.ts";
 import { openStore } from "./store.ts";
 import { makeSubscriptionHub } from "./subscription-hub.ts";
 import { makeWorkspace } from "./workspace.ts";
@@ -41,6 +44,10 @@ export interface HostOptions {
   readonly gatewayConfigPath: string;
   /** Tests pass their own providers instead of a gateway configuration. */
   readonly dataProviders?: DataProviders | "none";
+  /** The harness sessions run on. Default: the user's own `claude` CLI. */
+  readonly harness?: Harness;
+  /** Harness sessions running at once. Default 3. */
+  readonly sessionCap?: number;
 }
 
 export interface RunningHost {
@@ -89,6 +96,16 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
           : undefined));
   const store = await openStore(options.dataDir);
   const commands = makeCommandLog();
+  const sessions = await makeSessions({
+    dataDir: options.dataDir,
+    researchFolder: options.researchFolder,
+    hostName,
+    store,
+    // Private Field Notes never reach the agent (format v0 §2.3).
+    harness: options.harness ?? makeClaudeCode({ disallowedTools: ["Read(./dossiers/*/field-notes/private/**)"] }),
+    gatewayConfigPath: options.gatewayConfigPath,
+    ...(options.sessionCap !== undefined ? { cap: options.sessionCap } : {}),
+  });
 
   const program = Effect.gen(function* () {
     const status = yield* makeSubscriptionHub<HostStatus>({
@@ -178,6 +195,18 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               once(requestId, workspace.createDossier({ issuerId, listingId }, stamp(requestId))),
             "dossier.setPinned": ({ requestId, dossierId, pinned }) =>
               once(requestId, workspace.setPinned(dossierId, pinned, stamp(requestId))),
+            "session.options": ({ dossierId }) => sessions.options(dossierId),
+            "session.list": ({ resume }) => sessions.watchList(resume),
+            "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),
+            "session.start": ({ requestId, dossierId, methodPath, harness }) =>
+              once(requestId, sessions.start({ dossierId, methodPath, harness }, stamp(requestId))),
+            "session.answer": ({ requestId, sessionId, needId, answer }) =>
+              once(requestId, sessions.answer(sessionId, needId, answer, stamp(requestId))),
+            "session.message": ({ requestId, sessionId, text }) =>
+              once(requestId, sessions.message(sessionId, text, stamp(requestId))),
+            "session.stop": ({ requestId, sessionId }) => once(requestId, sessions.stop(sessionId, stamp(requestId))),
+            "session.resume": ({ requestId, sessionId, when }) =>
+              once(requestId, sessions.resume(sessionId, when, stamp(requestId))),
           });
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(HostRpcs, { disableTracing: true, disableFatalDefects: true }).pipe(
@@ -240,6 +269,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     issueLink: () => linkUrl(origin, auth.issueLinkToken()),
     stop: async () => {
       await Effect.runPromise(Fiber.interrupt(fiber));
+      await sessions.close();
       await store.close();
       await dataProviders?.close();
     },

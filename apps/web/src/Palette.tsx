@@ -24,7 +24,9 @@ export function Palette({ onClose }: { onClose: () => void }) {
   const [createError, setCreateError] = useState<string | undefined>();
   const input = useRef<HTMLInputElement>(null);
 
-  useEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
 
   useEffect(() => {
     const q = query.trim();
