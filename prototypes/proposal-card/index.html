@@ -1,0 +1,461 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway. Update Proposal card and signing in the Inbox (capinaut/workspace#15).
+     Three card layouts in the Inbox detail pane (D·Mixed direction from #13): A redline of the Thesis, B change table, C one change at a time.
+     Also: urgent proposal (Kill criterion met), conflict item, monitoring error; per-change include + one signature; Sign blocked by an unverified citation (#11, #14).
+     URL: ?v=A|B|C&t=light|dark&i=<item>   Keys: ←/→ variant, J/K items, 1–9 toggle a change, E edit, D dismiss, V viewer, ⌘↵ sign, A/X/B in C, Esc, T theme, H hints -->
+<html lang="en"><head><meta charset="utf-8"><title>Proposal Card</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--ui);font-size:var(--fs);line-height:1.45;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}
+.kbd{font-family:var(--mono);font-size:10.5px;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--mut);background:var(--panel);white-space:nowrap}
+.mono{font-family:var(--mono)}.mut{color:var(--mut)}
+.ana{color:var(--ana)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;vertical-align:1px}
+/* ---------- theme tokens ---------- */
+.vA{--ui:Inter,system-ui,sans-serif;--read:Inter,system-ui,sans-serif;--mono:"JetBrains Mono",monospace;--fs:13px}
+.vA.dark{--bg:#0c0d0f;--panel:#131418;--panel2:#1a1c21;--line:#24262c;--fg:#e4e5e8;--mut:#868b95;--acc:#8b93ff;--accbg:#22244a;--ok:#4cc38a;--warn:#e5a83b;--bad:#f06a6a;--sel:#1d1f26;--ana:#c58bff}
+.vA.light{--bg:#fbfbfc;--panel:#f3f4f6;--panel2:#ebedf0;--line:#e1e3e7;--fg:#16181d;--mut:#6b7280;--acc:#4f56d6;--accbg:#e8e9fd;--ok:#16825d;--warn:#b26b00;--bad:#d03838;--sel:#eceef3;--ana:#8a3fd1}
+.vB{--ui:Inter,system-ui,sans-serif;--read:Newsreader,Georgia,serif;--mono:"JetBrains Mono",monospace;--fs:13px}
+.vB.light{--bg:#f6f3ec;--panel:#efebe2;--panel2:#e7e2d6;--line:#ddd6c7;--fg:#211e1a;--mut:#7a7266;--acc:#9b3a1c;--accbg:#f1e1d6;--ok:#3f7a3a;--warn:#a86a10;--bad:#b3261e;--sel:#ebe5d8;--ana:#6b4aa0}
+.vB.dark{--bg:#181613;--panel:#1f1c18;--panel2:#26231e;--line:#332f28;--fg:#e8e1d4;--mut:#958b7b;--acc:#e08a63;--accbg:#3a2a20;--ok:#8cbf7f;--warn:#e0a948;--bad:#ef7a6f;--sel:#24211c;--ana:#b79be6}
+.vC{--ui:"IBM Plex Sans",system-ui,sans-serif;--read:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",monospace;--fs:12.5px}
+.vC.light{--bg:#eef0f3;--panel:#ffffff;--panel2:#f6f7f9;--line:#d9dde3;--fg:#111827;--mut:#5f6b7a;--acc:#0f766e;--accbg:#d9f2ee;--ok:#15803d;--warn:#b45309;--bad:#c62828;--sel:#e6f4f2;--ana:#7c3aed}
+.vC.dark{--bg:#0b1016;--panel:#111821;--panel2:#16202b;--line:#223041;--fg:#dde4ec;--mut:#8293a6;--acc:#2dd4bf;--accbg:#0f2f2c;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--sel:#13262a;--ana:#a78bfa}
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:var(--sbw) 1fr;height:100vh}
+.main{min-width:0;display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.sb{background:var(--sbbg,var(--panel));border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.sb .grp{padding:6px 8px}.sb .h{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:10px 8px 4px}
+.sb .it{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.sb .it:hover{background:var(--sel)}.sb .it.on{background:var(--sel);font-weight:600}
+.sb .it .n{margin-left:auto;font-size:11px;color:var(--mut)}.sb .it .n.need{color:var(--acc);font-weight:600}
+.ic{width:15px;text-align:center;opacity:.75;font-size:12px}
+.sb .foot{margin-top:auto;border-top:1px solid var(--line);padding:8px 12px;font-size:11px;color:var(--mut);display:flex;justify-content:space-between}
+.status{border-top:1px solid var(--line);padding:4px 14px;font-size:11px;color:var(--mut);display:flex;gap:16px;background:var(--panel);flex:0 0 auto}
+.status b{color:var(--fg);font-weight:500}
+.cite{cursor:pointer;white-space:nowrap}
+/* ================= A · DESK ================= */
+.vA{--sbw:228px}
+.vA .top{height:40px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 14px;flex:0 0 auto}
+.vA .crumb{color:var(--mut)}.vA .crumb b{color:var(--fg);font-weight:600}
+.vA .top .sp{flex:1}
+.vA .srch{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:6px;padding:3px 8px;color:var(--mut);width:260px;background:var(--panel)}
+.vA .split{display:grid;grid-template-columns:420px 1fr;flex:1;min-height:0}
+.vA .list{border-right:1px solid var(--line);overflow:auto}
+.vA .row{display:grid;grid-template-columns:16px 1fr auto;gap:8px;padding:7px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.vA .row.on{background:var(--sel);box-shadow:inset 2px 0 var(--acc)}
+.vA .row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vA .row .s{color:var(--mut);font-size:12px;grid-column:2/4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vA .row .a{color:var(--mut);font-size:11px}
+.vA .pane{overflow:auto;padding:18px 24px}
+.vA .pane h2{font-size:16px;margin:0 0 4px}
+.vA .tag{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 6px;color:var(--mut)}
+.vA .tag.acc{color:var(--acc);border-color:var(--acc)}
+.vA .diff{border:1px solid var(--line);border-radius:6px;margin:12px 0;overflow:hidden}
+.vA .diff div{padding:6px 10px;font-size:12.5px}
+.vA .diff .del{background:color-mix(in srgb,var(--bad) 10%,transparent);text-decoration:line-through;color:var(--mut)}
+.vA .diff .add{background:color-mix(in srgb,var(--ok) 12%,transparent)}
+.vA .diff .lab{font-size:11px;color:var(--mut);background:var(--panel);border-bottom:1px solid var(--line)}
+.vA .acts{display:flex;gap:6px;margin-top:14px;flex-wrap:wrap}
+.vA .btn{border:1px solid var(--line);border-radius:6px;padding:4px 10px;background:var(--panel);display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.vA .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.vA .btn.pri .kbd{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
+.vA .q{border-left:2px solid var(--line);padding:2px 10px;color:var(--mut);margin:10px 0}
+.vA .sect{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:18px 0 6px}
+.vA .dhead{padding:14px 20px 0;border-bottom:1px solid var(--line);flex:0 0 auto}
+.vA .dhead h1{font-size:18px;margin:0;display:flex;gap:10px;align-items:baseline}
+.vA .facts{display:flex;gap:18px;color:var(--mut);font-size:12px;margin:4px 0 10px}
+.vA .facts b{color:var(--fg);font-weight:500}
+.vA .tabs{display:flex;gap:2px}
+.vA .tabs span{padding:6px 10px;border-bottom:2px solid transparent;color:var(--mut);cursor:pointer}
+.vA .tabs span.on{color:var(--fg);border-color:var(--acc)}
+.vA table.g{width:100%;border-collapse:collapse}
+.vA table.g td,.vA table.g th{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.vA table.g th{font-weight:500;color:var(--mut);font-size:11.5px}
+.vA table.g tr.on td{background:var(--sel)}
+.vA table.g tr{cursor:pointer}
+.vA .note{display:grid;grid-template-columns:1fr 300px;flex:1;min-height:0}
+.vA .prose{overflow:auto;padding:22px 40px 60px}
+.vA .prose .inner{max-width:680px;font-size:14.5px;line-height:1.65}
+.vA .prose h1{font-size:20px;margin:0 0 4px;line-height:1.3}
+.vA .prose h2{font-size:15px;margin:22px 0 6px}
+.vA .ref{font-family:var(--mono);font-size:10.5px;border-radius:4px;padding:0 4px;margin-left:1px;vertical-align:2px;border:1px solid}
+.vA .ref.ok{border-color:color-mix(in srgb,var(--ok) 50%,transparent);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.vA .ref.warn{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.vA .ref.calc{border-color:var(--line);color:var(--mut)}
+.vA .ref.ana{border-color:var(--ana);color:var(--ana)}
+.vA .anap{border-left:2px solid var(--ana);margin-left:-14px;padding-left:12px}
+.vA .side{border-left:1px solid var(--line);overflow:auto;padding:14px;background:var(--panel)}
+.vA .pop{position:absolute;width:380px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 30px rgba(0,0,0,.35);padding:10px 12px;font-size:12.5px;line-height:1.5;z-index:5}
+.vA table.seg{border-collapse:collapse;font-size:13px;margin:10px 0}
+.vA table.seg td,.vA table.seg th{border-bottom:1px solid var(--line);padding:4px 14px 4px 0;text-align:right}
+.vA table.seg td:first-child,.vA table.seg th:first-child{text-align:left}
+/* ================= D · MIXED (A shell, C facts + viewer, B reading) ================= */
+.vD{--read:Newsreader,Georgia,serif}
+.nohints .kbd{display:none}
+.vD .kv{display:flex;gap:0;border-bottom:1px solid var(--line);margin:0 -20px;padding:0 20px}
+.vD .kv div{padding:8px 22px 8px 0;margin-right:22px;border-right:1px solid var(--line)}.vD .kv div:last-child{border-right:none}
+.vD .kv small{display:block;color:var(--mut);font-size:10.5px}
+.vD .kv b{font-family:var(--mono);font-size:14px;font-weight:500}
+.vD .srcx{border:1px solid var(--line);border-radius:6px;margin-top:14px;background:var(--panel);overflow:hidden}
+.vD .srcx .h{display:flex;justify-content:space-between;padding:5px 10px;font-size:11.5px;color:var(--mut);border-bottom:1px solid var(--line)}
+.vD .srcx p{font-family:var(--read);font-size:15px;line-height:1.6;margin:0;padding:10px 12px}
+.vD mark{background:color-mix(in srgb,var(--acc) 24%,transparent);color:inherit;box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 30%,transparent);border-radius:2px}
+.vD .rd{display:grid;grid-template-columns:minmax(0,1fr) 250px;flex:1;min-height:0}
+.vD .rd.open{grid-template-columns:minmax(0,1fr) minmax(0,.95fr)}
+.vD .rcol{overflow:auto;padding:30px 44px 80px}
+.vD .rcol .inner{max-width:640px;margin:0 auto;font-family:var(--read);font-size:18.5px;line-height:1.68}
+.vD .rcol h1{font-family:var(--read);font-weight:500;font-size:32px;line-height:1.15;margin:4px 0 8px}
+.vD .rcol h2{font-family:var(--read);font-weight:600;font-size:20px;margin:28px 0 8px}
+.vD .rcol p{margin:0 0 16px}
+.vD .meta{font-family:var(--ui);font-size:12px;color:var(--mut);display:flex;gap:12px;flex-wrap:wrap;margin-bottom:22px}
+.vD sup.m{font-family:var(--ui);font-size:10.5px;font-weight:600;margin-left:1px;color:var(--mut);cursor:pointer}
+.vD sup.m.warn{color:var(--warn)}.vD sup.m.bad{color:var(--bad)}.vD sup.m.ana{color:var(--ana)}
+.vD sup.m.warn::after{content:"?"}.vD sup.m.bad::after{content:"✗"}
+.vD sup.m.hot{color:var(--acc);background:var(--accbg);border-radius:3px;padding:0 2px}
+.vD .anap{border-left:2px solid var(--ana);margin-left:-16px!important;padding-left:14px}
+.vD table.seg{font-family:var(--ui);font-size:13.5px;border-collapse:collapse;margin:4px 0 20px;width:100%}
+.vD table.seg td,.vD table.seg th{padding:5px 0;border-bottom:1px solid var(--line);text-align:right}
+.vD table.seg th{font-weight:500;color:var(--mut);font-size:11.5px}
+.vD table.seg td:first-child,.vD table.seg th:first-child{text-align:left}
+.vD .mgn{border-left:1px solid var(--line);overflow:auto;padding:30px 14px 40px;font-size:12px;line-height:1.45}
+.vD .mn{padding:6px 0 6px 8px;border-left:2px solid transparent;margin-bottom:6px;color:var(--mut)}
+.vD .mn b{color:var(--fg)}
+.vD .mn.warn{border-color:var(--warn);color:var(--fg)}.vD .mn.ana{border-color:var(--ana)}
+.vD .viewer{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--panel)}
+.vD .viewer .vh{display:flex;gap:8px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px}
+.vD .viewer .vb{overflow:auto;padding:16px 22px;font-family:var(--read);font-size:15.5px;line-height:1.6}
+.vD .viewer .pg{font-family:var(--mono);font-size:10.5px;color:var(--mut);border-top:1px dashed var(--line);padding-top:4px;margin:14px 0 8px}
+.vD .viewer p{margin:0 0 10px}
+/* ---------- palette, help, switcher ---------- */
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;justify-content:center;align-items:flex-start;padding-top:14vh;z-index:50}
+.pal{width:560px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 24px 60px rgba(0,0,0,.4);overflow:hidden;font-family:var(--ui)}
+.pal input{width:100%;border:none;border-bottom:1px solid var(--line);background:transparent;color:var(--fg);font:inherit;font-size:15px;padding:12px 14px;outline:none}
+.pal .g{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:8px 14px 2px}
+.pal .o{display:flex;gap:10px;padding:6px 14px;align-items:center}.pal .o.on{background:var(--sel)}
+.pal .o .kbd{margin-left:auto}
+.help{width:520px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;font-family:var(--ui);columns:2;column-gap:28px}
+.help div{display:flex;justify-content:space-between;padding:3px 0;break-inside:avoid}
+.help h4{margin:0 0 6px;column-span:all;font-size:13px}
+#sw{position:fixed;bottom:34px;border:1px solid #555;left:50%;transform:translateX(-50%);background:#111;color:#fff;border-radius:999px;display:flex;align-items:center;gap:6px;padding:5px 8px;font:12px/1 Inter,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:60}
+#sw button{background:#2a2a2a;border:none;color:#fff;border-radius:999px;padding:5px 10px;cursor:pointer}
+#sw button.on{background:#fff;color:#111}
+#sw .lab{padding:0 8px;min-width:150px;text-align:center;font-weight:600}
+#sw .sep{width:1px;height:16px;background:#444;margin:0 2px}
+#cap{position:fixed;bottom:34px;right:12px;font:11px Inter,sans-serif;color:#888;z-index:60;background:rgba(127,127,127,.12);padding:2px 8px;border-radius:4px}
+/* ================= citation viewer prototype ================= */
+.vD sup.m.chk{color:var(--mut);animation:pulse 1s infinite alternate}
+.vD sup.m.chk::after{content:"·"}
+.vD sup.m.fix{color:var(--mut)}
+.vD sup.m.fix::before{content:"";display:inline-block;width:4px;height:4px;border-radius:50%;background:var(--ana);margin-right:2px;vertical-align:5px}
+@keyframes pulse{from{opacity:.35}to{opacity:1}}
+.hlp{background:color-mix(in srgb,var(--acc) 7%,transparent);box-shadow:0 0 0 8px color-mix(in srgb,var(--acc) 7%,transparent);border-radius:3px}
+.was{animation:was 1.8s ease-out}
+@keyframes was{0%{background:var(--accbg);box-shadow:0 0 0 8px var(--accbg)}100%{background:transparent;box-shadow:0 0 0 8px transparent}}
+.hm{cursor:pointer;border-bottom:1px dotted var(--mut)}
+.cvp{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--panel)}
+.cvh{display:flex;gap:8px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);font-size:12px;flex-wrap:nowrap;font-family:var(--ui);white-space:nowrap;min-width:0}.cvh>.mut{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.cvh .sp{flex:1}
+.nav{display:inline-flex;align-items:center;gap:4px;font-family:var(--mono);font-size:11px;color:var(--mut)}
+.nav button{border:1px solid var(--line);background:var(--bg);border-radius:4px;padding:0 6px;cursor:pointer;line-height:18px}
+.pill{font-size:11px;border-radius:999px;padding:0 8px;border:1px solid currentColor;white-space:nowrap}
+.pill.mut{color:var(--mut)}
+.cvs{font-size:11px;color:var(--mut);padding:5px 12px;border-bottom:1px solid var(--line);display:flex;gap:6px 14px;flex-wrap:wrap;font-family:var(--ui)}
+.cvs b{color:var(--fg);font-weight:500}
+.cvb{overflow:auto;padding:14px 22px 70px;font-family:var(--read);font-size:15.5px;line-height:1.6;flex:1;min-height:0}
+.cvb .pg{font-family:var(--mono);font-size:10.5px;color:var(--mut);border-top:1px dashed var(--line);padding-top:4px;margin:16px 0 8px}
+.cvb .pg:first-child{margin-top:0}
+.cvb p{margin:0 0 10px}
+.cvb h4{font-family:var(--ui);font-size:13px;margin:0 0 8px}
+.gap{font-family:var(--ui);font-size:11px;color:var(--mut);text-align:center;margin:14px 0}
+.cand{outline:2px dashed var(--warn);outline-offset:2px;border-radius:2px;background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.ban{font-family:var(--ui);font-size:12.5px;border:1px solid;border-radius:6px;padding:9px 11px;margin:0 0 14px;line-height:1.45}
+.ban.warn{border-color:color-mix(in srgb,var(--warn) 55%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent)}
+.ban.bad{border-color:color-mix(in srgb,var(--bad) 55%,transparent);background:color-mix(in srgb,var(--bad) 7%,transparent)}
+.ban.na{border-color:var(--line);background:var(--panel2)}
+.ban.done{border-color:color-mix(in srgb,var(--ana) 50%,transparent);background:color-mix(in srgb,var(--ana) 7%,transparent)}
+.ban .t{font-weight:600}
+.ban .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ban q{font-family:var(--read);font-style:italic}
+.tw{display:grid;grid-template-columns:1fr 1fr;gap:0 20px}
+.tw .hd{font-family:var(--ui);font-size:10.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid var(--line);padding-bottom:4px;margin-bottom:8px}
+.tw p{margin:0 0 12px}
+.tw .row{display:contents}
+.seg3{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg3 span{padding:1px 8px;cursor:pointer;color:var(--mut);font-size:11.5px}
+.seg3 span.on{background:var(--bg);color:var(--fg);font-weight:600}
+table.dt{font-family:var(--ui);font-size:13px;border-collapse:collapse;width:100%;margin:6px 0 12px}
+table.dt td,table.dt th{border-bottom:1px solid var(--line);padding:5px 8px;text-align:right}
+table.dt th{font-weight:500;color:var(--mut);font-size:11.5px}
+table.dt td:first-child,table.dt th:first-child{text-align:left}
+.calc{font-family:var(--ui);font-size:13px}
+.calc .f{font-family:var(--mono);font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:6px 0 12px;line-height:1.7}
+.calc table td{padding:5px 8px;border-bottom:1px solid var(--line)}
+.calc .lnk{color:var(--acc);cursor:pointer}
+.anote{border-left:2px solid var(--ana);padding-left:12px}
+/* A · beside */
+.vD .rd.cvo{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}
+.vD .rd.cvo .rcol{padding:26px 30px 80px}
+/* B · document page */
+.hs{font-family:var(--ui);font-size:12px;display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin:0 0 22px;background:var(--panel)}
+.bar{display:inline-flex;gap:2px}.bar i{display:block;width:14px;height:6px;border-radius:2px;background:var(--line)}
+.bar i.ok{background:color-mix(in srgb,var(--mut) 55%,transparent)}.bar i.warn{background:var(--warn)}.bar i.bad{background:var(--bad)}
+.dp{flex:1;min-height:0;display:flex;flex-direction:column}
+.dpbar{display:flex;align-items:center;gap:10px;padding:6px 14px;border-bottom:1px solid var(--line);background:var(--panel);font-size:12px}
+.dpbar .back{border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:3px 10px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.dpg{display:grid;grid-template-columns:300px minmax(0,1fr);flex:1;min-height:0}
+.rail{border-right:1px solid var(--line);overflow:auto;padding:16px;font-size:12px}
+.rail .say{font-family:var(--read);font-size:15px;line-height:1.55;border-left:2px solid var(--acc);padding-left:10px;margin:6px 0 16px}
+.rail dl{display:grid;grid-template-columns:72px 1fr;gap:4px 8px;margin:6px 0 16px}
+.rail dt{color:var(--mut)}.rail dd{margin:0}
+.rail .chips{display:flex;gap:4px;flex-wrap:wrap}
+.rail .chip{border:1px solid var(--line);border-radius:4px;padding:0 6px;cursor:pointer;font-family:var(--mono);font-size:11px}
+.rail .chip.on{border-color:var(--acc);color:var(--acc)}
+.dpdoc{overflow:auto;min-height:0}
+.dpdoc .cvb{max-width:1000px;margin:0 auto;font-size:17px;padding:22px 34px 80px;overflow:visible}
+/* C · peek */
+.peek{font-family:var(--ui);font-size:13px;line-height:1.5;border:1px solid var(--line);border-left:3px solid var(--acc);border-radius:6px;background:var(--panel);margin:-6px 0 18px;overflow:hidden}
+.peek.warn{border-left-color:var(--warn)}.peek.bad{border-left-color:var(--bad)}.peek.ana{border-left-color:var(--ana)}
+.peek .ph{display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12px;flex-wrap:wrap}
+.peek .ph .sp{flex:1}
+.peek .pb{padding:10px 12px;font-family:var(--read);font-size:15.5px;line-height:1.6}
+.peek .pb .ctx{color:var(--mut)}
+.peek .pb .ban{margin:0 0 10px}
+.peek .pf{display:flex;gap:6px;align-items:center;padding:6px 10px;border-top:1px solid var(--line);flex-wrap:wrap}
+.hbox{font-family:var(--ui);font-size:12px;border:1px solid var(--line);border-radius:8px;padding:9px 10px;margin-bottom:14px;background:var(--panel)}
+.hbox .fl{display:flex;gap:6px;padding:4px 0;cursor:pointer;border-top:1px solid var(--line);margin-top:4px}
+.offl{font-family:var(--ui);font-size:12px;background:var(--panel2);border-bottom:1px solid var(--line);padding:5px 14px;color:var(--fg)}
+.dvd{cursor:col-resize;background:var(--line);position:relative}.dvd:hover,.dvd:active{background:var(--acc)}.dvd::after{content:'';position:absolute;left:2px;top:50%;width:3px;height:28px;margin-top:-14px;border-left:1px dotted var(--mut);border-right:1px dotted var(--mut)}
+.vD .rd.cvo .cvp{border-left:none}
+.dpbar{white-space:nowrap;overflow:hidden}.dpbar .seg3 span{white-space:nowrap}
+@media (max-width:1100px){.dpg{grid-template-columns:7px 220px minmax(0,1fr)!important}}
+/* ================= Update Proposal card prototype ================= */
+.vD .split{grid-template-columns:360px minmax(0,1fr)}
+.vD .split.wv{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.row .ic2{font-weight:700;text-align:center}
+.urg{color:var(--bad)}
+.pane2{display:flex;flex-direction:column;min-height:0;min-width:0}
+.pscroll{overflow:auto;padding:16px 24px 24px;flex:1;min-height:0}
+.pscroll h2{font-size:17px;margin:2px 0 6px}
+.sub{color:var(--mut);font-size:12px}
+.tagrow{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 12px}
+.tg{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 6px;color:var(--mut)}
+.tg.acc{color:var(--acc);border-color:var(--acc)}.tg.bad{color:var(--bad);border-color:var(--bad)}.tg.warn{color:var(--warn);border-color:var(--warn)}
+.ub{border:1px solid color-mix(in srgb,var(--bad) 55%,transparent);background:color-mix(in srgb,var(--bad) 7%,transparent);border-radius:6px;padding:8px 11px;margin:0 0 12px;font-size:12.5px}
+.ub b{color:var(--bad)}
+.sect2{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:16px 0 6px;display:flex;align-items:center;gap:8px}
+.sect2 .r{margin-left:auto;text-transform:none;letter-spacing:0;font-size:11.5px}
+.evt{border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow:hidden}
+.evt .h{display:flex;gap:8px;align-items:center;padding:5px 10px;font-size:11.5px;color:var(--mut);border-bottom:1px solid var(--line)}
+.evt .h .sp{flex:1}
+.evt p{font-family:var(--read);font-size:15px;line-height:1.6;margin:0;padding:9px 12px}
+.lnk{color:var(--acc);cursor:pointer}
+.chk{width:16px;height:16px;border:1.5px solid var(--mut);border-radius:4px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;cursor:pointer;flex:0 0 auto;line-height:1}
+.chk.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.off{opacity:.45}
+del{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--mut);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--bad) 60%,transparent)}
+ins{background:color-mix(in srgb,var(--ok) 15%,transparent);text-decoration:none}
+.cm{font-family:var(--ui);font-size:10px;font-weight:600;vertical-align:super;color:var(--mut);margin-left:1px}
+.cm.warn{color:var(--warn)}.cm.warn::after{content:"?"}
+/* A redline */
+.red{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.red .grp{padding:8px 12px 4px;border-bottom:1px solid var(--line)}
+.red .grp:last-child{border-bottom:none}
+.red .gh{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin-bottom:4px}
+.red .it{display:grid;grid-template-columns:22px 1fr;gap:6px;padding:5px 0;align-items:start}
+.red .it .tx{font-family:var(--read);font-size:15px;line-height:1.55}
+.red .it .tx b{font-family:var(--ui);font-size:12.5px;font-weight:600}
+.red .ctx{color:var(--mut)}
+.red .why{font-family:var(--ui);font-size:12px;color:var(--mut);margin-top:2px}
+/* B table */
+table.ch{width:100%;border-collapse:collapse;font-size:12.5px}
+table.ch th{font-weight:500;color:var(--mut);font-size:11px;text-align:left;padding:5px 8px;border-bottom:1px solid var(--line)}
+table.ch td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+table.ch td.n{color:var(--mut);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--bad) 50%,transparent)}
+table.ch td.p{background:color-mix(in srgb,var(--ok) 7%,transparent)}
+table.ch tr.off td{opacity:.45}
+table.ch .fl{font-weight:600;white-space:nowrap}
+.prose{border:1px solid var(--line);border-radius:6px;padding:10px 12px;font-family:var(--read);font-size:15px;line-height:1.6}
+/* C stepper */
+.stp{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.stp .sh{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--panel);font-size:12px}
+.stp .sh .dots{display:flex;gap:4px;margin-left:auto}
+.stp .sh .dots i{width:18px;height:5px;border-radius:2px;background:var(--line)}
+.stp .sh .dots i.y{background:var(--acc)}.stp .sh .dots i.n{background:var(--mut)}.stp .sh .dots i.cur{outline:2px solid var(--acc);outline-offset:1px}
+.stp .ba{display:grid;grid-template-columns:1fr 1fr}
+.stp .ba>div{padding:12px 14px;font-family:var(--read);font-size:16px;line-height:1.55}
+.stp .ba>div+div{border-left:1px solid var(--line);background:color-mix(in srgb,var(--ok) 6%,transparent)}
+.stp .ba small{display:block;font-family:var(--ui);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin-bottom:4px}
+.stp .sw{padding:8px 14px;border-top:1px solid var(--line);font-size:12.5px}
+.stp .sa{display:flex;gap:6px;padding:8px 12px;border-top:1px solid var(--line);background:var(--panel)}
+.sum div{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+/* action bar */
+.abar{border-top:1px solid var(--line);padding:9px 24px;display:flex;gap:6px;align-items:center;background:var(--panel);flex-wrap:wrap}
+.abar .msg{font-size:12px;flex-basis:100%;margin-bottom:4px}
+.btn.dis{opacity:.45;cursor:not-allowed}
+.btn.dng{background:var(--bad);border-color:var(--bad);color:#fff}
+.edit{width:100%;font:inherit;font-family:var(--read);font-size:15px;color:var(--fg);background:var(--bg);border:1px solid var(--acc);border-radius:4px;padding:4px 6px}
+.pop{position:absolute;bottom:52px;left:24px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 14px 40px rgba(0,0,0,.3);padding:10px;width:340px;z-index:20;font-size:12.5px}
+.pop .o{padding:5px 8px;border-radius:5px;cursor:pointer;display:flex;justify-content:space-between}.pop .o:hover{background:var(--sel)}
+.toast{position:fixed;top:52px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:7px 14px;border-radius:8px;font-size:12.5px;z-index:70;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+.cf{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0}
+.cf>div{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.cf .v{font-family:var(--mono);font-size:20px;margin:4px 0}
+.cf small{color:var(--mut);display:block}
+.err{border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:12.5px}
+.err dl{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;margin:0}.err dt{color:var(--mut)}.err dd{margin:0}
+.vwr{border-left:1px solid var(--line)}
+#sw{top:5px;bottom:auto;left:auto;right:10px;transform:none}
+#cap{left:12px;right:auto;bottom:30px}
+.toast{top:6px!important}
+</style></head><body><div id="root"></div><div id="cap">PROTOTYPE · throwaway</div><div id="sw"></div><script>const P=new URLSearchParams(location.search);
+const OSDARK=matchMedia('(prefers-color-scheme: dark)').matches;
+let st={v:P.get('v')||'A',t:P.get('t')||(OSDARK?'dark':'light'),sel:+(P.get('i')||0),acc:{},edits:{},editing:null,step:0,signed:{},dismissed:{},pop:false,viewer:null,fixed:false,toast:null};
+let hints=true;
+const NAMES={A:'Redline of the Thesis',B:'Change table',C:'One change at a time'};
+/* ---------------- data ---------------- */
+const ITEMS=[
+ {id:'nwb',type:'proposal',urgent:true,co:'Northwind Bank',tk:'NWB · BSE',ev:'Current report 44/2026',when:'today 07:40',age:'40m',ver:'v5',
+  title:'Kill criterion met: the CRO resigns, after the CFO',sum:'Two of CEO, CFO, CRO gone within 12 months',
+  ex:['The Management Board of Northwind Bank AD announces that ','Ms Elena Petrova, Chief Risk Officer, has resigned with effect from 31 January 2027','. The Supervisory Board will start the selection of a successor.'],loc:'p. 1',
+  why:'The Kill criterion is "two or more of CEO, CFO, CRO leave within 12 months". The CFO left on 2026-12-06 and the CRO resigned today.',
+  obj:'Both departures may be unrelated: the CFO retired at 64, and the CRO is moving to the central bank.',
+  ch:[{id:'n1',grp:'Kill criteria',f:'Management turnover',from:'Not met · watch: CFO left 2026-12-06 (1 of 2)',to:'Met · CFO left 2026-12-06, CRO resigned 2026-12-08',cite:'ok',why:'Current report 44/2026, p. 1'},
+      {id:'n2',grp:'Verdict',f:'Verdict',from:'Buy',to:'Under review',cite:'ok',why:'A met Kill criterion means the Thesis is wrong as written.'},
+      {id:'n3',grp:'Prose',f:'Management',prose:true,from:'Management has been stable since the 2023 recapitalisation, which supports the credit-quality Pillar.',to:'Management was stable from the 2023 recapitalisation until December 2026, when the CFO and the CRO left within a week of each other.',cite:'ok',why:'Current reports 41/2026 and 44/2026'}]},
+ {id:'acm',type:'proposal',co:'ACME Industrials',tk:'ACM · WSE',ev:'Q3 2026 interim report',when:'Nov 14',age:'2h',ver:'v7',
+  title:'Margin recovery Pillar no longer holds by FY2026',sum:'9M EBIT margin 6.1% vs the 7.5% the Pillar needs',
+  ex:['Operating profit (EBIT) for the nine months amounted to PLN 112.3m, ','an EBIT margin of 6.1% (9M 2025: 6.4%)','. Utilisation at the Kraków plant was 71% in the third quarter.'],loc:'p. 14',
+  why:'Q4 would need an 11.8% EBIT margin to reach 7.5% for the year, a level ACME has not reported since 2019.',
+  obj:'Q4 is seasonally the strongest quarter; in 2019 it was 10.9%.',
+  ch:[{id:'a1',grp:'Pillars',f:'Pillar 2 · Margin recovery',from:'EBIT margin back above 7.5% by FY2026 as the Kraków plant reaches full utilisation.',to:'EBIT margin back above 7.5% by FY2027; the Kraków plant ran at 71% utilisation in Q3, so FY2026 is out of reach.',cite:'ok',why:'Q3 2026 interim report, p. 14',st:['Holding','Weakened']},
+      {id:'a2',grp:'Catalysts',f:'Kraków plant at full utilisation',from:'Expected H2 2026',to:'Expected H2 2027 · delayed',cite:'warn',why:'Q3 2026 interim report, p. 9 (not found at this locator)'},
+      {id:'a3',grp:'Valuation',f:'Target price',from:'44.00 PLN',to:'41.50 PLN',cite:'ok',why:'calc c7: FY2027 EBIT × 11.0 EV/EBIT, less net debt'},
+      {id:'a4',grp:'Prose',f:'Why it works',prose:true,from:'The plant ramp-up should lift margins back above 7.5% next year, and the market is not paying for that.',to:'The plant ramp-up should still lift margins above 7.5%, but a year later than we thought; at 41.50 the upside is 8%, which is thin for a Hold.',cite:'ok',why:'calc c7'}]},
+ {id:'vsf',type:'conflict',co:'Vistula Foods',tk:'VSF · WSE',title:'Target price changed on two devices',sum:'42.00 on studio-mac vs 44.50 on the phone',age:'1d',
+  a:{v:'42.00 PLN',dev:'studio-mac',when:'Dec 6, 18:02',note:'Signed in Thesis v4 draft'},b:{v:'44.50 PLN',dev:'iPhone',when:'Dec 6, 18:05',note:'Accepted from Update Proposal "FY guidance raised" while offline'}},
+ {id:'dlg',type:'proposal',co:'Danube Logistics',tk:'DLG · BVB',ev:'Press release',when:'Dec 5',age:'1d',ver:'v3',title:'Catalyst met: Constanța terminal concession',sum:'10-year concession signed',
+  ex:['ACME Port Holdings ','signed on 5 December 2026 a 10-year concession for the Constanța South container terminal','.'],loc:'p. 1',why:'The release states the signing date and term.',obj:'Financial terms are not disclosed yet.',
+  ch:[{id:'d1',grp:'Catalysts',f:'Constanța concession',from:'Expected by mid-2027',to:'Met 2026-12-05 · 10-year concession signed',cite:'ok',why:'Press release, p. 1'}]},
+ {id:'blt',type:'error',co:'Balkan Telecom',tk:'BLT · BSE',title:'Monitoring stopped: Claude Code limit reached',sum:'3 Events waiting · resets 14:00',age:'3h'},
+];
+const visible=()=>ITEMS.filter(x=>!st.dismissed[x.id]);
+const cur=()=>visible()[Math.min(st.sel,visible().length-1)];
+const isAcc=c=>st.acc[c.id]!==false;
+const citeState=c=>c.cite==='warn'&&!st.fixed?'warn':'ok';
+/* ---------------- shared pieces ---------------- */
+const cm=(c)=>`<span class="cm ${citeState(c)}" onclick="event.stopPropagation();st.viewer='${c.cite==='warn'?'p9':'ev'}';render()">${citeState(c)==='warn'?'3':'1'}</span>`;
+const chk=c=>`<span class="chk ${isAcc(c)?'on':''}" onclick="event.stopPropagation();tg('${c.id}')" title="Include in the signature">${isAcc(c)?'✓':''}</span>`;
+const toVal=c=>st.edits[c.id]??c.to;
+const edited=c=>st.edits[c.id]!=null?' <span class="ana" style="font-family:var(--ui);font-size:11px">· edited by you</span>':'';
+const editBox=c=>`<input class="edit" id="ed" value="${toVal(c).replace(/"/g,'&quot;')}" onkeydown="if(event.key==='Enter'){st.edits['${c.id}']=this.value;st.editing=null;render()}if(event.key==='Escape'){st.editing=null;render()}">`;
+function header(it){
+ return `<div class="sub">${it.co} · ${it.tk}${it.ev?` · from ${it.ev}`:''}</div><h2>${it.title}</h2>
+ <div class="tagrow">${it.urgent?'<span class="tg bad">Urgent · Kill criterion</span>':''}<span class="tg acc">${{proposal:'Update Proposal',conflict:'Conflict item',error:'Monitoring error'}[it.type]}</span>${it.ver?`<span class="tg">against Thesis ${it.ver} (signed)</span>`:''}${it.type==='proposal'?'<span class="tg">by the agent · Monitoring Host studio-mac</span>':''}</div>
+ ${it.urgent?`<div class="ub"><b>A Kill criterion is met.</b> By your own rule the Thesis is wrong as written. Signing sets the verdict to <i>Under review</i>; logging a Decision is a separate step.</div>`:''}`;
+}
+function happened(it){return `<div class="sect2">What happened</div><div class="evt"><div class="h"><span>${it.ev} · ${it.when} · ${it.loc}</span><span class="sp"></span><span class="ok">✓ verified</span><span class="lnk" onclick="st.viewer='ev';render()">Open in viewer <span class="kbd">V</span></span></div><p>${it.ex[0]}<mark>${it.ex[1]}</mark>${it.ex[2]}</p></div>`}
+function whyObj(it){return `<div class="sect2">Why</div><div>${it.why}</div><div class="sect2">Strongest objection</div><div class="q" style="border-left:2px solid var(--line);padding:2px 10px;color:var(--mut)">${it.obj}</div>`}
+function sources(it){const w=it.ch.filter(c=>citeState(c)==='warn').length;const n=it.ch.length+1;
+ return `<div class="sect2">Sources<span class="r">${n-w} of ${n} citations verified${w?` · <span class="warn">? ${w} to check</span>`:''}</span></div><div class="sub">${[...new Set([it.ev+', '+it.loc,...it.ch.map(c=>c.why)])].join(' · ')}</div>`}
+/* ---------------- variant A: redline ---------------- */
+function bodyA(it){
+ const groups=['Verdict','Valuation','Pillars','Catalysts','Kill criteria','Prose'];
+ const ctx={ACM:{Verdict:'Hold · unchanged',Pillars:'Pillar 1 · Aftermarket mix shift · unchanged'},NWB:{Valuation:'Target 9.80 BGN · unchanged'}}[it.tk.slice(0,3)]||{};
+ return `<div class="sect2">Proposed changes to the Thesis<span class="r">${it.ch.filter(isAcc).length} of ${it.ch.length} included · <span class="kbd">1</span>–<span class="kbd">${it.ch.length}</span> toggle</span></div><div class="red">${groups.map(g=>{const cs=it.ch.filter(c=>c.grp===g);if(!cs.length&&!ctx[g])return '';
+  return `<div class="grp"><div class="gh">${g}</div>${ctx[g]&&!cs.length?`<div class="it"><span></span><span class="tx ctx">${ctx[g]}</span></div>`:''}${cs.map(c=>`<div class="it ${isAcc(c)?'':'off'}">${chk(c)}<div><div class="tx">${c.prose?'':`<b>${c.f}</b> `}${c.st?`<span class="tg">${c.st[0]}</span> → <span class="tg warn">${c.st[1]}</span> `:''}${st.editing===c.id?editBox(c):`<del>${c.from}</del> <ins>${toVal(c)}</ins>${cm(c)}${edited(c)}`}</div><div class="why">${c.why}${citeState(c)==='warn'?' · <span class="warn">? passage not at its locator</span>':''} · <span class="lnk" onclick="st.editing='${c.id}';render()">edit</span></div></div></div>`).join('')}${ctx[g]&&cs.length?`<div class="it"><span></span><span class="tx ctx">${ctx[g]}</span></div>`:''}</div>`}).join('')}</div>`;
+}
+/* ---------------- variant B: table ---------------- */
+function bodyB(it){
+ const rows=it.ch.filter(c=>!c.prose);const pr=it.ch.filter(c=>c.prose);
+ return `<div class="sect2">Proposed changes to the Thesis<span class="r">${it.ch.filter(isAcc).length} of ${it.ch.length} included</span></div>
+ <table class="ch"><tr><th></th><th>Field</th><th>Now (${it.ver})</th><th>Proposed</th><th>Source</th></tr>${rows.map((c,i)=>`<tr class="${isAcc(c)?'':'off'}"><td>${chk(c)}</td><td class="fl">${c.f}<div class="sub" style="font-weight:400">${c.grp}</div></td><td class="n">${c.st?c.st[0]+' · ':''}${c.from}</td><td class="p">${st.editing===c.id?editBox(c):`${c.st?c.st[1]+' · ':''}${toVal(c)}${edited(c)}`}</td><td class="sub" style="white-space:nowrap">${citeState(c)==='warn'?`<span class="warn lnk" onclick="st.viewer='p9';render()">? p. 9</span>`:`<span class="lnk" onclick="st.viewer='ev';render()">✓ ${c.why.split(',').slice(-1)[0].trim().slice(0,18)}</span>`}<div><span class="lnk" onclick="st.editing='${c.id}';render()">edit</span></div></td></tr>`).join('')}</table>
+ ${pr.map(c=>`<div class="sect2" style="margin-top:12px">${chk(c)} Prose · ${c.f}</div><div class="prose ${isAcc(c)?'':'off'}">${st.editing===c.id?editBox(c):`<del>${c.from}</del> <ins>${toVal(c)}</ins>${cm(c)}${edited(c)}`}</div>`).join('')}`;
+}
+/* ---------------- variant C: stepper ---------------- */
+function bodyC(it){
+ const n=it.ch.length;
+ const dots=`<span class="dots">${it.ch.map((c,i)=>`<i class="${st.step>i||st.step>=n?(isAcc(c)?'y':'n'):''} ${i===st.step?'cur':''}"></i>`).join('')}<i class="${st.step>=n?'cur':''}" style="width:8px"></i></span>`;
+ if(st.step>=n)return `<div class="sect2">Proposed changes</div><div class="stp"><div class="sh"><b>Review your choices</b>${dots}</div><div class="sum" style="padding:6px 14px">${it.ch.map((c,i)=>`<div>${chk(c)}<b style="min-width:150px">${c.f}</b><span>${isAcc(c)?`<ins>${toVal(c)}</ins>`:'<span class="mut">left out</span>'}${citeState(c)==='warn'&&isAcc(c)?' <span class="warn">· ? citation to fix</span>':''}</span></div>`).join('')}</div><div class="sa"><span class="btn" onclick="st.step=0;render()">Start over</span></div></div>`;
+ const c=it.ch[st.step];
+ return `<div class="sect2">Proposed changes</div><div class="stp"><div class="sh"><b>Change ${st.step+1} of ${n}</b><span class="mut">${c.grp} · ${c.f}</span>${dots}</div>
+ <div class="ba"><div><small>Now (${it.ver})</small>${c.st?`<span class="tg">${c.st[0]}</span> `:''}${c.from}</div><div><small>Proposed</small>${c.st?`<span class="tg warn">${c.st[1]}</span> `:''}${st.editing===c.id?editBox(c):toVal(c)+cm(c)+edited(c)}</div></div>
+ <div class="sw"><span class="mut">Source:</span> ${c.why}${citeState(c)==='warn'?' · <span class="warn">? passage not at its locator · <span class="lnk" onclick="st.viewer=\'p9\';render()">fix</span></span>':''}</div>
+ <div class="sa"><span class="btn pri" onclick="decide(true)">Include <span class="kbd">A</span></span><span class="btn" onclick="decide(false)">Leave out <span class="kbd">X</span></span><span class="btn" onclick="st.editing='${c.id}';render()">Edit <span class="kbd">E</span></span>${st.step?`<span class="btn" style="margin-left:auto" onclick="st.step--;render()">Back <span class="kbd">B</span></span>`:''}</div></div>`;
+}
+/* ---------------- action bar ---------------- */
+function actionBar(it){
+ if(it.type==='conflict')return `<div class="abar"><div class="msg mut">Resolving changes a signed Thesis, so choosing a value is a signature.</div><span class="btn pri" onclick="resolve('42.00')">Keep 42.00 <span class="kbd">1</span></span><span class="btn" onclick="resolve('44.50')">Keep 44.50 <span class="kbd">2</span></span><span class="btn">Enter another value</span><span class="btn" style="margin-left:auto">Open Dossier <span class="kbd">O</span></span></div>`;
+ if(it.type==='error')return `<div class="abar"><span class="btn pri">Resume at 14:00 <span class="kbd">R</span></span><span class="btn">Run now on another harness</span><span class="btn">Open the session</span><span class="btn" style="margin-left:auto">Open Dossier <span class="kbd">O</span></span></div>`;
+ const inc=it.ch.filter(isAcc);const blocked=inc.some(c=>citeState(c)==='warn');
+ const cStep=st.v==='C'&&st.step<it.ch.length;
+ const msg=blocked?`<div class="msg warn">? An included change cites a passage that isn't at its locator. <span class="lnk" onclick="st.viewer='p9';render()">Fix the citation</span> or leave that change out.</div>`:inc.length<it.ch.length&&inc.length?`<div class="msg mut">${it.ch.length-inc.length} change left out: recorded on the Timeline with the proposal.</div>`:'';
+ const label=inc.length===0?'Nothing included':`Sign ${inc.length===it.ch.length?'':inc.length+' of '+it.ch.length+' '}change${inc.length>1?'s':''} → Thesis ${'v'+(+it.ver.slice(1)+1)}`;
+ return `<div class="abar" style="position:relative">${msg}${cStep?`<span class="btn dis">Sign after the last change</span>`:`<span class="btn ${blocked||!inc.length?'dis':'pri'}" onclick="${blocked||!inc.length?'':'sign()'}">${label} <span class="kbd">⌘↵</span></span>`}<span class="btn" onclick="st.editing=(cur().ch.find(isAcc)||{}).id;render()">Edit <span class="kbd">E</span></span><span class="btn" onclick="st.pop=!st.pop;render()">Dismiss <span class="kbd">D</span></span><span class="btn" style="margin-left:auto">Open Dossier <span class="kbd">O</span></span>${st.pop?dismissPop():''}</div>`;
+}
+function dismissPop(){return `<div class="pop"><b>Dismiss the whole proposal</b><div class="sub" style="margin:2px 0 6px">The reason goes on the Timeline and to the agent's next run.</div>${[['No impact on the Thesis','1'],['Already in the Thesis','2'],['I read the source differently','3'],['Wrong company or document','4']].map(([t,k])=>`<div class="o" onclick="dismiss()">${t}<span class="kbd">${k}</span></div>`).join('')}<input class="edit" style="font-family:var(--ui);font-size:12.5px;margin-top:6px" placeholder="Add a note (optional)"></div>`}
+/* ---------------- other item types ---------------- */
+function conflictBody(it){return `<div class="sect2">Two values for Thesis · Target price</div><div class="cf"><div><small>Value 1 · ${it.a.dev}</small><div class="v">${it.a.v}</div><small>${it.a.when}</small><small>${it.a.note}</small></div><div><small>Value 2 · ${it.b.dev}</small><div class="v">${it.b.v}</div><small>${it.b.when}</small><small>${it.b.note}</small></div></div>
+ <div class="sub">Both edits were made before the devices synced. Both are kept until you choose; nothing was resolved for you. The Thesis shows <span class="warn">⚠ two values</span> on this field until then.</div>
+ <div class="sect2">Context</div><div class="sub">Value 2 came from accepting <span class="lnk">FY guidance raised</span> on the phone; that proposal was made against v3, and v4 was signed in between on studio-mac.</div>`}
+function errorBody(it){return `<div class="sect2">What stopped</div><div class="err"><dl><dt>Harness</dt><dd>Claude Code on studio-mac</dd><dt>Error</dt><dd>5-hour usage limit reached (vendor message), resets 14:00</dd><dt>Waiting</dt><dd>3 Events: AGM resolution 7, Current report 52/2026, Price-level Event 18.40</dd><dt>Queue</dt><dd>Paused for all companies until you resume (sessions decision)</dd></dl></div><div class="sub" style="margin-top:8px">No Event is skipped: each one waits and is checked when monitoring resumes.</div>`}
+function signedBody(it){const s=st.signed[it.id];return `<div class="ub" style="border-color:color-mix(in srgb,var(--ok) 50%,transparent);background:color-mix(in srgb,var(--ok) 8%,transparent)"><b style="color:var(--ok)">✓ Signed Thesis ${s.ver}</b> · ${s.n} of ${it.ch.length} changes${s.left?` · ${s.left} left out, recorded on the Timeline`:''}. The item leaves the Inbox when you move on.</div>
+ ${it.urgent?`<div class="sect2">Next step</div><div>The verdict is now <b>Under review</b>. <span class="btn pri">Log a Decision <span class="kbd">L</span></span> <span class="btn">Revise the Thesis</span></div>`:''}<div class="sub" style="margin-top:12px">To change your mind, revise and sign again from the Thesis tab; signed versions are never undone in place.</div>`}
+/* ---------------- viewer ---------------- */
+function viewer(){const it=cur();const p9=st.viewer==='p9';
+ const body=p9?(st.fixed?`<div class="ban done"><span class="t">Re-anchored by you</span> to p. 11. The proposal's citation now points there.</div><div class="pg">p. 11 · Working capital and capacity</div><p>Utilisation at the Kraków plant is now expected to reach full capacity <mark>in the second half of 2027, after the delayed commissioning of the second paint line</mark>.</p>`:
+  `<div class="ban warn"><span class="t">? Not found on p. 9.</span> A 95% match is on <b>p. 11</b>.<div class="acts"><span class="btn pri" onclick="st.fixed=true;render()">Use p. 11 <span class="kbd">↵</span></span><span class="btn">Pick another source</span><span class="btn">Ask the agent</span></div></div><div class="pg">p. 9 · Outlook and risks</div><p>The Management Board expects deliveries under the PKP Intercity framework agreement to continue through the first half of 2027.</p><div class="gap">· · · p. 10 · · ·</div><div class="pg">p. 11 · Working capital and capacity</div><p>Utilisation at the Kraków plant is now expected to reach full capacity <span class="cand">in the second half of 2027 after the delayed commissioning of the second paint line</span>.</p>`)
+ :`<div class="pg">${it.loc} · ${it.ev}</div><p>${it.ex[0]}<mark>${it.ex[1]}</mark>${it.ex[2]}</p><p class="mut">…</p>`;
+ return `<div class="cvp vwr"><div class="cvh"><b>${p9?'Q3 2026 interim report':it.ev}</b><span class="mut">${p9?'p. 9':it.loc}</span>${p9&&!st.fixed?'<span class="pill warn">? not at this locator</span>':'<span class="pill ok">✓ verified</span>'}<span class="sp"></span><span class="btn" onclick="st.viewer=null;render()">Close <span class="kbd">Esc</span></span></div><div class="cvb">${body}</div></div>`}
+/* ---------------- list + pane ---------------- */
+function list(){return `<div class="list">${visible().map((x,i)=>{const ic=x.urgent?'<span class="ic2 urg">!</span>':x.type==='conflict'?'<span class="ic2 warn">⚠</span>':x.type==='error'?'<span class="ic2 bad">⨯</span>':'<span class="ic2 mut">●</span>';
+ return `<div class="row ${x===cur()?'on':''}" onclick="pick(${i})">${ic}<span class="t"><b>${x.co}</b> <span class="mut">· ${x.title}</span></span><span class="a">${st.signed[x.id]?'<span class="ok">✓</span>':x.age}</span><span class="s">${x.urgent?'<span class="urg">Urgent</span> · ':''}${{proposal:'Update Proposal',conflict:'Conflict item',error:'Monitoring error'}[x.type]} · ${x.sum}</span></div>`}).join('')}<div style="padding:10px 14px;color:var(--mut);font-size:12px">9 Events had no impact · <u>show</u></div></div>`}
+function pane(){const it=cur();if(!it)return `<div class="pane2"><div class="pscroll mut">Nothing needs you. 14 Events checked overnight.</div></div>`;
+ let body;if(st.signed[it.id])body=signedBody(it);else if(it.type==='conflict')body=conflictBody(it);else if(it.type==='error')body=errorBody(it);else body=happened(it)+({A:bodyA,B:bodyB,C:bodyC}[st.v])(it)+whyObj(it)+sources(it);
+ return `<div class="pane2"><div class="pscroll">${header(it)}${body}</div>${st.signed[it.id]?'':actionBar(it)}</div>`}
+const topBar=()=>`<div class="top"><span class="crumb"><b>Inbox</b> · ${visible().filter(x=>!st.signed[x.id]).length} need you</span><span class="sp"></span><span class="srch">Search or run a command <span class="kbd" style="margin-left:auto">⌘K</span></span></div>`;
+function sidebar(){return `<aside class="sb"><div class="grp" style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px 4px"><b>Capinaut</b><span class="kbd">⌘K</span></div><div class="grp">${[['Inbox','⌂',visible().filter(x=>!st.signed[x.id]).length],['Coverage','◎',23],['Ideas','✦',41],['Sessions','▶',3],['Library','▤']].map(([n,i,c],j)=>`<div class="it ${j===0?'on':''}"><span class="ic">${i}</span>${n}${c?`<span class="n ${n==='Inbox'?'need':''}">${c}</span>`:''}</div>`).join('')}</div><div class="h">Pinned</div><div class="grp" style="padding-top:0"><div class="it"><span class="ic">◆</span>ACME Industrials</div><div class="it"><span class="ic">◆</span>Northwind Bank</div><div class="it"><span class="ic">◆</span>Vistula Foods</div></div><div class="foot"><span>Mandate: CEE value</span><span class="ok"><span class="dot"></span> studio-mac</span></div></aside>`}
+const status=()=>`<div class="status"><span><b>Overnight</b> 14 Events checked across 23 companies · 9 no impact · 5 need you</span><span style="margin-left:auto">Monitoring Host: studio-mac</span></div>`;
+/* ---------------- actions ---------------- */
+function pick(i){st.sel=i;st.step=0;st.editing=null;st.pop=false;st.viewer=null;const s=Object.keys(st.signed);render()}
+function tg(id){st.acc[id]=!isAcc({id});render()}
+function decide(y){const it=cur();st.acc[it.ch[st.step].id]=y;st.step++;render()}
+function sign(){const it=cur();const inc=it.ch.filter(isAcc);const ver='v'+(+it.ver.slice(1)+1);st.signed[it.id]={ver,n:inc.length,left:it.ch.length-inc.length};st.pop=false;toast(`Signed ${it.co} Thesis ${ver}`);render()}
+function resolve(v){const it=cur();st.signed[it.id]={ver:'v5',n:1,left:0};it.ch=[{}];toast(`Kept ${v} PLN · Vistula Foods Thesis v5 signed`);render()}
+function dismiss(){const it=cur();st.dismissed[it.id]=true;st.pop=false;toast(`Dismissed · reason recorded on ${it.co}'s Timeline`);render()}
+function toast(m){st.toast=m;setTimeout(()=>{st.toast=null;render()},2200)}
+function move(d){const v=visible();const it=cur();if(it&&st.signed[it.id]&&it.type!=='error'){st.dismissed[it.id]=true;if(d>0){render();return}}st.sel=Math.max(0,Math.min(visible().length-1,st.sel+d));st.step=0;st.editing=null;st.viewer=null;render()}
+/* ---------------- render ---------------- */
+function render(){
+ document.body.className=`vA vD ${st.t}`+(hints?'':' nohints');
+ document.getElementById('root').innerHTML=`<div class="app">${sidebar()}<main class="main">${topBar()}<div class="split ${st.viewer?'wv':''}">${st.viewer?'':list()}${pane()}${st.viewer?viewer():''}</div>${status()}</main></div>${st.toast?`<div class="toast">${st.toast}</div>`:''}`;
+ const q=new URLSearchParams({v:st.v,t:st.t,i:st.sel});history.replaceState(null,'','?'+q);
+ const ed=document.getElementById('ed');if(ed){ed.focus();ed.select()}
+ document.getElementById('sw').innerHTML=`<button onclick="cyc(-1)">←</button><span class="lab">${st.v} · ${NAMES[st.v]}</span><button onclick="cyc(1)">→</button><span class="sep"></span><button onclick="tog()">${st.t==='dark'?'☾ Dark':'☀ Light'}</button><span class="sep"></span><button onclick="location.search='?v=${st.v}&t=${st.t}'">Reset</button>`;
+}
+const cyc=d=>{const k=['A','B','C'];st.v=k[(k.indexOf(st.v)+d+3)%3];st.step=0;st.editing=null;render()};
+const tog=()=>{st.t=st.t==='dark'?'light':'dark';render()};
+addEventListener('keydown',e=>{
+ if(e.target.matches('input,textarea'))return;
+ const it=cur(),k=e.key;
+ if((e.metaKey||e.ctrlKey)&&k==='Enter'){if(it&&it.type==='proposal'&&!st.signed[it.id]){const inc=it.ch.filter(isAcc);if(inc.length&&!inc.some(c=>citeState(c)==='warn')&&!(st.v==='C'&&st.step<it.ch.length))sign()}return}
+ if(k==='Escape'){st.viewer=null;st.pop=false;st.editing=null;render();return}
+ if(k==='ArrowRight')return cyc(1);if(k==='ArrowLeft')return cyc(-1);
+ if(st.pop&&'1234'.includes(k))return dismiss();
+ if(k==='Enter'&&st.viewer==='p9'&&!st.fixed){st.fixed=true;render();return}
+ if(k==='j')return move(1);if(k==='k')return move(-1);
+ if(k==='t')return tog();if(k==='h'){hints=!hints;return render()}
+ if(!it)return;
+ if(it.type==='conflict'&&(k==='1'||k==='2'))return resolve(k==='1'?'42.00':'44.50');
+ if(it.type!=='proposal'||st.signed[it.id])return;
+ if(k==='v'){st.viewer=st.viewer?null:'ev';return render()}
+ if(k==='d'){st.pop=!st.pop;return render()}
+ if(k==='e'){st.editing=st.v==='C'&&st.step<it.ch.length?it.ch[st.step].id:(it.ch.find(isAcc)||{}).id;return render()}
+ if(st.v==='C'){if(k==='a'&&st.step<it.ch.length)decide(true);else if(k==='x'&&st.step<it.ch.length)decide(false);else if(k==='b'&&st.step)st.step--,render();return}
+ if(/^[1-9]$/.test(k)&&it.ch[+k-1])tg(it.ch[+k-1].id);
+});
+render();
+</script></body></html>
