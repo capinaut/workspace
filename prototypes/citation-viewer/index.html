@@ -228,10 +228,13 @@ table.dt td:first-child,table.dt th:first-child{text-align:left}
 .hbox{font-family:var(--ui);font-size:12px;border:1px solid var(--line);border-radius:8px;padding:9px 10px;margin-bottom:14px;background:var(--panel)}
 .hbox .fl{display:flex;gap:6px;padding:4px 0;cursor:pointer;border-top:1px solid var(--line);margin-top:4px}
 .offl{font-family:var(--ui);font-size:12px;background:var(--panel2);border-bottom:1px solid var(--line);padding:5px 14px;color:var(--fg)}
-</style></head><body><div id="root"></div><div id="cap">PROTOTYPE · throwaway</div><div id="sw"></div><script>
-const P=new URLSearchParams(location.search);
+.dvd{cursor:col-resize;background:var(--line);position:relative}.dvd:hover,.dvd:active{background:var(--acc)}.dvd::after{content:'';position:absolute;left:2px;top:50%;width:3px;height:28px;margin-top:-14px;border-left:1px dotted var(--mut);border-right:1px dotted var(--mut)}
+.vD .rd.cvo .cvp{border-left:none}
+.dpbar{white-space:nowrap;overflow:hidden}.dpbar .seg3 span{white-space:nowrap}
+@media (max-width:1100px){.dpg{grid-template-columns:7px 220px minmax(0,1fr)!important}}
+</style></head><body><div id="root"></div><div id="cap">PROTOTYPE · throwaway</div><div id="sw"></div><script>const P=new URLSearchParams(location.search);
 const OSDARK=matchMedia('(prefers-color-scheme: dark)').matches;
-let st={v:P.get('v')||'A',t:P.get('t')||(OSDARK?'dark':'light'),c:P.get('c')||null,scn:P.get('scn')||'normal',lang:'both',plang:'en',fixed:{},review:false,full:false,last:null};
+let st={v:P.get('v')||'A',t:P.get('t')||(OSDARK?'dark':'light'),c:P.get('c')||null,scn:P.get('scn')||'normal',lang:'both',plang:'en',fixed:{},review:false,full:false,last:null,frac:.5,col:false};
 let hints=true;
 const NAMES={A:'Beside the note',B:'Document page',C:'Peek, then open'};
 const SCN={normal:'Checked',checking:'Rechecking after an edit',offline:'Provider unreachable'};
@@ -306,7 +309,7 @@ function docBody(k){
 function srcStrip(k){const c=CIT[k];if(c.kind!=='src')return '';return `<div class="cvs"><span>Provider <b>CEEWire</b></span><span>Origin <b>${c.origin}</b></span><span>As of <b>${c.asof}</b></span><span>${st.scn==='offline'?'Last checked <b>08:02</b>':st.scn==='checking'?'<b>checking…</b>':'Checked <b>2 min ago</b>'}</span></div>`}
 const langSeg=()=>`<span class="seg3">${[['both','Side by side'],['pl','Polish'],['en','English']].map(([k,n])=>`<span class="${st.lang===k?'on':''}" onclick="st.lang='${k}';render()">${n}</span>`).join('')}</span>`;
 function navCtl(){const list=st.review?FLAGGED():ORDER;const i=list.indexOf(st.c);return `<span class="nav"><button onclick="step(-1)">‹</button>${st.review?'flagged ':''}${i+1} of ${list.length}<button onclick="step(1)">›</button></span>`}
-function viewerPane(k){const c=CIT[k];return `<div class="cvp"><div class="cvh">${navCtl()}<b>${c.title}</b><span class="mut">${c.loc}</span>${pillFor(k)}<span class="sp"></span>${c.tr&&st.scn!=='offline'?langSeg():''}${c.kind==='src'?'<span class="btn" title="Open on the provider\'s site">↗</span>':''}<span class="btn" onclick="closeC()">Close <span class="kbd">Esc</span></span></div>${srcStrip(k)}<div class="cvb" id="cvb">${docBody(k)}</div></div>`}
+function viewerPane(k){const c=CIT[k];return `<div class="cvp"><div class="cvh">${navCtl()}<b>${c.title}</b><span class="mut">${c.loc}</span>${pillFor(k)}<span class="sp"></span>${c.tr&&st.scn!=='offline'?langSeg():''}${c.kind==='src'?'<span class="btn" title="Open on the provider\'s site">↗</span>':''}<span class="btn" title="Give the document the whole width" onclick="st.col=true;render(true)">⤢</span><span class="btn" onclick="closeC()">Close <span class="kbd">Esc</span></span></div>${srcStrip(k)}<div class="cvb" id="cvb">${docBody(k)}</div></div>`}
 /* ---------------- note ---------------- */
 function mark(k){const s=stat(k);const cls={ok:'',fix:'fix',warn:'warn',bad:'bad',chk:'chk',ana:'ana'}[s];return `<sup class="m ${cls} ${st.c===k?'hot':''}" data-k="${k}" onclick="event.stopPropagation();openC('${k}')">${num(k)}</sup>`}
 const BLOCKS=[
@@ -340,8 +343,8 @@ function peek(k){const c=CIT[k],s=stat(k);const tr=c.tr;const ctx=tr&&st.plang==
  return `<div class="peek ${s}"><div class="ph">${pillFor(k)}<b>${c.title}</b><span class="mut">${c.loc}</span><span class="sp"></span>${tog}</div><div class="pb">${pb}</div><div class="pf">${navCtl()}<span style="flex:1"></span>${c.kind!=='ana'?`<span class="btn pri" onclick="st.full=true;render()">Open ${c.kind==='calc'?'calculation':'document'} <span class="kbd">O</span></span>`:''}<span class="btn" onclick="closeC()">Close <span class="kbd">Esc</span></span></div></div>`}
 /* ---------------- B document page ---------------- */
 function docPage(k){const c=CIT[k];const same=ORDER.filter(x=>CIT[x].doc&&CIT[x].doc===c.doc);
- return `<div class="dp"><div class="dpbar"><span class="back" onclick="closeC()">← Back to <b>Revenue quality</b> <span class="kbd">Esc</span></span><span class="mut">citation ${num(k)}</span>${navCtl()}<span style="flex:1"></span>${pillFor(k)}${c.tr&&st.scn!=='offline'?langSeg():''}${c.kind==='src'?'<span class="btn">Provider page ↗</span>':''}</div>
- <div class="dpg"><aside class="rail"><div class="mut">What the note says</div><div class="say">…${c.say}<sup class="m ${stat(k)}" style="font-family:var(--ui)">${num(k)}</sup></div>
+ return `<div class="dp"><div class="dpbar">${st.v==='A'?`<span class="back" onclick="st.col=false;st.frac=Math.max(st.frac,.45);render(true)">⇤ Show the note beside it</span><span class="back" onclick="closeC()">Close <span class="kbd">Esc</span></span>`:`<span class="back" onclick="closeC()">← Back to <b>Revenue quality</b> <span class="kbd">Esc</span></span>`}<span class="mut">citation ${num(k)}</span>${navCtl()}<span style="flex:1"></span>${pillFor(k)}${c.tr&&st.scn!=='offline'?langSeg():''}${c.kind==='src'?'<span class="btn">Provider page ↗</span>':''}</div>
+ <div class="dpg" ${st.v==='A'?'style="grid-template-columns:7px 300px minmax(0,1fr)"':''}>${st.v==='A'?'<div class="dvd" onmousedown="drag(event)" title="Drag right to show the note"></div>':''}<aside class="rail"><div class="mut">What the note says</div><div class="say">…${c.say}<sup class="m ${stat(k)}" style="font-family:var(--ui)">${num(k)}</sup></div>
  <div class="mut">Source block</div><dl><dt>Document</dt><dd>${c.title}</dd><dt>Locator</dt><dd>${c.loc}</dd>${c.kind==='src'?`<dt>Provider</dt><dd>CEEWire</dd><dt>Origin</dt><dd>${c.origin}</dd><dt>As of</dt><dd>${c.asof}</dd>`:''}<dt>Checked</dt><dd>${st.scn==='offline'?'08:02 (CEEWire unreachable now)':st.scn==='checking'?'checking…':'2 min ago'}</dd></dl>
  ${same.length>1?`<div class="mut">This note cites this document ${same.length} times</div><div class="chips" style="margin-top:6px">${same.map(x=>`<span class="chip ${x===k?'on':''} ${stat(x)}" onclick="openC('${x}')">${num(x)}${stat(x)==='warn'?' ?':stat(x)==='bad'?' ✗':''}</span>`).join('')}</div>`:''}</aside>
  <div class="dpdoc" id="cvb">${srcStrip(k)}<div class="cvb">${docBody(k)}</div></div></div></div>`}
@@ -357,14 +360,14 @@ const status=()=>`<div class="status"><span>${st.scn==='offline'?'<b class="warn
 function mainHtml(){
  const off=st.scn==='offline'?`<div class="offl"><span class="warn">●</span> CEEWire is unreachable. Marks show the last check (08:02 today); the Host checks again when it's back.</div>`:'';
  const k=st.c;
- if(st.v==='B'&&k)return topBar()+off+docPage(k);
+ if(k&&(st.v==='B'||(st.v==='A'&&(st.col||narrow()))))return topBar()+off+docPage(k);
  if(st.v==='C'&&k&&!st.full)return topBar()+off+`<div class="rd">${noteHtml(k)}${margin()}</div>`;
- if(k)return topBar()+off+`<div class="rd cvo">${noteHtml()}${viewerPane(k)}</div>`;
+ if(k)return topBar()+off+`<div class="rd cvo" id="split" style="grid-template-columns:minmax(0,${st.frac}fr) 7px minmax(0,${1-st.frac}fr)">${noteHtml()}<div class="dvd" onmousedown="drag(event)" title="Drag to resize"></div>${viewerPane(k)}</div>`;
  return topBar()+off+`<div class="rd">${noteHtml()}${margin()}</div>`;
 }
 /* ---------------- actions ---------------- */
 function openC(k,push=true){if(st.c===k)return;const was=st.c;st.c=k;st.last=k;if(st.v==='C'&&!was)st.full=false;if(push)history.pushState({c:k},'',url());render(true)}
-function closeC(){if(!st.c)return;st.c=null;st.full=false;st.review=false;history.pushState({c:null},'',url());render(false,true)}
+function closeC(){if(!st.c)return;st.c=null;st.full=false;st.col=false;st.review=false;history.pushState({c:null},'',url());render(false,true)}
 function step(d){const list=st.review?FLAGGED():ORDER;if(!list.length)return;let i=list.indexOf(st.c);i=i<0?0:(i+d+list.length)%list.length;st.c=null;openC(list[i])}
 function openFirstFlag(){const f=FLAGGED();if(f.length)openC(f[0])}
 function startReview(){st.review=true;const f=FLAGGED();if(f.length){st.c=null;openC(f[0])}}
@@ -402,4 +405,16 @@ addEventListener('keydown',e=>{
  else if(key==='h'){hints=!hints;render()}
 });
 render(!!st.c);
+
+const NOTE_MIN=380,VIEW_MIN=340;
+const narrow=()=>{const m=document.querySelector('.main');return (m?m.clientWidth:innerWidth-228)<NOTE_MIN+VIEW_MIN+80};
+function drag(e){e.preventDefault();const main=document.querySelector('.main').getBoundingClientRect();document.body.style.cursor='col-resize';document.body.style.userSelect='none';
+ const mv=ev=>{const x=ev.clientX-main.left,W=main.width;
+  if(st.col){if(x>NOTE_MIN){st.col=false;st.frac=x/W;render(true)}return}
+  if(x<NOTE_MIN){st.col=true;render(true);return}
+  if(W-x<VIEW_MIN-120){up();closeC();return}
+  st.frac=Math.min(.8,x/W);const sp=document.getElementById('split');if(sp)sp.style.gridTemplateColumns=`minmax(0,${st.frac}fr) 7px minmax(0,${1-st.frac}fr)`};
+ const up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up);document.body.style.cursor='';document.body.style.userSelect=''};
+ addEventListener('mousemove',mv);addEventListener('mouseup',up)}
+addEventListener('resize',()=>{if(st.c&&st.v==='A')render()});
 </script></body></html>
