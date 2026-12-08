@@ -18,7 +18,7 @@ The spec was worked out in the wayfinder map [CeeWire/ceewire-app#472](https://g
 
 ## Code
 
-An npm workspaces monorepo (`apps/*`, `packages/*`). TypeScript runs directly in Node.js 22.18 or newer (type stripping; Node 26 LTS recommended, see `.node-version`). Only the web UI has a build step. `npm install` refuses an older Node. The layout is described in [docs/ui/codebase.md](docs/ui/codebase.md).
+An npm workspaces monorepo (`apps/*`, `packages/*`). TypeScript runs directly in Node.js 22.19 or newer (type stripping; Node 26 LTS recommended, see `.node-version`). Only the web UI has a build step. `npm install` refuses an older Node. The layout is described in [docs/ui/codebase.md](docs/ui/codebase.md).
 
 | Package | What it is |
 |---|---|
