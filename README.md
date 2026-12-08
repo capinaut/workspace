@@ -4,6 +4,8 @@
 
 It comes with an open contract for financial data, the **Capinaut Data Provider Protocol**, and a free reference provider for US SEC filings, **Capinaut SEC**.
 
+Website: [capinaut.com](https://capinaut.com)
+
 ## Status
 
 **Founding spec, first code.** The spec is accepted; the first package, the gateway, is in progress.
