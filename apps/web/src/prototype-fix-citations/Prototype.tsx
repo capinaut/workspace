@@ -218,13 +218,18 @@ function BannerFix({ ctx, subject, files }: { ctx: FixContext; subject: Subject;
           logWrite(write);
           setStep("done");
         }
+      } else if (e.key === "Escape" && step === "confirm") {
+        e.preventDefault();
+        e.stopPropagation();
+        setStep("idle");
       } else if (e.key.toLowerCase() === "p" && step !== "pick") {
         e.preventDefault();
         setStep("pick");
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Capture, so Esc cancels the preview before it closes the viewer.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [step, write]);
   const tone = health?.state === "broken" ? "broken" : "to-check";
   return (
@@ -240,7 +245,17 @@ function BannerFix({ ctx, subject, files }: { ctx: FixContext; subject: Subject;
       ) : (
         <div className="mt-2 flex flex-wrap gap-2">
           {write && (
-            <button type="button" className="viewer-button" data-primary onClick={() => setStep(step === "confirm" ? "done" : "confirm")}>
+            <button
+              type="button"
+              className="viewer-button"
+              data-primary
+              onClick={() => {
+                if (step === "confirm") {
+                  logWrite(write);
+                  setStep("done");
+                } else setStep("confirm");
+              }}
+            >
               {step === "confirm" ? "Apply" : "Use this spot"} <Kbd>⏎</Kbd>
             </button>
           )}
@@ -249,7 +264,19 @@ function BannerFix({ ctx, subject, files }: { ctx: FixContext; subject: Subject;
           </button>
         </div>
       )}
-      {step === "confirm" && write && <Diff write={write} />}
+      {!write && step === "idle" && (
+        <p className="mt-2 text-muted">
+          No spot to use: the check didn’t find {subject.spot === undefined && health?.state === "toCheck" ? "where the figure is" : "the figure anywhere in the document"}. Pick another source.
+        </p>
+      )}
+      {step === "confirm" && write && (
+        <>
+          <p className="mt-2 font-semibold">
+            This is the change. Press <Kbd>⏎</Kbd> again to apply it, <Kbd>Esc</Kbd> to cancel.
+          </p>
+          <Diff write={write} />
+        </>
+      )}
       {step === "pick" && (
         <div className="mt-2 rounded border border-line bg-bg">
           <input

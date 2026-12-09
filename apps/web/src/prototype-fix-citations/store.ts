@@ -58,24 +58,25 @@ export const useDossierFiles = (dossierId: string) => {
       if (watched.has(path)) return;
       watched.add(path);
       const w = connection.watchNote(dossierId, path);
-      stops.push(
-        w.subscribe(() => {
-          const value = w.getSnapshot().state.value;
-          if (value === undefined) return;
-          setFiles((prev) => new Map(prev).set(path, value));
-          for (const c of value.citations) {
-            const ref = c.fields["calc"]?.split("#")[0];
-            if (ref) watch(ref);
-          }
-        }),
-      );
+      const read = () => {
+        const value = w.getSnapshot().state.value;
+        if (value === undefined) return;
+        setFiles((prev) => new Map(prev).set(path, value));
+        for (const c of value.citations) {
+          const ref = c.fields["calc"]?.split("#")[0];
+          if (ref) watch(ref);
+        }
+      };
+      // A watch the screen already holds has its value now and sends no update for it.
+      stops.push(w.subscribe(read));
+      read();
     };
     const d = connection.watchDossier(dossierId);
-    stops.push(
-      d.subscribe(() => {
-        for (const group of d.getSnapshot().state.value?.evidence ?? []) watch(group.latest.path);
-      }),
-    );
+    const readDossier = () => {
+      for (const group of d.getSnapshot().state.value?.evidence ?? []) watch(group.latest.path);
+    };
+    stops.push(d.subscribe(readDossier));
+    readDossier();
     return () => {
       for (const stop of stops) stop();
     };
