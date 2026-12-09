@@ -13,6 +13,8 @@ import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay, formatTime } from "./format.ts";
 import { navigate, notePath } from "./router.ts";
+import type { NoteView } from "@capinaut/contracts";
+import { CiteFromDocument, FixPanel, readSelection, useVariant, type Selection } from "./prototype-fix-citations/Prototype.tsx";
 
 /**
  * The document viewer (docs/ui/notes-and-citations.md#the-document-viewer):
@@ -36,6 +38,8 @@ export interface ViewerProps {
   readonly onClose: () => void;
   /** What the note says where the mark is, for the document page's rail. */
   readonly passage: string | undefined;
+  /** PROTOTYPE (workspace#51): the open note, for the fix variants. */
+  readonly note?: NoteView;
 }
 
 // Reads are kept for the page's life, so stepping back and forth is instant.
@@ -88,6 +92,13 @@ export function Viewer(props: ViewerProps) {
   const citation = view === undefined ? noteCitation : { ...view.citation, ...(noteCitation?.health ? { health: noteCitation.health } : {}) };
 
   const body = useRef<HTMLDivElement>(null);
+  const variant = useVariant();
+  const [selection, setSelection] = useState<Selection | undefined>(undefined);
+  useEffect(() => setSelection(undefined), [view]);
+  const fixCtx =
+    variant && props.note
+      ? { dossierId: props.dossierId, note: props.note, target, view, citation, onOpen: props.onOpen }
+      : undefined;
   useEffect(() => {
     body.current?.querySelector(".doc-hit")?.scrollIntoView({ block: "center" });
   }, [view]);
@@ -99,7 +110,14 @@ export function Viewer(props: ViewerProps) {
     ) : view === undefined ? (
       <p className="px-5 py-6 text-muted">Reading the cited page…</p>
     ) : (
-      <ViewBody view={view} citation={citation} target={target} onOpen={props.onOpen} dossierId={props.dossierId} />
+      <ViewBody
+        view={view}
+        citation={citation}
+        target={target}
+        onOpen={props.onOpen}
+        dossierId={props.dossierId}
+        fixPanel={fixCtx && variant ? <FixPanel key={`${target.path}#${target.citationId}`} variant={variant} ctx={fixCtx} /> : undefined}
+      />
     );
 
   return (
@@ -166,8 +184,15 @@ export function Viewer(props: ViewerProps) {
             )}
           </aside>
         )}
-        <div ref={body} className="min-w-0 flex-1 overflow-auto">
+        <div
+          ref={body}
+          className="min-w-0 flex-1 overflow-auto"
+          onMouseUp={() => fixCtx && body.current && setSelection(readSelection(body.current))}
+        >
           {content}
+          {fixCtx && variant && view?._tag === "Document" && (
+            <CiteFromDocument variant={variant} ctx={fixCtx} selection={selection} onClear={() => (window.getSelection()?.removeAllRanges(), setSelection(undefined))} />
+          )}
         </div>
       </div>
     </section>
@@ -228,7 +253,9 @@ function ViewBody({
   target,
   onOpen,
   dossierId,
+  fixPanel,
 }: {
+  fixPanel?: React.ReactNode;
   view: CitationView;
   citation: Citation | undefined;
   target: ViewerTarget;
@@ -236,7 +263,7 @@ function ViewBody({
   dossierId: string;
 }) {
   const health = citation?.health;
-  const banner = health && health.state !== "verified" && health.state !== "checking" && <Banner health={health} />;
+  const banner = fixPanel ?? (health && health.state !== "verified" && health.state !== "checking" && <Banner health={health} />);
   switch (view._tag) {
     case "Document":
       return (
@@ -354,21 +381,21 @@ function PageBlock({ page, columns, labels }: { page: DocumentPage; columns: "bo
   const original = <Blocks text={page.text} highlights={page.highlights} />;
   const translation = page.translation !== undefined ? <Blocks text={page.translation} highlights={page.translationHighlights ?? []} /> : undefined;
   return (
-    <div className="mt-5">
+    <div className="mt-5" data-page={page.page}>
       <p className="mb-2 border-b border-dashed border-line pb-1 font-mono text-[11px] text-muted">{page.page !== undefined ? `p. ${page.page}` : "the cited text"}</p>
       {both ? (
         <div className="grid grid-cols-2 gap-6">
-          <div>
+          <div data-column="original">
             <p className="mb-2 text-[10.5px] uppercase tracking-wide text-muted">{labels[0]}</p>
             {original}
           </div>
-          <div>
+          <div data-column="translation">
             <p className="mb-2 text-[10.5px] uppercase tracking-wide text-muted">{labels[1]}</p>
             {translation}
           </div>
         </div>
       ) : columns === "translation" && translation !== undefined ? (
-        translation
+        <div data-column="translation">{translation}</div>
       ) : (
         original
       )}

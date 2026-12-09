@@ -20,6 +20,7 @@ import { formatDay, formatTime, harnessName } from "./format.ts";
 import { useKey } from "./keys.ts";
 import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { Viewer } from "./Viewer.tsx";
+import { PrototypeChrome } from "./prototype-fix-citations/Prototype.tsx";
 
 /**
  * The reading view (docs/ui/notes-and-citations.md#reading-a-note): the
@@ -229,6 +230,7 @@ function Reading({ note }: { note: NoteView }) {
             </section>
           )}
         </article>
+        <PrototypeChrome />
       </div>
       {target !== undefined ? (
         <>
@@ -255,6 +257,7 @@ function Reading({ note }: { note: NoteView }) {
               onStep={step}
               onClose={close}
               passage={current === undefined ? undefined : passageOf(body, current)}
+              note={note}
             />
           </div>
         </>
