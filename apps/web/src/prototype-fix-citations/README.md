@@ -2,6 +2,16 @@
 
 Throwaway. Answers [Fixing a flagged citation, the cite picker and citing from a document](https://github.com/capinaut/workspace/issues/51), a ticket of the map [Slice 2 spec: write your own](https://github.com/capinaut/workspace/issues/47). Never merged.
 
+## Verdict (2026-12-11)
+
+**A · Fix in the banner wins**, tested by the analyst on DUH's real flagged citations (`c5` in the business-model note, `s9` in profitability-quality). Kept from A: the fix lives in the flagged banner, `⏎` previews, `⏎` again applies, `Esc` cancels, `P` opens the picker; the Cite card next to a selection, **Into this note** or **New Analyst note**. Added to A for the build:
+
+- **The picker ranks by figure:** sources in the Dossier that contain the failing figure (e.g. "contains 617,636") come first, so the right fix is usually the top entry. This replaces C's per-source preview.
+- **Go to next** (from B): after Apply, `⏎` moves to the next flagged citation in the note.
+- **The reach line expands** to list the calcs and notes it changes.
+
+What the build needs from the citation check, found here: judge each marker, not each footnote; record the spot it found (chunk-only documents included).
+
 **The plan in one line:** three variants inside the real document viewer, on the real note route, switchable with `?variant=A|B|C` (or ← → and the black bar), over a real Dossier read from a running Host. Nothing is written: every fix lands in the **Would write** log at the bottom left, as the footnote lines it would change.
 
 | Variant | Idea |
