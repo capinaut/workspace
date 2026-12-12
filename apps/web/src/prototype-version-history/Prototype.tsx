@@ -177,8 +177,8 @@ function Restore({ v, onDone }: { v: Version; onDone?: () => void }) {
       </button>
     );
   return (
-    <span className="flex flex-wrap items-center gap-2">
-      <span>Put this text back as a new version? Today’s text stays in the history.</span>
+    <span className="flex w-full flex-wrap items-center gap-2 border-t border-line pt-2">
+      <span className="min-w-0 flex-1">Put this text back as a new version? Today’s text stays in the history.</span>
       <button type="button" className="vh-button vh-primary" onClick={() => (restore(v.n), onDone?.())}>
         Restore
       </button>
