@@ -92,7 +92,8 @@ An **Inbox** entry asking the user to pick between two versions of a structured 
 _Avoid_: merge conflict, sync error
 
 **Version history**:
-The browsable, restorable record of every earlier version of an item, each change marked with who made it, when and from which device.
+The browsable, restorable record of every earlier version of an item, each change marked with who made it, when and from which device. It is the authority on who wrote what, changes made on disk outside Capinaut included.
+_Avoid_: change record
 
 **Milestone**:
 A named point in an item's **version history**, such as a signed **Thesis** version.
@@ -127,7 +128,7 @@ Running a **Method** on one company to produce evidence notes. A small deep dive
 _Avoid_: report, research run
 
 **Evidence note**:
-A note in a **Dossier** written during a **deep dive**, with every figure cited.
+A note in a **Dossier** written during a **deep dive**, with every figure cited. Its status is draft until the analyst marks it reviewed ("I checked this").
 _Avoid_: report
 
 **Analyst note**:
@@ -226,7 +227,7 @@ A marker in a note that points to a **source block** or a **calc**.
 The Markdown convention by which an inline marker on a figure links to a footnote holding its full **source block**.
 
 **Citation health**:
-How many of a note's or **Thesis**'s **citations** resolved against their providers, shown as "34 of 35 citations verified". A **calc** counts when every input resolves; citations of the analyst's own notes are not counted, because they cite judgement, not a document.
+How many of a note's or **Thesis**'s **citations** resolved against their providers, shown as "34 of 35 citations verified". A **calc** counts when every input resolves and the note's figure matches its result; citations of the analyst's own notes are not counted, because they cite judgement, not a document.
 
 **Document viewer**:
 The view that opens a cited document at its **locator**, highlighted, with original and translation side by side when the **origin** is *translated*.

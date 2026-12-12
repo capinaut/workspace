@@ -21,7 +21,7 @@ Decided in [Information architecture and v1 screen inventory](https://github.com
 
 - **The Inbox is home.** It opens first on every device ([Inbox](inbox.md)). Until the Inbox arrives in slice 4, the app opens on Sessions.
 - **Dossiers are opened, not a place.** You reach them from ⌘K, pinned Dossiers, Coverage, Ideas or any link. A Dossier exists for every company the analyst has researched, covered or not.
-- **"Library"** is a navigation label, not a domain term. It holds Methods, Playbooks and Mandates, each marked as yours, from the Harness Pack, or from a plugin. It also holds a **Notes** list for Analyst notes that aren't tied to a company.
+- **"Library"** is a navigation label, not a domain term. It holds Methods, Playbooks and Mandates, each marked as yours, from the Harness Pack, or from a plugin. It also holds a **Notes** list of every Analyst note, newest first, with its companies; one tied to no company is found only there and through ⌘K.
 - **There are no Dossier tabs:** one Dossier is open at a time, with back/forward history. Peer comparison is how you see companies side by side.
 - **Stages aren't navigation:**
 
@@ -41,7 +41,7 @@ Decided in [Information architecture and v1 screen inventory](https://github.com
 - **⌘K palette:** Dossiers, notes, sessions and commands.
 - **`G` + a letter** jumps to a place.
 - **`J`/`K`** move through lists.
-- **Field Note capture** is `N`, from anywhere. Inside a Dossier, the company is filled in.
+- **Field Note capture** is `N`, from anywhere: a small overlay with the company (filled in inside a Dossier), when it happened, what kind, the text and the "never send to the agent" switch ([Slice 2](slice-2.md#9-field-note-capture)).
 - **Every shortcut can be changed.** Key hints show the analyst's own bindings, and a setting hides them ([Design direction](design-direction.md)).
 
 ## v1 screen inventory
@@ -54,13 +54,13 @@ The slice themes come from [First slice and build order](https://github.com/capi
 | Sessions | All Harness sessions by state; open in the main area or the side panel | 1 | [Harness sessions](sessions.md) |
 | Dossier | Header, key-facts strip; tabs: Thesis, Evidence, Timeline, Model, Sessions | 1 (Evidence, Sessions); 3 (Thesis); 4 (Timeline); 7 (Model) | [Dossier and Thesis](dossier.md) |
 | Note view | Reading view, margin marks, citation health, document viewer beside the note | 1 | [Notes and citations](notes-and-citations.md) |
-| Note editing | One editor, cite picker, cite from a document | 2 | [Notes and citations](notes-and-citations.md#editing) |
+| Note editing | One editor, cite picker, cite from a document, fixing flagged citations, version history | 2 | [Notes and citations](notes-and-citations.md#editing), [Slice 2](slice-2.md) |
 | Overlays | Field Note capture (2); Decision form (3) | 2–3 | this page, [Dossier](dossier.md) |
 | Inbox | List and detail pane; Update Proposal card; conflict items; monitoring errors | 4 | [Inbox](inbox.md) |
 | Coverage | Dense tables (verdict, signed date, pending, last Event, citation health, price against levels); list switcher; Position columns and CSV import; Run a Method on a list | 5 | this page |
 | Ideas | Idea list; add to Coverage; run a Method on an idea | 5 | this page |
 | Method grid | Companies × Playbooks | 5 | [Harness sessions](sessions.md#method-grid) |
-| Library | Methods, Playbooks, Mandates, Notes; Trial runs | 2–5 | [Harness sessions](sessions.md#side-questions-and-trial-runs) |
+| Library | Notes (2); Methods, Playbooks, Mandates, Trial runs (5) | 2–5 | [Slice 2](slice-2.md#8-analyst-notes-and-the-librarys-notes-list), [Harness sessions](sessions.md#side-questions-and-trial-runs) |
 | Hosts and devices | Runs-on picker across Hosts; Host-only states | 6 | [Client–Host contract](client-host.md) |
 | Model, chart blocks, memo export | | 7 | *designed when the slice starts* |
 | Plugins page, plugin View slots | | 8 | *designed when the slice starts* |

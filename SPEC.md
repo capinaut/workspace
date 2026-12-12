@@ -550,7 +550,7 @@ What installs into a **stock harness** used outside the workspace: skills, Data 
 - An inline marker on each figure links to a footnote that holds the full `source` block (provider, document, locator, origin, as-of).
 - The skills require it; Capinaut resolves it into the document viewer and citation health.
 - In the prototype, it was followed from instructions alone: 179 source blocks across three notes, no bare `[cite-N]` markers (#484).
-- The normative grammar is **Open** (write it down from the prototype's `pack/`). For orientation only, a footnote-based shape looks like:
+- The normative text is Harness Pack [`FORMAT.md` §4](https://github.com/capinaut/harness-pack/blob/main/FORMAT.md#4-citation-syntax-v0), with the additions for analyst-written citations decided in [workspace#54](https://github.com/capinaut/workspace/issues/54) ([harness-pack#6](https://github.com/capinaut/harness-pack/issues/6)). Capinaut writes strictly and reads leniently. For orientation only, a footnote-based shape looks like:
 
 ```markdown
 Net interest margin fell to 4.1%[^s12].
@@ -871,7 +871,7 @@ Parallel tracks during M1–M6: foundation actions after it exists (#490, [§8.4
 |---|---|
 | Inner connection encryption: Noise or mutual TLS with pinned keys | #488 named both |
 | Per-tool input/output schemas of the protocol | #479 fixed the tool set and conventions only |
-| Normative citation syntax v0 grammar; research folder file names and structured-field syntax | Prototype `pack/` is the reference (#484, #485) |
+| Research folder file names and structured-field syntax | Prototype `pack/` is the reference (#484, #485). Citation syntax v0 is written: Harness Pack `FORMAT.md` §4 ([workspace#54](https://github.com/capinaut/workspace/issues/54)) |
 | Chart block JSON schema | #481 |
 | Workspace Plugin manifest schema and plugin API surface | #486 fixed the model, not the schema |
 | Harness Pack installer npm package name | #485 wrote `npx <name>` before the name was chosen |

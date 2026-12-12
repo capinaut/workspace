@@ -1,12 +1,14 @@
 # Notes, citations and the document viewer
 
-These decisions come from four tickets:
-- **Editing:** [Note editing model](https://github.com/capinaut/workspace/issues/11) (with [ADR 0009](../adr/0009-notes-edited-as-markdown-source-in-codemirror.md));
+These decisions come from these tickets:
+- **Editing:** [Note editing model](https://github.com/capinaut/workspace/issues/11) (with [ADR 0009](../adr/0009-notes-edited-as-markdown-source-in-codemirror.md)) and [Editing a note while a Harness session is writing it](https://github.com/capinaut/workspace/issues/50);
+- **Version history:** [Version history: going back through a note's changes](https://github.com/capinaut/workspace/issues/56);
+- **Writing and fixing citations:** [How Capinaut writes citations into a note](https://github.com/capinaut/workspace/issues/54) and [Fixing a flagged citation, the cite picker and citing from a document](https://github.com/capinaut/workspace/issues/51);
 - **The look:** [Design direction for the web UI](https://github.com/capinaut/workspace/issues/13);
 - **Citations and the viewer:** [Citation click-through and document viewer](https://github.com/capinaut/workspace/issues/14);
 - **Translations:** the facts behind them come from [How to render cited documents with highlights and translations](https://github.com/capinaut/workspace/issues/6).
 
-The prototypes are on [`prototype/note-editing`](https://github.com/capinaut/workspace/tree/prototype/note-editing/prototypes/note-editing) and [`prototype/citation-viewer`](https://github.com/capinaut/workspace/tree/prototype/citation-viewer/prototypes/citation-viewer).
+The prototypes are on [`prototype/note-editing`](https://github.com/capinaut/workspace/tree/prototype/note-editing/prototypes/note-editing), [`prototype/citation-viewer`](https://github.com/capinaut/workspace/tree/prototype/citation-viewer/prototypes/citation-viewer), [`prototype/fix-citations`](https://github.com/capinaut/workspace/tree/prototype/fix-citations/apps/web/src/prototype-fix-citations) and [`prototype/version-history`](https://github.com/capinaut/workspace/tree/prototype/version-history/apps/web/src/prototype-version-history). Slice 2 builds the editing half of this page ([Slice 2](slice-2.md)).
 
 The headline of v1 is **checked citations you can click through**.
 
@@ -16,15 +18,15 @@ The headline of v1 is **checked citations you can click through**.
 
 - **Agent-written notes open in reading view** with **Edit**. These are evidence notes and proposals.
 - **The analyst's own writing opens ready to edit.** This covers Analyst notes, Field Notes and Thesis drafts.
-- **Authorship shows as margin marks:** dotted for the agent, solid purple for the analyst. Hovering shows who, when and which device; **History** has the full diffs. Margin marks come from the change record.
-  - **How the change record is kept (chosen while building slice 1):** the Host keeps every note and calc file in the Dossier's folder as Automerge text. When a file changes on disk, the Host records the change: a change made while a Harness session runs on that Dossier is the session's. Any other change, such as an edit in a text editor, is recorded as "changed on disk" and gets a dashed mark.
+- **Authorship shows as margin marks:** dotted for the agent, solid purple for the analyst, dashed for changed on disk. Hovering shows who, when and which device; clicking opens [Version history](#version-history) at the version that wrote the passage. Margin marks come from version history.
+  - **How it's kept:** the Host keeps every note and calc file in the Dossier's folder as Automerge text. When a file changes on disk, the Host records the change. **A change is a session's only when that session wrote the file:** a Write or Edit tool call names the file, and the change follows it; after a `Bash` call, a short time window decides. Any other change, such as an edit in a text editor, is recorded as "changed on disk" and gets a dashed mark.
 - **A meta line** shows status (draft or reviewed), who wrote the note and when, the Playbook, and citation health.
-- **Mark reviewed** (`⇧R`) is its own act: "I checked this".
+- **Mark reviewed** (`⇧R`) is its own act on an evidence note: "I checked this". It belongs to the version the analyst marked, and the analyst's own edits keep it. A later change by a session or on disk, or a citation that becomes flagged, keeps "reviewed" but adds "changed since you reviewed it", which opens History at the reviewed version. On a note that changed since, `⇧R` marks the new version reviewed; on any other reviewed note, it sets the note back to draft.
 - **A rerun never overwrites.** It writes a new dated evidence note.
 
 ## Citations in a note
 
-- **Each citation is a numbered mark,** grey when verified, amber `?` when it needs checking, red `✗` when broken. Calcs and Analyst notes use the same marks.
+- **Each citation is a numbered mark,** one per marker in the text, grey when verified, amber `?` when it needs checking, red `✗` when broken. Calcs and Analyst notes use the same marks.
 - **Hover previews the citation; a click or `C` opens it.**
 - **Margin:** on a wide screen, the sources sit as notes in the margin. On a narrow one, they open as a popover.
 
@@ -32,7 +34,7 @@ The headline of v1 is **checked citations you can click through**.
 
 ![Health strip with Review flagged](images/health-strip.png)
 
-- **What counts:** provider citations and calcs. A calc counts as verified when every one of its inputs is. Citations of the analyst's own notes aren't counted, because they cite judgement, not a document. They keep the purple mark. The same rule applies to a calc's inputs and to the Thesis.
+- **What counts:** provider citations and calcs, judged per marker. A calc counts as verified when every one of its inputs is and the note's figure matches its result. Citations of the analyst's own notes aren't counted, because they cite judgement, not a document. They keep the purple mark. The same rule applies to a calc's inputs and to the Thesis.
 - **When nothing is flagged,** a quiet line in the meta row: "7 of 7 citations verified".
 - **When something is flagged,** a strip with a segment bar and **Review flagged** (`⇧C`), which steps through only the flagged citations.
 - **The Host computes health** and rechecks a note's citations every time the note changes ([Client–Host contract](client-host.md)).
@@ -44,13 +46,16 @@ The headline of v1 is **checked citations you can click through**.
 | ✓ verified | The figure next to the mark is at the locator, or the quote when the citation gives one | verified |
 | ? not at this locator | The figure or quote is elsewhere in the document, and the viewer suggests that page | to check |
 | ✗ not found | The figure or quote isn't anywhere in the document, or the provider doesn't know the document | broken |
+| ✗ doesn't match its calc | The figure next to the mark differs from the result of the calc it cites, beyond rounding | broken |
 | couldn't check | The provider can't be reached, or the source isn't a document text the Host can read. When the provider can't be reached, the last result and its time are shown, and the Host tries again every 15 minutes | not broken |
 
 ### What "verified" checks
 
+- **Each marker on its own.** Several markers can cite one footnote; each is judged by its own figure, so one failing figure flags only its own marker. The check records the spot where it found the figure (a page when there is one, else a chunk or a character range), which **Use this spot** writes.
 - **The figure.** The figures checked are those between the previous mark and this one. In a table, they are the figures in the mark's cell, or in its row when the cell has none. A calc input uses its value. Dates, years and numbers under three digits aren't figures.
 - **Number formats and units are tolerated.** `1 234,5`, `1,234.5` and `1.234,5` are the same number. A figure in units matches a document reporting thousands, millions or billions, within the rounding either side shows (`2,028.6m` matches `2,028,569` thousand). A page number needs at least four significant digits to vouch for a figure.
-- **The quote, when given.** Citation syntax v0 has no quote field. A harness may write `x_quote="…"`, and then the quote is matched loosely (case, spacing and punctuation ignored) instead of the figures.
+- **The calc's result.** When the mark cites a calc, the figure is also compared with the calc's result, with rounding allowed.
+- **The quote, when given.** Citation syntax v0 is Harness Pack [`FORMAT.md` §4](https://github.com/capinaut/harness-pack/blob/main/FORMAT.md#4-citation-syntax-v0). A harness may write `x_quote="…"`, and then the quote is matched loosely (case, spacing and punctuation ignored) instead of the figures.
 - **With no figure and no quote,** the check is that the cited page exists and has text.
 - **Not checked yet:** web pages (the Host doesn't fetch the web), datasets such as prices and FX, and structured facts (`concept=…`) whose figure isn't in the document's text. These show "couldn't check". Checking them comes after v1: [Check citations of datasets and structured facts](https://github.com/capinaut/workspace/issues/40).
 
@@ -84,12 +89,20 @@ The Host reads cited documents through the gateway and holds their text in memor
 
 ### Fixing a flagged citation
 
-From the viewer, three actions:
-- **Use p. N:** one key (`Enter`). It's recorded as the analyst's change, with a small purple dot on the mark.
-- **Pick another source:** the cite picker.
-- **Ask the agent:** a Side question.
+The fix lives in the viewer's flagged banner ([Fixing a flagged citation, the cite picker and citing from a document](https://github.com/capinaut/workspace/issues/51), variant A):
+- **Use this spot:** offered when the check found the figure elsewhere, with the found passage. `⏎` shows the change (the footnote lines removed and added), `⏎` again applies it, `Esc` cancels. The fixed mark gets a small purple dot.
+- **Pick another source** (`P`): the cite picker, with sources that contain the failing figure first. When there's no spot, the banner says why and offers only this.
+- **A fix in a calc file shows its reach first,** for example "Fixing it changes 12 calcs in 1 note", and the line expands to list them.
+- **After Apply, `⏎` goes to the next flagged citation.**
+- **Doesn't match its calc** shows both numbers. A fix never changes a number, so correcting it is the analyst's own edit.
 
-The analyst can re-anchor citations in agent notes too. Signing stays blocked while anything is flagged. These actions edit the note, so they arrive with editing in slice 2; slice 1 shows the state and the suggestion.
+What a fix writes ([How Capinaut writes citations into a note](https://github.com/capinaut/workspace/issues/54)):
+- **Only the markers that fail move** to the fixed source; markers that still verify stay. When none still verify, the footnote itself is changed.
+- **Only the locator keys it replaces change.** Every other key stays byte for byte.
+- **It never changes a number** in slice 2: it re-anchors a figure to a place showing the same number.
+- **`page` is the provider's page,** the one `read_document` opens. A printed page number goes in `section`.
+
+The analyst can re-anchor citations in agent notes too. Signing stays blocked while anything is flagged. **Ask the agent** (a Side question) about a flagged citation comes in slice 5.
 
 ## Editing
 
@@ -99,8 +112,31 @@ The analyst can re-anchor citations in agent notes too. Signing stays blocked wh
 - **No Markdown knowledge is needed:** a toolbar and shortcuts.
   - **Offered:** bold, italic, two heading levels, lists, quotes, tables, links, citations, chart blocks.
   - **Not offered:** underline, colours, highlighting, fonts or sizes inside a note.
-- **The analyst may edit evidence notes directly.** The edit is marked as theirs, and the citation check re-runs.
-- **The cite picker** (`[^` or a shortcut) offers only what's recorded: sources already in the Dossier, calcs, notes, or the analyst's own statement. Nobody types a source in.
-- **Cite from a document:** select a passage in the viewer and **Cite** becomes available. The quote lands in a note with a recorded source block (locator and quote).
-- **Analyst passages are marked on disk** with hidden markers, so harnesses treat them as the analyst's statements. The change record, not the markers, is the authority on authorship.
+- **The analyst may edit evidence notes directly.** The edit is marked as theirs, and the citation check re-runs. The analyst's own figure needs no citation.
+- **The cite picker** (`[^` or a shortcut) offers only what's recorded: sources already in the Dossier, calcs, notes, or an optional **My own statement**. Nobody types a source in. Sources that contain the figure come first, then the rest, verified first.
+- **Cite from a document:** select a passage in the viewer's original column, and a **Cite this passage** card offers **Into this note** or **New Analyst note**. The source stores the passage as `x_quote`, in the original language, at most 500 characters.
+- **Analyst passages are marked on disk** with hidden markers, so harnesses treat them as the analyst's statements. A footnote line the analyst wrote is wrapped whole. Version history, not the markers, is the authority on authorship.
+- **Edits reach the file on disk** about 1 s after typing stops, and right before any tool call of a session running on that Dossier.
 - **Disconnected:** the Client shows it and pauses editing. An offline queue of edits arrives in slice 6.
+
+### Editing while something else changes the note
+
+Decided in [Editing a note while a Harness session is writing it](https://github.com/capinaut/workspace/issues/50).
+
+- **No lock, ever.** While a session runs on the Dossier, the editor says "A session is working in this Dossier", and the agent's changes land live.
+- **A change on disk merges** against the last text the Host read from or wrote to disk, so both sides keep their change.
+- **A session can't undo the analyst's text.** The Host keeps it, applies the rest of the write, and warns on the note and in the session. A text editor's change isn't guarded: that's the analyst's own hand.
+- **Sessions can't write Analyst notes** or Field Notes, and never read private Field Notes ([Harness sessions](sessions.md#starting-a-session)).
+- **Two tabs or Clients** merge the same way, with no live cursors.
+- **A note deleted on disk while open** shows a red banner and **Restore the file**.
+
+## Version history
+
+Decided in [Version history: going back through a note's changes](https://github.com/capinaut/workspace/issues/56) (variant A).
+
+- **Every note and calc file is versioned,** one version per sitting: the analyst's edits until a 10-minute pause or leaving the note, one per Harness session, one per change on disk. Restore never erases; it adds a version.
+- **History sits in the note's right-hand column,** a tab beside Sources (`H`), by day and newest first, one plain line per version.
+- **A version opens as the note was then,** its changes tinted and old wording struck through, with **Restore this version** and **Back to now** (`Esc`), and `[` `]` to step.
+- **Citations on a past version aren't checked:** the strip says so and the marks are plain numbers.
+
+The details are in [Slice 2](slice-2.md#3-go-back-through-a-notes-changes). Slice 3 adds the Thesis, with signed versions as milestones.

@@ -14,4 +14,4 @@ The web UI edits every note (evidence notes, Analyst notes, Field Notes, Thesis 
 
 - We write the footnote parsing and citation widgets ourselves (`@lezer/markdown` has no footnote extension; the `key=value` source block grammar is Capinaut's own).
 - Formatting is limited to what plain Markdown stores: no per-text fonts, sizes, colours or underline; font and size are per-device reading settings.
-- Analyst-edited passages carry invisible markers on disk for the agent's benefit, but authorship always comes from the change record; markers a harness writes are discarded and flagged.
+- Analyst-edited passages carry invisible markers on disk for the agent's benefit, but authorship always comes from version history; markers a harness writes are discarded and flagged.
