@@ -2,7 +2,7 @@
 
 The web UI is one React codebase. The desktop window shows it, and every **Host** serves it to browsers. This folder says what it shows and does in v1, how it reaches the Host, and the order it gets built in. The first slice is specified tightly enough to build.
 
-Every decision here was made with the analyst on the map [Capinaut web UI spec](https://github.com/capinaut/workspace/issues/2). Each page links the ticket that holds the decision and its reasoning. If a page and its ticket disagree, the ticket wins and the page gets fixed.
+Every decision here was made with the analyst on the map [Capinaut web UI spec](https://github.com/capinaut/workspace/issues/2), and slice 2's on [Slice 2 spec: write your own](https://github.com/capinaut/workspace/issues/47). Each page links the ticket that holds the decision and its reasoning. If a page and its ticket disagree, the ticket wins and the page gets fixed.
 
 ## Pages
 
@@ -12,10 +12,11 @@ Every decision here was made with the analyst on the map [Capinaut web UI spec](
 | [Design direction](design-direction.md) | Type, density, colour meanings, citation marks, theme |
 | [Inbox](inbox.md) | The list, the Update Proposal card, signing, urgent proposals, conflict items, monitoring errors |
 | [Dossier and Thesis](dossier.md) | The Dossier page, its tabs, the Thesis form and Sign |
-| [Notes, citations and the document viewer](notes-and-citations.md) | Reading and editing notes, authorship, citation health, the document viewer |
+| [Notes, citations and the document viewer](notes-and-citations.md) | Reading and editing notes, authorship, citation health, the document viewer, fixing citations, version history |
 | [Harness sessions](sessions.md) | Results and Transcript, steering, the Method grid, limits, the Runs-on picker |
 | [Client–Host contract](client-host.md) | No replica in any Client, the typed contract, Host-only actions |
 | [Slice 1](slice-1.md) | The first slice in full, and the order of the slices after it |
+| [Slice 2](slice-2.md) | Write your own: editing, version history, fixing citations, Analyst notes, Field Notes |
 | [Codebase](codebase.md) | Where the web UI lives in the monorepo and what it shares with the iPhone app |
 
 ## Standing rules

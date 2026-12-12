@@ -17,7 +17,7 @@
   - pending proposals.
 - **Key-facts strip:** price, market cap, a valuation multiple, Thesis verdict, target, signed date, Position, and citation counts (`65 ✓ 1 ? 1 ✗`).
 - **Tabs: Thesis · Evidence · Timeline · Model · Sessions.** The default tab is Thesis when a live Thesis exists, else Evidence.
-  - **Evidence:** the latest evidence note per Playbook, with status (draft, reviewed, running), citation count and a "Needs a look" column that only shows something when a citation needs checking or is broken. Earlier reruns are one click away. Below that: **Your notes** (Analyst notes and Field Notes, with the purple mark).
+  - **Evidence:** the latest evidence note per Playbook, with status (draft, reviewed, running), citation count and a "Needs a look" column that only shows something when a citation needs checking or is broken. A reviewed note that changed since shows "changed since you reviewed it". Earlier reruns are one click away. Below that: **Your notes** (Analyst notes and Field Notes, with the purple mark, a Private tag on a private Field Note) and **New Analyst note**.
   - **Timeline:** Events, Update Proposals (including left-out changes and dismiss reasons), signed Thesis versions, Decisions, and "no impact" results.
   - **Model:** the calculation ledger, the Model backend and `.xlsx` export. Designed when slice 7 starts.
   - **Sessions:** this company's Harness sessions ([Harness sessions](sessions.md)).

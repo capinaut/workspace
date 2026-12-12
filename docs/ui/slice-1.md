@@ -14,7 +14,7 @@ Decided in [First slice and build order](https://github.com/capinaut/workspace/i
 
 - **One Host:** the engine runs headless on the analyst's machine and serves the web UI to a browser on the same machine. The desktop app wraps the same UI in slice 6.
 - **Listening and sign-in:** the Host listens on loopback only. The analyst opens the URL with its one-time token in the browser ([Client–Host contract](client-host.md)). That browser counts as on the Host, so no Host-only state appears in slice 1.
-- **Automerge from day one** on that one Host, with no sync yet. Authorship and the contract rest on the change record; sync is turned on in slice 6.
+- **Automerge from day one** on that one Host, with no sync yet. Authorship and the contract rest on version history; sync is turned on in slice 6.
 - **Claude Code only:** our own adapter spawns the user's `claude` CLI and uses only its existing sign-in. Codex comes in a later slice.
 - **Data Providers:** CEEWire and Capinaut SEC, through the existing gateway.
 
@@ -47,7 +47,7 @@ Decided in [First slice and build order](https://github.com/capinaut/workspace/i
    - calcs shown as a formula with their inputs.
 
    The viewer shows the **provider's returned text**; rendering the original PDF or HTML comes later. When a provider returns a translation, original and translation show side by side.
-8. **A flagged citation** shows its state and, for "not at this locator", the suggested place. The fix actions (Use p. N, Pick another source) edit the note, so they arrive in slice 2.
+8. **A flagged citation** shows its state and, for "not at this locator", the suggested place. The fix actions (Use this spot, Pick another source) edit the note, so they arrive in slice 2.
 
 ### The look in slice 1
 
@@ -87,7 +87,7 @@ Each slice needs the one before it, and all eight are v1.
 
 | Slice | Theme | UI it brings |
 | --- | --- | --- |
-| 2 | Write your own | Note editing, Analyst notes, Field Note capture, cite picker, cite from a document, fixing flagged citations, Mark reviewed |
+| 2 | Write your own | Note editing, version history, Analyst notes, Field Note capture, cite picker, cite from a document, fixing flagged citations, Mark reviewed ([Slice 2](slice-2.md)) |
 | 3 | Thesis and sign-off | Thesis tab, Sign, Log a Decision |
 | 4 | Monitoring and the Inbox | [Inbox](inbox.md) as home, Timeline, urgent proposals, conflict items, monitoring errors |
 | 5 | Lists at scale | Coverage, Ideas, Method grid, Trial runs in the Library |
