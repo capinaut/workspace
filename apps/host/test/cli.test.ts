@@ -1,8 +1,8 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,6 +21,7 @@ const startCli = (dataDir: string) =>
       "--data-dir", dataDir,
       "--gateway-config", join(dataDir, "no-gateway.json"),
       "--research-folder", join(dataDir, "research"),
+      "--temporary",
     ]);
     children.push(child);
     let output = "";
@@ -66,7 +67,7 @@ test("a gateway configuration names the Data Providers and the research folder",
     providers: [{ id: "ceewire", url: "https://mcp.example.com/mcp" }, { id: "capinaut-sec", command: "capinaut-sec" }],
   }));
   const output = await new Promise<string>((resolve, reject) => {
-    const child = spawn(process.execPath, [cli, "--port", "0", "--data-dir", dataDir, "--gateway-config", config]);
+    const child = spawn(process.execPath, [cli, "--port", "0", "--data-dir", dataDir, "--gateway-config", config, "--temporary"]);
     children.push(child);
     let text = "";
     child.stdout.on("data", (chunk) => {
@@ -85,7 +86,55 @@ test("an invalid gateway configuration stops the Host with the reason", () => {
   const config = join(dataDir, "gateway.json");
   writeFileSync(config, JSON.stringify({ providers: [] }));
   assert.throws(
-    () => execFileSync(process.execPath, [cli, "--port", "0", "--data-dir", dataDir, "--gateway-config", config], { encoding: "utf8", stdio: "pipe" }),
+    () => execFileSync(process.execPath, [cli, "--port", "0", "--data-dir", dataDir, "--gateway-config", config, "--temporary"], { encoding: "utf8", stdio: "pipe" }),
     (error: { stderr: string }) => error.stderr.includes("is invalid") && error.stderr.includes("providers"),
   );
+});
+
+const refusal = (args: Array<string>) => {
+  try {
+    execFileSync(process.execPath, [cli, "--port", "0", ...args], { encoding: "utf8", stdio: "pipe" });
+  } catch (error) {
+    const { status, stderr } = error as { status: number; stderr: string };
+    return { status, stderr };
+  }
+  assert.fail("the Host started");
+};
+
+test("a data directory in a temporary directory is refused, with how to fix it", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "capinaut-cli-"));
+  const { status, stderr } = refusal(["--data-dir", dataDir, "--gateway-config", join(dataDir, "none.json")]);
+  assert.equal(status, 1);
+  assert.match(stderr, /The Host's data directory .*capinaut-cli-.* is inside the temporary directory/);
+  assert.match(stderr, /--data-dir \(default ~\/\.capinaut\/host\)/);
+  assert.match(stderr, /--temporary/);
+});
+
+// The data directory must be lasting for these, so they use one under the user's home that a
+// test run creates and removes.
+const lastingDataDir = () => {
+  const dir = join(homedir(), ".capinaut", `test-host-${process.pid}-${Math.random().toString(36).slice(2)}`);
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+test("a research folder in a temporary directory is refused, naming where it came from", () => {
+  const dataDir = lastingDataDir();
+  const research = mkdtempSync(join(tmpdir(), "capinaut-research-"));
+  const flag = refusal(["--data-dir", dataDir, "--gateway-config", join(research, "none.json"), "--research-folder", research]);
+  assert.equal(flag.status, 1);
+  assert.match(flag.stderr, /The Host's research folder .*capinaut-research-.* is inside the temporary directory/);
+  assert.match(flag.stderr, /It comes from --research-folder\./);
+
+  const config = join(research, "gateway.json");
+  writeFileSync(config, JSON.stringify({
+    data_dir: join(research, "gw"),
+    research_folder: join(research, "from-gateway"),
+    providers: [{ id: "ceewire", url: "https://mcp.example.com/mcp" }],
+  }));
+  const fromGateway = refusal(["--data-dir", dataDir, "--gateway-config", config]);
+  assert.equal(fromGateway.status, 1);
+  assert.match(fromGateway.stderr, /research folder .*from-gateway/);
+  assert.match(fromGateway.stderr, /It comes from research_folder in .*gateway\.json\./);
+  assert.ok(!existsSync(dataDir), "a refused Host writes nothing");
 });

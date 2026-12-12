@@ -4,14 +4,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { linkUrl, openDeviceAuth, readGatewaySetUp, readHostFile, startHost } from "@capinaut/engine";
+import { temporaryRootOf } from "./temporary-dir.ts";
 
 const USAGE = `Usage:
   capinaut-host [start] [--port 7317] [--name <host name>] [--data-dir <dir>]
-                       [--gateway-config <file>] [--research-folder <dir>]
+                       [--gateway-config <file>] [--research-folder <dir>] [--temporary]
       Start the Host. It listens on this machine only and prints a one-time sign-in link.
+      --data-dir         the Host's own data (default ~/.capinaut/host)
       --gateway-config   your Data Providers (default ~/.capinaut/gateway.json)
       --research-folder  the readable copy on disk (default: the gateway's research_folder,
                          else ~/capinaut-research)
+      --temporary        allow the data directory and the research folder in a temporary
+                         directory, for tests and throwaway demos
   capinaut-host link [--data-dir <dir>]
       Print a new one-time link for another browser on this machine, while the Host runs.`;
 
@@ -23,6 +27,7 @@ const { values, positionals } = parseArgs({
     "data-dir": { type: "string", default: join(homedir(), ".capinaut", "host") },
     "gateway-config": { type: "string", default: join(homedir(), ".capinaut", "gateway.json") },
     "research-folder": { type: "string" },
+    temporary: { type: "boolean", default: false },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -63,6 +68,31 @@ if (values.help === true) {
     process.exit(1);
   }
   const researchFolder = values["research-folder"] ?? gateway?.researchFolder ?? join(homedir(), "capinaut-research");
+  if (values.temporary !== true) {
+    const researchFrom =
+      values["research-folder"] !== undefined
+        ? "--research-folder"
+        : gateway?.researchFolder !== undefined
+          ? `research_folder in ${gatewayConfigPath}`
+          : "the default";
+    const places = [
+      { what: "data directory", path: dataDir, fix: "Use a lasting folder with --data-dir (default ~/.capinaut/host)" },
+      {
+        what: "research folder",
+        path: researchFolder,
+        fix: `It comes from ${researchFrom}. Use a lasting folder there (default ~/capinaut-research)`,
+      },
+    ];
+    for (const { what, path, fix } of places) {
+      const root = temporaryRootOf(path);
+      if (root === undefined) continue;
+      console.error(
+        `The Host's ${what} ${path} is inside the temporary directory ${root}, where a reboot or a cleanup can wipe it.\n` +
+          `${fix}, or add --temporary for a test or a throwaway demo.`,
+      );
+      process.exit(1);
+    }
+  }
   try {
     const host = await startHost({
       dataDir,
