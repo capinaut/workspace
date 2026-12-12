@@ -20,6 +20,7 @@ import { formatDay, formatTime, harnessName } from "./format.ts";
 import { useKey } from "./keys.ts";
 import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { Viewer } from "./Viewer.tsx";
+import { HistoryNote, PrototypeChrome, useVariant } from "./prototype-version-history/Prototype.tsx";
 
 /**
  * The reading view (docs/ui/notes-and-citations.md#reading-a-note): the
@@ -43,7 +44,18 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
     );
   }
   if (note === undefined) return <div className="px-6 py-5 text-muted">Opening the note…</div>;
-  return <Reading note={note} />;
+  return <NoteOrPrototype note={note} />;
+}
+
+// PROTOTYPE: ?variant=A|B|C shows version history (prototype-version-history/).
+function NoteOrPrototype({ note }: { note: NoteView }) {
+  const variant = useVariant();
+  return (
+    <>
+      {variant ? <HistoryNote note={note} variant={variant} /> : <Reading note={note} />}
+      <PrototypeChrome />
+    </>
+  );
 }
 
 /** Below this the note is too narrow to read beside the viewer: the viewer becomes the document page. */
@@ -60,7 +72,15 @@ const storedWidth = () => {
   }
 };
 
-function Reading({ note }: { note: NoteView }) {
+/** PROTOTYPE slots: what the version-history variants add to the reading view. */
+export interface ReadingSlots {
+  readonly top?: React.ReactNode;
+  readonly aside?: React.ReactNode;
+  readonly rehype?: ReadonlyArray<unknown>;
+  readonly onMarkClick?: (at: string) => void;
+}
+
+export function Reading({ note, proto }: { note: NoteView; proto?: ReadingSlots }) {
   const citations = useMemo(() => new Map(note.citations.map((c) => [c.id.toLowerCase(), c])), [note.citations]);
   const body = note.text.slice(note.bodyStart);
 
@@ -208,7 +228,7 @@ function Reading({ note }: { note: NoteView }) {
     [citations, current, open, note.path],
   );
 
-  const rehypePlugins = useMemo(() => [marginMarks(note.authorship, note.bodyStart)], [note.authorship, note.bodyStart]);
+  const rehypePlugins = useMemo(() => [marginMarks(note.authorship, note.bodyStart), ...((proto?.rehype ?? []) as Array<never>)], [note.authorship, note.bodyStart, proto?.rehype]);
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
   const openSource = (id: string) => open({ path: note.path, citationId: id });
 
@@ -217,7 +237,14 @@ function Reading({ note }: { note: NoteView }) {
       <div className={`min-w-0 flex-1 overflow-auto ${target !== undefined && mode === "page" ? "hidden" : ""}`}>
         <article className="mx-auto max-w-[40rem] px-10 pt-8 pb-24">
           <MetaLine note={note} onReview={reviewNext} />
-          <div className="note-body">
+          {proto?.top}
+          <div
+            className={`note-body ${proto?.onMarkClick ? "vh-marks-click" : ""}`}
+            onClick={(event) => {
+              const mark = (event.target as HTMLElement).closest<HTMLElement>(".margin-mark");
+              if (mark?.dataset["at"] && proto?.onMarkClick) proto.onMarkClick(mark.dataset["at"]);
+            }}
+          >
             <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
               {body}
             </Markdown>
@@ -258,6 +285,8 @@ function Reading({ note }: { note: NoteView }) {
             />
           </div>
         </>
+      ) : proto?.aside ? (
+        proto.aside
       ) : (
         sources.length > 0 && (
           <aside className="hidden w-80 shrink-0 overflow-auto border-l border-line px-5 py-8 xl:block" aria-label="Sources">
@@ -455,7 +484,7 @@ const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number) 
     const span: HastNode = {
       type: "element",
       tagName: "span",
-      properties: { className: ["margin-mark"], dataMark: found.kind, title: markTitle(found.authors, found.at), ariaHidden: "true" },
+      properties: { className: ["margin-mark"], dataMark: found.kind, dataAt: found.at, title: markTitle(found.authors, found.at), ariaHidden: "true" },
       children: [],
     };
     // A table can't hold the mark; it goes on a wrapper that also scrolls wide tables.

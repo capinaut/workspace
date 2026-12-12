@@ -380,3 +380,26 @@ body.dragging-divider {
   cursor: col-resize;
   user-select: none;
 }
+
+/* PROTOTYPE: version history (prototype-version-history/). */
+.vh-marks-click .margin-mark { cursor: pointer; }
+.note-body .vh-added,
+.note-body .vh-changed { background: color-mix(in srgb, var(--cp-to-check) 14%, transparent); border-radius: 3px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--cp-to-check) 14%, transparent); }
+.note-body .vh-was { display: block; margin-top: 0.25em; font-family: var(--cp-font-ui); font-size: 11.5px; color: var(--cp-muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--cp-broken) 60%, transparent); }
+.note-body .vh-removed { font-family: var(--cp-font-ui); font-size: 11.5px; color: var(--cp-muted); text-decoration: line-through; border-left: 2px solid var(--cp-broken); padding-left: 8px; }
+.vh-ins { text-decoration: none; background: color-mix(in srgb, var(--cp-verified) 22%, transparent); border-bottom: 1px solid var(--cp-verified); }
+.vh-del { color: var(--cp-broken); text-decoration: line-through; }
+.vh-row-changed { border-left: 2px solid var(--cp-to-check); margin-left: -12px; padding-left: 10px; }
+.vh-button { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--cp-line); border-radius: 4px; background: var(--cp-bg); font-size: 12px; white-space: nowrap; }
+.vh-button:hover { background: var(--cp-selected); }
+.vh-primary { background: var(--cp-fg); color: var(--cp-bg); border-color: var(--cp-fg); }
+.vh-primary:hover { background: var(--cp-fg); opacity: 0.9; }
+.vh-kbd { font-family: var(--cp-font-mono); font-size: 10.5px; border: 1px solid var(--cp-line); border-radius: 3px; padding: 0 3px; color: var(--cp-muted); }
+.vh-select { border: 1px solid var(--cp-line); border-radius: 4px; background: var(--cp-bg); padding: 2px 4px; font-size: 12px; max-width: 18rem; }
+.vh-stroke { flex: none; width: 0; margin: 3px 0 3px 2px; border-left: 2px dotted var(--cp-muted); }
+.vh-stroke-analyst { border-left: 2px solid var(--cp-analyst); }
+.vh-stroke-disk { border-left: 2px dashed var(--cp-muted); }
+.vh-dot { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 50%; background: var(--cp-bg); border: 2px dotted var(--cp-muted); z-index: 1; }
+.vh-dot-analyst { border: 2px solid var(--cp-analyst); background: color-mix(in srgb, var(--cp-analyst) 25%, var(--cp-bg)); }
+.vh-dot-disk { border-style: dashed; }
+.vh-dot-on { width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--cp-accent) 35%, transparent); }
