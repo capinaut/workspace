@@ -2,6 +2,10 @@
 
 Throwaway. Answers [Version history: going back through a note's changes](https://github.com/capinaut/workspace/issues/56), a ticket of the map [Slice 2 spec: write your own](https://github.com/capinaut/workspace/issues/47). Never merged.
 
+## Verdict (2026-12-12)
+
+**A · History beside the note wins**, chosen by the analyst from a recorded walkthrough: "simple, visible and clear about what happens". B's timeline was a nice touch but hard to navigate; C wasn't picked. The level of detail ("You edited 3 passages · studio-mac") is right for now.
+
 **The plan in one line:** three variants on the real note route, switchable with `?variant=A|B|C` (or ← → and the black bar), over a real note read from a running Host, with a made-up history: the session's text, a change on disk, an analyst sitting, a later session. Restore adds a version in memory; nothing is written.
 
 | Variant | Idea |
