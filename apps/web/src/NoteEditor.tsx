@@ -7,7 +7,7 @@ import {
   Decoration, type DecorationSet, drawSelection, EditorView, gutter, GutterMarker, keymap, ViewPlugin, type ViewUpdate, WidgetType,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { makeBodyBuffer, makeNoteSync, marginMark, type NoteSaveState, type NoteSync } from "@capinaut/client-runtime";
+import { type BodyBuffer, makeBodyBuffer, makeNoteSync, marginMark, type NoteSaveState, type NoteSync } from "@capinaut/client-runtime";
 import type { AuthorshipRange, Citation, NoteView } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
@@ -18,7 +18,7 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
   const connection = useConnection();
   const connected = useSyncExternalStore(connection.subscribe, connection.getSnapshot).status === "connected";
   const parent = useRef<HTMLDivElement>(null);
-  const editor = useRef<{ view: EditorView; sync: NoteSync; buf: ReturnType<typeof makeBodyBuffer> } | undefined>(undefined);
+  const editor = useRef<{ view: EditorView; sync: NoteSync; buf: BodyBuffer } | undefined>(undefined);
   const [saveState, setSaveState] = useState<NoteSaveState>({ _tag: "Saved" });
   const [opened, setOpened] = useState(0);
   const done = useRef(onDone);

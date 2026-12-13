@@ -48,6 +48,10 @@ const fakeHost = (text: string, latencyMs = 0) => {
       assert.ok(!applied.has(edit.requestId), "each batch is applied once");
       applied.add(edit.requestId);
       const baseText = versions.get(edit.base[0]!)!;
+      const bodyStart = bodyStartOf(baseText);
+      if (edit.changes.some((c) => c.from < bodyStart || c.to > baseText.length || c.from > c.to)) {
+        return { ok: false, error: { _tag: "NoteEditRefused", reason: "badChanges" } };
+      }
       const own = `v${versions.size}`;
       versions.set(own, applyChanges(baseText, edit.changes));
       const merged = applyChanges(current.text, rebaseChanges(edit.changes, diffChanges(baseText, current.text)));
@@ -193,7 +197,7 @@ test("CRLF, mixed, and rewritten line breaks stay faithful between editor and Ho
   }
 });
 
-test("body-only buffer handles front-matter-only notes (Enter, undo, CRLF), BOM, and remote front-matter edits", () => {
+test("body-only buffer handles front-matter-only notes (Enter, save-then-delete, CRLF), BOM, and remote front-matter edits", async () => {
   const fmOnly = makeBodyBuffer("---\nkind: note\n---");
   assert.equal(fmOnly.editorBody(), "");
   assert.equal(fmOnly.applyLocal([{ from: 0, to: 0, insert: "\n" }]), "---\nkind: note\n---\n\n");
@@ -203,9 +207,19 @@ test("body-only buffer handles front-matter-only notes (Enter, undo, CRLF), BOM,
   assert.equal(fmOnly.editorBody(), "\nfoo!");
   assert.equal(fmOnly.applyLocal([{ from: 0, to: 5, insert: "" }]), "---\nkind: note\n---\n");
 
-  const undoCheck = makeBodyBuffer("---\r\nkind: note\r\n---");
-  assert.equal(undoCheck.applyLocal([{ from: 0, to: 0, insert: "a" }]), "---\r\nkind: note\r\n---\r\na");
-  assert.equal(undoCheck.applyLocal([{ from: 0, to: 1, insert: "" }]), "---\r\nkind: note\r\n---");
+  // Save then delete/clear on LF and CRLF front-matter-only notes must stay valid against Host bodyStart checks.
+  for (const [initial, eol] of [["---\nkind: note\n---", "\n"], ["---\r\nkind: note\r\n---", "\r\n"]] as const) {
+    const host = fakeHost(initial);
+    const ed = makeEditor(host);
+    ed.replace("", "x");
+    await settle();
+    assert.equal(ed.sync.saveState()._tag, "Saved");
+    assert.equal(host.current().text, `${initial}${eol}x`);
+    ed.replace("x", "");
+    await settle();
+    assert.equal(ed.sync.saveState()._tag, "Saved");
+    assert.equal(host.current().text, `${initial}${eol}`);
+  }
 
   const bom = makeBodyBuffer("\uFEFF---\nstatus: draft\n---\nBody\n");
   assert.equal(bom.editorBody(), "Body\n");

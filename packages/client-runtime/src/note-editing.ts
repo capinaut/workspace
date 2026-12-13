@@ -114,24 +114,33 @@ export const bodyStartOf = (text: string): number => {
   return close === undefined ? 0 : close + bom;
 };
 
+export interface BodyBuffer {
+  readonly editorBody: () => string;
+  readonly hostText: () => string;
+  readonly applyLocal: (typed: ReadonlyArray<TextChange>) => string;
+  readonly applyRemote: (changes: ReadonlyArray<TextChange>) => Array<TextChange>;
+  readonly authorship: (ranges: ReadonlyArray<AuthorshipRange>) => Array<AuthorshipRange>;
+}
+
 /** Bridges a body-only LF editor with the Host's full note (front matter + original line breaks). */
-export const makeBodyBuffer = (initial: string) => {
+export const makeBodyBuffer = (initial: string): BodyBuffer => {
   const start = bodyStartOf(initial);
   let front = initial.slice(0, start);
   let body = initial.slice(start);
-  // A front-matter-only note without a trailing newline gets a separator whenever the body is non-empty.
-  const sep = () => (front && !front.endsWith("\n") && body ? (front.includes("\r\n") ? "\r\n" : "\n") : "");
-  const fullText = () => front + sep() + body;
+  const fullText = () => front + body;
   return {
     editorBody: () => editorText(body),
     hostText: fullText,
-    applyLocal: (typed: ReadonlyArray<TextChange>): string => {
+    applyLocal: (typed) => {
       body = applyChanges(body, hostChanges(body, typed, front.includes("\r\n")));
+      // Once text is written into a front-matter-only note without a trailing newline, absorb the
+      // closing newline permanently into `front` so later deletes never cross before `bodyStart`.
+      if (front && !front.endsWith("\n") && body) front += front.includes("\r\n") ? "\r\n" : "\n";
       return fullText();
     },
-    applyRemote: (changes: ReadonlyArray<TextChange>): Array<TextChange> => {
+    applyRemote: (changes) => {
       const prev = fullText();
-      const prevStart = front.length + sep().length;
+      const prevStart = front.length;
       const next = applyChanges(prev, changes);
       const nextStart = bodyStartOf(next);
       front = next.slice(0, nextStart);
@@ -141,13 +150,11 @@ export const makeBodyBuffer = (initial: string) => {
       }
       return diffChanges(editorText(prev.slice(prevStart)), editorText(body));
     },
-    authorship: (ranges: ReadonlyArray<AuthorshipRange>): Array<AuthorshipRange> => {
-      const offset = front.length + sep().length;
-      return editorRanges(
+    authorship: (ranges) =>
+      editorRanges(
         body,
-        ranges.flatMap((r) => (r.to > offset ? [{ ...r, from: Math.max(0, r.from - offset), to: r.to - offset }] : [])),
-      );
-    },
+        ranges.flatMap((r) => (r.to > front.length ? [{ ...r, from: Math.max(0, r.from - front.length), to: r.to - front.length }] : [])),
+      ),
   };
 };
 

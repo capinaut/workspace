@@ -29,5 +29,5 @@ export {
 } from "./document-display.ts";
 export {
   applyChanges, bodyStartOf, diffChanges, editorChanges, editorRanges, editorText, hostChanges, makeBodyBuffer, makeNoteSync, mapOffset, rebaseChanges,
-  type NoteSaveState, type NoteState, type NoteSync, type NoteSyncOptions, type SendResult,
+  type BodyBuffer, type NoteSaveState, type NoteState, type NoteSync, type NoteSyncOptions, type SendResult,
 } from "./note-editing.ts";

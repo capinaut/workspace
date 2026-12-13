@@ -145,7 +145,11 @@ export const EditNotePayload = commandPayload({
 export const EditNoteResult = Schema.Struct({ version: NoteVersion, revision: Schema.Number });
 export type EditNoteResult = typeof EditNoteResult.Type;
 
-/** `notEditable`: calc/non-note file; `unknownVersion`: unknown base heads; `badChanges`: unsorted, overlapping, or outside body. */
+/**
+ * - `notEditable`: only evidence notes (`notes/*.md`) are edited here.
+ * - `unknownVersion`: the note never had `base`.
+ * - `badChanges`: changes overlap, aren't sorted, or fall outside the body.
+ */
 export class NoteEditRefused extends Schema.TaggedError<NoteEditRefused>()("NoteEditRefused", {
   dossierId: Schema.String,
   path: Schema.String,

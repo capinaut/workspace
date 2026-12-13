@@ -159,12 +159,17 @@ test("authorship survives concurrent branches, moved words, and very long files"
   for (let trial = 0; trial < 12; trial++) {
     const store = await openNote(`Alpha holding.\n${filler}\nEnd.\n`, { _tag: "Agent", harness: "claude-code" });
     let base = store.fileHeads("MICB", f)!;
-    const type = (insert: string) => { const at = store.fileTextAt("MICB", f, base)!.indexOf("\nEnd."); base = store.editFile("MICB", f, base, [{ from: at, to: at, insert }], { _tag: "Analyst" }); store.authorship("MICB", f); };
+    const type = (insert: string) => {
+      const at = store.fileTextAt("MICB", f, base)!.indexOf("\nEnd.");
+      base = store.editFile("MICB", f, base, [{ from: at, to: at, insert }], { _tag: "Analyst" });
+      store.authorship("MICB", f);
+    };
     type(" The NCI share");
     const onDisk = store.fileHeads("MICB", f)!;
     store.writeFileAt("MICB", f, onDisk, store.fileTextAt("MICB", f, onDisk)!.replace("Alpha holding.", "Alpha holding company."), { _tag: "Disk" });
     for (const word of [" needs", " a", " closer", " look", ..." company"]) type(word);
-    const text = store.fileText("MICB", f)!, by = (tag: string) => store.authorship("MICB", f).filter((r) => r.author._tag === tag).map((r) => text.slice(r.from, r.to)).join("");
+    const text = store.fileText("MICB", f)!;
+    const by = (tag: string) => store.authorship("MICB", f).filter((r) => r.author._tag === tag).map((r) => text.slice(r.from, r.to)).join("");
     assert.equal(by("Disk"), " company");
     assert.equal(by("Analyst"), " The NCI share needs a closer look company");
     await store.close();

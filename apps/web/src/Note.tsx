@@ -36,6 +36,8 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
   const note = state.value;
   const [editing, setEditing] = useState(false);
   const editable = path.startsWith("notes/");
+  const edit = useCallback(() => setEditing(true), []);
+  const read = useCallback(() => setEditing(false), []);
   if (error !== undefined) {
     return (
       <div className="mx-auto mt-24 max-w-md px-6">
@@ -51,11 +53,11 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
   if (editing && editable) {
     return (
       <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
-        <NoteEditor note={note} onDone={() => setEditing(false)} />
+        <NoteEditor note={note} onDone={read} />
       </Suspense>
     );
   }
-  return <Reading note={note} onEdit={editable ? () => setEditing(true) : undefined} />;
+  return <Reading note={note} onEdit={editable ? edit : undefined} />;
 }
 
 /** Below this the note is too narrow to read beside the viewer: the viewer becomes the document page. */

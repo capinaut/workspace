@@ -98,7 +98,8 @@ const note = "notes/2026-12-08-capital.md", key = `MICB/${note}`;
 test("analyst edits write marked, ignore read-back, strip harness markers, and merge with disk edits", async () => {
   const { store, files, write, read } = await setUp();
   const baseText = "---\nkind: note\n---\n# Capital\n\nCET1 was 18.2%.\n";
-  write(key, baseText); files.sync();
+  write(key, baseText);
+  files.sync();
   store.editFile("MICB", note, store.fileHeads("MICB", note)!, [{ from: baseText.length - 1, to: baseText.length - 1, insert: " Comfortable." }], analyst, { at: new Date("2026-12-13T09:00:00Z") });
   files.edited("MICB", note);
   await until(() => read(key).includes("Comfortable"));
@@ -107,24 +108,31 @@ test("analyst edits write marked, ignore read-back, strip harness markers, and m
   files.sync("MICB");
   assert.equal(store.fileHistory("MICB", note).length, changes);
   assert.equal(store.fileText("MICB", note), "---\nkind: note\n---\n# Capital\n\nCET1 was 18.2%. Comfortable.\n");
-  write(key, "A <!-- analyst 2026-01-01 -->claimed<!-- /analyst --> line.\n"); files.sync();
+  write(key, "A <!-- analyst 2026-01-01 -->claimed<!-- /analyst --> line.\n");
+  files.sync();
   assert.equal(store.fileText("MICB", note), "A claimed line.\n");
   await store.close();
 
   const a = await setUp();
-  a.write(key, "Margins held.\nCapital is thin.\n"); a.files.sync();
+  a.write(key, "Margins held.\nCapital is thin.\n");
+  a.files.sync();
   a.store.editFile("MICB", note, a.store.fileHeads("MICB", note)!, [{ from: 13, to: 13, insert: " Mostly." }], analyst);
-  a.files.edited("MICB", note); a.setAuthor({ _tag: "Disk" });
-  a.write(key, "Margins held.\nCapital is adequate.\n", new Date("2026-12-13T09:00:00Z")); a.files.sync("MICB");
+  a.files.edited("MICB", note);
+  a.setAuthor({ _tag: "Disk" });
+  a.write(key, "Margins held.\nCapital is adequate.\n", new Date("2026-12-13T09:00:00Z"));
+  a.files.sync("MICB");
   assert.equal(a.store.fileText("MICB", note), "Margins held. Mostly.\nCapital is adequate.\n");
   await until(() => a.read(key).includes("Mostly"));
   assert.match(a.read(key), /^Margins held\.<!-- analyst \d{4}-\d{2}-\d{2} --> Mostly\.<!-- \/analyst -->\nCapital is adequate\.\n$/);
   await a.store.close();
 
   const b = await setUp();
-  b.write(key, "one\ntwo\n"); b.files.sync();
+  b.write(key, "one\ntwo\n");
+  b.files.sync();
   b.store.editFile("MICB", note, b.store.fileHeads("MICB", note)!, [{ from: 0, to: 3, insert: "ONE" }], analyst);
-  b.files.edited("MICB", note); b.write(key, "one\ntwo\nthree\n"); b.files.flush("MICB");
+  b.files.edited("MICB", note);
+  b.write(key, "one\ntwo\nthree\n");
+  b.files.flush("MICB");
   assert.equal(b.store.fileText("MICB", note), "ONE\ntwo\nthree\n");
   assert.match(b.read(key), /ONE<!-- \/analyst -->\ntwo\nthree\n$/);
   await b.store.close();
