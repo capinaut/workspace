@@ -260,8 +260,8 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
         try {
           if (record(m["request"])["callback_id"] === BEFORE_TOOL) run.onEvent({ type: "before-tool", block: (reason) => (blocked = reason) });
         } catch (error) {
-          blocked ??= "The Capinaut Host couldn't prepare for this tool call.";
-          throw error;
+          // Refused, not rethrown: an error here mustn't stop the Host. The transcript shows why.
+          blocked ??= `The Capinaut Host couldn't prepare for this tool call: ${String(error)}`;
         } finally {
           // A denied call doesn't run; the agent sees the reason as the tool's error.
           const response = blocked === undefined

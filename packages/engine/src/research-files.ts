@@ -178,6 +178,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       // Not readable: written later. Gone: the sync removes it, and there's nothing stale to read.
       if (!syncFile(dossierId, path, false)) {
         if (!existsSync(full)) return true;
+        options.onWriteError?.(full, new Error("The note can't be read, so the analyst's edits wait to be written"));
         schedule(dossierId, path);
         return false;
       }
