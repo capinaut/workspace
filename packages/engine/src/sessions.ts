@@ -60,11 +60,6 @@ export interface SessionsOptions {
   readonly idleEndMs?: number;
   /** Called after the harness may have written files in a Dossier's folder. */
   readonly onFilesWritten?: (dossierId: string) => void;
-  /**
-   * Called before each of the harness's tool calls runs (its PreToolUse hook,
-   * which the call waits for), and when the analyst allows one that asked.
-   * The analyst's edits not on disk yet are written then.
-   */
   readonly beforeTool?: (dossierId: string) => void;
   readonly now?: () => Date;
 }
@@ -445,7 +440,6 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         add(record, { _tag: "Text", at: at(), text: event.text });
         break;
       case "before-tool":
-        // Nothing in the session changes.
         options.beforeTool?.(record.dossierId);
         return;
       case "tool-start":
@@ -722,15 +716,15 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             message: `The analyst declined this${answer.reason ? `: ${answer.reason}` : "."}`,
           });
           text = need._tag === "Approval" ? `Declined: ${need.summary}${reason}` : `Declined to answer${reason}`;
-        } else if (answer._tag === "Answers") {
-          options.beforeTool?.(record.dossierId);
-          state.run.decide(need.requestId, { allow: true, updatedInput: { ...need.input, answers: answer.answers } });
-          text = `Answered: ${Object.entries(answer.answers).map(([q, a]) => `${q} → ${a}`).join("; ")}`;
         } else {
-          // Edits made while the analyst was deciding reach the file before the tool runs.
           options.beforeTool?.(record.dossierId);
-          state.run.decide(need.requestId, { allow: true, updatedInput: need.input });
-          text = `Allowed: ${need._tag === "Approval" ? need.summary : "the question"}`;
+          if (answer._tag === "Answers") {
+            state.run.decide(need.requestId, { allow: true, updatedInput: { ...need.input, answers: answer.answers } });
+            text = `Answered: ${Object.entries(answer.answers).map(([q, a]) => `${q} → ${a}`).join("; ")}`;
+          } else {
+            state.run.decide(need.requestId, { allow: true, updatedInput: need.input });
+            text = `Allowed: ${need._tag === "Approval" ? need.summary : "the question"}`;
+          }
         }
         add(record, { _tag: "Analyst", at: at(), text, deviceId: stamp.deviceId });
         changed(sessionId);

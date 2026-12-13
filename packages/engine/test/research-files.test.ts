@@ -92,162 +92,117 @@ test("watching picks up a file written on disk", async () => {
 });
 
 const analyst: NoteAuthor = { _tag: "Analyst", device: "dev-1" };
-const until = async (ready: () => boolean) => {
-  for (let i = 0; i < 100 && !ready(); i++) await new Promise((r) => setTimeout(r, 10));
-};
-const note = "notes/2026-12-08-capital.md";
+const until = async (ready: () => boolean) => { for (let i = 0; i < 100 && !ready(); i++) await new Promise((r) => setTimeout(r, 10)); };
+const note = "notes/2026-12-08-capital.md", key = `MICB/${note}`;
 
-test("the analyst's edit is written once edits pause, marked; reading it back is no change", async () => {
+test("analyst edits write marked, ignore read-back, strip harness markers, and merge with disk edits", async () => {
   const { store, files, write, read } = await setUp();
-  write(`MICB/${note}`, "---\nkind: note\n---\n# Capital\n\nCET1 was 18.2%.\n");
+  const baseText = "---\nkind: note\n---\n# Capital\n\nCET1 was 18.2%.\n";
+  write(key, baseText);
   files.sync();
-  const base = store.fileHeads("MICB", note)!;
-  const at = "---\nkind: note\n---\n# Capital\n\nCET1 was 18.2%.".length;
-  store.editFile("MICB", note, base, [{ from: at, to: at, insert: " Comfortable." }], analyst, { at: new Date("2026-12-13T09:00:00Z") });
+  store.editFile("MICB", note, store.fileHeads("MICB", note)!, [{ from: baseText.length - 1, to: baseText.length - 1, insert: " Comfortable." }], analyst, { at: new Date("2026-12-13T09:00:00Z") });
   files.edited("MICB", note);
-  await until(() => read(`MICB/${note}`).includes("Comfortable"));
-  assert.equal(
-    read(`MICB/${note}`),
-    "---\nkind: note\n---\n# Capital\n\nCET1 was 18.2%.<!-- analyst 2026-12-13 --> Comfortable.<!-- /analyst -->\n",
-  );
+  await until(() => read(key).includes("Comfortable"));
+  assert.equal(read(key), "---\nkind: note\n---\n# Capital\n\nCET1 was 18.2%.<!-- analyst 2026-12-13 --> Comfortable.<!-- /analyst -->\n");
   const changes = store.fileHistory("MICB", note).length;
   files.sync("MICB");
   assert.equal(store.fileHistory("MICB", note).length, changes);
   assert.equal(store.fileText("MICB", note), "---\nkind: note\n---\n# Capital\n\nCET1 was 18.2%. Comfortable.\n");
-  await store.close();
-});
-
-test("a text-editor change made before the analyst's edit is written merges with it; neither is lost", async () => {
-  const { store, files, write, read, setAuthor } = await setUp();
-  write(`MICB/${note}`, "Margins held.\nCapital is thin.\n");
-  files.sync();
-  store.editFile("MICB", note, store.fileHeads("MICB", note)!, [{ from: 13, to: 13, insert: " Mostly." }], analyst);
-  files.edited("MICB", note);
-  // Before the write, someone edits the second line in a text editor.
-  setAuthor({ _tag: "Disk" });
-  write(`MICB/${note}`, "Margins held.\nCapital is adequate.\n", new Date("2026-12-13T09:00:00Z"));
-  files.sync("MICB");
-  assert.equal(store.fileText("MICB", note), "Margins held. Mostly.\nCapital is adequate.\n");
-  await until(() => read(`MICB/${note}`).includes("Mostly"));
-  assert.match(read(`MICB/${note}`), /^Margins held\.<!-- analyst \d{4}-\d{2}-\d{2} --> Mostly\.<!-- \/analyst -->\nCapital is adequate\.\n$/);
-  await store.close();
-});
-
-test("a write merges a change on disk the watcher hasn't seen yet instead of overwriting it", async () => {
-  const { store, files, write, read } = await setUp();
-  write(`MICB/${note}`, "one\ntwo\n");
-  files.sync();
-  store.editFile("MICB", note, store.fileHeads("MICB", note)!, [{ from: 0, to: 3, insert: "ONE" }], analyst);
-  files.edited("MICB", note);
-  write(`MICB/${note}`, "one\ntwo\nthree\n");
-  files.flush("MICB");
-  assert.equal(store.fileText("MICB", note), "ONE\ntwo\nthree\n");
-  assert.match(read(`MICB/${note}`), /ONE<!-- \/analyst -->\ntwo\nthree\n$/);
-  await store.close();
-});
-
-test("markers a harness wrote aren't kept", async () => {
-  const { store, files, write } = await setUp();
-  write(`MICB/${note}`, "A <!-- analyst 2026-01-01 -->claimed<!-- /analyst --> line.\n");
+  write(key, "A <!-- analyst 2026-01-01 -->claimed<!-- /analyst --> line.\n");
   files.sync();
   assert.equal(store.fileText("MICB", note), "A claimed line.\n");
   await store.close();
+
+  const a = await setUp();
+  a.write(key, "Margins held.\nCapital is thin.\n");
+  a.files.sync();
+  a.store.editFile("MICB", note, a.store.fileHeads("MICB", note)!, [{ from: 13, to: 13, insert: " Mostly." }], analyst);
+  a.files.edited("MICB", note);
+  a.setAuthor({ _tag: "Disk" });
+  a.write(key, "Margins held.\nCapital is adequate.\n", new Date("2026-12-13T09:00:00Z"));
+  a.files.sync("MICB");
+  assert.equal(a.store.fileText("MICB", note), "Margins held. Mostly.\nCapital is adequate.\n");
+  await until(() => a.read(key).includes("Mostly"));
+  assert.match(a.read(key), /^Margins held\.<!-- analyst \d{4}-\d{2}-\d{2} --> Mostly\.<!-- \/analyst -->\nCapital is adequate\.\n$/);
+  await a.store.close();
+
+  const b = await setUp();
+  b.write(key, "one\ntwo\n");
+  b.files.sync();
+  b.store.editFile("MICB", note, b.store.fileHeads("MICB", note)!, [{ from: 0, to: 3, insert: "ONE" }], analyst);
+  b.files.edited("MICB", note);
+  b.write(key, "one\ntwo\nthree\n");
+  b.files.flush("MICB");
+  assert.equal(b.store.fileText("MICB", note), "ONE\ntwo\nthree\n");
+  assert.match(b.read(key), /ONE<!-- \/analyst -->\ntwo\nthree\n$/);
+  await b.store.close();
 });
 
-test("an edit not written before the Host stopped goes out after a restart; disk versions are kept", async () => {
+const restart = async (
+  initial: string,
+  setup: (env: Awaited<ReturnType<typeof setUp>>, known: ReadonlyArray<string>, setDisk: (w: ReadonlyArray<string>) => void) => void,
+) => {
   const first = await setUp({ writeDelayMs: 60_000 });
-  first.write(`MICB/${note}`, "one\ntwo\n");
+  first.write(key, initial);
   first.files.sync();
-  first.store.editFile("MICB", note, first.store.fileHeads("MICB", note)!, [{ from: 8, to: 8, insert: "three\n" }], analyst);
-  first.files.edited("MICB", note);
-  await first.store.close();
-  assert.equal(first.read(`MICB/${note}`), "one\ntwo\n");
-
-  const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
-  // The file on disk is still at its disk version: no change from disk, and the edit is written.
-  again.files.sync();
-  assert.equal(again.store.fileText("MICB", note), "one\ntwo\nthree\n");
-  await until(() => again.read(`MICB/${note}`).includes("three"));
-  assert.match(again.read(`MICB/${note}`), /^one\ntwo<!-- analyst [\d-]+ -->\nthree<!-- \/analyst -->\n$/);
-  await again.store.close();
-});
-
-test("a Host stopped between writing a file and keeping its version doesn't read its own write back as a change", async () => {
-  const first = await setUp({ writeDelayMs: 60_000 });
-  first.write(`MICB/${note}`, "one\ntwo\n");
-  first.files.sync();
-  const before = JSON.parse(readFileSync(join(first.dataDir, "disk-versions.json"), "utf8"));
-  first.store.editFile("MICB", note, first.store.fileHeads("MICB", note)!, [{ from: 8, to: 8, insert: "three\n" }], analyst);
-  first.files.edited("MICB", note);
-  first.files.flush();
-  // The Host stopped after the rename, before the new disk version was kept.
-  const key = `MICB/${note}`;
-  writeFileSync(
-    join(first.dataDir, "disk-versions.json"),
-    JSON.stringify({ [key]: { version: before[key].version, writing: first.store.fileHeads("MICB", note) } }),
-  );
-  await first.store.close();
-
-  const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
-  again.files.sync();
-  assert.equal(again.store.fileText("MICB", note), "one\ntwo\nthree\n");
-  assert.equal(JSON.parse(readFileSync(join(again.dataDir, "disk-versions.json"), "utf8"))[key].writing, undefined);
-  await again.store.close();
-});
-
-test("a Host stopped before the rename keeps the disk version it had", async () => {
-  const first = await setUp({ writeDelayMs: 60_000 });
-  first.write(`MICB/${note}`, "one\ntwo\n");
-  first.files.sync();
-  const key = `MICB/${note}`;
-  const before = JSON.parse(readFileSync(join(first.dataDir, "disk-versions.json"), "utf8"));
-  first.store.editFile("MICB", note, first.store.fileHeads("MICB", note)!, [{ from: 8, to: 8, insert: "three\n" }], analyst);
-  writeFileSync(
-    join(first.dataDir, "disk-versions.json"),
-    JSON.stringify({ [key]: { version: before[key].version, writing: first.store.fileHeads("MICB", note) } }),
-  );
-  await first.store.close();
-
-  const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
-  again.files.sync();
-  // The file still has the old text: nothing changed on disk, and the edit goes out again.
-  assert.equal(again.store.fileText("MICB", note), "one\ntwo\nthree\n");
-  await until(() => again.read(key).includes("three"));
-  await again.store.close();
-});
-
-test("a write the store lost in a crash comes back from the file once, not twice", async () => {
-  const first = await setUp({ writeDelayMs: 60_000 });
-  first.write(`MICB/${note}`, "Margins held.\n");
-  first.files.sync();
-  const key = `MICB/${note}`;
   const known = first.store.fileHeads("MICB", note)!;
-  first.store.editFile("MICB", note, known, [{ from: 13, to: 13, insert: " Mostly" }], analyst);
-  // The file was written with a later edit the store didn't save before the Host stopped.
-  writeFileSync(join(first.researchFolder, "dossiers", key), "Margins held. Mostly on pricing.\n");
-  writeFileSync(join(first.dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: known, writing: ["ab".repeat(32)] } }));
+  setup(first, known, (writing) => writeFileSync(join(first.dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: known, writing } })));
   await first.store.close();
-
   const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
   again.files.sync();
-  assert.equal(again.store.fileText("MICB", note), "Margins held. Mostly on pricing.\n");
-  await again.store.close();
-});
+  return again;
+};
 
-test("a write the store lost, stopped before its rename, keeps the edits the store saved", async () => {
-  const first = await setUp({ writeDelayMs: 60_000 });
-  first.write(`MICB/${note}`, "Margins held.\n");
-  first.files.sync();
-  const key = `MICB/${note}`;
-  const known = first.store.fileHeads("MICB", note)!;
-  first.store.editFile("MICB", note, known, [{ from: 13, to: 13, insert: " Mostly" }], analyst);
-  // A later edit was being written; the store lost it, and the file wasn't renamed yet.
-  writeFileSync(join(first.dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: known, writing: ["ab".repeat(32)] } }));
-  await first.store.close();
+const addThree = [{ from: 8, to: 8, insert: "three\n" }];
+const addMostly = [{ from: 13, to: 13, insert: " Mostly" }];
+const lost = ["ab".repeat(32)];
 
-  const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
-  again.files.sync();
-  assert.equal(again.store.fileText("MICB", note), "Margins held. Mostly\n");
-  await until(() => again.read(key).includes("Mostly"));
-  await again.store.close();
-});
+const recoveryCases: Array<[string, string, Parameters<typeof restart>[1], (env: Awaited<ReturnType<typeof setUp>>) => Promise<void>]> = [
+  ["unwritten edit flushes after restart", "one\ntwo\n", (f, k) => {
+    f.store.editFile("MICB", note, k, addThree, analyst);
+    f.files.edited("MICB", note);
+    assert.equal(f.read(key), "one\ntwo\n");
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\n");
+    await until(() => e.read(key).includes("three"));
+    assert.match(e.read(key), /^one\ntwo<!-- analyst [\d-]+ -->\nthree<!-- \/analyst -->\n$/);
+  }],
+  ["stopped after rename before clearing writing", "one\ntwo\n", (f, k, setDisk) => {
+    f.store.editFile("MICB", note, k, addThree, analyst);
+    f.files.edited("MICB", note);
+    f.files.flush();
+    setDisk(f.store.fileHeads("MICB", note)!);
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\n");
+    assert.equal(JSON.parse(readFileSync(join(e.dataDir, "disk-versions.json"), "utf8"))[key].writing, undefined);
+  }],
+  ["stopped before rename with writing set", "one\ntwo\n", (f, k, setDisk) => {
+    f.store.editFile("MICB", note, k, addThree, analyst);
+    setDisk(f.store.fileHeads("MICB", note)!);
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\n");
+    await until(() => e.read(key).includes("three"));
+  }],
+  ["lost store save after rename recovers once without duplicating", "Margins held.\n", (f, k, setDisk) => {
+    f.store.editFile("MICB", note, k, addMostly, analyst);
+    writeFileSync(join(f.researchFolder, "dossiers", key), "Margins held. Mostly on pricing.\n");
+    setDisk(lost);
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "Margins held. Mostly on pricing.\n");
+  }],
+  ["lost store save before rename still flushes saved edits", "Margins held.\n", (f, k, setDisk) => {
+    f.store.editFile("MICB", note, k, addMostly, analyst);
+    setDisk(lost);
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "Margins held. Mostly\n");
+    await until(() => e.read(key).includes("Mostly"));
+  }],
+];
+
+for (const [name, initial, setup, check] of recoveryCases) {
+  test(`crash recovery: ${name}`, async () => {
+    const env = await restart(initial, setup);
+    await check(env);
+    await env.store.close();
+  });
+}

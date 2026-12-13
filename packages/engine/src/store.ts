@@ -3,7 +3,7 @@ import { join } from "node:path";
 import * as Automerge from "@automerge/automerge";
 import { type AutomergeUrl, decodeHeads, type DocHandle, encodeHeads, Repo } from "@automerge/automerge-repo";
 import { NodeFSStorageAdapter } from "@automerge/automerge-repo-storage-nodefs";
-import type { AuthorshipRange, Listing, NoteAuthor } from "@capinaut/contracts";
+import type { AuthorshipRange, Listing, NoteAuthor, TextChange } from "@capinaut/contracts";
 
 /**
  * The Host's store: Automerge documents on disk, with no sync yet (that
@@ -65,13 +65,6 @@ export interface FileChange {
   readonly at: string;
 }
 
-/** Replace `from`–`to` (UTF-16 offsets into the text at a version) with `insert`. */
-export interface TextChange {
-  readonly from: number;
-  readonly to: number;
-  readonly insert: string;
-}
-
 export interface Store {
   readonly dossierIds: () => ReadonlyArray<string>;
   readonly dossier: (id: string) => DossierRecord | undefined;
@@ -86,35 +79,16 @@ export interface Store {
   /** Records the file's new text as a change by `author`; false when the text is the same. */
   readonly writeFile: (dossierId: string, path: string, text: string, author: NoteAuthor, at?: Date) => boolean;
   readonly removeFile: (dossierId: string, path: string, author: NoteAuthor, at?: Date) => void;
-  /** The file's version: its Automerge heads. */
   readonly fileHeads: (dossierId: string, path: string) => ReadonlyArray<string> | undefined;
-  /** How many changes the file has had. It only grows, so a Client can tell an older view from a newer one. */
   readonly fileRevision: (dossierId: string, path: string) => number | undefined;
-  /** The text at an earlier version; undefined when the file never had that version. */
   readonly fileTextAt: (dossierId: string, path: string, heads: ReadonlyArray<string>) => string | undefined;
-  /**
-   * Makes `changes` (sorted, not overlapping, offsets into the text at `base`) as
-   * if the file were still at `base`; Automerge merges them with anything newer.
-   * Returns the version that is `base` plus these changes. Given a
-   * `requestId` already made at `base`, nothing is made again: its version is
-   * returned, so a Client's retry after a restart lands once.
-   */
+  /** Applies `changes` at `base` (merging with newer changes); idempotent by `requestId`. Returns `base` plus these changes. */
   readonly editFile: (
-    dossierId: string,
-    path: string,
-    base: ReadonlyArray<string>,
-    changes: ReadonlyArray<TextChange>,
-    author: NoteAuthor,
-    options?: { readonly at?: Date; readonly requestId?: string },
+    dossierId: string, path: string, base: ReadonlyArray<string>, changes: ReadonlyArray<TextChange>,
+    author: NoteAuthor, options?: { readonly at?: Date; readonly requestId?: string },
   ) => ReadonlyArray<string>;
-  /** Like `writeFile`, but the new text replaces the text at `base`, merging with anything newer. */
   readonly writeFileAt: (
-    dossierId: string,
-    path: string,
-    base: ReadonlyArray<string>,
-    text: string,
-    author: NoteAuthor,
-    at?: Date,
+    dossierId: string, path: string, base: ReadonlyArray<string>, text: string, author: NoteAuthor, at?: Date,
   ) => ReadonlyArray<string>;
   readonly fileHistory: (dossierId: string, path: string) => ReadonlyArray<FileChange>;
   /** Changes whenever the file does: a cache key. */
@@ -148,73 +122,57 @@ const changeOptions = (author: NoteAuthor, at: Date | undefined, requestId?: str
   ...(at ? { time: Math.floor(at.getTime() / 1000) } : {}),
 });
 
-/** Where a replay of a file's history got to: each character's owning change. */
-export interface Replay {
-  /** The file's document with every change replayed so far. */
-  readonly replayed: Automerge.Doc<FileDoc>;
-  readonly owners: ReadonlyArray<number>;
-  readonly changes: ReadonlyArray<FileChange>;
-  readonly ranges: ReadonlyArray<AuthorshipRange>;
-}
+type Replay = {
+  replayed: Automerge.Doc<FileDoc>;
+  owners: ReadonlyArray<number>;
+  changes: ReadonlyArray<FileChange>;
+  ranges: ReadonlyArray<AuthorshipRange>;
+};
 
-/** `count` characters owned by `index` at `at`, without spreading a long paste onto the stack. */
+const REPLAY_GROUP_SECONDS = 300;
+
+/** Inserts `count` owner indices at `at` without blowing the call stack on large pastes. */
 const insertOwners = (owners: Array<number>, at: number, count: number, index: number) => {
   if (count < 10_000) {
     owners.splice(at, 0, ...new Array<number>(count).fill(index));
     return;
   }
   const after = owners.splice(at);
-  for (let i = 0; i < count; i++) owners.push(index);
+  owners.length = at + count;
+  owners.fill(index, at);
   for (const owner of after) owners.push(owner);
 };
 
-/** Consecutive changes by the same author this close together are replayed as one. */
-const REPLAY_GROUP_SECONDS = 300;
-
-/**
- * Replays a file's history over its text: each character keeps the change
- * that inserted it. The changes are applied to a copy of the document, and
- * the patches say what they did, merged as Automerge merged them, even when
- * made at an older version. Applying a change costs a few milliseconds
- * however small it is, so consecutive changes by the same author within a
- * few minutes are applied together and share the last one's time. Given an
- * earlier replay, only the newer changes are applied: an edit costs one
- * change, however long the history.
- */
-export const replayAuthorship = (doc: Automerge.Doc<FileDoc>, from?: Replay): Replay => {
+/** Incrementally replays new file changes, grouping consecutive same-author edits within 5 minutes for speed. */
+const replayAuthorship = (doc: Automerge.Doc<FileDoc>, from?: Replay): Replay => {
   let replayed = from?.replayed ?? Automerge.init<FileDoc>();
   const owners = [...(from?.owners ?? [])];
   const changes = [...(from?.changes ?? [])];
-  const apply = (group: ReadonlyArray<Uint8Array>, index: number) => {
-    [replayed] = Automerge.applyChanges(replayed, [...group], {
+  let group: { raws: Array<Uint8Array>; who: string; first: number; last: number } | undefined;
+  const flush = () => {
+    if (!group) return;
+    const index = group.who ? changes.push({ author: authorFrom(group.who), at: new Date(group.last * 1000).toISOString() }) - 1 : -1;
+    [replayed] = Automerge.applyChanges(replayed, group.raws, {
       patchCallback: (patches) => {
-        for (const patch of patches) {
-          if (patch.path[0] !== "text") continue;
-          if (patch.action === "put" && patch.path.length === 1) {
+        for (const p of patches) {
+          if (p.path[0] !== "text") continue;
+          if (p.action === "put" && p.path.length === 1) {
             owners.length = 0;
-            insertOwners(owners, 0, String(patch.value).length, index);
-          } else if (patch.action === "splice") {
-            insertOwners(owners, patch.path[1] as number, patch.value.length, index);
-          } else if (patch.action === "del" && patch.path.length === 2) {
-            owners.splice(patch.path[1] as number, patch.length ?? 1);
+            insertOwners(owners, 0, String(p.value).length, index);
+          } else if (p.action === "splice") {
+            insertOwners(owners, p.path[1] as number, p.value.length, index);
+          } else if (p.action === "del" && p.path.length === 2) {
+            owners.splice(p.path[1] as number, p.length ?? 1);
           }
         }
       },
     });
-  };
-  let group: { raws: Array<Uint8Array>; who: string; first: number; last: number } | undefined;
-  const flush = () => {
-    if (group === undefined) return;
-    const index = group.who === "" ? -1 : changes.push({ author: authorFrom(group.who), at: new Date(group.last * 1000).toISOString() }) - 1;
-    apply(group.raws, index);
     group = undefined;
   };
   for (const raw of Automerge.getChangesSince(doc, Automerge.getHeads(replayed))) {
     const change = Automerge.decodeChange(raw);
-    // The empty change that creates a document carries no message: nobody's.
-    // Who, without the request id: one author's edits group together.
     const who = change.message ? authorMessage(authorFrom(change.message)) : "";
-    if (group !== undefined && group.who === who && Math.abs(change.time - group.first) <= REPLAY_GROUP_SECONDS) {
+    if (group && group.who === who && Math.abs(change.time - group.first) <= REPLAY_GROUP_SECONDS) {
       group.raws.push(raw);
       group.last = Math.max(group.last, change.time);
     } else {
@@ -228,7 +186,7 @@ export const replayAuthorship = (doc: Automerge.Doc<FileDoc>, from?: Replay): Re
     let j = i;
     while (j < owners.length && owners[j] === owners[i]) j++;
     const change = changes[owners[i]!];
-    if (change !== undefined) ranges.push({ from: i, to: j, author: change.author, at: change.at });
+    if (change) ranges.push({ from: i, to: j, author: change.author, at: change.at });
     i = j;
   }
   return { replayed, owners, changes, ranges };
@@ -285,6 +243,15 @@ export const openStore = async (dataDir: string): Promise<Store> => {
   const authorshipCache = new Map<string, { heads: string; replay: Replay }>();
 
   const docOf = (id: string) => handles.get(id)?.doc();
+  const fileDoc = (dossierId: string, path: string) => fileHandles.get(fileKey(dossierId, path))?.doc();
+  const changeFileAt = (
+    dossierId: string, path: string, base: ReadonlyArray<string>, fn: (d: FileDoc) => void, author: NoteAuthor, at?: Date, requestId?: string,
+  ) => {
+    const handle = fileHandles.get(fileKey(dossierId, path));
+    if (!handle) throw new Error(`No file ${dossierId}/${path}`);
+    const heads = handle.changeAt(encodeHeads([...base]), fn, changeOptions(author, at, requestId));
+    return heads === undefined ? base : decodeHeads(heads);
+  };
 
   return {
     dossierIds: () => Object.keys(root.doc().dossiers),
@@ -379,61 +346,46 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       }, changeOptions(author, at));
     },
     fileHeads: (dossierId, path) => {
-      const doc = fileHandles.get(fileKey(dossierId, path))?.doc();
-      return doc === undefined ? undefined : Automerge.getHeads(doc);
+      const doc = fileDoc(dossierId, path);
+      return doc && Automerge.getHeads(doc);
     },
     fileRevision: (dossierId, path) => {
-      const doc = fileHandles.get(fileKey(dossierId, path))?.doc();
-      return doc === undefined ? undefined : Automerge.stats(doc).numChanges;
+      const doc = fileDoc(dossierId, path);
+      return doc && Automerge.stats(doc).numChanges;
     },
     fileTextAt: (dossierId, path, heads) => {
-      const doc = fileHandles.get(fileKey(dossierId, path))?.doc();
-      if (doc === undefined || heads.length === 0 || !heads.every((h) => /^[0-9a-f]{64}$/.test(h))) return undefined;
-      if (!Automerge.hasHeads(doc, [...heads])) return undefined;
+      const doc = fileDoc(dossierId, path);
+      if (!doc || !heads.length || !heads.every((h) => /^[0-9a-f]{64}$/.test(h)) || !Automerge.hasHeads(doc, [...heads])) return undefined;
       return Automerge.view(doc, [...heads]).text;
     },
     editFile: (dossierId, path, base, changes, author, { at, requestId } = {}) => {
-      const handle = fileHandles.get(fileKey(dossierId, path));
-      if (handle === undefined) throw new Error(`No file ${dossierId}/${path}`);
-      if (changes.length === 0) return base;
-      if (requestId !== undefined) {
-        const made = Automerge.getChangesMetaSince(handle.doc(), [...base]).find(
-          (change) => change.message !== null && (JSON.parse(change.message) as { request?: string }).request === requestId,
+      const doc = fileDoc(dossierId, path);
+      if (!doc) throw new Error(`No file ${dossierId}/${path}`);
+      if (!changes.length) return base;
+      if (requestId) {
+        // Retry idempotency: if already applied at `base`, return that change's head.
+        const made = Automerge.getChangesMetaSince(doc, [...base]).find(
+          (c) => c.message && (JSON.parse(c.message) as { request?: string }).request === requestId,
         );
-        // Made at `base`, so `base` plus it is the change alone.
-        if (made !== undefined) return [made.hash];
+        if (made) return [made.hash];
       }
-      // From the end, so earlier offsets still point where they did at `base`.
-      const descending = [...changes].sort((a, b) => b.from - a.from);
-      const heads = handle.changeAt(
-        encodeHeads([...base]),
-        (d) => {
-          for (const change of descending) Automerge.splice(d, ["text"], change.from, change.to - change.from, change.insert);
-        },
-        changeOptions(author, at, requestId),
-      );
-      return heads === undefined ? base : decodeHeads(heads);
+      // Apply from the end so earlier offsets remain valid at `base`.
+      const desc = [...changes].sort((a, b) => b.from - a.from);
+      return changeFileAt(dossierId, path, base, (d) => {
+        for (const c of desc) Automerge.splice(d, ["text"], c.from, c.to - c.from, c.insert);
+      }, author, at, requestId);
     },
-    writeFileAt: (dossierId, path, base, text, author, at) => {
-      const handle = fileHandles.get(fileKey(dossierId, path));
-      if (handle === undefined) throw new Error(`No file ${dossierId}/${path}`);
-      const heads = handle.changeAt(
-        encodeHeads([...base]),
-        (d) => {
-          d.removed = false;
-          Automerge.updateText(d, ["text"], text);
-        },
-        changeOptions(author, at),
-      );
-      return heads === undefined ? base : decodeHeads(heads);
-    },
+    writeFileAt: (dossierId, path, base, text, author, at) =>
+      changeFileAt(dossierId, path, base, (d) => {
+        d.removed = false;
+        Automerge.updateText(d, ["text"], text);
+      }, author, at),
     fileHistory: (dossierId, path) => {
-      const doc = fileHandles.get(fileKey(dossierId, path))?.doc();
-      if (doc === undefined) return [];
-      // Change metadata only: no snapshot of the document per change.
+      const doc = fileDoc(dossierId, path);
+      if (!doc) return [];
       return Automerge.getChangesMetaSince(doc, [])
-        .filter((change) => change.message)
-        .map((change) => ({ author: authorFrom(change.message), at: new Date(change.time * 1000).toISOString() }));
+        .filter((c) => c.message)
+        .map((c) => ({ author: authorFrom(c.message), at: new Date(c.time * 1000).toISOString() }));
     },
     fileVersion: (dossierId, path) => {
       const doc = fileHandles.get(fileKey(dossierId, path))?.doc();
