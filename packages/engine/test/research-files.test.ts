@@ -138,6 +138,26 @@ test("analyst edits write marked, ignore read-back, strip harness markers, and m
   await b.store.close();
 });
 
+test("a state file that can't be saved leaves memory, the file, and the note as they were, then retries", async () => {
+  const env = await setUp({ writeDelayMs: 60_000 });
+  env.write(key, "one\ntwo\n");
+  env.files.sync();
+  const stateFile = join(env.dataDir, "disk-versions.json");
+  const saved = readFileSync(stateFile, "utf8");
+  mkdirSync(`${stateFile}.tmp`); // saving the state file now fails
+  env.store.editFile("MICB", note, env.store.fileHeads("MICB", note)!, addThree, analyst);
+  env.files.edited("MICB", note);
+  env.files.flush();
+  assert.equal(readFileSync(stateFile, "utf8"), saved);
+  assert.equal(env.read(key), "one\ntwo\n");
+  assert.equal(existsSync(join(env.researchFolder, "dossiers", `${key}.capinaut-write`)), false);
+  rmSync(`${stateFile}.tmp`, { recursive: true });
+  env.files.flush();
+  assert.match(env.read(key), /three/);
+  assert.equal(JSON.parse(readFileSync(stateFile, "utf8"))[key].writing, undefined);
+  await env.store.close();
+});
+
 const restart = async (
   initial: string,
   setup: (

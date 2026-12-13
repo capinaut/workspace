@@ -161,6 +161,26 @@ test("edits and writes at older versions merge, validate heads, and are idempote
   await s3.close();
 });
 
+test("edits at an older version after a restart keep the live text right", async () => {
+  // Automerge's changeAt on a document loaded from storage could leave the live text wrong.
+  const dir = tempDir(), f = "notes/x.md";
+  let store = await openStore(dir);
+  store.createDossier(micb, { deviceId: "d" });
+  store.writeFile("MICB", f, "Margins held.\n", { _tag: "Disk" });
+  const base = store.fileHeads("MICB", f)!;
+  for (let i = 0; i < 8; i++) {
+    await store.close();
+    store = await openStore(dir);
+    store.editFile("MICB", f, base, [{ from: 13, to: 13, insert: ` ${i}.` }], { _tag: "Analyst" });
+    const live = store.fileText("MICB", f)!;
+    assert.equal(live.length, 14 + 3 * (i + 1));
+    await store.close();
+    store = await openStore(dir);
+    assert.equal(store.fileText("MICB", f), live);
+  }
+  await store.close();
+});
+
 test("authorship survives concurrent branches, moved words, and very long files", async () => {
   const filler = Array.from({ length: 40 }, (_, i) => `Line ${i} of the agent's note.`).join("\n"), f = "notes/x.md";
   for (let trial = 0; trial < 12; trial++) {

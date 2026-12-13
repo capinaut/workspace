@@ -37,7 +37,8 @@ export interface ResearchFiles {
 const sameHeads = (a: ReadonlyArray<string> | undefined, b: ReadonlyArray<string> | undefined) =>
   a !== undefined && b !== undefined && a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
-const tempOf = (full: string) => `${full}.capinaut-write`;
+const TEMP = ".capinaut-write";
+const tempOf = (full: string) => `${full}${TEMP}`;
 
 export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles => {
   const { researchFolder, store } = options;
@@ -66,12 +67,30 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     writeFileSync(`${options.stateFile}.tmp`, `${JSON.stringify(Object.fromEntries(diskVersions), null, 2)}\n`, { mode: 0o600 });
     renameSync(`${options.stateFile}.tmp`, options.stateFile);
   };
+  // Memory only changes once the state file has it, so a failed save can't leave them apart.
+  const putState = (key: string, next: DiskState | undefined) => {
+    const prev = diskVersions.get(key);
+    if (next) diskVersions.set(key, next);
+    else diskVersions.delete(key);
+    try {
+      saveState();
+    } catch (error) {
+      if (prev) diskVersions.set(key, prev);
+      else diskVersions.delete(key);
+      throw error;
+    }
+  };
   const setDiskVersion = (key: string, heads: ReadonlyArray<string> | undefined) => {
     const entry = diskVersions.get(key);
     if (!entry?.writing && sameHeads(entry?.version, heads)) return;
-    if (heads === undefined) diskVersions.delete(key);
-    else diskVersions.set(key, { version: heads });
-    saveState();
+    putState(key, heads === undefined ? undefined : { version: heads });
+  };
+  const removeTemp = (full: string) => {
+    try {
+      rmSync(tempOf(full), { force: true });
+    } catch {
+      // Left for the next sync: with `writing` resolved, a temp file means nothing.
+    }
   };
   const writes = new Map<string, { readonly dossierId: string; readonly path: string; timer: ReturnType<typeof setTimeout> }>();
   const cancelWrite = (key: string) => {
@@ -104,11 +123,12 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     let lost = false;
     if (entry?.writing) {
       const renamed = !existsSync(tempOf(full));
-      if (!renamed) rmSync(tempOf(full), { force: true });
       lost = renamed && store.fileTextAt(dossierId, path, entry.writing) === undefined;
       // Resolved now, so a later disk change isn't mistaken for this crash.
       if (!lost) setDiskVersion(key, renamed ? entry.writing : entry.version);
     }
+    // Only once `writing` is resolved: before that, the temp file is the evidence.
+    if (!lost) removeTemp(full);
     const known = lost ? undefined : diskVersions.get(key)?.version;
     const current = store.fileText(dossierId, path);
     const heads = store.fileHeads(dossierId, path);
@@ -131,20 +151,21 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const writeOut = (dossierId: string, path: string) => {
     const key = `${dossierId}/${path}`;
     cancelWrite(key);
-    if (!syncFile(dossierId, path, false)) return;
-    const text = store.fileText(dossierId, path);
-    const heads = store.fileHeads(dossierId, path);
-    const known = diskVersions.get(key)?.version;
-    if (text === undefined || !heads || !known || sameHeads(heads, known)) return;
     const full = join(dossiersDir, dossierId, path);
     const temp = tempOf(full);
     try {
+      if (!syncFile(dossierId, path, false)) return;
+      const text = store.fileText(dossierId, path);
+      const heads = store.fileHeads(dossierId, path);
+      const known = diskVersions.get(key)?.version;
+      if (text === undefined || !heads || !known || sameHeads(heads, known)) return;
       writeFileSync(temp, renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart));
-      diskVersions.set(key, { version: known, writing: heads });
-      saveState();
+      putState(key, { version: known, writing: heads });
       renameSync(temp, full);
       setDiskVersion(key, heads);
     } catch (error) {
+      // Until `writing` is saved, a temp file is only litter; after, recovery needs it.
+      if (!diskVersions.get(key)?.writing) removeTemp(full);
       options.onWriteError?.(full, error);
       schedule(dossierId, path);
     }
@@ -164,6 +185,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       cancelWrite(key);
       store.removeFile(dossierId, path, options.attribute(dossierId, path, new Date()));
       setDiskVersion(key, undefined);
+      removeTemp(join(dossiersDir, dossierId, path));
     }
   };
 
@@ -178,7 +200,13 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       timer = undefined;
       const ids = [...pending];
       pending.clear();
-      for (const id of ids) syncDossier(id);
+      for (const id of ids) {
+        try {
+          syncDossier(id);
+        } catch (error) {
+          options.onWriteError?.(join(dossiersDir, id), error);
+        }
+      }
     };
     let watcher: ReturnType<typeof watchFs> | undefined;
     try {
@@ -187,6 +215,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
         const parts = relative(".", String(filename)).split(sep);
         if (parts[0] !== "dossiers" || parts[1] === undefined) return;
         if (parts.length > 2 && !KINDS.includes(parts[2]!)) return;
+        if (parts.at(-1)!.endsWith(TEMP)) return;
         pending.add(parts[1]);
         timer ??= setTimeout(flush, debounceMs);
       });

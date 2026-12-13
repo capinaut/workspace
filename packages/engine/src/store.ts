@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Automerge from "@automerge/automerge";
-import { type AutomergeUrl, decodeHeads, type DocHandle, encodeHeads, Repo } from "@automerge/automerge-repo";
+import { type AutomergeUrl, type DocHandle, Repo } from "@automerge/automerge-repo";
 import { NodeFSStorageAdapter } from "@automerge/automerge-repo-storage-nodefs";
 import type { AuthorshipRange, Listing, NoteAuthor, TextChange } from "@capinaut/contracts";
 
@@ -249,8 +249,13 @@ export const openStore = async (dataDir: string): Promise<Store> => {
   ) => {
     const handle = fileHandles.get(fileKey(dossierId, path));
     if (!handle) throw new Error(`No file ${dossierId}/${path}`);
-    const heads = handle.changeAt(encodeHeads([...base]), fn, changeOptions(author, at, requestId));
-    return heads === undefined ? base : decodeHeads(heads);
+    // Not `changeAt`: on a document loaded from storage, Automerge 3.5 can leave its in-memory
+    // text wrong after it (saved bytes are right). Make the change on a copy at `base`, then apply it.
+    const fork = Automerge.change(Automerge.clone(Automerge.view(handle.doc(), [...base])), changeOptions(author, at, requestId), fn);
+    const change = Automerge.getLastLocalChange(fork);
+    if (change === undefined) return base;
+    handle.update((d) => Automerge.applyChanges(d, [change])[0]);
+    return Automerge.getHeads(fork);
   };
 
   return {
