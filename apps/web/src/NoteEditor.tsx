@@ -26,7 +26,17 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { type LineBreaks, lineBreaksOf, makeNoteSync, marginMark, type NoteSaveState, type NoteSync } from "@capinaut/client-runtime";
+import {
+  applyChanges,
+  editorChanges,
+  editorRanges,
+  editorText,
+  hostChanges,
+  makeNoteSync,
+  marginMark,
+  type NoteSaveState,
+  type NoteSync,
+} from "@capinaut/client-runtime";
 import type { AuthorshipRange, Citation, NoteView } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
@@ -44,7 +54,8 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
   const status = useSyncExternalStore(connection.subscribe, connection.getSnapshot).status;
   const connected = status === "connected";
   const parent = useRef<HTMLDivElement>(null);
-  const editor = useRef<{ view: EditorView; sync: NoteSync; breaks: LineBreaks } | undefined>(undefined);
+  // `host` is the editor's text as the Host has it: the same, with the file's own line breaks.
+  const editor = useRef<{ view: EditorView; sync: NoteSync; host: { text: string } } | undefined>(undefined);
   const [saveState, setSaveState] = useState<NoteSaveState>({ _tag: "Saved" });
   // Reloading after a refusal starts a new editor from the latest view.
   const [opened, setOpened] = useState(0);
@@ -59,9 +70,9 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
     if (element === null) return;
     const note = latest.current;
     setSaveState({ _tag: "Saved" });
-    // CodeMirror keeps `\n` only; a note with `\r\n` goes back to the Host with them.
-    const breaks = lineBreaksOf(note.text);
-    const text = breaks.toEditor(note.text);
+    // CodeMirror keeps `\n` only; the note goes back to the Host with its own line breaks.
+    const host = { text: note.text };
+    const text = editorText(note.text);
     const view: EditorView = new EditorView({
       parent: element,
       state: EditorState.create({
@@ -71,10 +82,13 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
         extensions: [
           noteEditing({ onDone: () => done.current() }),
           citationField.init(() => citationInfo(note.citations)),
-          authorshipField.init(() => breaks.editorRanges(note.text, note.authorship)),
+          authorshipField.init(() => editorRanges(note.text, note.authorship)),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(remoteEdit))) {
-              sync.edited(breaks.toHost(update.state.doc.toString()));
+              const typed: Array<{ from: number; to: number; insert: string }> = [];
+              update.changes.iterChanges((from, to, _fromB, _toB, inserted) => typed.push({ from, to, insert: inserted.toString() }));
+              host.text = applyChanges(host.text, hostChanges(host.text, typed));
+              sync.edited(host.text);
             }
           }),
         ],
@@ -84,8 +98,10 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
       start: { text: note.text, version: note.version, revision: note.revision },
       send: ({ requestId, base, changes }) => connection.editNote({ requestId, dossierId: note.dossierId, path: note.path, base, changes }),
       onRemote: (changes) => {
+        const before = host.text;
+        host.text = applyChanges(before, changes);
         view.dispatch({
-          changes: breaks.editorChanges(breaks.toHost(view.state.doc.toString()), changes),
+          changes: editorChanges(before, host.text, changes),
           annotations: [remoteEdit.of(true), Transaction.addToHistory.of(false)],
           // The front matter guard is for typing; a change from elsewhere lands wherever it is.
           filter: false,
@@ -95,13 +111,13 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
         if (view.state.selection.ranges.some((r) => r.from < end)) view.dispatch({ selection: clampToBody(view.state.selection, end) });
         // Caught up with a view that came while an edit was out: its margin marks are the Host's.
         const current = latest.current;
-        if (breaks.toHost(view.state.doc.toString()) === current.text) {
-          view.dispatch({ effects: setAuthorship.of(breaks.editorRanges(current.text, current.authorship)) });
+        if (host.text === current.text) {
+          view.dispatch({ effects: setAuthorship.of(editorRanges(current.text, current.authorship)) });
         }
       },
       onSaveState: setSaveState,
     });
-    editor.current = { view, sync, breaks };
+    editor.current = { view, sync, host };
     view.focus();
     return () => {
       sync.close();
@@ -117,8 +133,8 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
     if (current === undefined) return;
     current.sync.received({ text: note.text, version: note.version, revision: note.revision });
     const effects: Array<StateEffect<unknown>> = [setCitations.of(citationInfo(note.citations))];
-    if (current.breaks.toHost(current.view.state.doc.toString()) === note.text) {
-      effects.push(setAuthorship.of(current.breaks.editorRanges(note.text, note.authorship)));
+    if (current.host.text === note.text) {
+      effects.push(setAuthorship.of(editorRanges(note.text, note.authorship)));
     }
     current.view.dispatch({ effects });
   }, [note]);
@@ -267,7 +283,9 @@ const noteEditing = ({ onDone }: { onDone: () => void }) => [
     if (!tr.docChanged || end === 0 || end !== doc.length || doc.sliceString(end - 1) === "\n") return tr;
     let typedThere = false;
     tr.changes.iterChangedRanges((from) => (typedThere ||= from === end));
-    return typedThere ? [tr, { changes: { from: end, insert: "\n" }, sequential: true }] : tr;
+    // Typing that starts with a line break (Enter) needs no other.
+    if (!typedThere || tr.newDoc.sliceString(end, end + 1) === "\n") return tr;
+    return [tr, { changes: { from: end, insert: "\n" }, sequential: true }];
   }),
   // Nor is it selected: Select all, the toolbar and the arrows stay in the body.
   EditorState.transactionFilter.of((tr) => {
@@ -355,7 +373,12 @@ class CitationWidget extends WidgetType {
     this.info = info;
   }
   override eq(other: CitationWidget) {
-    return other.label === this.label && other.info?.number === this.info?.number && other.info?.state === this.info?.state;
+    return (
+      other.label === this.label &&
+      other.info?.number === this.info?.number &&
+      other.info?.state === this.info?.state &&
+      other.info?.title === this.info?.title
+    );
   }
   toDOM() {
     const mark = document.createElement("span");

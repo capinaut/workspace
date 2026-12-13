@@ -114,7 +114,11 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     if (entry?.writing !== undefined && store.fileTextAt(dossierId, path, entry.writing) === text) setDiskVersion(key, entry.writing);
     // The store saves a moment after an edit: a version written just before a crash may not be in it.
     // Then the file may hold edits the store lost, and is compared with the store's text as it is.
-    const lost = entry?.writing !== undefined && store.fileTextAt(dossierId, path, entry.writing) === undefined;
+    // (A file still at its disk version wasn't written at all: nothing is lost.)
+    const lost =
+      entry?.writing !== undefined &&
+      store.fileTextAt(dossierId, path, entry.writing) === undefined &&
+      store.fileTextAt(dossierId, path, entry.version) !== text;
     const known = lost ? undefined : diskVersions.get(key)?.version;
     const heads = store.fileHeads(dossierId, path);
     const atDisk =

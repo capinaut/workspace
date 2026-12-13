@@ -26,6 +26,10 @@ const fenceLine = /^ {0,3}(`{3,}|~{3,})/;
 const atomic = /\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]|!?\[[^\]\n]*\]\([^)\n]*\)|`[^`\n]+`|<[A-Za-z][A-Za-z0-9+.-]*:[^>\s]*>/g;
 const tableRow = /^[ \t]*\|/;
 const delimiterRow = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const heading = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+/** A thematic break, or a setext heading's underline. */
+const thematicOrUnderline = /^ {0,3}(?:(?:[-*_][ \t]*){3,}|=+[ \t]*|-+[ \t]*)$/;
+const indentedCode = /^(?: {4}|\t)/;
 /** What starts a line's block (heading, quote, list item, table row); an opening marker goes after it. */
 const blockPrefix = /^(?:[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|\d{1,9}[.)][ \t]+|\|[ \t]*))*[ \t]*/;
 
@@ -147,6 +151,17 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
     for (let j = i; j < lines.length && lines[j]!.text.includes("|"); j++) tables.add(j);
   });
 
+  /** Whether a line's text runs on into the next line's: not blank, and not a block of its own. */
+  const runsOn = (line: Line, index: number) =>
+    line.text.trim() !== "" &&
+    !covered[line.start] &&
+    !tables.has(index) &&
+    !heading.test(line.text) &&
+    !fenceLine.test(line.text) &&
+    !thematicOrUnderline.test(line.text) &&
+    !indentedCode.test(line.text);
+  const lastClose = new Map<number, number>();
+
   // Inline passages: per line, so a marker never spans a block boundary.
   for (const [index, line] of lines.entries()) {
     const table = tables.has(index);
@@ -184,20 +199,29 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
     }
     for (const segment of segments) {
       const opening = OPEN(latest(segment.from, segment.to)!);
-      if (segment.from > line.start) inserts.push({ at: segment.from, text: opening, closing: false });
-      // A row of a table without outer pipes can't start with a marker, nor follow a marker line,
-      // and stay a table: its first cell goes unmarked (version history still has it).
-      else if (table) continue;
-      else {
-        // A line starting with `<!--` is an HTML block to other Markdown readers, and its
-        // Markdown isn't rendered. Inside a paragraph the marker ends the line before;
-        // at a paragraph's start it gets a line of its own.
+      if (table) {
+        // A row of a table without outer pipes can't start with a marker, nor follow a marker
+        // line, and stay a table: its first cell goes unmarked (version history still has it).
+        if (segment.from === line.start) continue;
+        inserts.push({ at: segment.from, text: opening, closing: false });
+      } else if (segment.from > prefixEnd || heading.test(line.text)) {
+        inserts.push({ at: segment.from, text: opening, closing: false });
+      } else {
+        // Text starting with `<!--`, at a line's start or after a list or quote mark, is an
+        // HTML block to other Markdown readers, and its Markdown isn't rendered. When the
+        // line before goes on into this one, the marker ends it; at a block's start, the
+        // marker has a line of its own.
         const before = lines[index - 1];
-        const inParagraph = before !== undefined && !covered[before.start] && !tables.has(index - 1) && /^[ \t]*[^\s#]/.test(before.text) && !fenceLine.test(before.text);
-        if (inParagraph) inserts.push({ at: before.start + before.text.length, text: opening, closing: false });
-        else inserts.push({ at: line.start, text: `${opening}${eol}`, closing: false });
+        if (before !== undefined && runsOn(before, index - 1)) {
+          const trailing = /(?:\\|[ \t]{2,})$/.exec(before.text)?.[0].length ?? 0;
+          const at = Math.max(before.start + before.text.length - trailing, lastClose.get(index - 1) ?? 0);
+          inserts.push({ at, text: opening, closing: false });
+        } else if (!/^[ \t]/.test(line.text)) inserts.push({ at: line.start, text: `${opening}${eol}`, closing: false });
+        // An indented line after a blank one (a list item's second paragraph): left as it is.
+        else inserts.push({ at: segment.from, text: opening, closing: false });
       }
       inserts.push({ at: segment.to, text: CLOSE, closing: true });
+      lastClose.set(index, segment.to);
     }
   }
 

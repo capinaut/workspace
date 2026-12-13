@@ -4,7 +4,10 @@ import type { TextChange } from "@capinaut/contracts";
 import {
   applyChanges,
   diffChanges,
-  lineBreaksOf,
+  editorChanges,
+  editorRanges,
+  editorText,
+  hostChanges,
   makeNoteSync,
   rebaseChanges,
   type NoteState,
@@ -219,17 +222,73 @@ test("a closed editor's last batch says nothing to the editor opened after it", 
   assert.deepEqual(states, ["Saving"]);
 });
 
-test("a note with \\r\\n line breaks is edited with \\n and sent back with \\r\\n", () => {
-  const host = "---\r\nkind: note\r\n---\r\n# Title\r\nBody\r\n";
-  const breaks = lineBreaksOf(host);
-  const shown = breaks.toEditor(host);
-  assert.equal(shown, "---\nkind: note\n---\n# Title\nBody\n");
-  assert.equal(breaks.toHost(shown.replace("Body", "Body, edited")), host.replace("Body", "Body, edited"));
-  // "Body" at 31 in the Host's text is at 27 in the editor's.
-  const at = host.indexOf("Body");
-  assert.deepEqual(breaks.editorChanges(host, [{ from: at, to: at + 4, insert: "Text\r\nMore" }]), [{ from: 27, to: 31, insert: "Text\nMore" }]);
-  assert.deepEqual(breaks.editorRanges(host, [{ from: at, to: host.length }]), [{ from: 27, to: shown.length }]);
-  // A note with \n only is left as it is.
-  const plain = lineBreaksOf("a\nb\n");
-  assert.equal(plain.toHost("a\nb\nc\n"), "a\nb\nc\n");
+/** An editor showing the note with `\n` only, wired to the sync as NoteEditor wires CodeMirror. */
+const lfEditor = (host: ReturnType<typeof fakeHost>) => {
+  let hostText = host.current().text;
+  let shown = editorText(hostText);
+  const sync = makeNoteSync({
+    start: host.current(),
+    send: host.send,
+    onRemote: (changes) => {
+      const before = hostText;
+      hostText = applyChanges(before, changes);
+      shown = applyChanges(shown, editorChanges(before, hostText, changes));
+    },
+    delayMs: 5,
+    retryMs: 5,
+  });
+  return {
+    sync,
+    shown: () => shown,
+    /** The analyst replaces `find` with `replace` in what the editor shows. */
+    type: (find: string, replace: string) => {
+      const from = shown.indexOf(find);
+      const typed = [{ from, to: from + find.length, insert: replace }];
+      shown = applyChanges(shown, typed);
+      hostText = applyChanges(hostText, hostChanges(hostText, typed));
+      sync.edited(hostText);
+    },
+  };
+};
+
+test("a note with \\r\\n line breaks is shown with \\n and keeps its own line breaks", async () => {
+  const host = fakeHost("---\r\nkind: note\r\n---\r\n# Title\r\nBody\r\n");
+  const ed = lfEditor(host);
+  assert.equal(ed.shown(), "---\nkind: note\n---\n# Title\nBody\n");
+  ed.type("Body\n", "Body, edited\nMore\n");
+  await settle();
+  assert.equal(host.current().text, "---\r\nkind: note\r\n---\r\n# Title\r\nBody, edited\r\nMore\r\n");
+  // Authorship from the Host lands on the editor's offsets.
+  const text = host.current().text;
+  assert.deepEqual(editorRanges(text, [{ from: text.indexOf("More"), to: text.length }]), [{ from: ed.shown().indexOf("More"), to: ed.shown().length }]);
+});
+
+test("line breaks rewritten or mixed elsewhere land in the editor as the Host has them", async () => {
+  // A session rewrites a \r\n note with \n, then edits it, before the analyst types.
+  const crlf = fakeHost("Risks\r\nare low.\r\n");
+  const a = lfEditor(crlf);
+  a.sync.received(crlf.change("Risks\nare low.\n"));
+  a.sync.received(crlf.change("Risks\nare high.\n"));
+  assert.equal(a.shown(), "Risks\nare high.\n");
+  a.type("high.", "high. Checked.");
+  await settle();
+  assert.equal(crlf.current().text, "Risks\nare high. Checked.\n");
+
+  // Mixed line breaks: a change elsewhere lands where it was made, and an edit keeps each line's break.
+  const mixed = fakeHost("a\r\nb\nCET1 18.2%\r\n");
+  const b = lfEditor(mixed);
+  b.sync.received(mixed.change("a\r\nb\nCET1 18.4%\r\n"));
+  assert.equal(b.shown(), "a\nb\nCET1 18.4%\n");
+  b.type("b", "bb");
+  await settle();
+  assert.equal(mixed.current().text, "a\r\nbb\nCET1 18.4%\r\n");
+
+  // A \n note rewritten with \r\n: nothing changes in the editor, and the next edit keeps the \r\n.
+  const lf = fakeHost("a\nb\n");
+  const c = lfEditor(lf);
+  c.sync.received(lf.change("a\r\nb\r\n"));
+  assert.equal(c.shown(), "a\nb\n");
+  c.type("b", "b!");
+  await settle();
+  assert.equal(lf.current().text, "a\r\nb!\r\n");
 });

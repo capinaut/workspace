@@ -116,53 +116,57 @@ export const rebaseChanges = (remote: ReadonlyArray<TextChange>, local: Readonly
   return out;
 };
 
-/**
- * An editor like CodeMirror keeps `\n` line breaks only. A note written with
- * `\r\n` is shown with `\n` and sent back with `\r\n`; offsets, changes and
- * authorship from the Host are moved to the editor's text.
+/*
+ * Line breaks. An editor like CodeMirror keeps `\n` only, and reads `\r\n`
+ * and a lone `\r` as one line break. The Host's text keeps whatever the file
+ * has, mixed or not. So the editor shows the Host's text with `\n`, an edit
+ * there is moved into the Host's text (a new line break written as the text
+ * mostly writes them), and a change from the Host is moved into the editor's.
  */
-export interface LineBreaks {
-  readonly toEditor: (text: string) => string;
-  readonly toHost: (text: string) => string;
-  /** `changes` to the Host's `text`, as changes to the editor's. */
-  readonly editorChanges: (text: string, changes: ReadonlyArray<TextChange>) => Array<TextChange>;
-  /** Ranges over the Host's `text`, as ranges over the editor's. */
-  readonly editorRanges: <R extends { readonly from: number; readonly to: number }>(text: string, ranges: ReadonlyArray<R>) => Array<R>;
-}
 
-/** The line breaks of a note as the Host has it: `\r\n` if it has any. */
-export const lineBreaksOf = (text: string): LineBreaks => {
-  if (!text.includes("\r\n")) {
-    return { toEditor: (t) => t, toHost: (t) => t, editorChanges: (_, c) => [...c], editorRanges: (_, r) => [...r] };
+/** The Host's text as the editor shows it. */
+export const editorText = (text: string): string => (text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text);
+
+/** Where each `\r\n` of `text` starts: there the editor has one character for two. */
+const pairsOf = (text: string) => {
+  const pairs: Array<number> = [];
+  for (let i = text.indexOf("\r\n"); i >= 0; i = text.indexOf("\r\n", i + 2)) pairs.push(i);
+  return pairs;
+};
+
+/** How many of the sorted `values` are below `limit`. */
+const countBelow = (values: ReadonlyArray<number>, limit: number) => {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (values[mid]! < limit) lo = mid + 1;
+    else hi = mid;
   }
-  /** Maps offsets into `text`: each `\r` of a `\r\n` before the offset is one character fewer. */
-  const offsets = (text: string) => {
-    const returns: Array<number> = [];
-    for (let i = text.indexOf("\r\n"); i >= 0; i = text.indexOf("\r\n", i + 2)) returns.push(i);
-    return (offset: number) => {
-      let lo = 0;
-      let hi = returns.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (returns[mid]! < offset) lo = mid + 1;
-        else hi = mid;
-      }
-      return offset - lo;
-    };
-  };
-  const toEditor = (t: string) => t.replace(/\r\n/g, "\n");
-  return {
-    toEditor,
-    toHost: (t) => t.replace(/\r?\n/g, "\r\n"),
-    editorChanges: (text, changes) => {
-      const at = offsets(text);
-      return changes.map((c) => ({ from: at(c.from), to: at(c.to), insert: toEditor(c.insert) }));
-    },
-    editorRanges: (text, ranges) => {
-      const at = offsets(text);
-      return ranges.map((r) => ({ ...r, from: at(r.from), to: at(r.to) }));
-    },
-  };
+  return lo;
+};
+
+/** `changes` to the editor's text, as changes to the Host's `text`. */
+export const hostChanges = (text: string, changes: ReadonlyArray<TextChange>): Array<TextChange> => {
+  if (!text.includes("\r")) return [...changes];
+  const pairs = pairsOf(text);
+  // The editor's offset of each pair, in order: the pair's offset less the pairs before it.
+  const atEditor = pairs.map((at, i) => at - i);
+  const toHost = (offset: number) => offset + countBelow(atEditor, offset);
+  const lineBreak = pairs.length > 0 ? "\r\n" : "\n";
+  return changes.map((c) => ({ from: toHost(c.from), to: toHost(c.to), insert: c.insert.replace(/\n/g, lineBreak) }));
+};
+
+/** The Host's text went from `before` to `after` by `changes`: the same, as changes to the editor's text. */
+export const editorChanges = (before: string, after: string, changes: ReadonlyArray<TextChange>): Array<TextChange> =>
+  before.includes("\r") || after.includes("\r") ? diffChanges(editorText(before), editorText(after)) : [...changes];
+
+/** Ranges over the Host's `text`, as ranges over the editor's. */
+export const editorRanges = <R extends { readonly from: number; readonly to: number }>(text: string, ranges: ReadonlyArray<R>): Array<R> => {
+  if (!text.includes("\r\n")) return [...ranges];
+  const pairs = pairsOf(text);
+  const toEditor = (offset: number) => offset - countBelow(pairs, offset);
+  return ranges.map((r) => ({ ...r, from: toEditor(r.from), to: toEditor(r.to) }));
 };
 
 /** What the Host has of a note, as far as editing goes. */

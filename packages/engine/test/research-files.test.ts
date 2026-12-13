@@ -233,3 +233,21 @@ test("a write the store lost in a crash comes back from the file once, not twice
   assert.equal(again.store.fileText("MICB", note), "Margins held. Mostly on pricing.\n");
   await again.store.close();
 });
+
+test("a write the store lost, stopped before its rename, keeps the edits the store saved", async () => {
+  const first = await setUp({ writeDelayMs: 60_000 });
+  first.write(`MICB/${note}`, "Margins held.\n");
+  first.files.sync();
+  const key = `MICB/${note}`;
+  const known = first.store.fileHeads("MICB", note)!;
+  first.store.editFile("MICB", note, known, [{ from: 13, to: 13, insert: " Mostly" }], analyst);
+  // A later edit was being written; the store lost it, and the file wasn't renamed yet.
+  writeFileSync(join(first.dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: known, writing: ["ab".repeat(32)] } }));
+  await first.store.close();
+
+  const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
+  again.files.sync();
+  assert.equal(again.store.fileText("MICB", note), "Margins held. Mostly\n");
+  await until(() => again.read(key).includes("Mostly"));
+  await again.store.close();
+});

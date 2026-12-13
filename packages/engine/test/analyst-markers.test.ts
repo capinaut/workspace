@@ -44,11 +44,27 @@ test("a citation mark inside a passage belongs to it; a marker never splits one"
   );
 });
 
-test("a passage across lines is wrapped line by line, after the list or heading mark", () => {
-  assert.equal(
-    render("«## Risks\n- Thin capital\n»- Rates\n"),
-    "## <!-- analyst 2026-12-13 -->Risks<!-- /analyst -->\n- <!-- analyst 2026-12-13 -->Thin capital<!-- /analyst -->\n- Rates\n",
-  );
+test("a passage across lines is wrapped line by line; a list item's or quote's text never starts with a marker", () => {
+  const A = "<!-- analyst 2026-12-13 -->";
+  const Z = "<!-- /analyst -->";
+  // After a heading's mark is fine; a list's first item gets a line of its own.
+  assert.equal(render("«## Risks\n- Thin capital\n»- Rates\n"), `## ${A}Risks${Z}\n${A}\n- Thin capital${Z}\n- Rates\n`);
+  // An item after another: the marker ends the item before.
+  assert.equal(render("- Rates\n«- Thin **capital**»\n"), `- Rates${A}\n- Thin **capital**${Z}\n`);
+  // The same in a quote.
+  assert.equal(render("> Quoted.\n«> More **bold**.»\n"), `> Quoted.${A}\n> More **bold**.${Z}\n`);
+  // Mid-item text is wrapped where it is.
+  assert.equal(render("- Thin «and thinner»\n"), `- Thin ${A}and thinner${Z}\n`);
+});
+
+test("a marker ending the line before keeps its hard break, and never follows a thematic break", () => {
+  const A = "<!-- analyst 2026-12-13 -->";
+  const Z = "<!-- /analyst -->";
+  assert.equal(render("Line one\\\n«Line two»\n"), `Line one${A}\\\nLine two${Z}\n`);
+  assert.equal(render("Line one  \n«Line two»\n"), `Line one${A}  \nLine two${Z}\n`);
+  assert.equal(render("Text\n\n---\n«Line two»\n"), `Text\n\n---\n${A}\nLine two${Z}\n`);
+  // The line before ends with the analyst's own passage: one closes before the next opens.
+  assert.equal(render("Agent «one»\n«two»\n"), `Agent ${A}one${Z}${A}\ntwo${Z}\n`);
 });
 
 test("footnote definitions are wrapped whole, markers on their own lines", () => {
