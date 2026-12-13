@@ -145,8 +145,15 @@ test("edits and writes at older versions merge, validate heads, and are idempote
   assert.equal(s2.fileText("MICB", f), "ONE\ntwo\nthree\nfour\n");
   await s2.close();
 
-  const s3 = await openNote("Margins held.\n"), b3 = s3.fileHeads("MICB", f)!, edit = [{ from: 13, to: 13, insert: " Mostly." }];
+  // A retry after a Host restart is still recognised by its requestId.
+  const d3 = tempDir();
+  let s3 = await openStore(d3);
+  s3.createDossier(micb, { deviceId: "d" });
+  s3.writeFile("MICB", f, "Margins held.\n", { _tag: "Disk" });
+  const b3 = s3.fileHeads("MICB", f)!, edit = [{ from: 13, to: 13, insert: " Mostly." }];
   const first = s3.editFile("MICB", f, b3, edit, { _tag: "Analyst" }, { requestId: "r_1" });
+  await s3.close();
+  s3 = await openStore(d3);
   assert.deepEqual(s3.editFile("MICB", f, b3, edit, { _tag: "Analyst" }, { requestId: "r_1" }), first);
   assert.equal(s3.fileText("MICB", f), "Margins held. Mostly.\n");
   s3.editFile("MICB", f, b3, edit, { _tag: "Analyst" }, { requestId: "r_2" });

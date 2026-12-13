@@ -13,6 +13,9 @@ test("diffChanges, applyChanges, and rebaseChanges preserve local edits and remo
   const b = "Margins held up.\nCapital is adequate.\n";
   assert.equal(applyChanges(a, diffChanges(a, b)), b);
   assert.deepEqual(diffChanges("same", "same"), []);
+  const front = "---\nkind: note\n---\n";
+  assert.deepEqual(diffChanges(`${front}Body\n`, `${front}${front}Body\n`), [{ from: front.length, to: front.length, insert: front }]);
+  assert.deepEqual(diffChanges("a😀b", "a😃b"), [{ from: 1, to: 3, insert: "😃" }]);
   const local = [{ from: 5, to: 5, insert: "XX" }];
   const typed = [{ from: 1, to: 1, insert: "L" }];
   const del = [{ from: 1, to: 5, insert: "" }];

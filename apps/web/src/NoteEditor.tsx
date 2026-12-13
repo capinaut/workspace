@@ -36,7 +36,7 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
       state: EditorState.create({
         doc: buf.editorBody(),
         extensions: [
-          history(), drawSelection(), EditorView.lineWrapping, editable.of(editableWhen(true)),
+          history(), drawSelection(), EditorView.lineWrapping, editable.of(editableWhen(connected)),
           EditorState.changeFilter.of((tr) => !tr.startState.readOnly),
           keymap.of([
             { key: "Escape", run: () => (done.current(), true) },

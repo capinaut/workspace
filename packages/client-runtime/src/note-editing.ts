@@ -4,10 +4,14 @@ import { newRequestId } from "./command.ts";
 
 /** Sorted, non-overlapping changes turning `a` into `b` (offsets into `a`). */
 export const diffChanges = (a: string, b: string): Array<TextChange> => {
-  const changes: Array<TextChange> = [];
+  // Skip the common prefix first: fast-diff may otherwise slide an insertion back over matching
+  // text, e.g. into unchanged front matter. Never split a surrogate pair.
   let at = 0;
+  while (at < a.length && a[at] === b[at]) at++;
+  if (at > 0 && /[\uD800-\uDBFF]/.test(a[at - 1]!)) at--;
+  const changes: Array<TextChange> = [];
   let open: { from: number; to: number; insert: string } | undefined;
-  for (const [op, text] of diff(a, b)) {
+  for (const [op, text] of diff(a.slice(at), b.slice(at))) {
     if (op === diff.EQUAL) {
       if (open) changes.push(open);
       open = undefined;
@@ -122,7 +126,11 @@ export interface BodyBuffer {
   readonly authorship: (ranges: ReadonlyArray<AuthorshipRange>) => Array<AuthorshipRange>;
 }
 
-/** Bridges a body-only LF editor with the Host's full note (front matter + original line breaks). */
+/**
+ * Bridges a body-only LF editor with the Host's full note (front matter + original line breaks).
+ * The split is made on open and on remote changes. Front matter the analyst types into a note
+ * that had none stays in the editor, and a later edit inside it is refused (Reload recovers).
+ */
 export const makeBodyBuffer = (initial: string): BodyBuffer => {
   const start = bodyStartOf(initial);
   let front = initial.slice(0, start);

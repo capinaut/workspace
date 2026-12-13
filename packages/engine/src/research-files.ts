@@ -99,8 +99,9 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     // or the store lost `writing` (compare against current store text unless disk stayed at `version`).
     const entry = diskVersions.get(key);
     const writingText = entry?.writing ? store.fileTextAt(dossierId, path, entry.writing) : undefined;
-    if (entry?.writing && writingText === text) setDiskVersion(key, entry.writing);
     const lost = entry?.writing !== undefined && writingText === undefined && store.fileTextAt(dossierId, path, entry.version) !== text;
+    // Resolve `writing` now, so a later disk change isn't mistaken for this crash's lost write.
+    if (entry?.writing && !lost) setDiskVersion(key, writingText === text ? entry.writing : entry.version);
     const known = lost ? undefined : diskVersions.get(key)?.version;
     const current = store.fileText(dossierId, path);
     const heads = store.fileHeads(dossierId, path);

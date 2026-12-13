@@ -197,6 +197,16 @@ const recoveryCases: Array<[string, string, Parameters<typeof restart>[1], (env:
     assert.equal(e.store.fileText("MICB", note), "Margins held. Mostly\n");
     await until(() => e.read(key).includes("Mostly"));
   }],
+  ["lost store save before rename, with nothing else to write, still merges later disk edits", "Margins held.\n", (_f, _k, setDisk) => {
+    setDisk(lost);
+  }, async (e) => {
+    assert.equal(JSON.parse(readFileSync(join(e.dataDir, "disk-versions.json"), "utf8"))[key].writing, undefined);
+    e.store.editFile("MICB", note, e.store.fileHeads("MICB", note)!, addMostly, analyst);
+    e.files.edited("MICB", note);
+    e.write(key, "Margins held.\nCapital is thin.\n");
+    e.files.sync();
+    assert.equal(e.store.fileText("MICB", note), "Margins held. Mostly\nCapital is thin.\n");
+  }],
 ];
 
 for (const [name, initial, setup, check] of recoveryCases) {
