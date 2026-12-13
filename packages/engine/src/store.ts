@@ -249,13 +249,23 @@ export const openStore = async (dataDir: string): Promise<Store> => {
   ) => {
     const handle = fileHandles.get(fileKey(dossierId, path));
     if (!handle) throw new Error(`No file ${dossierId}/${path}`);
+    const options = changeOptions(author, at, requestId);
+    if ([...base].sort().join() === Automerge.getHeads(handle.doc()).sort().join()) {
+      handle.change(fn, options);
+      return Automerge.getHeads(handle.doc());
+    }
     // Not `changeAt`: on a document loaded from storage, Automerge 3.5 can leave its in-memory
-    // text wrong after it (saved bytes are right). Make the change on a copy at `base`, then apply it.
-    const fork = Automerge.change(Automerge.clone(Automerge.view(handle.doc(), [...base])), changeOptions(author, at, requestId), fn);
-    const change = Automerge.getLastLocalChange(fork);
-    if (change === undefined) return base;
-    handle.update((d) => Automerge.applyChanges(d, [change])[0]);
-    return Automerge.getHeads(fork);
+    // text wrong after it (saved bytes are right). Make the change on a copy at `base`, then apply
+    // it. The copy is freed (WASM memory isn't collected); each copy adds an actor to the document.
+    const fork = Automerge.change(Automerge.clone(Automerge.view(handle.doc(), [...base])), options, fn);
+    try {
+      const change = Automerge.getLastLocalChange(fork);
+      if (change === undefined) return base;
+      handle.update((d) => Automerge.applyChanges(d, [change])[0]);
+      return Automerge.getHeads(fork);
+    } finally {
+      Automerge.free(fork);
+    }
   };
 
   return {

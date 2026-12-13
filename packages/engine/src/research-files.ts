@@ -62,28 +62,22 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       ? Object.entries(JSON.parse(readFileSync(options.stateFile, "utf8")) as Record<string, DiskState>)
       : [],
   );
+  // Memory is what this process knows about the disk. A failed save leaves the state file behind
+  // (`unsaved`); it is saved again before the next sync, and so before any write.
+  let unsaved = false;
   const saveState = () => {
     if (!options.stateFile) return;
+    unsaved = true;
     writeFileSync(`${options.stateFile}.tmp`, `${JSON.stringify(Object.fromEntries(diskVersions), null, 2)}\n`, { mode: 0o600 });
     renameSync(`${options.stateFile}.tmp`, options.stateFile);
-  };
-  // Memory only changes once the state file has it, so a failed save can't leave them apart.
-  const putState = (key: string, next: DiskState | undefined) => {
-    const prev = diskVersions.get(key);
-    if (next) diskVersions.set(key, next);
-    else diskVersions.delete(key);
-    try {
-      saveState();
-    } catch (error) {
-      if (prev) diskVersions.set(key, prev);
-      else diskVersions.delete(key);
-      throw error;
-    }
+    unsaved = false;
   };
   const setDiskVersion = (key: string, heads: ReadonlyArray<string> | undefined) => {
     const entry = diskVersions.get(key);
     if (!entry?.writing && sameHeads(entry?.version, heads)) return;
-    putState(key, heads === undefined ? undefined : { version: heads });
+    if (heads === undefined) diskVersions.delete(key);
+    else diskVersions.set(key, { version: heads });
+    saveState();
   };
   const removeTemp = (full: string) => {
     try {
@@ -108,6 +102,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const syncFile = (dossierId: string, path: string, allowSchedule = true): boolean => {
     const full = join(dossiersDir, dossierId, path);
     const key = `${dossierId}/${path}`;
+    if (unsaved) saveState();
     let text: string;
     let mtime: Date;
     try {
@@ -160,7 +155,14 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       const known = diskVersions.get(key)?.version;
       if (text === undefined || !heads || !known || sameHeads(heads, known)) return;
       writeFileSync(temp, renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart));
-      putState(key, { version: known, writing: heads });
+      // Recovery reads `writing` from the state file, so it's only kept once saved there.
+      diskVersions.set(key, { version: known, writing: heads });
+      try {
+        saveState();
+      } catch (error) {
+        diskVersions.set(key, { version: known });
+        throw error;
+      }
       renameSync(temp, full);
       setDiskVersion(key, heads);
     } catch (error) {
@@ -178,7 +180,13 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const syncDossier = (dossierId: string) => {
     if (store.dossier(dossierId) === undefined) return;
     const present = onDisk(dossierId);
-    for (const path of present) syncFile(dossierId, path);
+    for (const path of present) {
+      try {
+        syncFile(dossierId, path);
+      } catch (error) {
+        options.onWriteError?.(join(dossiersDir, dossierId, path), error);
+      }
+    }
     for (const path of store.files(dossierId)) {
       if (present.includes(path)) continue;
       const key = `${dossierId}/${path}`;

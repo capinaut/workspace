@@ -158,6 +158,25 @@ test("a state file that can't be saved leaves memory, the file, and the note as 
   await env.store.close();
 });
 
+test("a disk edit merged while the state file can't be saved is merged once", async () => {
+  const env = await setUp({ writeDelayMs: 20 });
+  env.write(key, "one\n");
+  env.files.sync();
+  const stateFile = join(env.dataDir, "disk-versions.json");
+  mkdirSync(`${stateFile}.tmp`); // saving the state file now fails
+  env.store.editFile("MICB", note, env.store.fileHeads("MICB", note)!, [{ from: 0, to: 0, insert: "A " }], analyst);
+  env.files.edited("MICB", note);
+  env.write(key, "one\ntwo\n");
+  env.files.sync();
+  await new Promise((r) => setTimeout(r, 200)); // the pending write keeps retrying
+  assert.equal(env.store.fileText("MICB", note), "A one\ntwo\n");
+  rmSync(`${stateFile}.tmp`, { recursive: true });
+  await until(() => env.read(key).includes("A "));
+  assert.equal(env.store.fileText("MICB", note), "A one\ntwo\n");
+  assert.equal(env.read(key).split("two").length, 2);
+  await env.store.close();
+});
+
 const restart = async (
   initial: string,
   setup: (
