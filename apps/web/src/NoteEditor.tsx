@@ -334,7 +334,7 @@ const frontMatterField = StateField.define<{ end: number; hidden: DecorationSet 
 });
 
 function frontMatterOf(state: EditorState) {
-  const end = bodyStartOf(state.doc.sliceString(0, 16_000));
+  const end = state.doc.sliceString(0, 4).replace(/^\uFEFF/, "").startsWith("---") ? bodyStartOf(state.doc.toString()) : 0;
   if (end === 0) return { end, hidden: Decoration.none };
   // Up to the end of the closing line; its newline starts the body.
   const to = state.doc.lineAt(end - 1).to;

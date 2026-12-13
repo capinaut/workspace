@@ -30,6 +30,18 @@ const heading = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 /** A thematic break, or a setext heading's underline. */
 const thematicOrUnderline = /^ {0,3}(?:(?:[-*_][ \t]*){3,}|=+[ \t]*|-+[ \t]*)$/;
 const indentedCode = /^(?: {4}|\t)/;
+const linkDefinition = /^ {0,3}\[[^\]]+\]:/;
+/** A line that starts a block of its own, and so ends a table. */
+const startsBlock = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|[-*+][ \t]|\d{1,9}[.)][ \t]|`{3,}|~{3,}|<)/;
+/** Blank, or blank but for quote marks. */
+const blankLine = /^[ \t>]*$/;
+/** How much of a line's end is a hard break: two spaces or more, or an unescaped backslash. */
+const hardBreak = (text: string) => {
+  const spaces = /[ \t]{2,}$/.exec(text)?.[0].length;
+  if (spaces !== undefined) return spaces;
+  const slashes = /\\+$/.exec(text)?.[0].length ?? 0;
+  return slashes % 2;
+};
 /** What starts a line's block (heading, quote, list item, table row); an opening marker goes after it. */
 const blockPrefix = /^(?:[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|\d{1,9}[.)][ \t]+|\|[ \t]*))*[ \t]*/;
 
@@ -148,12 +160,14 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
     if (tableRow.test(line.text)) tables.add(i);
     if (i === 0 || !line.text.includes("|") || !delimiterRow.test(line.text) || !lines[i - 1]!.text.includes("|")) return;
     tables.add(i - 1);
-    for (let j = i; j < lines.length && lines[j]!.text.includes("|"); j++) tables.add(j);
+    // A GFM table goes on until a blank line or another block's start, pipes or not.
+    for (let j = i; j < lines.length && !blankLine.test(lines[j]!.text) && (j === i || !startsBlock.test(lines[j]!.text)); j++) tables.add(j);
   });
 
   /** Whether a line's text runs on into the next line's: not blank, and not a block of its own. */
   const runsOn = (line: Line, index: number) =>
-    line.text.trim() !== "" &&
+    !blankLine.test(line.text) &&
+    !linkDefinition.test(line.text) &&
     !covered[line.start] &&
     !tables.has(index) &&
     !heading.test(line.text) &&
@@ -166,6 +180,9 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
   for (const [index, line] of lines.entries()) {
     const table = tables.has(index);
     if (table && delimiterRow.test(line.text)) continue;
+    // A thematic break, a setext underline or a link definition with a marker on it is
+    // neither: it goes unmarked (version history still has who wrote it).
+    if (!table && (thematicOrUnderline.test(line.text) || linkDefinition.test(line.text))) continue;
     const lineEnd = line.start + line.text.length;
     const spans = [...line.text.matchAll(atomic)].map((m) => ({ from: line.start + m.index, to: line.start + m.index + m[0].length }));
     const prefixEnd = line.start + (blockPrefix.exec(line.text)?.[0].length ?? 0);
@@ -189,7 +206,14 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
       if (table) {
         while (from < to && /\s/.test(text[from]!)) from++;
         while (to > from && /\s/.test(text[to - 1]!)) to--;
+      } else if (to === lineEnd) {
+        // A closing marker goes before the line's hard break, which must end the line.
+        to -= hardBreak(text.slice(from, to));
       }
+      // No marker goes after a backslash, which would escape its `<`.
+      const escapes = (at: number) => /(?:^|[^\\])(?:\\\\)*\\$/.test(text.slice(line.start, at));
+      if (escapes(from)) from--;
+      if (escapes(to)) to--;
       if (from < to && text.slice(from, to).trim() !== "") {
         const last = segments.at(-1);
         if (last !== undefined && from <= last.to) last.to = Math.max(last.to, to);
@@ -211,14 +235,16 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
         // HTML block to other Markdown readers, and its Markdown isn't rendered. When the
         // line before goes on into this one, the marker ends it; at a block's start, the
         // marker has a line of its own.
-        const before = lines[index - 1];
-        if (before !== undefined && runsOn(before, index - 1)) {
-          const trailing = /(?:\\|[ \t]{2,})$/.exec(before.text)?.[0].length ?? 0;
-          const at = Math.max(before.start + before.text.length - trailing, lastClose.get(index - 1) ?? 0);
+        // A list item's or quote's line after a blank one (a loose list's next item, an item's
+        // second paragraph) belongs to the same list: the marker ends the text before the blank.
+        let back = index - 1;
+        if (prefixEnd > line.start) while (back >= 0 && blankLine.test(lines[back]!.text)) back--;
+        const before = lines[back];
+        const indent = /^[ \t]*/.exec(line.text)![0];
+        if (before !== undefined && runsOn(before, back)) {
+          const at = Math.max(before.start + before.text.length - hardBreak(before.text), lastClose.get(back) ?? 0);
           inserts.push({ at, text: opening, closing: false });
-        } else if (!/^[ \t]/.test(line.text)) inserts.push({ at: line.start, text: `${opening}${eol}`, closing: false });
-        // An indented line after a blank one (a list item's second paragraph): left as it is.
-        else inserts.push({ at: segment.from, text: opening, closing: false });
+        } else inserts.push({ at: line.start, text: `${indent}${opening}${eol}`, closing: false });
       }
       inserts.push({ at: segment.to, text: CLOSE, closing: true });
       lastClose.set(index, segment.to);
@@ -235,8 +261,8 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
   return out + text.slice(at);
 };
 
-const markerLineAtEnd = /\r?\n<!--\s*\/analyst\b[^>]*-->[ \t]*$/;
-const markerLine = /^<!--\s*\/?analyst\b[^>]*-->[ \t]*(?:\r?\n|$)/gm;
+const markerLineAtEnd = /\r?\n[ \t]*<!--\s*\/analyst\b[^>]*-->[ \t]*$/;
+const markerLine = /^[ \t]*<!--\s*\/?analyst\b[^>]*-->[ \t]*(?:\r?\n|$)/gm;
 const markerInline = /<!--\s*\/?analyst\b[^>]*?-->/g;
 
 /** The text without analyst markers: what the store keeps. */

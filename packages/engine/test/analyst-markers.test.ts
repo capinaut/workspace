@@ -127,3 +127,20 @@ test("a line ending in \\r\\n keeps its \\r outside the passage", () => {
   // Marker lines end in \r\n too.
   assert.equal(render("one\r\n\r\n«two»\r\n"), "one\r\n\r\n<!-- analyst 2026-12-13 -->\r\ntwo<!-- /analyst -->\r\n");
 });
+
+test("other Markdown readers see the same blocks with the markers as without", () => {
+  const A = "<!-- analyst 2026-12-13 -->";
+  const Z = "<!-- /analyst -->";
+  // A rule, a setext underline and a link definition the analyst wrote stay unmarked.
+  assert.equal(render("Text\n\n«---»\n"), "Text\n\n---\n");
+  assert.equal(render("A\n\n«Title\n===»\n"), `A\n\n${A}\nTitle${Z}\n===\n`);
+  assert.equal(render("[a]: http://x.com\n«[b]: http://y.com»\n"), "[a]: http://x.com\n[b]: http://y.com\n");
+  // A loose list's next item and an item's second paragraph: the marker ends the text before the blank line.
+  assert.equal(render("- a\n\n«- b **x**»\n"), `- a${A}\n\n- b **x**${Z}\n`);
+  assert.equal(render("- item\n\n  «second **b**»\n"), `- item${A}\n\n  second **b**${Z}\n`);
+  // A quote's blank line is blank.
+  assert.equal(render("> - item\n>\n>   «second **b**»\n"), `> - item${A}\n>\n>   second **b**${Z}\n`);
+  // The analyst's own hard break stays at the line's end, and no marker follows a backslash.
+  assert.equal(render("«Line one\\\nLine two»\n"), `${A}\nLine one${Z}${A}\\\nLine two${Z}\n`);
+  assert.equal(render("Path «C:\\» folder\n"), `Path ${A}C:${Z}\\ folder\n`);
+});
