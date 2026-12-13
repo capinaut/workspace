@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NoteAuthor } from "@capinaut/contracts";
@@ -140,13 +140,21 @@ test("analyst edits write marked, ignore read-back, strip harness markers, and m
 
 const restart = async (
   initial: string,
-  setup: (env: Awaited<ReturnType<typeof setUp>>, known: ReadonlyArray<string>, setDisk: (w: ReadonlyArray<string>) => void) => void,
+  setup: (
+    env: Awaited<ReturnType<typeof setUp>>,
+    known: ReadonlyArray<string>,
+    setDisk: (w: ReadonlyArray<string>, beforeRename?: boolean) => void,
+  ) => void,
 ) => {
   const first = await setUp({ writeDelayMs: 60_000 });
   first.write(key, initial);
   first.files.sync();
   const known = first.store.fileHeads("MICB", note)!;
-  setup(first, known, (writing) => writeFileSync(join(first.dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: known, writing } })));
+  setup(first, known, (writing, beforeRename = false) => {
+    writeFileSync(join(first.dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: known, writing } }));
+    // Stopped before the rename: the temp file is still there.
+    if (beforeRename) writeFileSync(join(first.researchFolder, "dossiers", `${key}.capinaut-write`), "half-written");
+  });
   await first.store.close();
   const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
   again.files.sync();
@@ -178,10 +186,20 @@ const recoveryCases: Array<[string, string, Parameters<typeof restart>[1], (env:
   }],
   ["stopped before rename with writing set", "one\ntwo\n", (f, k, setDisk) => {
     f.store.editFile("MICB", note, k, addThree, analyst);
-    setDisk(f.store.fileHeads("MICB", note)!);
+    setDisk(f.store.fileHeads("MICB", note)!, true);
   }, async (e) => {
     assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\n");
+    assert.equal(existsSync(join(e.researchFolder, "dossiers", `${key}.capinaut-write`)), false);
     await until(() => e.read(key).includes("three"));
+  }],
+  ["stopped after rename, then the file changed before restart", "one\ntwo\n", (f, k, setDisk) => {
+    f.store.editFile("MICB", note, k, addThree, analyst);
+    f.files.edited("MICB", note);
+    f.files.flush();
+    setDisk(f.store.fileHeads("MICB", note)!);
+    writeFileSync(join(f.researchFolder, "dossiers", key), `${f.read(key)}four\n`);
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\nfour\n");
   }],
   ["lost store save after rename recovers once without duplicating", "Margins held.\n", (f, k, setDisk) => {
     f.store.editFile("MICB", note, k, addMostly, analyst);
@@ -192,13 +210,13 @@ const recoveryCases: Array<[string, string, Parameters<typeof restart>[1], (env:
   }],
   ["lost store save before rename still flushes saved edits", "Margins held.\n", (f, k, setDisk) => {
     f.store.editFile("MICB", note, k, addMostly, analyst);
-    setDisk(lost);
+    setDisk(lost, true);
   }, async (e) => {
     assert.equal(e.store.fileText("MICB", note), "Margins held. Mostly\n");
     await until(() => e.read(key).includes("Mostly"));
   }],
   ["lost store save before rename, with nothing else to write, still merges later disk edits", "Margins held.\n", (_f, _k, setDisk) => {
-    setDisk(lost);
+    setDisk(lost, true);
   }, async (e) => {
     assert.equal(JSON.parse(readFileSync(join(e.dataDir, "disk-versions.json"), "utf8"))[key].writing, undefined);
     e.store.editFile("MICB", note, e.store.fileHeads("MICB", note)!, addMostly, analyst);

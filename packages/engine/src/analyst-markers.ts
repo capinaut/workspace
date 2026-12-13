@@ -133,7 +133,8 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
       i = j;
     }
     for (const seg of segments) {
-      if (table && seg.from === line.start) continue;
+      // A marker before a row's first cell would start the line (after any indent).
+      if (table && !text.slice(line.start, seg.from).trim()) continue;
       const opening = OPEN(latest(seg.from, seg.to)!);
       if (table || seg.from > prefixEnd || heading.test(line.text)) add(seg.from, opening);
       else {

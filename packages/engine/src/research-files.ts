@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, watch as watchFs, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch as watchFs, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { NoteAuthor } from "@capinaut/contracts";
 import { renderMarkers, stripMarkers } from "./analyst-markers.ts";
@@ -36,6 +36,8 @@ export interface ResearchFiles {
 
 const sameHeads = (a: ReadonlyArray<string> | undefined, b: ReadonlyArray<string> | undefined) =>
   a !== undefined && b !== undefined && a.length === b.length && [...a].sort().join() === [...b].sort().join();
+
+const tempOf = (full: string) => `${full}.capinaut-write`;
 
 export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles => {
   const { researchFolder, store } = options;
@@ -95,13 +97,18 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     } catch {
       return false;
     }
-    // Crash recovery: if stopped mid-write, either the renamed file matches `writing`,
-    // or the store lost `writing` (compare against current store text unless disk stayed at `version`).
+    // Crash recovery: `writing` is saved once the temp file is complete, and the rename removes it.
+    // A temp file left over means the disk is still at `version`. Without one, the disk got
+    // `writing`, unless the store lost it: then the file is taken as it is.
     const entry = diskVersions.get(key);
-    const writingText = entry?.writing ? store.fileTextAt(dossierId, path, entry.writing) : undefined;
-    const lost = entry?.writing !== undefined && writingText === undefined && store.fileTextAt(dossierId, path, entry.version) !== text;
-    // Resolve `writing` now, so a later disk change isn't mistaken for this crash's lost write.
-    if (entry?.writing && !lost) setDiskVersion(key, writingText === text ? entry.writing : entry.version);
+    let lost = false;
+    if (entry?.writing) {
+      const renamed = !existsSync(tempOf(full));
+      if (!renamed) rmSync(tempOf(full), { force: true });
+      lost = renamed && store.fileTextAt(dossierId, path, entry.writing) === undefined;
+      // Resolved now, so a later disk change isn't mistaken for this crash.
+      if (!lost) setDiskVersion(key, renamed ? entry.writing : entry.version);
+    }
     const known = lost ? undefined : diskVersions.get(key)?.version;
     const current = store.fileText(dossierId, path);
     const heads = store.fileHeads(dossierId, path);
@@ -130,7 +137,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const known = diskVersions.get(key)?.version;
     if (text === undefined || !heads || !known || sameHeads(heads, known)) return;
     const full = join(dossiersDir, dossierId, path);
-    const temp = `${full}.capinaut-write`;
+    const temp = tempOf(full);
     try {
       writeFileSync(temp, renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart));
       diskVersions.set(key, { version: known, writing: heads });

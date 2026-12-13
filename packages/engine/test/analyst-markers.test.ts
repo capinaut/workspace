@@ -53,6 +53,7 @@ const cases: Array<[string, string, string, number?]> = [
   ["whole table marks cells only", "Text.\n\n«| Column | Column |\n| --- | --- |\n| 100 | 200 |\n»", `Text.\n\n| ${A}Column${Z} | ${A}Column${Z} |\n| --- | --- |\n| ${A}100${Z} | ${A}200${Z} |\n`],
   ["single table cell", "| a | b |\n|---|---|\n| 1 | «20» |\n", `| a | b |\n|---|---|\n| 1 | ${A}20${Z} |\n`],
   ["pipe-less outer table skips first cell", "«a | b\n--- | ---\n1 | 2»\n", `a | ${A}b${Z}\n--- | ---\n1 | ${A}2${Z}\n`],
+  ["indented pipe-less table skips first cell", "  «a | b\n  --- | ---\n  1 | 2»\n", `  a | ${A}b${Z}\n  --- | ---\n  1 | ${A}2${Z}\n`],
   ["CRLF inline line break", "one\r\n«two\r\n»three\r\n", `one${A}\r\ntwo${Z}\r\nthree\r\n`],
   ["CRLF own-line marker", "one\r\n\r\n«two»\r\n", `one\r\n\r\n${A}\r\ntwo${Z}\r\n`],
 ];
