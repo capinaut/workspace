@@ -442,3 +442,20 @@ test("the analyst's edit not written yet is on disk before the session's next to
   await statusIs(sessions, await start(sessions), "finished");
   assert.match(readFileSync(full, "utf8"), /None found\.<!-- analyst [\d-]+ --> Checked the call notes\./);
 });
+
+test("a tool call doesn't run while the analyst's edit can't be written to disk", async (t) => {
+  const { sessions, store, files, researchFolder } = await setUp({ script: [{ tool: "Bash", input: { command: "cat dossiers/MICB/notes/2026-12-08-capital.md" }, output: "" }] });
+  t.after(() => sessions.close());
+  const path = "notes/2026-12-08-capital.md", full = join(researchFolder, "dossiers", "MICB", path);
+  mkdirSync(join(researchFolder, "dossiers", "MICB", "notes"), { recursive: true });
+  writeFileSync(full, capitalNote);
+  files.sync();
+  mkdirSync(`${full}.capinaut-write`); // writing the note now fails
+  const at = capitalNote.indexOf("None found.") + "None found.".length;
+  store.editFile("MICB", path, store.fileHeads("MICB", path)!, [{ from: at, to: at, insert: " Checked the call notes." }], { _tag: "Analyst" });
+  files.edited("MICB", path);
+  const done = await statusIs(sessions, await start(sessions), "finished");
+  const bash = done.transcript.find((e) => e._tag === "Tool" && e.name === "Bash");
+  assert.equal(bash?._tag === "Tool" && bash.status, "error");
+  assert.equal(readFileSync(full, "utf8"), capitalNote);
+});

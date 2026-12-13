@@ -31,7 +31,8 @@ export interface ResearchFiles {
   /** Syncs a Dossier whenever its folder changes on disk; returns a stop function. */
   readonly watch: (options?: { readonly debounceMs?: number }) => () => void;
   readonly edited: (dossierId: string, path: string) => void;
-  readonly flush: (dossierId?: string) => void;
+  /** Writes pending edits now; false if some couldn't be written (they're retried). */
+  readonly flush: (dossierId?: string) => boolean;
 }
 
 const sameHeads = (a: ReadonlyArray<string> | undefined, b: ReadonlyArray<string> | undefined) =>
@@ -130,12 +131,16 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const heads = store.fileHeads(dossierId, path);
     const atDisk = known === undefined ? undefined : sameHeads(known, heads) ? current : store.fileTextAt(dossierId, path, known);
     if (current === undefined || atDisk === undefined) {
-      if (current !== text) store.writeFile(dossierId, path, text, options.attribute(dossierId, path, mtime), mtime);
+      if (current !== text) {
+        saveState(); // as below: nothing comes in while the state file can't be saved
+        store.writeFile(dossierId, path, text, options.attribute(dossierId, path, mtime), mtime);
+      }
       setDiskVersion(key, store.fileHeads(dossierId, path));
       return true;
     }
     if (atDisk !== text) {
-      if (current === text) setDiskVersion(key, heads); // already merged, e.g. before a state save failed
+      // Already in the store (merged before a state save failed, or the same text written on both sides).
+      if (current === text) setDiskVersion(key, heads);
       else {
         // A state file that can't be saved stops the merge here, so it can't be merged twice.
         saveState();
@@ -149,17 +154,17 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     return true;
   };
 
-  const writeOut = (dossierId: string, path: string) => {
+  const writeOut = (dossierId: string, path: string): boolean => {
     const key = `${dossierId}/${path}`;
     cancelWrite(key);
     const full = join(dossiersDir, dossierId, path);
     const temp = tempOf(full);
     try {
-      if (!syncFile(dossierId, path, false)) return;
+      if (!syncFile(dossierId, path, false)) return true;
       const text = store.fileText(dossierId, path);
       const heads = store.fileHeads(dossierId, path);
       const known = diskVersions.get(key)?.version;
-      if (text === undefined || !heads || !known || sameHeads(heads, known)) return;
+      if (text === undefined || !heads || !known || sameHeads(heads, known)) return true;
       writeFileSync(temp, renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart));
       // Recovery reads `writing` from the state file, so it's only kept once saved there.
       diskVersions.set(key, { version: known, writing: heads });
@@ -172,25 +177,47 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       }
       renameSync(temp, full);
       setDiskVersion(key, heads);
+      return true;
     } catch (error) {
       // Until `writing` is saved, a temp file is only litter; after, recovery needs it.
       if (!diskVersions.get(key)?.writing) removeTemp(full);
       options.onWriteError?.(full, error);
       schedule(dossierId, path);
+      return false;
     }
   };
 
-  const flushWrites = (dossierId?: string) => {
+  const flushWrites = (dossierId?: string): boolean => {
+    let ok = true;
     if (unsaved) {
       try {
         saveState();
       } catch (error) {
         options.onWriteError?.(options.stateFile!, error);
+        return false; // each write would fail the same way; their timers retry them
       }
     }
-    for (const e of [...writes.values()]) if (dossierId === undefined || e.dossierId === dossierId) writeOut(e.dossierId, e.path);
+    for (const e of [...writes.values()]) {
+      if (dossierId === undefined || e.dossierId === dossierId) ok = writeOut(e.dossierId, e.path) && ok;
+    }
+    return ok;
   };
 
+  // A Dossier with a file that failed to sync is synced again later, so a disk change isn't left out.
+  const resyncs = new Map<string, ReturnType<typeof setTimeout>>();
+  const resync = (dossierId: string) => {
+    if (resyncs.has(dossierId)) return;
+    const timer = setTimeout(() => {
+      resyncs.delete(dossierId);
+      try {
+        syncDossier(dossierId);
+      } catch (error) {
+        options.onWriteError?.(join(dossiersDir, dossierId), error);
+      }
+    }, options.writeDelayMs ?? 700);
+    timer.unref?.();
+    resyncs.set(dossierId, timer);
+  };
   const syncDossier = (dossierId: string) => {
     if (store.dossier(dossierId) === undefined) return;
     const present = onDisk(dossierId);
@@ -199,6 +226,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
         syncFile(dossierId, path);
       } catch (error) {
         options.onWriteError?.(join(dossiersDir, dossierId, path), error);
+        resync(dossierId);
       }
     }
     for (const path of store.files(dossierId)) {
@@ -211,6 +239,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
         setDiskVersion(key, undefined);
       } catch (error) {
         options.onWriteError?.(join(dossiersDir, dossierId, path), error);
+        resync(dossierId);
       }
     }
   };

@@ -60,7 +60,8 @@ export interface SessionsOptions {
   readonly idleEndMs?: number;
   /** Called after the harness may have written files in a Dossier's folder. */
   readonly onFilesWritten?: (dossierId: string) => void;
-  readonly beforeTool?: (dossierId: string) => void;
+  /** Writes the analyst's pending edits to disk; false if some couldn't be written. */
+  readonly beforeTool?: (dossierId: string) => boolean;
   readonly now?: () => Date;
 }
 
@@ -160,6 +161,9 @@ const newSessionId = () => `s_${randomBytes(12).toString("base64url")}`;
 const newNeedId = () => `n_${randomBytes(9).toString("base64url")}`;
 
 const str = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** Why a tool call doesn't run: it would read a file without the analyst's newest edits. */
+const UNWRITTEN = "The analyst's newest edits couldn't be written to disk yet, so this tool call didn't run. Try it again shortly.";
 
 export const makeSessions = async (options: SessionsOptions): Promise<Sessions> => {
   const { store, harness, researchFolder } = options;
@@ -440,7 +444,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         add(record, { _tag: "Text", at: at(), text: event.text });
         break;
       case "before-tool":
-        options.beforeTool?.(record.dossierId);
+        if (options.beforeTool?.(record.dossierId) === false) event.block(UNWRITTEN);
         return;
       case "tool-start":
         add(record, { _tag: "Tool", at: at(), id: event.id, name: event.name, summary: toolSummary(event.name, event.input), status: "running" });
@@ -716,8 +720,10 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             message: `The analyst declined this${answer.reason ? `: ${answer.reason}` : "."}`,
           });
           text = need._tag === "Approval" ? `Declined: ${need.summary}${reason}` : `Declined to answer${reason}`;
+        } else if (options.beforeTool?.(record.dossierId) === false) {
+          state.run.decide(need.requestId, { allow: false, message: UNWRITTEN });
+          text = `Allowed, but not run: ${UNWRITTEN}`;
         } else {
-          options.beforeTool?.(record.dossierId);
           if (answer._tag === "Answers") {
             state.run.decide(need.requestId, { allow: true, updatedInput: { ...need.input, answers: answer.answers } });
             text = `Answered: ${Object.entries(answer.answers).map(([q, a]) => `${q} → ${a}`).join("; ")}`;

@@ -67,14 +67,18 @@ const askPermission = (tool: string, input: Record<string, unknown>, toolUseId: 
   });
 
 let preToolUse: string[] = [];
+// Like claude, a hook that denies the call stops it; returns the reason.
 const beforeTool = async (tool: string, input: Record<string, unknown>, toolUseId: string) => {
   for (const callback_id of preToolUse) {
-    await new Promise<Record<string, unknown>>((resolveHook) => {
+    const response = await new Promise<Record<string, unknown>>((resolveHook) => {
       const requestId = `req-${++requests}`;
       waiting.set(requestId, resolveHook);
       send({ type: "control_request", request_id: requestId, request: { subtype: "hook_callback", callback_id, input: { hook_event_name: "PreToolUse", session_id: sessionId, tool_name: tool, tool_input: input, tool_use_id: toolUseId }, tool_use_id: toolUseId } });
     });
+    const out = response["hookSpecificOutput"] as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
+    if (out?.permissionDecision === "deny") return `PreToolUse:${tool} hook error: ${out.permissionDecisionReason}`;
   }
+  return undefined;
 };
 
 // Like claude, each turn starts with an init message.
@@ -132,7 +136,11 @@ const runSteps = async (steps: Step[]) => {
             : step.input;
       const id = `toolu_${++requests}`;
       assistant([{ type: "tool_use", id, name: tool, input }]);
-      await beforeTool(tool, input, id);
+      const hookDenied = await beforeTool(tool, input, id);
+      if (hookDenied !== undefined) {
+        toolResult(id, hookDenied, true);
+        continue;
+      }
       const response = await askPermission(tool, input, id);
       if (response["behavior"] !== "allow") {
         toolResult(id, String(response["message"] ?? "denied"), true);

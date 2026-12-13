@@ -211,6 +211,24 @@ test("a disk edit isn't merged twice across a restart when the state file was be
   await b2.store.close();
 });
 
+test("disk changes that waited for the state file come in once it saves, without another change", async () => {
+  const env = await setUp();
+  const stateFile = join(env.dataDir, "disk-versions.json");
+  env.write(key, "one\n");
+  env.files.sync();
+  mkdirSync(`${stateFile}.tmp`); // saving the state file now fails
+  env.write(key, "one\ntwo\n");
+  env.write("MICB/notes/new.md", "fresh\n");
+  env.files.sync();
+  assert.equal(env.store.fileText("MICB", note), "one\n");
+  assert.equal(env.store.fileText("MICB", "notes/new.md"), undefined);
+  rmSync(`${stateFile}.tmp`, { recursive: true });
+  await until(() => env.store.fileText("MICB", "notes/new.md") !== undefined);
+  assert.equal(env.store.fileText("MICB", note), "one\ntwo\n");
+  assert.equal(env.store.fileText("MICB", "notes/new.md"), "fresh\n");
+  await env.store.close();
+});
+
 const restart = async (
   initial: string,
   setup: (

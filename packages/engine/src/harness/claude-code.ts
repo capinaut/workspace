@@ -256,10 +256,15 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
       }
       const m = record(message);
       if (m["type"] === "control_request" && record(m["request"])["subtype"] === "hook_callback") {
+        let blocked: string | undefined;
         try {
-          if (record(m["request"])["callback_id"] === BEFORE_TOOL) run.onEvent({ type: "before-tool" });
+          if (record(m["request"])["callback_id"] === BEFORE_TOOL) run.onEvent({ type: "before-tool", block: (reason) => (blocked = reason) });
         } finally {
-          write({ type: "control_response", response: { subtype: "success", request_id: m["request_id"], response: {} } });
+          // A denied call doesn't run; the agent sees the reason as the tool's error.
+          const response = blocked === undefined
+            ? {}
+            : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: blocked } };
+          write({ type: "control_response", response: { subtype: "success", request_id: m["request_id"], response } });
         }
         return;
       }
