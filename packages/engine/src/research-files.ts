@@ -55,41 +55,68 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
 
   type DiskState = { readonly version: ReadonlyArray<string>; readonly writing?: ReadonlyArray<string> };
   const diskVersions = new Map<string, DiskState>(
-    options.stateFile && existsSync(options.stateFile) ? Object.entries(JSON.parse(readFileSync(options.stateFile, "utf8")) as Record<string, DiskState>) : [],
+    options.stateFile && existsSync(options.stateFile)
+      ? Object.entries(JSON.parse(readFileSync(options.stateFile, "utf8")) as Record<string, DiskState>)
+      : [],
   );
-  const saveState = () => { if (!options.stateFile) return; writeFileSync(`${options.stateFile}.tmp`, `${JSON.stringify(Object.fromEntries(diskVersions), null, 2)}\n`, { mode: 0o600 }); renameSync(`${options.stateFile}.tmp`, options.stateFile); };
+  const saveState = () => {
+    if (!options.stateFile) return;
+    writeFileSync(`${options.stateFile}.tmp`, `${JSON.stringify(Object.fromEntries(diskVersions), null, 2)}\n`, { mode: 0o600 });
+    renameSync(`${options.stateFile}.tmp`, options.stateFile);
+  };
   const setDiskVersion = (key: string, heads: ReadonlyArray<string> | undefined) => {
     const entry = diskVersions.get(key);
     if (!entry?.writing && sameHeads(entry?.version, heads)) return;
-    if (heads === undefined) diskVersions.delete(key); else diskVersions.set(key, { version: heads });
+    if (heads === undefined) diskVersions.delete(key);
+    else diskVersions.set(key, { version: heads });
     saveState();
   };
   const writes = new Map<string, { readonly dossierId: string; readonly path: string; timer: ReturnType<typeof setTimeout> }>();
-  const cancelWrite = (key: string) => { clearTimeout(writes.get(key)?.timer); writes.delete(key); };
+  const cancelWrite = (key: string) => {
+    clearTimeout(writes.get(key)?.timer);
+    writes.delete(key);
+  };
   const schedule = (dossierId: string, path: string) => {
-    const key = `${dossierId}/${path}`; cancelWrite(key);
+    const key = `${dossierId}/${path}`;
+    cancelWrite(key);
     const timer = setTimeout(() => writeOut(dossierId, path), options.writeDelayMs ?? 700);
-    timer.unref?.(); writes.set(key, { dossierId, path, timer });
+    timer.unref?.();
+    writes.set(key, { dossierId, path, timer });
   };
 
   const syncFile = (dossierId: string, path: string, allowSchedule = true): boolean => {
-    const full = join(dossiersDir, dossierId, path), key = `${dossierId}/${path}`;
-    let text: string, mtime: Date;
-    try { text = stripMarkers(readFileSync(full, "utf8")); mtime = statSync(full).mtime; } catch { return false; }
+    const full = join(dossiersDir, dossierId, path);
+    const key = `${dossierId}/${path}`;
+    let text: string;
+    let mtime: Date;
+    try {
+      text = stripMarkers(readFileSync(full, "utf8"));
+      mtime = statSync(full).mtime;
+    } catch {
+      return false;
+    }
+    // Crash recovery: if stopped mid-write, either the renamed file matches `writing`,
+    // or the store lost `writing` (compare against current store text unless disk stayed at `version`).
     const entry = diskVersions.get(key);
     const writingText = entry?.writing ? store.fileTextAt(dossierId, path, entry.writing) : undefined;
     if (entry?.writing && writingText === text) setDiskVersion(key, entry.writing);
     const lost = entry?.writing !== undefined && writingText === undefined && store.fileTextAt(dossierId, path, entry.version) !== text;
     const known = lost ? undefined : diskVersions.get(key)?.version;
-    const current = store.fileText(dossierId, path), heads = store.fileHeads(dossierId, path);
+    const current = store.fileText(dossierId, path);
+    const heads = store.fileHeads(dossierId, path);
     const atDisk = known === undefined ? undefined : sameHeads(known, heads) ? current : store.fileTextAt(dossierId, path, known);
     if (current === undefined || atDisk === undefined) {
       if (current !== text) store.writeFile(dossierId, path, text, options.attribute(dossierId, path, mtime), mtime);
       setDiskVersion(key, store.fileHeads(dossierId, path));
       return true;
     }
-    if (atDisk !== text) setDiskVersion(key, store.writeFileAt(dossierId, path, known!, text, options.attribute(dossierId, path, mtime), mtime));
-    if (allowSchedule && !sameHeads(diskVersions.get(key)?.version, store.fileHeads(dossierId, path)) && !writes.has(key)) schedule(dossierId, path);
+    if (atDisk !== text) {
+      setDiskVersion(key, store.writeFileAt(dossierId, path, known!, text, options.attribute(dossierId, path, mtime), mtime));
+    }
+    // Marker-only disk changes aren't rewritten immediately (to avoid breaking a running session's Edit); pending edits go out.
+    if (allowSchedule && !sameHeads(diskVersions.get(key)?.version, store.fileHeads(dossierId, path)) && !writes.has(key)) {
+      schedule(dossierId, path);
+    }
     return true;
   };
 
@@ -97,14 +124,22 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const key = `${dossierId}/${path}`;
     cancelWrite(key);
     if (!syncFile(dossierId, path, false)) return;
-    const text = store.fileText(dossierId, path), heads = store.fileHeads(dossierId, path), known = diskVersions.get(key)?.version;
+    const text = store.fileText(dossierId, path);
+    const heads = store.fileHeads(dossierId, path);
+    const known = diskVersions.get(key)?.version;
     if (text === undefined || !heads || !known || sameHeads(heads, known)) return;
-    const full = join(dossiersDir, dossierId, path), temp = `${full}.capinaut-write`;
+    const full = join(dossiersDir, dossierId, path);
+    const temp = `${full}.capinaut-write`;
     try {
       writeFileSync(temp, renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart));
-      diskVersions.set(key, { version: known, writing: heads }); saveState();
-      renameSync(temp, full); setDiskVersion(key, heads);
-    } catch (error) { options.onWriteError?.(full, error); schedule(dossierId, path); }
+      diskVersions.set(key, { version: known, writing: heads });
+      saveState();
+      renameSync(temp, full);
+      setDiskVersion(key, heads);
+    } catch (error) {
+      options.onWriteError?.(full, error);
+      schedule(dossierId, path);
+    }
   };
 
   const flushWrites = (dossierId?: string) => {

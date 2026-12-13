@@ -77,6 +77,7 @@ const setUp = async (
     researchFolder,
     store,
     attribute: (dossierId, _path, mtime) => current?.authorOf(dossierId, mtime) ?? { _tag: "Disk" },
+    // Long enough that only the before-tool flush writes edits in these tests.
     writeDelayMs: 60_000,
   });
   const open = () =>
@@ -435,7 +436,7 @@ test("the analyst's edit not written yet is on disk before the session's next to
   mkdirSync(join(researchFolder, "dossiers", "MICB", "notes"), { recursive: true });
   writeFileSync(full, capitalNote);
   files.sync();
-  const at = capitalNote.indexOf("None found.") + 11;
+  const at = capitalNote.indexOf("None found.") + "None found.".length;
   store.editFile("MICB", path, store.fileHeads("MICB", path)!, [{ from: at, to: at, insert: " Checked the call notes." }], { _tag: "Analyst" });
   files.edited("MICB", path);
   await statusIs(sessions, await start(sessions), "finished");

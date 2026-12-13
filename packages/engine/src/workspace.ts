@@ -371,7 +371,11 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const text = store.fileTextAt(dossierId, path, base);
           if (text === undefined) return yield* refuse("unknownVersion");
           if (!validChanges(changes, describeNote(path, text).bodyStart, text.length)) return yield* refuse("badChanges");
-          const version = store.editFile(dossierId, path, base, changes, { _tag: "Analyst", device: stamp.deviceId }, stamp.requestId ? { requestId: stamp.requestId } : {});
+          const version = store.editFile(
+            dossierId, path, base, changes,
+            { _tag: "Analyst", device: stamp.deviceId },
+            stamp.requestId ? { requestId: stamp.requestId } : {},
+          );
           options.onNoteEdited?.(dossierId, path);
           return { version: [...version], revision: store.fileRevision(dossierId, path) ?? 0 };
         }),

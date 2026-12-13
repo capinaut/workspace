@@ -365,7 +365,8 @@ test("the analyst edits a note over the contract: view updates, disk follows, an
   await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "evidence");
   const opened = keep(connection.watchNote("EXB", path));
   await until(() => opened().state.value !== undefined, "note");
-  const base = opened().state.value!, at = note.indexOf("0.6x.") + 5;
+  const base = opened().state.value!;
+  const at = note.indexOf("0.6x.") + "0.6x.".length;
   const edited = await connection.editNote({ dossierId: "EXB", path, base: base.version, changes: [{ from: at, to: at, insert: " Cheap." }] });
   assert.ok(edited.ok); assert.equal(edited.value.revision, base.revision + 1);
   await until(() => opened().state.value!.revision >= edited.value.revision, "edited view");

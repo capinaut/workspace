@@ -21,6 +21,7 @@ import { useKey } from "./keys.ts";
 import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { Viewer } from "./Viewer.tsx";
 
+const noop = () => {};
 const NoteEditor = lazy(() => import("./NoteEditor.tsx").then((m) => ({ default: m.NoteEditor })));
 
 /**
@@ -97,7 +98,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   useKey("j", stepNext);
   useKey("k", stepBack);
   useKey("Escape", close, target !== undefined);
-  useKey("e", () => onEdit?.(), onEdit !== undefined);
+  useKey("e", onEdit ?? noop, onEdit !== undefined);
 
   // Review flagged (⇧C): each press opens the next flagged citation.
   const flagged = useMemo(() => flaggedInOrder(note.citations), [note.citations]);

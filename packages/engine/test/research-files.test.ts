@@ -130,30 +130,71 @@ test("analyst edits write marked, ignore read-back, strip harness markers, and m
   await b.store.close();
 });
 
-test("restart and crash recovery preserve disk versions and prevent duplication", async () => {
-  const restart = async (initial: string, setup: (env: Awaited<ReturnType<typeof setUp>>, known: ReadonlyArray<string>, setDisk: (w: ReadonlyArray<string>) => void) => void) => {
-    const first = await setUp({ writeDelayMs: 60_000 });
-    first.write(key, initial); first.files.sync();
-    const known = first.store.fileHeads("MICB", note)!;
-    setup(first, known, (writing) => writeFileSync(join(first.dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: known, writing } })));
-    await first.store.close();
-    const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
-    again.files.sync();
-    return again;
-  };
-  const addThree = [{ from: 8, to: 8, insert: "three\n" }], addMostly = [{ from: 13, to: 13, insert: " Mostly" }], lost = ["ab".repeat(32)];
+const restart = async (
+  initial: string,
+  setup: (env: Awaited<ReturnType<typeof setUp>>, known: ReadonlyArray<string>, setDisk: (w: ReadonlyArray<string>) => void) => void,
+) => {
+  const first = await setUp({ writeDelayMs: 60_000 });
+  first.write(key, initial);
+  first.files.sync();
+  const known = first.store.fileHeads("MICB", note)!;
+  setup(first, known, (writing) => writeFileSync(join(first.dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: known, writing } })));
+  await first.store.close();
+  const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
+  again.files.sync();
+  return again;
+};
 
-  const cases: Array<[string, Parameters<typeof restart>[1], (env: Awaited<ReturnType<typeof setUp>>) => Promise<void>]> = [
-    ["one\ntwo\n", (f, k) => { f.store.editFile("MICB", note, k, addThree, analyst); f.files.edited("MICB", note); assert.equal(f.read(key), "one\ntwo\n"); },
-      async (e) => { assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\n"); await until(() => e.read(key).includes("three")); assert.match(e.read(key), /^one\ntwo<!-- analyst [\d-]+ -->\nthree<!-- \/analyst -->\n$/); }],
-    ["one\ntwo\n", (f, k, setDisk) => { f.store.editFile("MICB", note, k, addThree, analyst); f.files.edited("MICB", note); f.files.flush(); setDisk(f.store.fileHeads("MICB", note)!); },
-      async (e) => { assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\n"); assert.equal(JSON.parse(readFileSync(join(e.dataDir, "disk-versions.json"), "utf8"))[key].writing, undefined); }],
-    ["one\ntwo\n", (f, k, setDisk) => { f.store.editFile("MICB", note, k, addThree, analyst); setDisk(f.store.fileHeads("MICB", note)!); },
-      async (e) => { assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\n"); await until(() => e.read(key).includes("three")); }],
-    ["Margins held.\n", (f, k, setDisk) => { f.store.editFile("MICB", note, k, addMostly, analyst); writeFileSync(join(f.researchFolder, "dossiers", key), "Margins held. Mostly on pricing.\n"); setDisk(lost); },
-      async (e) => { assert.equal(e.store.fileText("MICB", note), "Margins held. Mostly on pricing.\n"); }],
-    ["Margins held.\n", (f, k, setDisk) => { f.store.editFile("MICB", note, k, addMostly, analyst); setDisk(lost); },
-      async (e) => { assert.equal(e.store.fileText("MICB", note), "Margins held. Mostly\n"); await until(() => e.read(key).includes("Mostly")); }],
-  ];
-  for (const [initial, setup, check] of cases) { const env = await restart(initial, setup); await check(env); await env.store.close(); }
-});
+const addThree = [{ from: 8, to: 8, insert: "three\n" }];
+const addMostly = [{ from: 13, to: 13, insert: " Mostly" }];
+const lost = ["ab".repeat(32)];
+
+const recoveryCases: Array<[string, string, Parameters<typeof restart>[1], (env: Awaited<ReturnType<typeof setUp>>) => Promise<void>]> = [
+  ["unwritten edit flushes after restart", "one\ntwo\n", (f, k) => {
+    f.store.editFile("MICB", note, k, addThree, analyst);
+    f.files.edited("MICB", note);
+    assert.equal(f.read(key), "one\ntwo\n");
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\n");
+    await until(() => e.read(key).includes("three"));
+    assert.match(e.read(key), /^one\ntwo<!-- analyst [\d-]+ -->\nthree<!-- \/analyst -->\n$/);
+  }],
+  ["stopped after rename before clearing writing", "one\ntwo\n", (f, k, setDisk) => {
+    f.store.editFile("MICB", note, k, addThree, analyst);
+    f.files.edited("MICB", note);
+    f.files.flush();
+    setDisk(f.store.fileHeads("MICB", note)!);
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\n");
+    assert.equal(JSON.parse(readFileSync(join(e.dataDir, "disk-versions.json"), "utf8"))[key].writing, undefined);
+  }],
+  ["stopped before rename with writing set", "one\ntwo\n", (f, k, setDisk) => {
+    f.store.editFile("MICB", note, k, addThree, analyst);
+    setDisk(f.store.fileHeads("MICB", note)!);
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "one\ntwo\nthree\n");
+    await until(() => e.read(key).includes("three"));
+  }],
+  ["lost store save after rename recovers once without duplicating", "Margins held.\n", (f, k, setDisk) => {
+    f.store.editFile("MICB", note, k, addMostly, analyst);
+    writeFileSync(join(f.researchFolder, "dossiers", key), "Margins held. Mostly on pricing.\n");
+    setDisk(lost);
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "Margins held. Mostly on pricing.\n");
+  }],
+  ["lost store save before rename still flushes saved edits", "Margins held.\n", (f, k, setDisk) => {
+    f.store.editFile("MICB", note, k, addMostly, analyst);
+    setDisk(lost);
+  }, async (e) => {
+    assert.equal(e.store.fileText("MICB", note), "Margins held. Mostly\n");
+    await until(() => e.read(key).includes("Mostly"));
+  }],
+];
+
+for (const [name, initial, setup, check] of recoveryCases) {
+  test(`crash recovery: ${name}`, async () => {
+    const env = await restart(initial, setup);
+    await check(env);
+    await env.store.close();
+  });
+}
