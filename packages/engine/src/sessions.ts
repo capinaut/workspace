@@ -61,9 +61,9 @@ export interface SessionsOptions {
   /** Called after the harness may have written files in a Dossier's folder. */
   readonly onFilesWritten?: (dossierId: string) => void;
   /**
-   * Called before the harness uses a tool: when it asks permission, and when
-   * it starts one it didn't have to ask for (a read). The analyst's edits not
-   * on disk yet are written then.
+   * Called before each of the harness's tool calls runs (its PreToolUse hook,
+   * which the call waits for), and when the analyst allows one that asked.
+   * The analyst's edits not on disk yet are written then.
    */
   readonly beforeTool?: (dossierId: string) => void;
   readonly now?: () => Date;
@@ -444,8 +444,10 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       case "text":
         add(record, { _tag: "Text", at: at(), text: event.text });
         break;
-      case "tool-start":
+      case "before-tool":
         options.beforeTool?.(record.dossierId);
+        break;
+      case "tool-start":
         add(record, { _tag: "Tool", at: at(), id: event.id, name: event.name, summary: toolSummary(event.name, event.input), status: "running" });
         break;
       case "tool-end": {
@@ -465,7 +467,6 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         break;
       }
       case "permission": {
-        options.beforeTool?.(record.dossierId);
         const decision = decidePermission(
           { tool: event.tool, input: event.input },
           { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER },
@@ -721,9 +722,12 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           });
           text = need._tag === "Approval" ? `Declined: ${need.summary}${reason}` : `Declined to answer${reason}`;
         } else if (answer._tag === "Answers") {
+          options.beforeTool?.(record.dossierId);
           state.run.decide(need.requestId, { allow: true, updatedInput: { ...need.input, answers: answer.answers } });
           text = `Answered: ${Object.entries(answer.answers).map(([q, a]) => `${q} → ${a}`).join("; ")}`;
         } else {
+          // Edits made while the analyst was deciding reach the file before the tool runs.
+          options.beforeTool?.(record.dossierId);
           state.run.decide(need.requestId, { allow: true, updatedInput: need.input });
           text = `Allowed: ${need._tag === "Approval" ? need.summary : "the question"}`;
         }

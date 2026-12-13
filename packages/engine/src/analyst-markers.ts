@@ -10,7 +10,8 @@ import type { AuthorshipRange } from "@capinaut/contracts";
 // In the body they wrap passages inline, never nested, and never inside a
 // citation mark, link or code span (a mark inside a passage belongs to it).
 // A footnote definition, and a fenced block, is wrapped whole, with the
-// markers on their own lines.
+// markers on their own lines. In a table, markers go inside cells, and never
+// on the row under the header, so the table stays a table.
 
 const OPEN = (date: string) => `<!-- analyst ${date} -->`;
 const CLOSE = "<!-- /analyst -->";
@@ -20,6 +21,8 @@ const continuationLine = /^ {4}\S/;
 const fenceLine = /^ {0,3}(`{3,}|~{3,})/;
 /** Spans a marker mustn't split: citation marks, links and images, code spans, autolinks. */
 const atomic = /\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]|!?\[[^\]\n]*\]\([^)\n]*\)|`[^`\n]+`|<[A-Za-z][A-Za-z0-9+.-]*:[^>\s]*>/g;
+const tableRow = /^[ \t]*\|/;
+const delimiterRow = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 /** What starts a line's block (heading, quote, list item, table row); an opening marker goes after it. */
 const blockPrefix = /^(?:[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|\d{1,9}[.)][ \t]+|\|[ \t]*))*[ \t]*/;
 
@@ -34,6 +37,7 @@ interface Line {
   readonly start: number;
   /** After the line's newline, or the end of the text. */
   readonly end: number;
+  /** Without its line ending (`\n` or `\r\n`). */
   readonly text: string;
 }
 
@@ -43,7 +47,8 @@ const linesOf = (text: string, from: number): Array<Line> => {
   while (start < text.length) {
     const newline = text.indexOf("\n", start);
     const end = newline < 0 ? text.length : newline + 1;
-    lines.push({ start, end, text: text.slice(start, newline < 0 ? text.length : newline) });
+    const stop = newline < 0 ? text.length : newline;
+    lines.push({ start, end, text: text.slice(start, stop > start && text[stop - 1] === "\r" ? stop - 1 : stop) });
     start = end;
   }
   return lines;
@@ -130,17 +135,21 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
 
   // Inline passages: per line, so a marker never spans a block boundary.
   for (const line of lines) {
+    const table = tableRow.test(line.text);
+    if (table && delimiterRow.test(line.text)) continue;
     const lineEnd = line.start + line.text.length;
     const spans = [...line.text.matchAll(atomic)].map((m) => ({ from: line.start + m.index, to: line.start + m.index + m[0].length }));
     const prefixEnd = line.start + (blockPrefix.exec(line.text)?.[0].length ?? 0);
+    // In a table row, a passage stops at each cell's pipe.
+    const pipe = (i: number) => table && text[i] === "|" && text[i - 1] !== "\\" && !spans.some((span) => span.from < i && i < span.to);
     const segments: Array<{ from: number; to: number }> = [];
     for (let i = line.start; i < lineEnd; ) {
-      if (covered[i] || dates[i] === undefined) {
+      if (covered[i] || dates[i] === undefined || pipe(i)) {
         i++;
         continue;
       }
       let j = i;
-      while (j < lineEnd && !covered[j] && dates[j] !== undefined) j++;
+      while (j < lineEnd && !covered[j] && dates[j] !== undefined && !pipe(j)) j++;
       let from = i;
       let to = j;
       for (const span of spans) {
@@ -148,6 +157,10 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
         if (span.from < to && to < span.to) to = span.to;
       }
       from = Math.max(from, prefixEnd);
+      if (table) {
+        while (from < to && /\s/.test(text[from]!)) from++;
+        while (to > from && /\s/.test(text[to - 1]!)) to--;
+      }
       if (from < to && text.slice(from, to).trim() !== "") {
         const last = segments.at(-1);
         if (last !== undefined && from <= last.to) last.to = Math.max(last.to, to);

@@ -33,6 +33,27 @@ test("a change from elsewhere lands around the analyst's edits, not over them", 
   assert.equal(applyChanges("one two 3", both), "ONE two 3");
 });
 
+test("remote changes that land at the same offset apply in their order, as the editor applies them", () => {
+  // The analyst deleted "bcde"; elsewhere, "b" became "X" and "cdef" became "Y".
+  const local = [{ from: 1, to: 5, insert: "" }];
+  const rebased = rebaseChanges(
+    [
+      { from: 1, to: 2, insert: "X" },
+      { from: 2, to: 6, insert: "Y" },
+    ],
+    local,
+  );
+  assert.equal(applyChanges(applyChanges("abcdef", local), rebased), "aXY");
+  const inserts = rebaseChanges(
+    [
+      { from: 1, to: 2, insert: "X" },
+      { from: 3, to: 4, insert: "Y" },
+    ],
+    local,
+  );
+  assert.equal(applyChanges(applyChanges("abcdef", local), inserts), "aXYf");
+});
+
 /** A Host that keeps every version and merges an edit made at an older one. */
 const fakeHost = (text: string, latencyMs = 0) => {
   const versions = new Map<string, string>([["v0", text]]);

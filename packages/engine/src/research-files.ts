@@ -65,19 +65,24 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     return found.sort();
   };
 
-  const diskVersions = new Map<string, ReadonlyArray<string>>(
+  // Each file's disk version, and while the Host writes it, the version being written.
+  const diskVersions = new Map<string, { readonly version: ReadonlyArray<string>; readonly writing?: ReadonlyArray<string> }>(
     options.stateFile !== undefined && existsSync(options.stateFile)
-      ? Object.entries(JSON.parse(readFileSync(options.stateFile, "utf8")) as Record<string, Array<string>>)
+      ? Object.entries(JSON.parse(readFileSync(options.stateFile, "utf8")) as Record<string, { version: Array<string>; writing?: Array<string> }>)
       : [],
   );
-  const setDiskVersion = (key: string, heads: ReadonlyArray<string> | undefined) => {
-    if (sameHeads(diskVersions.get(key), heads)) return;
-    if (heads === undefined) diskVersions.delete(key);
-    else diskVersions.set(key, heads);
+  const saveState = () => {
     if (options.stateFile === undefined) return;
     const temp = `${options.stateFile}.tmp`;
     writeFileSync(temp, `${JSON.stringify(Object.fromEntries(diskVersions), null, 2)}\n`, { mode: 0o600 });
     renameSync(temp, options.stateFile);
+  };
+  const setDiskVersion = (key: string, heads: ReadonlyArray<string> | undefined) => {
+    const entry = diskVersions.get(key);
+    if (entry?.writing === undefined && sameHeads(entry?.version, heads)) return;
+    if (heads === undefined) diskVersions.delete(key);
+    else diskVersions.set(key, { version: heads });
+    saveState();
   };
 
   const pending = new Map<string, { readonly dossierId: string; readonly path: string; timer: ReturnType<typeof setTimeout> }>();
@@ -104,8 +109,13 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     } catch {
       return false; // Removed between listing and reading; the next sync sees it.
     }
-    const known = diskVersions.get(key);
-    const atDisk = known === undefined ? undefined : store.fileTextAt(dossierId, path, known);
+    const entry = diskVersions.get(key);
+    // The Host stopped mid-write: the file holds the version being written, or the one before.
+    if (entry?.writing !== undefined && store.fileTextAt(dossierId, path, entry.writing) === text) setDiskVersion(key, entry.writing);
+    const known = diskVersions.get(key)?.version;
+    const heads = store.fileHeads(dossierId, path);
+    const atDisk =
+      known === undefined ? undefined : sameHeads(known, heads) ? store.fileText(dossierId, path) : store.fileTextAt(dossierId, path, known);
     if (store.fileText(dossierId, path) === undefined || atDisk === undefined) {
       // New to the store, back after a removal, or read before the Host kept disk versions.
       if (store.fileText(dossierId, path) !== text) store.writeFile(dossierId, path, text, options.attribute(dossierId, path, mtime), mtime);
@@ -115,8 +125,11 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     if (atDisk !== text) {
       setDiskVersion(key, store.writeFileAt(dossierId, path, known!, text, options.attribute(dossierId, path, mtime), mtime));
     }
+    // A change on disk that drops the analyst's markers but keeps the text isn't
+    // written back now: rewriting under a running session would make its next
+    // Edit fail. The markers come back with the next write.
     // Edits not written yet, from before a restart or merged just now, go out.
-    if (!sameHeads(diskVersions.get(key), store.fileHeads(dossierId, path)) && !pending.has(key)) schedule(dossierId, path);
+    if (!sameHeads(diskVersions.get(key)?.version, store.fileHeads(dossierId, path)) && !pending.has(key)) schedule(dossierId, path);
     return true;
   };
 
@@ -135,11 +148,14 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     pending.delete(key);
     const text = store.fileText(dossierId, path);
     const heads = store.fileHeads(dossierId, path);
-    if (text === undefined || sameHeads(heads, diskVersions.get(key))) return;
+    const known = diskVersions.get(key)?.version;
+    if (text === undefined || heads === undefined || known === undefined || sameHeads(heads, known)) return;
     const full = join(dossiersDir, dossierId, path);
     const temp = `${full}.capinaut-write`;
     try {
       writeFileSync(temp, renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart));
+      diskVersions.set(key, { version: known, writing: heads });
+      saveState();
       renameSync(temp, full);
       setDiskVersion(key, heads);
     } catch (error) {

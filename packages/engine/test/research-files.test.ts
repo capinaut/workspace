@@ -103,7 +103,7 @@ test("the analyst's edit is written once edits pause, marked; reading it back is
   files.sync();
   const base = store.fileHeads("MICB", note)!;
   const at = "---\nkind: note\n---\n# Capital\n\nCET1 was 18.2%.".length;
-  store.editFile("MICB", note, base, [{ from: at, to: at, insert: " Comfortable." }], analyst, new Date("2026-12-13T09:00:00Z"));
+  store.editFile("MICB", note, base, [{ from: at, to: at, insert: " Comfortable." }], analyst, { at: new Date("2026-12-13T09:00:00Z") });
   files.edited("MICB", note);
   await until(() => read(`MICB/${note}`).includes("Comfortable"));
   assert.equal(
@@ -169,5 +169,49 @@ test("an edit not written before the Host stopped goes out after a restart; disk
   assert.equal(again.store.fileText("MICB", note), "one\ntwo\nthree\n");
   await until(() => again.read(`MICB/${note}`).includes("three"));
   assert.match(again.read(`MICB/${note}`), /^one\ntwo\n<!-- analyst [\d-]+ -->three<!-- \/analyst -->\n$/);
+  await again.store.close();
+});
+
+test("a Host stopped between writing a file and keeping its version doesn't read its own write back as a change", async () => {
+  const first = await setUp({ writeDelayMs: 60_000 });
+  first.write(`MICB/${note}`, "one\ntwo\n");
+  first.files.sync();
+  const before = JSON.parse(readFileSync(join(first.dataDir, "disk-versions.json"), "utf8"));
+  first.store.editFile("MICB", note, first.store.fileHeads("MICB", note)!, [{ from: 8, to: 8, insert: "three\n" }], analyst);
+  first.files.edited("MICB", note);
+  first.files.flush();
+  // The Host stopped after the rename, before the new disk version was kept.
+  const key = `MICB/${note}`;
+  writeFileSync(
+    join(first.dataDir, "disk-versions.json"),
+    JSON.stringify({ [key]: { version: before[key].version, writing: first.store.fileHeads("MICB", note) } }),
+  );
+  await first.store.close();
+
+  const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
+  again.files.sync();
+  assert.equal(again.store.fileText("MICB", note), "one\ntwo\nthree\n");
+  assert.equal(JSON.parse(readFileSync(join(again.dataDir, "disk-versions.json"), "utf8"))[key].writing, undefined);
+  await again.store.close();
+});
+
+test("a Host stopped before the rename keeps the disk version it had", async () => {
+  const first = await setUp({ writeDelayMs: 60_000 });
+  first.write(`MICB/${note}`, "one\ntwo\n");
+  first.files.sync();
+  const key = `MICB/${note}`;
+  const before = JSON.parse(readFileSync(join(first.dataDir, "disk-versions.json"), "utf8"));
+  first.store.editFile("MICB", note, first.store.fileHeads("MICB", note)!, [{ from: 8, to: 8, insert: "three\n" }], analyst);
+  writeFileSync(
+    join(first.dataDir, "disk-versions.json"),
+    JSON.stringify({ [key]: { version: before[key].version, writing: first.store.fileHeads("MICB", note) } }),
+  );
+  await first.store.close();
+
+  const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
+  again.files.sync();
+  // The file still has the old text: nothing changed on disk, and the edit goes out again.
+  assert.equal(again.store.fileText("MICB", note), "one\ntwo\nthree\n");
+  await until(() => again.read(key).includes("three"));
   await again.store.close();
 });

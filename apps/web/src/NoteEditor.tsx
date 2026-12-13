@@ -46,17 +46,25 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
   const parent = useRef<HTMLDivElement>(null);
   const editor = useRef<{ view: EditorView; sync: NoteSync } | undefined>(undefined);
   const [saveState, setSaveState] = useState<NoteSaveState>({ _tag: "Saved" });
+  // Reloading after a refusal starts a new editor from the latest view.
+  const [opened, setOpened] = useState(0);
   const done = useRef(onDone);
   done.current = onDone;
+  const latest = useRef(note);
+  latest.current = note;
 
   // One editor per note: views that arrive later go through the sync, not a new editor.
   useEffect(() => {
     const element = parent.current;
     if (element === null) return;
+    const note = latest.current;
+    setSaveState({ _tag: "Saved" });
     const view: EditorView = new EditorView({
       parent: element,
       state: EditorState.create({
         doc: note.text,
+        // The cursor starts in the body, never in the front matter.
+        selection: EditorSelection.cursor(bodyStartOf(note.text)),
         extensions: [
           noteEditing({ onDone: () => done.current() }),
           citationField.init(() => citationInfo(note.citations)),
@@ -72,13 +80,16 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
     const sync = makeNoteSync({
       start: { text: note.text, version: note.version, revision: note.revision },
       send: ({ requestId, base, changes }) => connection.editNote({ requestId, dossierId: note.dossierId, path: note.path, base, changes }),
-      onRemote: (changes) =>
+      onRemote: (changes) => {
         view.dispatch({
           changes: changes.map((c) => ({ from: c.from, to: c.to, insert: c.insert })),
           annotations: [remoteEdit.of(true), Transaction.addToHistory.of(false)],
           // The front matter guard is for typing; a change from elsewhere lands wherever it is.
           filter: false,
-        }),
+        });
+        // Caught up with a view that came while an edit was out: its margin marks are the Host's.
+        if (view.state.doc.toString() === latest.current.text) view.dispatch({ effects: setAuthorship.of(latest.current.authorship) });
+      },
       onSaveState: setSaveState,
     });
     editor.current = { view, sync };
@@ -89,7 +100,7 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
       editor.current = undefined;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [note.dossierId, note.path]);
+  }, [note.dossierId, note.path, opened]);
 
   // A newer view: its changes land in the editor; once the editor has caught up, its margin marks are the Host's.
   useEffect(() => {
@@ -102,8 +113,8 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
   }, [note]);
 
   useEffect(() => {
-    editor.current?.view.dispatch({ effects: editable.reconfigure(EditorView.editable.of(connected)) });
-  }, [connected]);
+    editor.current?.view.dispatch({ effects: editable.reconfigure(editableWhen(connected)) });
+  }, [connected, opened]);
 
   const run = (command: (view: EditorView) => boolean) => () => {
     const view = editor.current?.view;
@@ -148,7 +159,7 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
             Link
           </ToolButton>
           <span className="ml-auto flex items-center gap-3 text-[12px] text-muted">
-            <SaveLine state={saveState} connected={connected} />
+            <SaveLine state={saveState} connected={connected} onReload={() => setOpened((n) => n + 1)} />
             <button
               type="button"
               onClick={onDone}
@@ -185,8 +196,17 @@ function ToolButton({ label, keys, onClick, children }: { label: string; keys?: 
   );
 }
 
-function SaveLine({ state, connected }: { state: NoteSaveState; connected: boolean }) {
-  if (state._tag === "Refused") return <span className="text-broken">Not saved: the Host refused the edit ({state.reason})</span>;
+function SaveLine({ state, connected, onReload }: { state: NoteSaveState; connected: boolean; onReload: () => void }) {
+  if (state._tag === "Refused") {
+    return (
+      <span className="flex items-center gap-2 text-broken">
+        Not saved: the Host refused the edit ({state.reason})
+        <button type="button" onClick={onReload} className="underline hover:text-fg">
+          Reload the note
+        </button>
+      </span>
+    );
+  }
   // The shell's banner says the connection dropped; here, what that means for the note.
   if (!connected) return <span className="text-to-check">Editing paused until the Host is back</span>;
   return <span>{state._tag === "Saving" ? "Saving…" : "Saved"}</span>;
@@ -197,12 +217,14 @@ function SaveLine({ state, connected }: { state: NoteSaveState; connected: boole
 /** A change that came from the Host: not the analyst's typing, not undoable here. */
 const remoteEdit = Annotation.define<boolean>();
 const editable = new Compartment();
+/** Disconnected, the editor takes no typing and no command's changes. */
+const editableWhen = (connected: boolean) => [EditorView.editable.of(connected), EditorState.readOnly.of(!connected)];
 
 const noteEditing = ({ onDone }: { onDone: () => void }) => [
   history(),
   drawSelection(),
   EditorView.lineWrapping,
-  editable.of(EditorView.editable.of(true)),
+  editable.of(editableWhen(true)),
   keymap.of([
     { key: "Escape", run: () => (onDone(), true) },
     { key: "Mod-b", run: toggleWrap("**") },
@@ -221,9 +243,22 @@ const noteEditing = ({ onDone }: { onDone: () => void }) => [
   frontMatterField,
   EditorView.atomicRanges.of((view) => view.state.field(frontMatterField).hidden),
   // The front matter isn't edited as text: Mark reviewed changes the status.
+  // Typing at the body's start is allowed; deleting the newline before it isn't.
   EditorState.changeFilter.of((tr) => {
+    if (tr.startState.readOnly) return false;
     const end = tr.startState.field(frontMatterField).end;
-    return end > 0 ? [0, end - 1] : true;
+    return end > 0 ? [0, end] : true;
+  }),
+  // Nor is it selected: Select all, the toolbar and the arrows stay in the body.
+  EditorState.transactionFilter.of((tr) => {
+    if (tr.selection === undefined) return tr;
+    const end = tr.state.field(frontMatterField).end;
+    if (end === 0 || tr.selection.ranges.every((r) => r.from >= end)) return tr;
+    const clamped = EditorSelection.create(
+      tr.selection.ranges.map((r) => EditorSelection.range(Math.max(r.anchor, end), Math.max(r.head, end))),
+      tr.selection.mainIndex,
+    );
+    return [tr, { selection: clamped, sequential: true }];
   }),
   livePreview,
   EditorView.atomicRanges.of((view) => view.plugin(livePreview)?.atomic ?? Decoration.none),
@@ -243,7 +278,12 @@ const markdownStyle = HighlightStyle.define([
 ]);
 
 /** Where the body starts: after the front matter's closing `---` line. */
-const bodyStartOf = (head: string) => /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(head)?.[0].length ?? 0;
+const bodyStartOf = (head: string) => {
+  // As the Host reads it: a byte order mark before the front matter is skipped.
+  const bom = head.startsWith("\uFEFF") ? 1 : 0;
+  const close = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(head.slice(bom))?.[0].length;
+  return close === undefined ? 0 : close + bom;
+};
 
 /** The front matter, hidden and kept out of the cursor's way. */
 const frontMatterField = StateField.define<{ end: number; hidden: DecorationSet }>({

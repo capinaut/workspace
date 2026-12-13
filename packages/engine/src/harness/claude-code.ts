@@ -155,6 +155,9 @@ export const translateClaudeMessage = (message: unknown): ReadonlyArray<HarnessE
   }
 };
 
+/** The callback id of the Host's PreToolUse hook. */
+const BEFORE_TOOL = "capinaut-before-tool";
+
 /** The `claude` arguments for one run. */
 export const claudeArgs = (
   options: Pick<HarnessStartOptions, "resume" | "mcpConfigPath">,
@@ -253,6 +256,12 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
         return;
       }
       const m = record(message);
+      // The PreToolUse hook: the tool call waits until the Host has handled it.
+      if (m["type"] === "control_request" && record(m["request"])["subtype"] === "hook_callback") {
+        if (record(m["request"])["callback_id"] === BEFORE_TOOL) run.onEvent({ type: "before-tool" });
+        write({ type: "control_response", response: { subtype: "success", request_id: m["request_id"], response: {} } });
+        return;
+      }
       // Control requests the Host doesn't handle get an answer, so `claude` doesn't wait.
       if (m["type"] === "control_request" && record(m["request"])["subtype"] !== "can_use_tool") {
         write({
@@ -271,7 +280,8 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
     child.on("error", (error) => finish(null, `\n${error.message}`));
     child.on("close", (code) => finish(code));
 
-    write(controlRequest({ subtype: "initialize" }));
+    // Every tool call, permission or not, first runs the Host's hook: edits not on disk yet are written then.
+    write(controlRequest({ subtype: "initialize", hooks: { PreToolUse: [{ matcher: null, hookCallbackIds: [BEFORE_TOOL] }] } }));
     write(userMessage(run.prompt));
 
     return {

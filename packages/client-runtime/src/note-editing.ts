@@ -34,13 +34,18 @@ export const diffChanges = (a: string, b: string): Array<TextChange> => {
   return changes;
 };
 
-/** Applies changes (offsets into `text`, not overlapping). */
+/**
+ * Applies changes (offsets into `text`, not overlapping) in one pass from the
+ * start, as CodeMirror does: changes at the same offset land in their order.
+ */
 export const applyChanges = (text: string, changes: ReadonlyArray<TextChange>): string => {
-  let out = text;
-  for (const change of [...changes].sort((a, b) => b.from - a.from)) {
-    out = out.slice(0, change.from) + change.insert + out.slice(change.to);
+  let out = "";
+  let at = 0;
+  for (const change of [...changes].sort((a, b) => a.from - b.from)) {
+    out += text.slice(at, change.from) + change.insert;
+    at = change.to;
   }
-  return out;
+  return out + text.slice(at);
 };
 
 /**
@@ -199,8 +204,12 @@ export const makeNoteSync = (options: NoteSyncOptions): NoteSync => {
           waiting = undefined;
           if (view !== undefined && !closed) apply(view);
           settle();
-          if (local !== confirmed.text) schedule();
+          if (local !== confirmed.text) {
+            if (closed) sendNow();
+            else schedule();
+          }
         } else if (result.error._tag === "Disconnected") {
+          // Sent again until the Host answers, even after the editor closed: the batch isn't lost.
           setTimeout(() => inFlight === batch && transmit(), retryMs);
         } else {
           inFlight = undefined;

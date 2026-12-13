@@ -386,7 +386,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           if (text === undefined) return yield* refused("unknownVersion");
           // The front matter isn't edited as text; Mark reviewed changes its status.
           if (!validChanges(changes, describeNote(path, text).bodyStart, text.length)) return yield* refused("badChanges");
-          const version = store.editFile(dossierId, path, base, changes, { _tag: "Analyst", device: stamp.deviceId });
+          const version = store.editFile(dossierId, path, base, changes, { _tag: "Analyst", device: stamp.deviceId }, {
+            ...(stamp.requestId !== undefined ? { requestId: stamp.requestId } : {}),
+          });
           const revision = store.fileRevision(dossierId, path) ?? 0;
           options.onNoteEdited?.(dossierId, path);
           return { version: [...version], revision };

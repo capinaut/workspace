@@ -79,3 +79,18 @@ test("markers a harness wrote or moved are dropped on reading", () => {
   );
   assert.equal(stripMarkers("plain text\n"), "plain text\n");
 });
+
+test("in a table the markers go inside cells, and the row under the header has none", () => {
+  const A = "<!-- analyst 2026-12-13 -->";
+  const Z = "<!-- /analyst -->";
+  assert.equal(
+    render("Text.\n\n«| Column | Column |\n| --- | --- |\n| 100 | 200 |\n»"),
+    `Text.\n\n| ${A}Column${Z} | ${A}Column${Z} |\n| --- | --- |\n| ${A}100${Z} | ${A}200${Z} |\n`,
+  );
+  // One cell the analyst changed, in the agent's table.
+  assert.equal(render("| a | b |\n|---|---|\n| 1 | «20» |\n"), `| a | b |\n|---|---|\n| 1 | ${A}20${Z} |\n`);
+});
+
+test("a line ending in \\r\\n keeps its \\r outside the passage", () => {
+  assert.equal(render("one\r\n«two\r\n»three\r\n"), "one\r\n<!-- analyst 2026-12-13 -->two<!-- /analyst -->\r\nthree\r\n");
+});

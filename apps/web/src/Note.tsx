@@ -18,11 +18,11 @@ import { Kbd } from "./components/Kbd.tsx";
 import { useWatch } from "./connection.tsx";
 import { formatDay, formatTime, harnessName } from "./format.ts";
 import { useKey } from "./keys.ts";
+import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
+import { Viewer } from "./Viewer.tsx";
 
 // The editor (CodeMirror) loads when the analyst first edits, not with the reading view.
 const NoteEditor = lazy(() => import("./NoteEditor.tsx").then((m) => ({ default: m.NoteEditor })));
-import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
-import { Viewer } from "./Viewer.tsx";
 
 /**
  * The reading view (docs/ui/notes-and-citations.md#reading-a-note): the

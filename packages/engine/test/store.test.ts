@@ -176,7 +176,8 @@ test("text an edit made at an older version merges around keeps its author, howe
     type(" The NCI share");
     const onDisk = store.fileHeads("MICB", "notes/x.md")!;
     store.writeFileAt("MICB", "notes/x.md", onDisk, store.fileTextAt("MICB", "notes/x.md", onDisk)!.replace("Alpha holding.", "Alpha holding company."), { _tag: "Disk" });
-    for (const word of [" needs", " a", " closer", " look"]) type(word);
+    // Single letters the disk's change has too: each is still the analyst's.
+    for (const word of [" needs", " a", " closer", " look", ..." company"]) type(word);
     const text = store.fileText("MICB", "notes/x.md")!;
     const by = (tag: string) =>
       store
@@ -185,7 +186,50 @@ test("text an edit made at an older version merges around keeps its author, howe
         .map((r) => text.slice(r.from, r.to))
         .join("");
     assert.equal(by("Disk"), " company");
-    assert.equal(by("Analyst"), " The NCI share needs a closer look");
+    assert.equal(by("Analyst"), " The NCI share needs a closer look company");
     await store.close();
   }
+});
+
+test("text moved in one edit is the analyst's where it lands", async () => {
+  const store = await openStore(tempDir());
+  store.createDossier(micb, { deviceId: "d" });
+  store.writeFile("MICB", "notes/x.md", "The revenue is 100.\nThe profit is 200.\n", { _tag: "Agent", harness: "claude-code" });
+  const base = store.fileHeads("MICB", "notes/x.md")!;
+  store.editFile("MICB", "notes/x.md", base, [
+    { from: 4, to: 11, insert: "profit" },
+    { from: 24, to: 30, insert: "margin" },
+  ], { _tag: "Analyst" });
+  const text = store.fileText("MICB", "notes/x.md")!;
+  assert.equal(text, "The profit is 100.\nThe margin is 200.\n");
+  const analyst = store
+    .authorship("MICB", "notes/x.md")
+    .filter((r) => r.author._tag === "Analyst")
+    .map((r) => text.slice(r.from, r.to));
+  assert.deepEqual(analyst, ["profit", "margin"]);
+  await store.close();
+});
+
+test("an edit sent again with its request id is made once", async () => {
+  const store = await openStore(tempDir());
+  store.createDossier(micb, { deviceId: "d" });
+  store.writeFile("MICB", "notes/x.md", "Margins held.\n", { _tag: "Disk" });
+  const base = store.fileHeads("MICB", "notes/x.md")!;
+  const edit = [{ from: 13, to: 13, insert: " Mostly." }];
+  const first = store.editFile("MICB", "notes/x.md", base, edit, { _tag: "Analyst" }, { requestId: "r_1" });
+  // The Host restarted before the answer went out; the Client sends the same request again.
+  const again = store.editFile("MICB", "notes/x.md", base, edit, { _tag: "Analyst" }, { requestId: "r_1" });
+  assert.deepEqual(again, first);
+  assert.equal(store.fileText("MICB", "notes/x.md"), "Margins held. Mostly.\n");
+  store.editFile("MICB", "notes/x.md", base, edit, { _tag: "Analyst" }, { requestId: "r_2" });
+  assert.equal(store.fileText("MICB", "notes/x.md"), "Margins held. Mostly. Mostly.\n");
+  await store.close();
+});
+
+test("a malformed version is unknown, not an error", async () => {
+  const store = await openStore(tempDir());
+  store.createDossier(micb, { deviceId: "d" });
+  store.writeFile("MICB", "notes/x.md", "x\n", { _tag: "Disk" });
+  assert.equal(store.fileTextAt("MICB", "notes/x.md", ["not-hex"]), undefined);
+  await store.close();
 });
