@@ -1,6 +1,6 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import * as Http from "node:http";
 import * as Net from "node:net";
 import { tmpdir } from "node:os";
@@ -348,4 +348,45 @@ test("a note the harness writes shows on the Evidence tab and opens over the con
   const missing = keep(connection.watchNote("EXB", "notes/nope.md"));
   await until(() => missing().error !== undefined, "the error");
   assert.equal(missing().error?._tag, "NoteNotFound");
+});
+
+test("the analyst edits a note over the contract: the view updates, credited to them, and the file on disk follows", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const host = await start({ researchFolder });
+  const { grant, connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const notes = join(researchFolder, "dossiers", "EXB", "notes");
+  mkdirSync(notes, { recursive: true });
+  mkdirSync(join(researchFolder, "dossiers", "EXB", "calcs"), { recursive: true });
+  const note = "---\nkind: note\n---\n\n# Valuation\n\nP/B is 0.6x.\n";
+  writeFileSync(join(notes, "2026-12-08-valuation.md"), note);
+  writeFileSync(join(researchFolder, "dossiers", "EXB", "calcs", "2026-12-08-valuation.md"), "# Calcs\n");
+  const path = "notes/2026-12-08-valuation.md";
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "the note on the Evidence tab");
+  const opened = keep(connection.watchNote("EXB", path));
+  await until(() => opened().state.value !== undefined, "the note");
+  const base = opened().state.value!;
+  const at = note.indexOf("0.6x.") + "0.6x.".length;
+
+  const edited = await connection.editNote({ dossierId: "EXB", path, base: base.version, changes: [{ from: at, to: at, insert: " Cheap." }] });
+  assert.ok(edited.ok);
+  assert.equal(edited.value.revision, base.revision + 1);
+  await until(() => opened().state.value!.revision >= edited.value.revision, "the edited view");
+  const view = opened().state.value!;
+  assert.equal(view.text, note.replace("0.6x.", "0.6x. Cheap."));
+  const mine = view.authorship.filter((r) => r.author._tag === "Analyst");
+  assert.deepEqual(mine.map((r) => [view.text.slice(r.from, r.to), r.author]), [[" Cheap.", { _tag: "Analyst", device: grant.deviceId }]]);
+  await until(() => readFileSync(join(notes, "2026-12-08-valuation.md"), "utf8").includes("Cheap."), "the file on disk");
+  assert.match(readFileSync(join(notes, "2026-12-08-valuation.md"), "utf8"), /0\.6x\.<!-- analyst [\d-]+ --> Cheap\.<!-- \/analyst -->/);
+
+  // Calc files aren't edited here; a version the note never had, or a change in the front matter, is refused.
+  const calc = await connection.editNote({ dossierId: "EXB", path: "calcs/2026-12-08-valuation.md", base: base.version, changes: [] });
+  assert.deepEqual(!calc.ok && [calc.error._tag, "reason" in calc.error && calc.error.reason], ["NoteEditRefused", "notEditable"]);
+  const unknown = await connection.editNote({ dossierId: "EXB", path, base: ["00".repeat(32)], changes: [] });
+  assert.equal(!unknown.ok && "reason" in unknown.error && unknown.error.reason, "unknownVersion");
+  const frontMatter = await connection.editNote({ dossierId: "EXB", path, base: base.version, changes: [{ from: 4, to: 8, insert: "calc" }] });
+  assert.equal(!frontMatter.ok && "reason" in frontMatter.error && frontMatter.error.reason, "badChanges");
 });

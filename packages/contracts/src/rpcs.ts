@@ -15,7 +15,7 @@ import {
 } from "./dossier.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
 import { CitationNotFound, CitationView, ReadCitationPayload } from "./citation-view.ts";
-import { NoteEvent, NoteNotFound, WatchNotePayload } from "./note.ts";
+import { EditNotePayload, EditNoteResult, NoteEditRefused, NoteEvent, NoteNotFound, WatchNotePayload } from "./note.ts";
 import {
   AnswerPayload,
   HarnessNotReady,
@@ -86,6 +86,12 @@ export const SetPinnedRpc = Rpc.make("dossier.setPinned", {
   error: DossierNotFound,
 });
 
+export const EditNoteRpc = Rpc.make("note.edit", {
+  payload: EditNotePayload,
+  success: EditNoteResult,
+  error: Schema.Union([DossierNotFound, NoteNotFound, NoteEditRefused]),
+});
+
 // Harness sessions
 export const SessionOptionsRpc = Rpc.make("session.options", {
   payload: SessionOptionsPayload,
@@ -140,6 +146,7 @@ export class HostRpcs extends RpcGroup.make(
   NoteRpc,
   CreateDossierRpc,
   SetPinnedRpc,
+  EditNoteRpc,
   SessionOptionsRpc,
   SessionListRpc,
   SessionRpc,

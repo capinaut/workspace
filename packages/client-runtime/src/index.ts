@@ -27,3 +27,15 @@ export {
   type DocumentBlock,
   type ViewerTarget,
 } from "./document-display.ts";
+export {
+  applyChanges,
+  diffChanges,
+  makeNoteSync,
+  mapOffset,
+  rebaseChanges,
+  type NoteSaveState,
+  type NoteState,
+  type NoteSync,
+  type NoteSyncOptions,
+  type SendResult,
+} from "./note-editing.ts";

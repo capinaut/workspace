@@ -1,6 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync, watch as watchFs } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, watch as watchFs, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { NoteAuthor } from "@capinaut/contracts";
+import { renderMarkers, stripMarkers } from "./analyst-markers.ts";
+import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
 // What a harness writes in a Dossier's folder comes into the store as
@@ -8,6 +10,13 @@ import type { Store } from "./store.ts";
 // write; the store adds who wrote what, and when. Only evidence lives here
 // in slice 1: `notes/` and `calcs/`. Analyst-only parts (thesis, decisions,
 // Field Notes) aren't harness output and aren't read.
+//
+// The analyst's edits go the other way: about a second after typing stops,
+// and before a session's next tool call, the file is written with the
+// analyst's passages marked. The Host remembers each file's disk version,
+// the version it last read from or wrote to disk, and a change found on disk
+// is made at that version: Automerge merges it with any edit not written yet,
+// so neither side is lost. The Host's own write, read back, is no change.
 
 const KINDS = ["notes", "calcs"];
 
@@ -16,6 +25,14 @@ export interface ResearchFilesOptions {
   readonly store: Store;
   /** Who made the change found in this file, last modified at `mtime`. */
   readonly attribute: (dossierId: string, path: string, mtime: Date) => NoteAuthor;
+  /** Where disk versions are kept across restarts. Without it, they're kept in memory. */
+  readonly stateFile?: string;
+  /**
+   * How long after the last edit arrives the file is written. Default 700 ms:
+   * with the Client's 300 ms of gathering, about 1 s after typing stops.
+   */
+  readonly writeDelayMs?: number;
+  readonly onWriteError?: (path: string, error: unknown) => void;
 }
 
 export interface ResearchFiles {
@@ -23,7 +40,14 @@ export interface ResearchFiles {
   readonly sync: (dossierId?: string) => void;
   /** Syncs a Dossier whenever its folder changes on disk; returns a stop function. */
   readonly watch: (options?: { readonly debounceMs?: number }) => () => void;
+  /** The analyst edited the file: write it out once edits pause. */
+  readonly edited: (dossierId: string, path: string) => void;
+  /** Writes edits not on disk yet now: one Dossier's, or all. */
+  readonly flush: (dossierId?: string) => void;
 }
+
+const sameHeads = (a: ReadonlyArray<string> | undefined, b: ReadonlyArray<string> | undefined) =>
+  a !== undefined && b !== undefined && a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
 export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles => {
   const { researchFolder, store } = options;
@@ -41,24 +65,107 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     return found.sort();
   };
 
+  const diskVersions = new Map<string, ReadonlyArray<string>>(
+    options.stateFile !== undefined && existsSync(options.stateFile)
+      ? Object.entries(JSON.parse(readFileSync(options.stateFile, "utf8")) as Record<string, Array<string>>)
+      : [],
+  );
+  const setDiskVersion = (key: string, heads: ReadonlyArray<string> | undefined) => {
+    if (sameHeads(diskVersions.get(key), heads)) return;
+    if (heads === undefined) diskVersions.delete(key);
+    else diskVersions.set(key, heads);
+    if (options.stateFile === undefined) return;
+    const temp = `${options.stateFile}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(Object.fromEntries(diskVersions), null, 2)}\n`, { mode: 0o600 });
+    renameSync(temp, options.stateFile);
+  };
+
+  const pending = new Map<string, { readonly dossierId: string; readonly path: string; timer: ReturnType<typeof setTimeout> }>();
+  const writeDelayMs = options.writeDelayMs ?? 700;
+  const schedule = (dossierId: string, path: string) => {
+    const key = `${dossierId}/${path}`;
+    const entry = pending.get(key);
+    if (entry !== undefined) clearTimeout(entry.timer);
+    const timer = setTimeout(() => writeOut(dossierId, path), writeDelayMs);
+    // The Host writes what's pending when it stops; a timer doesn't hold the process.
+    timer.unref?.();
+    pending.set(key, { dossierId, path, timer });
+  };
+
+  /** Brings one file on disk into the store. False when it isn't on disk. */
+  const syncFile = (dossierId: string, path: string): boolean => {
+    const full = join(dossiersDir, dossierId, path);
+    const key = `${dossierId}/${path}`;
+    let text: string;
+    let mtime: Date;
+    try {
+      text = stripMarkers(readFileSync(full, "utf8"));
+      mtime = statSync(full).mtime;
+    } catch {
+      return false; // Removed between listing and reading; the next sync sees it.
+    }
+    const known = diskVersions.get(key);
+    const atDisk = known === undefined ? undefined : store.fileTextAt(dossierId, path, known);
+    if (store.fileText(dossierId, path) === undefined || atDisk === undefined) {
+      // New to the store, back after a removal, or read before the Host kept disk versions.
+      if (store.fileText(dossierId, path) !== text) store.writeFile(dossierId, path, text, options.attribute(dossierId, path, mtime), mtime);
+      setDiskVersion(key, store.fileHeads(dossierId, path));
+      return true;
+    }
+    if (atDisk !== text) {
+      setDiskVersion(key, store.writeFileAt(dossierId, path, known!, text, options.attribute(dossierId, path, mtime), mtime));
+    }
+    // Edits not written yet, from before a restart or merged just now, go out.
+    if (!sameHeads(diskVersions.get(key), store.fileHeads(dossierId, path)) && !pending.has(key)) schedule(dossierId, path);
+    return true;
+  };
+
+  /** Writes the file with the analyst's passages marked, unless the disk has it already. */
+  const writeOut = (dossierId: string, path: string) => {
+    const key = `${dossierId}/${path}`;
+    const entry = pending.get(key);
+    if (entry !== undefined) clearTimeout(entry.timer);
+    pending.delete(key);
+    // Whatever changed on disk since is merged first, never overwritten. A file
+    // deleted on disk isn't written back; the edits stay in version history.
+    if (!syncFile(dossierId, path)) return;
+    // Syncing may have scheduled this very write; it happens now.
+    const again = pending.get(key);
+    if (again !== undefined) clearTimeout(again.timer);
+    pending.delete(key);
+    const text = store.fileText(dossierId, path);
+    const heads = store.fileHeads(dossierId, path);
+    if (text === undefined || sameHeads(heads, diskVersions.get(key))) return;
+    const full = join(dossiersDir, dossierId, path);
+    const temp = `${full}.capinaut-write`;
+    try {
+      writeFileSync(temp, renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart));
+      renameSync(temp, full);
+      setDiskVersion(key, heads);
+    } catch (error) {
+      options.onWriteError?.(full, error);
+      schedule(dossierId, path);
+    }
+  };
+
+  const flush = (dossierId?: string) => {
+    for (const entry of [...pending.values()]) {
+      if (dossierId === undefined || entry.dossierId === dossierId) writeOut(entry.dossierId, entry.path);
+    }
+  };
+
   const syncDossier = (dossierId: string) => {
     if (store.dossier(dossierId) === undefined) return;
     const present = onDisk(dossierId);
-    for (const path of present) {
-      const full = join(dossiersDir, dossierId, path);
-      let text: string;
-      let mtime: Date;
-      try {
-        text = readFileSync(full, "utf8");
-        mtime = statSync(full).mtime;
-      } catch {
-        continue; // Removed between listing and reading; the next sync sees it.
-      }
-      if (store.fileText(dossierId, path) === text) continue;
-      store.writeFile(dossierId, path, text, options.attribute(dossierId, path, mtime), mtime);
-    }
+    for (const path of present) syncFile(dossierId, path);
     for (const path of store.files(dossierId)) {
-      if (!present.includes(path)) store.removeFile(dossierId, path, options.attribute(dossierId, path, new Date()));
+      if (present.includes(path)) continue;
+      const key = `${dossierId}/${path}`;
+      const entry = pending.get(key);
+      if (entry !== undefined) clearTimeout(entry.timer);
+      pending.delete(key);
+      store.removeFile(dossierId, path, options.attribute(dossierId, path, new Date()));
+      setDiskVersion(key, undefined);
     }
   };
 
@@ -67,12 +174,12 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   };
 
   const watch = ({ debounceMs = 200 } = {}) => {
-    const pending = new Set<string>();
+    const changed = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const flush = () => {
+    const syncChanged = () => {
       timer = undefined;
-      const ids = [...pending];
-      pending.clear();
+      const ids = [...changed];
+      changed.clear();
       for (const id of ids) syncDossier(id);
     };
     let watcher: ReturnType<typeof watchFs> | undefined;
@@ -82,8 +189,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
         const parts = relative(".", String(filename)).split(sep);
         if (parts[0] !== "dossiers" || parts[1] === undefined) return;
         if (parts.length > 2 && !KINDS.includes(parts[2]!)) return;
-        pending.add(parts[1]);
-        timer ??= setTimeout(flush, debounceMs);
+        changed.add(parts[1]);
+        timer ??= setTimeout(syncChanged, debounceMs);
       });
       watcher.on("error", () => watcher?.close());
     } catch {
@@ -95,5 +202,5 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     };
   };
 
-  return { sync, watch };
+  return { sync, watch, edited: schedule, flush };
 };

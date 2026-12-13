@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { commandPayload } from "./command.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
 /**
@@ -95,8 +96,18 @@ export const EvidenceGroup = Schema.Struct({
 });
 export type EvidenceGroup = typeof EvidenceGroup.Type;
 
+/** A version of a note or calc file: its Automerge heads. */
+export const NoteVersion = Schema.Array(Schema.String);
+export type NoteVersion = typeof NoteVersion.Type;
+
 export const NoteView = Schema.Struct({
   ...NoteSummary.fields,
+  version: NoteVersion,
+  /**
+   * How many changes the file has had. It only grows, so a Client can tell
+   * a view older than its last edit from a newer one.
+   */
+  revision: Schema.Number,
   dossierId: Schema.String,
   dossierName: Schema.String,
   method: Schema.optional(Schema.String),
@@ -121,3 +132,41 @@ export const WatchNotePayload = Schema.Struct({
   path: Schema.String,
   resume: Schema.optional(Resume),
 });
+
+/** Replace `from`–`to` (UTF-16 offsets) with `insert`. */
+export const TextChange = Schema.Struct({
+  from: Schema.Number,
+  to: Schema.Number,
+  insert: Schema.String,
+});
+export type TextChange = typeof TextChange.Type;
+
+/**
+ * The analyst's edits to a note's body, made against the version the Client
+ * last had: `changes` are sorted, don't overlap, and are offsets into the
+ * text at `base`. The Host merges them with anything newer.
+ */
+export const EditNotePayload = commandPayload({
+  dossierId: Schema.String,
+  path: Schema.String,
+  base: NoteVersion,
+  changes: Schema.Array(TextChange),
+});
+
+/** `version` is `base` plus these changes; `revision` the file's revision right after them. */
+export const EditNoteResult = Schema.Struct({
+  version: NoteVersion,
+  revision: Schema.Number,
+});
+export type EditNoteResult = typeof EditNoteResult.Type;
+
+/**
+ * - `notEditable`: only evidence notes (`notes/*.md`) are edited here, and only their body.
+ * - `unknownVersion`: the note never had `base`.
+ * - `badChanges`: the changes overlap, aren't sorted, or fall outside the body.
+ */
+export class NoteEditRefused extends Schema.TaggedError<NoteEditRefused>()("NoteEditRefused", {
+  dossierId: Schema.String,
+  path: Schema.String,
+  reason: Schema.Literals(["notEditable", "unknownVersion", "badChanges"]),
+}) {}

@@ -1,0 +1,81 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { AuthorshipRange, NoteAuthor } from "@capinaut/contracts";
+import { renderMarkers, stripMarkers } from "../src/analyst-markers.ts";
+
+const agent: NoteAuthor = { _tag: "Agent", harness: "claude-code" };
+const analyst: NoteAuthor = { _tag: "Analyst", device: "dev-1" };
+
+/** Authorship from a text where the analyst's parts are in «guillemets». */
+const authored = (marked: string, at = "2026-12-13T09:00:00.000Z") => {
+  let text = "";
+  const ranges: Array<AuthorshipRange> = [];
+  for (const [i, part] of marked.split(/[«»]/).entries()) {
+    if (part === "") continue;
+    ranges.push({ from: text.length, to: text.length + part.length, author: i % 2 === 1 ? analyst : agent, at });
+    text += part;
+  }
+  return { text, ranges };
+};
+
+const render = (marked: string, bodyStart = 0) => {
+  const { text, ranges } = authored(marked);
+  const out = renderMarkers(text, ranges, bodyStart);
+  assert.equal(stripMarkers(out), text, "stripping gives back the store's text");
+  return out;
+};
+
+test("a note the analyst hasn't touched is written as it is", () => {
+  assert.equal(render("# Capital\n\nCET1 was 18.2%.[^s1]\n"), "# Capital\n\nCET1 was 18.2%.[^s1]\n");
+});
+
+test("the analyst's words in a paragraph are wrapped inline, with the date of the change", () => {
+  assert.equal(
+    render("Margins held.« Mostly on pricing.»\n"),
+    "Margins held.<!-- analyst 2026-12-13 --> Mostly on pricing.<!-- /analyst -->\n",
+  );
+});
+
+test("a citation mark inside a passage belongs to it; a marker never splits one", () => {
+  assert.equal(render("CET1 was 18.2%.[^«s2»]\n"), "CET1 was 18.2%.<!-- analyst 2026-12-13 -->[^s2]<!-- /analyst -->\n");
+  assert.equal(
+    render("«Fees grew 9%.[^»s3]\n"),
+    "<!-- analyst 2026-12-13 -->Fees grew 9%.[^s3]<!-- /analyst -->\n",
+  );
+});
+
+test("a passage across lines is wrapped line by line, after the list or heading mark", () => {
+  assert.equal(
+    render("«## Risks\n- Thin capital\n»- Rates\n"),
+    "## <!-- analyst 2026-12-13 -->Risks<!-- /analyst -->\n- <!-- analyst 2026-12-13 -->Thin capital<!-- /analyst -->\n- Rates\n",
+  );
+});
+
+test("footnote definitions are wrapped whole, markers on their own lines", () => {
+  const out = render("Text.[^s1][^a1]\n\n[^s1]: provider=sec; doc=10-K\n[^a1]: analyst=«call with CFO»\n[^a2]: «analyst=site visit»\n");
+  assert.equal(
+    out,
+    "Text.[^s1][^a1]\n\n[^s1]: provider=sec; doc=10-K\n<!-- analyst 2026-12-13 -->\n[^a1]: analyst=call with CFO\n[^a2]: analyst=site visit\n<!-- /analyst -->\n",
+  );
+});
+
+test("a definition on the last line, with no newline after it, round-trips", () => {
+  assert.equal(render("x\n\n[^a1]: «analyst=call»"), "x\n\n<!-- analyst 2026-12-13 -->\n[^a1]: analyst=call\n<!-- /analyst -->");
+});
+
+test("the front matter is never marked", () => {
+  const out = render("---\nkind: note\n«status: draft»\n---\n# T\n«Body.»\n", "---\nkind: note\nstatus: draft\n---\n".length);
+  assert.equal(out, "---\nkind: note\nstatus: draft\n---\n# T\n<!-- analyst 2026-12-13 -->Body.<!-- /analyst -->\n");
+});
+
+test("whitespace alone isn't a passage", () => {
+  assert.equal(render("One.«\n»\nTwo.\n"), "One.\n\nTwo.\n");
+});
+
+test("markers a harness wrote or moved are dropped on reading", () => {
+  assert.equal(
+    stripMarkers("<!-- analyst 2026-01-01 -->\n[^a1]: analyst=x\n<!-- /analyst -->\nA <!-- analyst -->b<!--/analyst--> c\n"),
+    "[^a1]: analyst=x\nA b c\n",
+  );
+  assert.equal(stripMarkers("plain text\n"), "plain text\n");
+});

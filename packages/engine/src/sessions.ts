@@ -60,6 +60,12 @@ export interface SessionsOptions {
   readonly idleEndMs?: number;
   /** Called after the harness may have written files in a Dossier's folder. */
   readonly onFilesWritten?: (dossierId: string) => void;
+  /**
+   * Called before the harness uses a tool: when it asks permission, and when
+   * it starts one it didn't have to ask for (a read). The analyst's edits not
+   * on disk yet are written then.
+   */
+  readonly beforeTool?: (dossierId: string) => void;
   readonly now?: () => Date;
 }
 
@@ -439,6 +445,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         add(record, { _tag: "Text", at: at(), text: event.text });
         break;
       case "tool-start":
+        options.beforeTool?.(record.dossierId);
         add(record, { _tag: "Tool", at: at(), id: event.id, name: event.name, summary: toolSummary(event.name, event.input), status: "running" });
         break;
       case "tool-end": {
@@ -458,6 +465,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         break;
       }
       case "permission": {
+        options.beforeTool?.(record.dossierId);
         const decision = decidePermission(
           { tool: event.tool, input: event.input },
           { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER },

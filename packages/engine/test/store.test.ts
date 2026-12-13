@@ -115,3 +115,77 @@ test("a removed file leaves the list but keeps its history", async () => {
   assert.deepEqual(store.files("MICB"), ["notes/x.md"]);
   await store.close();
 });
+
+test("an edit made at an older version merges with what came after it, and each keeps its author", async () => {
+  const store = await openStore(tempDir());
+  store.createDossier(micb, { deviceId: "d" });
+  const agent = { _tag: "Agent" as const, harness: "claude-code" };
+  const analyst = { _tag: "Analyst" as const, device: "dev-1" };
+  store.writeFile("MICB", "notes/x.md", "Margins held.\nCapital is thin.\n", agent);
+  const base = store.fileHeads("MICB", "notes/x.md")!;
+  const revision = store.fileRevision("MICB", "notes/x.md")!;
+  // The agent rewrites the second line meanwhile.
+  store.writeFile("MICB", "notes/x.md", "Margins held.\nCapital is adequate.\n", agent);
+  // The analyst's edit was made against the first version.
+  const edited = store.editFile("MICB", "notes/x.md", base, [{ from: 13, to: 13, insert: " Mostly" }], analyst);
+  assert.equal(store.fileText("MICB", "notes/x.md"), "Margins held. Mostly\nCapital is adequate.\n");
+  assert.equal(store.fileTextAt("MICB", "notes/x.md", edited), "Margins held. Mostly\nCapital is thin.\n");
+  assert.equal(store.fileTextAt("MICB", "notes/x.md", base), "Margins held.\nCapital is thin.\n");
+  assert.equal(store.fileRevision("MICB", "notes/x.md"), revision + 2);
+  const text = store.fileText("MICB", "notes/x.md")!;
+  const runs = store.authorship("MICB", "notes/x.md").map((r) => [text.slice(r.from, r.to), r.author._tag]);
+  assert.equal(runs.map(([t]) => t).join(""), text);
+  assert.deepEqual(runs.filter(([, who]) => who === "Analyst"), [[" Mostly", "Analyst"]]);
+  await store.close();
+});
+
+test("a version the file never had is unknown", async () => {
+  const store = await openStore(tempDir());
+  store.createDossier(micb, { deviceId: "d" });
+  store.writeFile("MICB", "notes/x.md", "x\n", { _tag: "Disk" });
+  assert.equal(store.fileTextAt("MICB", "notes/x.md", ["00".repeat(32)]), undefined);
+  assert.equal(store.fileTextAt("MICB", "notes/x.md", []), undefined);
+  await store.close();
+});
+
+test("text written at an older version keeps the newer edits it doesn't touch", async () => {
+  const store = await openStore(tempDir());
+  store.createDossier(micb, { deviceId: "d" });
+  store.writeFile("MICB", "notes/x.md", "one\ntwo\nthree\n", { _tag: "Disk" });
+  const onDisk = store.fileHeads("MICB", "notes/x.md")!;
+  store.editFile("MICB", "notes/x.md", onDisk, [{ from: 0, to: 3, insert: "ONE" }], { _tag: "Analyst" });
+  store.writeFileAt("MICB", "notes/x.md", onDisk, "one\ntwo\nthree\nfour\n", { _tag: "Disk" });
+  assert.equal(store.fileText("MICB", "notes/x.md"), "ONE\ntwo\nthree\nfour\n");
+  await store.close();
+});
+
+test("text an edit made at an older version merges around keeps its author, however Automerge orders the branches", async () => {
+  // Diffing across a branch, Automerge sometimes takes the other branch's text out and puts it back.
+  // Which branch wins depends on random actor ids, so this runs the case several times.
+  const filler = Array.from({ length: 40 }, (_, i) => `Line ${i} of the agent's note.`).join("\n");
+  for (let trial = 0; trial < 12; trial++) {
+    const store = await openStore(tempDir());
+    store.createDossier(micb, { deviceId: "d" });
+    store.writeFile("MICB", "notes/x.md", `Alpha holding.\n${filler}\nEnd.\n`, { _tag: "Agent", harness: "claude-code" });
+    let base = store.fileHeads("MICB", "notes/x.md")!;
+    const type = (insert: string) => {
+      const at = store.fileTextAt("MICB", "notes/x.md", base)!.indexOf("\nEnd.");
+      base = store.editFile("MICB", "notes/x.md", base, [{ from: at, to: at, insert }], { _tag: "Analyst" });
+      store.authorship("MICB", "notes/x.md");
+    };
+    type(" The NCI share");
+    const onDisk = store.fileHeads("MICB", "notes/x.md")!;
+    store.writeFileAt("MICB", "notes/x.md", onDisk, store.fileTextAt("MICB", "notes/x.md", onDisk)!.replace("Alpha holding.", "Alpha holding company."), { _tag: "Disk" });
+    for (const word of [" needs", " a", " closer", " look"]) type(word);
+    const text = store.fileText("MICB", "notes/x.md")!;
+    const by = (tag: string) =>
+      store
+        .authorship("MICB", "notes/x.md")
+        .filter((r) => r.author._tag === tag)
+        .map((r) => text.slice(r.from, r.to))
+        .join("");
+    assert.equal(by("Disk"), " company");
+    assert.equal(by("Analyst"), " The NCI share needs a closer look");
+    await store.close();
+  }
+});

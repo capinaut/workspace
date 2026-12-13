@@ -101,12 +101,15 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const store = await openStore(options.dataDir);
   const commands = makeCommandLog();
   // Notes and calcs written in the research folder come in as changes: a
-  // session's writes are credited to it, anything else to "on disk".
+  // session's writes are credited to it, anything else to "on disk". The
+  // analyst's edits go out to the folder, merged with whatever changed there.
   let sessionsRef: Sessions | undefined;
   const researchFiles = makeResearchFiles({
     researchFolder: options.researchFolder,
     store,
     attribute: (dossierId, _path, mtime) => sessionsRef?.authorOf(dossierId, mtime) ?? { _tag: "Disk" },
+    stateFile: join(options.dataDir, "disk-versions.json"),
+    onWriteError: (path, error) => Effect.runFork(Effect.logWarning(`Couldn't write ${path}: ${String(error)}`)),
   });
   const sessions = await makeSessions({
     dataDir: options.dataDir,
@@ -118,6 +121,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     gatewayConfigPath: options.gatewayConfigPath,
     ...(options.sessionCap !== undefined ? { cap: options.sessionCap } : {}),
     onFilesWritten: (dossierId) => researchFiles.sync(dossierId),
+    // A session reads and writes the analyst's latest text, not what was on disk a second ago.
+    beforeTool: (dossierId) => researchFiles.flush(dossierId),
   });
   sessionsRef = sessions;
   researchFiles.sync();
@@ -140,6 +145,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       researchFolder: options.researchFolder,
       health,
       citations,
+      onNoteEdited: (dossierId, path) => researchFiles.edited(dossierId, path),
     });
     let port = 0;
 
@@ -221,6 +227,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               once(requestId, workspace.createDossier({ issuerId, listingId }, stamp(requestId))),
             "dossier.setPinned": ({ requestId, dossierId, pinned }) =>
               once(requestId, workspace.setPinned(dossierId, pinned, stamp(requestId))),
+            "note.edit": ({ requestId, dossierId, path, base, changes }) =>
+              once(requestId, workspace.editNote({ dossierId, path, base, changes }, stamp(requestId))),
             "session.options": ({ dossierId }) => sessions.options(dossierId),
             "session.list": ({ resume }) => sessions.watchList(resume),
             "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),
@@ -301,6 +309,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     stop: async () => {
       await Effect.runPromise(Fiber.interrupt(fiber));
       stopWatching();
+      researchFiles.flush();
       health.close();
       await sessions.close();
       await store.close();

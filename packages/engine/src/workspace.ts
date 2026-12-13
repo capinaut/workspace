@@ -9,7 +9,9 @@ import {
   type CitationView,
   type CitationHealth,
   type EvidenceGroup,
+  type EditNoteResult,
   type HealthCounts,
+  NoteEditRefused,
   NoteNotFound,
   type NoteSummary,
   type NoteView,
@@ -19,6 +21,7 @@ import {
   type Resume,
   type SidebarView,
   type SubscriptionEvent,
+  type TextChange,
 } from "@capinaut/contracts";
 import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
@@ -54,10 +57,34 @@ export interface Workspace {
     readonly citationId: string;
     readonly figure?: string | undefined;
   }) => Effect.Effect<CitationView, DossierNotFound | NoteNotFound | CitationNotFound>;
+  /** The analyst's edits to an evidence note's body, made at `base` and merged with anything newer. */
+  readonly editNote: (
+    input: {
+      readonly dossierId: string;
+      readonly path: string;
+      readonly base: ReadonlyArray<string>;
+      readonly changes: ReadonlyArray<TextChange>;
+    },
+    stamp: Stamp,
+  ) => Effect.Effect<EditNoteResult, DossierNotFound | NoteNotFound | NoteEditRefused>;
 }
 
 /** What a Client may open: a note or calc file directly in the Dossier's folder. */
 const READABLE = /^(notes|calcs)\/[^/\\]+\.md$/;
+/** What the analyst edits here: evidence notes. Calc files are the agent's working. */
+const EDITABLE = /^notes\/[^/\\]+\.md$/;
+
+/** Sorted, not overlapping, inside `from`–`to`, whole numbers. */
+const validChanges = (changes: ReadonlyArray<TextChange>, from: number, to: number) => {
+  let last: TextChange | undefined;
+  for (const change of changes) {
+    if (!Number.isInteger(change.from) || !Number.isInteger(change.to) || change.from > change.to) return false;
+    if (change.from < from || change.to > to) return false;
+    if (last !== undefined && (change.from < last.to || change.from === last.from)) return false;
+    last = change;
+  }
+  return true;
+};
 
 export interface WorkspaceOptions {
   readonly store: Store;
@@ -73,6 +100,8 @@ export interface WorkspaceOptions {
   readonly health?: CitationHealthService;
   /** Reads cited documents for the viewer. */
   readonly citations?: CitationViewer;
+  /** Called after the analyst edits a note, to write it out. */
+  readonly onNoteEdited?: (dossierId: string, path: string) => void;
 }
 
 const COUNTED = new Set(["provider", "calc"]);
@@ -192,6 +221,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         health: countsOf(citations),
         dossierId: record.id,
         dossierName: record.name,
+        version: [...(store.fileHeads(record.id, path) ?? [])],
+        revision: store.fileRevision(record.id, path) ?? 0,
         ...(entry.description.method ? { method: entry.description.method } : {}),
         text,
         bodyStart: entry.description.bodyStart,
@@ -343,6 +374,22 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const view = viewer === undefined ? undefined : yield* Effect.promise(() => viewer.read(dossierId, path, citationId, figure));
           if (view === undefined) return yield* new CitationNotFound({ dossierId, path, citationId });
           return view;
+        }),
+
+      editNote: ({ dossierId, path, base, changes }, stamp) =>
+        Effect.gen(function* () {
+          if (store.dossier(dossierId) === undefined) return yield* new DossierNotFound({ dossierId });
+          if (!READABLE.test(path) || store.fileText(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
+          const refused = (reason: NoteEditRefused["reason"]) => new NoteEditRefused({ dossierId, path, reason });
+          if (!EDITABLE.test(path)) return yield* refused("notEditable");
+          const text = store.fileTextAt(dossierId, path, base);
+          if (text === undefined) return yield* refused("unknownVersion");
+          // The front matter isn't edited as text; Mark reviewed changes its status.
+          if (!validChanges(changes, describeNote(path, text).bodyStart, text.length)) return yield* refused("badChanges");
+          const version = store.editFile(dossierId, path, base, changes, { _tag: "Analyst", device: stamp.deviceId });
+          const revision = store.fileRevision(dossierId, path) ?? 0;
+          options.onNoteEdited?.(dossierId, path);
+          return { version: [...version], revision };
         }),
 
       watchNote: (dossierId, path, resume) => {

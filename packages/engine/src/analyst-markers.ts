@@ -1,0 +1,180 @@
+import type { AuthorshipRange } from "@capinaut/contracts";
+
+// Analyst markers (harness-pack FORMAT.md §4): on disk, the analyst's text in
+// a note is wrapped in `<!-- analyst <date> -->…<!-- /analyst -->`, so a
+// harness reading the file knows which passages are the analyst's. The
+// markers are written from version history each time the Host writes the
+// file and stripped each time it reads it: the store's text never holds
+// them, so a marker a harness writes, moves or deletes changes nothing.
+//
+// In the body they wrap passages inline, never nested, and never inside a
+// citation mark, link or code span (a mark inside a passage belongs to it).
+// A footnote definition, and a fenced block, is wrapped whole, with the
+// markers on their own lines.
+
+const OPEN = (date: string) => `<!-- analyst ${date} -->`;
+const CLOSE = "<!-- /analyst -->";
+
+const definitionLine = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
+const continuationLine = /^ {4}\S/;
+const fenceLine = /^ {0,3}(`{3,}|~{3,})/;
+/** Spans a marker mustn't split: citation marks, links and images, code spans, autolinks. */
+const atomic = /\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]|!?\[[^\]\n]*\]\([^)\n]*\)|`[^`\n]+`|<[A-Za-z][A-Za-z0-9+.-]*:[^>\s]*>/g;
+/** What starts a line's block (heading, quote, list item, table row); an opening marker goes after it. */
+const blockPrefix = /^(?:[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|\d{1,9}[.)][ \t]+|\|[ \t]*))*[ \t]*/;
+
+interface Insert {
+  readonly at: number;
+  readonly text: string;
+  /** Closing markers go before opening ones at the same offset. */
+  readonly closing: boolean;
+}
+
+interface Line {
+  readonly start: number;
+  /** After the line's newline, or the end of the text. */
+  readonly end: number;
+  readonly text: string;
+}
+
+const linesOf = (text: string, from: number): Array<Line> => {
+  const lines: Array<Line> = [];
+  let start = from;
+  while (start < text.length) {
+    const newline = text.indexOf("\n", start);
+    const end = newline < 0 ? text.length : newline + 1;
+    lines.push({ start, end, text: text.slice(start, newline < 0 ? text.length : newline) });
+    start = end;
+  }
+  return lines;
+};
+
+/** Footnote definitions (with their continuation lines) and fenced blocks: wrapped whole. */
+const wholeBlocks = (lines: ReadonlyArray<Line>): Array<{ start: number; end: number }> => {
+  const blocks: Array<{ start: number; end: number }> = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (definitionLine.test(line.text)) {
+      let j = i;
+      while (j + 1 < lines.length && continuationLine.test(lines[j + 1]!.text)) j++;
+      blocks.push({ start: line.start, end: lines[j]!.end });
+      i = j;
+      continue;
+    }
+    const fence = fenceLine.exec(line.text);
+    if (fence) {
+      const mark = fence[1]!;
+      let j = i + 1;
+      while (j < lines.length && !new RegExp(`^ {0,3}${mark[0] === "`" ? "`" : "~"}{${mark.length},}\\s*$`).test(lines[j]!.text)) j++;
+      const last = Math.min(j, lines.length - 1);
+      blocks.push({ start: line.start, end: lines[last]!.end });
+      i = last;
+    }
+  }
+  return blocks;
+};
+
+/**
+ * The note's text with the analyst's passages marked. `authorship` covers
+ * `text`; nothing before `bodyStart` (the front matter) is marked.
+ */
+export const renderMarkers = (text: string, authorship: ReadonlyArray<AuthorshipRange>, bodyStart = 0): string => {
+  // The date of the analyst change that wrote each character, or undefined.
+  const dates: Array<string | undefined> = new Array(text.length).fill(undefined);
+  let any = false;
+  for (const range of authorship) {
+    if (range.author._tag !== "Analyst") continue;
+    for (let i = Math.max(range.from, bodyStart); i < Math.min(range.to, text.length); i++) {
+      dates[i] = range.at.slice(0, 10);
+      any = true;
+    }
+  }
+  if (!any) return text;
+  const latest = (from: number, to: number) => {
+    let date: string | undefined;
+    for (let i = from; i < to; i++) if (dates[i] !== undefined && (date === undefined || dates[i]! > date)) date = dates[i];
+    return date;
+  };
+
+  const inserts: Array<Insert> = [];
+  const lines = linesOf(text, bodyStart);
+  const covered: Array<boolean> = new Array(text.length).fill(false);
+
+  // Whole blocks: one pair of own-line markers around each run of adjacent analyst blocks.
+  let open: { start: number; end: number; date: string } | undefined;
+  const closeBlock = () => {
+    if (open === undefined) return;
+    inserts.push({ at: open.start, text: `${OPEN(open.date)}\n`, closing: false });
+    inserts.push(
+      text[open.end - 1] === "\n"
+        ? { at: open.end, text: `${CLOSE}\n`, closing: true }
+        : { at: open.end, text: `\n${CLOSE}`, closing: true },
+    );
+    open = undefined;
+  };
+  for (const block of wholeBlocks(lines)) {
+    for (let i = block.start; i < block.end; i++) covered[i] = true;
+    const date = latest(block.start, block.end);
+    if (date === undefined) {
+      closeBlock();
+      continue;
+    }
+    if (open !== undefined && open.end === block.start) {
+      open = { start: open.start, end: block.end, date: date > open.date ? date : open.date };
+    } else {
+      closeBlock();
+      open = { ...block, date };
+    }
+  }
+  closeBlock();
+
+  // Inline passages: per line, so a marker never spans a block boundary.
+  for (const line of lines) {
+    const lineEnd = line.start + line.text.length;
+    const spans = [...line.text.matchAll(atomic)].map((m) => ({ from: line.start + m.index, to: line.start + m.index + m[0].length }));
+    const prefixEnd = line.start + (blockPrefix.exec(line.text)?.[0].length ?? 0);
+    const segments: Array<{ from: number; to: number }> = [];
+    for (let i = line.start; i < lineEnd; ) {
+      if (covered[i] || dates[i] === undefined) {
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j < lineEnd && !covered[j] && dates[j] !== undefined) j++;
+      let from = i;
+      let to = j;
+      for (const span of spans) {
+        if (span.from < from && from < span.to) from = span.from;
+        if (span.from < to && to < span.to) to = span.to;
+      }
+      from = Math.max(from, prefixEnd);
+      if (from < to && text.slice(from, to).trim() !== "") {
+        const last = segments.at(-1);
+        if (last !== undefined && from <= last.to) last.to = Math.max(last.to, to);
+        else segments.push({ from, to });
+      }
+      i = j;
+    }
+    for (const segment of segments) {
+      inserts.push({ at: segment.from, text: OPEN(latest(segment.from, segment.to)!), closing: false });
+      inserts.push({ at: segment.to, text: CLOSE, closing: true });
+    }
+  }
+
+  inserts.sort((a, b) => a.at - b.at || Number(b.closing) - Number(a.closing));
+  let out = "";
+  let at = 0;
+  for (const insert of inserts) {
+    out += text.slice(at, insert.at) + insert.text;
+    at = insert.at;
+  }
+  return out + text.slice(at);
+};
+
+const markerLineAtEnd = /\r?\n<!--\s*\/analyst\b[^>]*-->[ \t]*$/;
+const markerLine = /^<!--\s*\/?analyst\b[^>]*-->[ \t]*(?:\r?\n|$)/gm;
+const markerInline = /<!--\s*\/?analyst\b[^>]*?-->/g;
+
+/** The text without analyst markers: what the store keeps. */
+export const stripMarkers = (text: string): string =>
+  text.includes("analyst") ? text.replace(markerLineAtEnd, "").replace(markerLine, "").replace(markerInline, "") : text;

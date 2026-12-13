@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type { SessionView } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
-import { makeResearchFiles } from "../src/research-files.ts";
+import { makeResearchFiles, type ResearchFiles } from "../src/research-files.ts";
 import { makeSessions, type Sessions } from "../src/sessions.ts";
 import { openStore, type Store } from "../src/store.ts";
 
@@ -40,6 +40,7 @@ interface Fixture {
   readonly dataDir: string;
   readonly researchFolder: string;
   readonly log: string;
+  readonly files: ResearchFiles;
   readonly reopen: () => Promise<Sessions>;
 }
 
@@ -76,6 +77,8 @@ const setUp = async (
     researchFolder,
     store,
     attribute: (dossierId, _path, mtime) => current?.authorOf(dossierId, mtime) ?? { _tag: "Disk" },
+    // Long enough that only the write before a tool call can put an edit on disk in these tests.
+    writeDelayMs: 60_000,
   });
   const open = () =>
     makeSessions({
@@ -97,10 +100,11 @@ const setUp = async (
       gatewayCommand: ["capinaut-gateway"],
       idleEndMs: 50,
       onFilesWritten: (dossierId) => files.sync(dossierId),
+      beforeTool: (dossierId) => files.flush(dossierId),
       ...(options.cap !== undefined ? { cap: options.cap } : {}),
     }).then((s) => (current = s));
   const sessions = await open();
-  return { store, sessions, dataDir, researchFolder, log, reopen: open };
+  return { store, sessions, dataDir, researchFolder, log, files, reopen: open };
 };
 
 const start = (sessions: Sessions) =>
@@ -423,4 +427,21 @@ test("a session needs a known Method and a harness that is signed in", async (t)
   assert.equal(Exit.isFailure(unknown) && JSON.stringify(unknown.cause).includes("MethodNotFound"), true);
   const noDossier = await Effect.runPromiseExit(sessions.options("NOPE"));
   assert.equal(Exit.isFailure(noDossier), true);
+});
+
+test("the analyst's edit not written yet is on disk before the session's next tool call", async (t) => {
+  const { sessions, store, files, researchFolder } = await setUp({
+    script: [{ tool: "Bash", input: { command: "cat dossiers/MICB/notes/2026-12-08-capital.md" }, output: "" }],
+  });
+  t.after(() => sessions.close());
+  const path = "notes/2026-12-08-capital.md";
+  mkdirSync(join(researchFolder, "dossiers", "MICB", "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers", "MICB", path), capitalNote);
+  files.sync();
+  const at = capitalNote.indexOf("None found.") + "None found.".length;
+  store.editFile("MICB", path, store.fileHeads("MICB", path)!, [{ from: at, to: at, insert: " Checked the call notes." }], { _tag: "Analyst" });
+  files.edited("MICB", path);
+  const id = await start(sessions);
+  await statusIs(sessions, id, "finished");
+  assert.match(readFileSync(join(researchFolder, "dossiers", "MICB", path), "utf8"), /None found\.<!-- analyst [\d-]+ --> Checked the call notes\./);
 });
