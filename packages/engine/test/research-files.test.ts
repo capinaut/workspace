@@ -124,6 +124,7 @@ test("analyst edits write marked, ignore read-back, strip harness markers, and m
   assert.equal(a.store.fileText("MICB", note), "Margins held. Mostly.\nCapital is adequate.\n");
   await until(() => a.read(key).includes("Mostly"));
   assert.match(a.read(key), /^Margins held\.<!-- analyst \d{4}-\d{2}-\d{2} --> Mostly\.<!-- \/analyst -->\nCapital is adequate\.\n$/);
+  a.files.close();
   await a.store.close();
 
   const b = await setUp();
@@ -135,6 +136,7 @@ test("analyst edits write marked, ignore read-back, strip harness markers, and m
   b.files.flush("MICB");
   assert.equal(b.store.fileText("MICB", note), "ONE\ntwo\nthree\n");
   assert.match(b.read(key), /ONE<!-- \/analyst -->\ntwo\nthree\n$/);
+  b.files.close();
   await b.store.close();
 });
 
@@ -155,6 +157,7 @@ test("a state file that can't be saved leaves memory, the file, and the note as 
   env.files.flush();
   assert.match(env.read(key), /three/);
   assert.equal(JSON.parse(readFileSync(stateFile, "utf8"))[key].writing, undefined);
+  env.files.close();
   await env.store.close();
 });
 
@@ -175,6 +178,7 @@ test("a disk edit merged while the state file can't be saved is merged once", as
   await until(() => env.read(key).includes("A "));
   assert.equal(env.store.fileText("MICB", note), "A one\ntwo\n");
   assert.equal(env.read(key).split("two").length, 2);
+  env.files.close();
   await env.store.close();
 });
 
@@ -188,11 +192,13 @@ test("a disk edit isn't merged twice across a restart when the state file was be
   a.write(key, "one\ntwo\n");
   a.files.sync();
   a.files.flush();
+  a.files.close();
   await a.store.close();
   rmSync(`${stateA}.tmp`, { recursive: true });
   const a2 = await setUp({ researchFolder: a.researchFolder, dataDir: a.dataDir });
   a2.files.sync();
   assert.equal(a2.store.fileText("MICB", note), "one\ntwo\n");
+  a2.files.close();
   await a2.store.close();
 
   // The state file is older than the store (restored, or a save lost): the store already has the text.
@@ -203,11 +209,13 @@ test("a disk edit isn't merged twice across a restart when the state file was be
   const old = readFileSync(stateB, "utf8");
   b.write(key, "one\ntwo\n");
   b.files.sync();
+  b.files.close();
   await b.store.close();
   writeFileSync(stateB, old);
   const b2 = await setUp({ researchFolder: b.researchFolder, dataDir: b.dataDir });
   b2.files.sync();
   assert.equal(b2.store.fileText("MICB", note), "one\ntwo\n");
+  b2.files.close();
   await b2.store.close();
 });
 
@@ -222,10 +230,12 @@ test("disk changes that waited for the state file come in once it saves, without
   env.files.sync();
   assert.equal(env.store.fileText("MICB", note), "one\n");
   assert.equal(env.store.fileText("MICB", "notes/new.md"), undefined);
+  assert.equal(env.files.flush("MICB"), true); // no edits pending: tool calls aren't refused
   rmSync(`${stateFile}.tmp`, { recursive: true });
   await until(() => env.store.fileText("MICB", "notes/new.md") !== undefined);
   assert.equal(env.store.fileText("MICB", note), "one\ntwo\n");
   assert.equal(env.store.fileText("MICB", "notes/new.md"), "fresh\n");
+  env.files.close();
   await env.store.close();
 });
 
@@ -246,6 +256,7 @@ const restart = async (
     // Stopped before the rename: the temp file is still there.
     if (beforeRename) writeFileSync(join(first.researchFolder, "dossiers", `${key}.capinaut-write`), "half-written");
   });
+  first.files.close();
   await first.store.close();
   const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
   again.files.sync();
@@ -322,6 +333,7 @@ for (const [name, initial, setup, check] of recoveryCases) {
   test(`crash recovery: ${name}`, async () => {
     const env = await restart(initial, setup);
     await check(env);
+    env.files.close();
     await env.store.close();
   });
 }

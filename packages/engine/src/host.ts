@@ -312,6 +312,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       await sessions.close();
       // A session's last write may have merged with edits not on disk yet.
       researchFiles.flush();
+      researchFiles.close();
       await store.close();
       await dataProviders?.close();
     },

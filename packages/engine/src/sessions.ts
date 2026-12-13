@@ -720,7 +720,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             message: `The analyst declined this${answer.reason ? `: ${answer.reason}` : "."}`,
           });
           text = need._tag === "Approval" ? `Declined: ${need.summary}${reason}` : `Declined to answer${reason}`;
-        } else if (options.beforeTool?.(record.dossierId) === false) {
+        } else if (options.beforeTool?.(record.dossierId) === false && need._tag === "Approval") {
+          // Only a tool call reads files; answers to a question still go through.
           state.run.decide(need.requestId, { allow: false, message: UNWRITTEN });
           text = `Allowed, but not run: ${UNWRITTEN}`;
         } else {
