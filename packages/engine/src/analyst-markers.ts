@@ -11,7 +11,10 @@ import type { AuthorshipRange } from "@capinaut/contracts";
 // citation mark, link or code span (a mark inside a passage belongs to it).
 // A footnote definition, and a fenced block, is wrapped whole, with the
 // markers on their own lines. In a table, markers go inside cells, and never
-// on the row under the header, so the table stays a table.
+// on the row under the header, so the table stays a table. A marker never
+// starts a line of text, where other Markdown readers would take the line
+// for HTML: at a paragraph's start it has a line of its own, and further in,
+// it ends the line before.
 
 const OPEN = (date: string) => `<!-- analyst ${date} -->`;
 const CLOSE = "<!-- /analyst -->";
@@ -103,17 +106,19 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
 
   const inserts: Array<Insert> = [];
   const lines = linesOf(text, bodyStart);
+  // Marker lines end as the file's lines do.
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const covered: Array<boolean> = new Array(text.length).fill(false);
 
   // Whole blocks: one pair of own-line markers around each run of adjacent analyst blocks.
   let open: { start: number; end: number; date: string } | undefined;
   const closeBlock = () => {
     if (open === undefined) return;
-    inserts.push({ at: open.start, text: `${OPEN(open.date)}\n`, closing: false });
+    inserts.push({ at: open.start, text: `${OPEN(open.date)}${eol}`, closing: false });
     inserts.push(
       text[open.end - 1] === "\n"
-        ? { at: open.end, text: `${CLOSE}\n`, closing: true }
-        : { at: open.end, text: `\n${CLOSE}`, closing: true },
+        ? { at: open.end, text: `${CLOSE}${eol}`, closing: true }
+        : { at: open.end, text: `${eol}${CLOSE}`, closing: true },
     );
     open = undefined;
   };
@@ -133,9 +138,18 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
   }
   closeBlock();
 
+  // Table rows: those starting with a pipe, and a GFM table's header, delimiter and rows without one.
+  const tables = new Set<number>();
+  lines.forEach((line, i) => {
+    if (tableRow.test(line.text)) tables.add(i);
+    if (i === 0 || !line.text.includes("|") || !delimiterRow.test(line.text) || !lines[i - 1]!.text.includes("|")) return;
+    tables.add(i - 1);
+    for (let j = i; j < lines.length && lines[j]!.text.includes("|"); j++) tables.add(j);
+  });
+
   // Inline passages: per line, so a marker never spans a block boundary.
-  for (const line of lines) {
-    const table = tableRow.test(line.text);
+  for (const [index, line] of lines.entries()) {
+    const table = tables.has(index);
     if (table && delimiterRow.test(line.text)) continue;
     const lineEnd = line.start + line.text.length;
     const spans = [...line.text.matchAll(atomic)].map((m) => ({ from: line.start + m.index, to: line.start + m.index + m[0].length }));
@@ -169,7 +183,20 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
       i = j;
     }
     for (const segment of segments) {
-      inserts.push({ at: segment.from, text: OPEN(latest(segment.from, segment.to)!), closing: false });
+      const opening = OPEN(latest(segment.from, segment.to)!);
+      if (segment.from > line.start) inserts.push({ at: segment.from, text: opening, closing: false });
+      // A row of a table without outer pipes can't start with a marker, nor follow a marker line,
+      // and stay a table: its first cell goes unmarked (version history still has it).
+      else if (table) continue;
+      else {
+        // A line starting with `<!--` is an HTML block to other Markdown readers, and its
+        // Markdown isn't rendered. Inside a paragraph the marker ends the line before;
+        // at a paragraph's start it gets a line of its own.
+        const before = lines[index - 1];
+        const inParagraph = before !== undefined && !covered[before.start] && !tables.has(index - 1) && /^[ \t]*[^\s#]/.test(before.text) && !fenceLine.test(before.text);
+        if (inParagraph) inserts.push({ at: before.start + before.text.length, text: opening, closing: false });
+        else inserts.push({ at: line.start, text: `${opening}${eol}`, closing: false });
+      }
       inserts.push({ at: segment.to, text: CLOSE, closing: true });
     }
   }

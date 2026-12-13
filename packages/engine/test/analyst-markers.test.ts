@@ -40,7 +40,7 @@ test("a citation mark inside a passage belongs to it; a marker never splits one"
   assert.equal(render("CET1 was 18.2%.[^«s2»]\n"), "CET1 was 18.2%.<!-- analyst 2026-12-13 -->[^s2]<!-- /analyst -->\n");
   assert.equal(
     render("«Fees grew 9%.[^»s3]\n"),
-    "<!-- analyst 2026-12-13 -->Fees grew 9%.[^s3]<!-- /analyst -->\n",
+    "<!-- analyst 2026-12-13 -->\nFees grew 9%.[^s3]<!-- /analyst -->\n",
   );
 });
 
@@ -65,7 +65,20 @@ test("a definition on the last line, with no newline after it, round-trips", () 
 
 test("the front matter is never marked", () => {
   const out = render("---\nkind: note\n«status: draft»\n---\n# T\n«Body.»\n", "---\nkind: note\nstatus: draft\n---\n".length);
-  assert.equal(out, "---\nkind: note\nstatus: draft\n---\n# T\n<!-- analyst 2026-12-13 -->Body.<!-- /analyst -->\n");
+  assert.equal(out, "---\nkind: note\nstatus: draft\n---\n# T\n<!-- analyst 2026-12-13 -->\nBody.<!-- /analyst -->\n");
+});
+
+test("a marker never starts a line of text, which other Markdown readers would take for HTML", () => {
+  // Inside a paragraph: the marker ends the line before.
+  assert.equal(
+    render("Agent text.\n«My **bold** line.»\nMore agent.\n"),
+    "Agent text.<!-- analyst 2026-12-13 -->\nMy **bold** line.<!-- /analyst -->\nMore agent.\n",
+  );
+  // At a paragraph's start: a line of its own.
+  assert.equal(
+    render("Agent text.\n\n«My **bold** line.»\n"),
+    "Agent text.\n\n<!-- analyst 2026-12-13 -->\nMy **bold** line.<!-- /analyst -->\n",
+  );
 });
 
 test("whitespace alone isn't a passage", () => {
@@ -89,8 +102,12 @@ test("in a table the markers go inside cells, and the row under the header has n
   );
   // One cell the analyst changed, in the agent's table.
   assert.equal(render("| a | b |\n|---|---|\n| 1 | «20» |\n"), `| a | b |\n|---|---|\n| 1 | ${A}20${Z} |\n`);
+  // Without the outer pipes, still a table; a row's first cell can't be marked and keep it one.
+  assert.equal(render("«a | b\n--- | ---\n1 | 2»\n"), `a | ${A}b${Z}\n--- | ---\n1 | ${A}2${Z}\n`);
 });
 
 test("a line ending in \\r\\n keeps its \\r outside the passage", () => {
-  assert.equal(render("one\r\n«two\r\n»three\r\n"), "one\r\n<!-- analyst 2026-12-13 -->two<!-- /analyst -->\r\nthree\r\n");
+  assert.equal(render("one\r\n«two\r\n»three\r\n"), "one<!-- analyst 2026-12-13 -->\r\ntwo<!-- /analyst -->\r\nthree\r\n");
+  // Marker lines end in \r\n too.
+  assert.equal(render("one\r\n\r\n«two»\r\n"), "one\r\n\r\n<!-- analyst 2026-12-13 -->\r\ntwo<!-- /analyst -->\r\n");
 });

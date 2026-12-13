@@ -116,6 +116,55 @@ export const rebaseChanges = (remote: ReadonlyArray<TextChange>, local: Readonly
   return out;
 };
 
+/**
+ * An editor like CodeMirror keeps `\n` line breaks only. A note written with
+ * `\r\n` is shown with `\n` and sent back with `\r\n`; offsets, changes and
+ * authorship from the Host are moved to the editor's text.
+ */
+export interface LineBreaks {
+  readonly toEditor: (text: string) => string;
+  readonly toHost: (text: string) => string;
+  /** `changes` to the Host's `text`, as changes to the editor's. */
+  readonly editorChanges: (text: string, changes: ReadonlyArray<TextChange>) => Array<TextChange>;
+  /** Ranges over the Host's `text`, as ranges over the editor's. */
+  readonly editorRanges: <R extends { readonly from: number; readonly to: number }>(text: string, ranges: ReadonlyArray<R>) => Array<R>;
+}
+
+/** The line breaks of a note as the Host has it: `\r\n` if it has any. */
+export const lineBreaksOf = (text: string): LineBreaks => {
+  if (!text.includes("\r\n")) {
+    return { toEditor: (t) => t, toHost: (t) => t, editorChanges: (_, c) => [...c], editorRanges: (_, r) => [...r] };
+  }
+  /** Maps offsets into `text`: each `\r` of a `\r\n` before the offset is one character fewer. */
+  const offsets = (text: string) => {
+    const returns: Array<number> = [];
+    for (let i = text.indexOf("\r\n"); i >= 0; i = text.indexOf("\r\n", i + 2)) returns.push(i);
+    return (offset: number) => {
+      let lo = 0;
+      let hi = returns.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (returns[mid]! < offset) lo = mid + 1;
+        else hi = mid;
+      }
+      return offset - lo;
+    };
+  };
+  const toEditor = (t: string) => t.replace(/\r\n/g, "\n");
+  return {
+    toEditor,
+    toHost: (t) => t.replace(/\r?\n/g, "\r\n"),
+    editorChanges: (text, changes) => {
+      const at = offsets(text);
+      return changes.map((c) => ({ from: at(c.from), to: at(c.to), insert: toEditor(c.insert) }));
+    },
+    editorRanges: (text, ranges) => {
+      const at = offsets(text);
+      return ranges.map((r) => ({ ...r, from: at(r.from), to: at(r.to) }));
+    },
+  };
+};
+
 /** What the Host has of a note, as far as editing goes. */
 export interface NoteState {
   readonly text: string;
@@ -176,7 +225,8 @@ export const makeNoteSync = (options: NoteSyncOptions): NoteSync => {
   const setSaveState = (next: NoteSaveState) => {
     if (next._tag === saveState._tag) return;
     saveState = next;
-    options.onSaveState?.(next);
+    // A closed editor's last batch still lands, but says nothing to the next editor.
+    if (!closed) options.onSaveState?.(next);
   };
   const settle = () => {
     if (saveState._tag !== "Refused") setSaveState(local === confirmed.text && inFlight === undefined ? { _tag: "Saved" } : { _tag: "Saving" });
@@ -219,7 +269,8 @@ export const makeNoteSync = (options: NoteSyncOptions): NoteSync => {
   };
 
   const sendNow = () => {
-    if (inFlight !== undefined || local === confirmed.text) return settle();
+    // After a refusal nothing more is sent: the same edit would be refused again.
+    if (inFlight !== undefined || saveState._tag === "Refused" || local === confirmed.text) return settle();
     inFlight = { text: local, requestId: newRequestId(), changes: diffChanges(confirmed.text, local) };
     setSaveState({ _tag: "Saving" });
     transmit();

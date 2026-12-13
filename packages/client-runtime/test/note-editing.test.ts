@@ -4,6 +4,7 @@ import type { TextChange } from "@capinaut/contracts";
 import {
   applyChanges,
   diffChanges,
+  lineBreaksOf,
   makeNoteSync,
   rebaseChanges,
   type NoteState,
@@ -181,11 +182,12 @@ test("closing the editor still sends what was typed last", async () => {
   assert.equal(host.current().text, "one two\n");
 });
 
-test("an edit the Host refuses leaves the editor marked unsaved", async () => {
+test("an edit the Host refuses leaves the editor marked unsaved, and closing doesn't send it again", async () => {
   let state = "";
+  let sends = 0;
   const sync = makeNoteSync({
     start: { text: "a", version: ["v0"], revision: 1 },
-    send: async () => ({ ok: false, error: { _tag: "NoteEditRefused", reason: "unknownVersion" } }),
+    send: async () => (sends++, { ok: false, error: { _tag: "NoteEditRefused", reason: "unknownVersion" } }),
     onRemote: () => {},
     onSaveState: (s) => (state = s._tag === "Refused" ? `Refused:${s.reason}` : s._tag),
     delayMs: 1,
@@ -193,4 +195,41 @@ test("an edit the Host refuses leaves the editor marked unsaved", async () => {
   sync.edited("ab");
   await settle();
   assert.equal(state, "Refused:unknownVersion");
+  sync.edited("abc");
+  sync.close();
+  await settle();
+  assert.equal(sends, 1);
+});
+
+test("a closed editor's last batch says nothing to the editor opened after it", async () => {
+  const states: Array<string> = [];
+  let answer: (result: SendResult) => void = () => {};
+  const sync = makeNoteSync({
+    start: { text: "a", version: ["v0"], revision: 1 },
+    send: () => new Promise((resolve) => (answer = resolve)),
+    onRemote: () => {},
+    onSaveState: (s) => states.push(s._tag),
+    delayMs: 1,
+  });
+  sync.edited("ab");
+  await settle();
+  sync.close();
+  answer({ ok: true, value: { version: ["v1"], revision: 2 } });
+  await settle();
+  assert.deepEqual(states, ["Saving"]);
+});
+
+test("a note with \\r\\n line breaks is edited with \\n and sent back with \\r\\n", () => {
+  const host = "---\r\nkind: note\r\n---\r\n# Title\r\nBody\r\n";
+  const breaks = lineBreaksOf(host);
+  const shown = breaks.toEditor(host);
+  assert.equal(shown, "---\nkind: note\n---\n# Title\nBody\n");
+  assert.equal(breaks.toHost(shown.replace("Body", "Body, edited")), host.replace("Body", "Body, edited"));
+  // "Body" at 31 in the Host's text is at 27 in the editor's.
+  const at = host.indexOf("Body");
+  assert.deepEqual(breaks.editorChanges(host, [{ from: at, to: at + 4, insert: "Text\r\nMore" }]), [{ from: 27, to: 31, insert: "Text\nMore" }]);
+  assert.deepEqual(breaks.editorRanges(host, [{ from: at, to: host.length }]), [{ from: 27, to: shown.length }]);
+  // A note with \n only is left as it is.
+  const plain = lineBreaksOf("a\nb\n");
+  assert.equal(plain.toHost("a\nb\nc\n"), "a\nb\nc\n");
 });

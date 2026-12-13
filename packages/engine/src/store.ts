@@ -157,6 +157,17 @@ export interface Replay {
   readonly ranges: ReadonlyArray<AuthorshipRange>;
 }
 
+/** `count` characters owned by `index` at `at`, without spreading a long paste onto the stack. */
+const insertOwners = (owners: Array<number>, at: number, count: number, index: number) => {
+  if (count < 10_000) {
+    owners.splice(at, 0, ...new Array<number>(count).fill(index));
+    return;
+  }
+  const after = owners.splice(at);
+  for (let i = 0; i < count; i++) owners.push(index);
+  for (const owner of after) owners.push(owner);
+};
+
 /** Consecutive changes by the same author this close together are replayed as one. */
 const REPLAY_GROUP_SECONDS = 300;
 
@@ -181,9 +192,9 @@ export const replayAuthorship = (doc: Automerge.Doc<FileDoc>, from?: Replay): Re
           if (patch.path[0] !== "text") continue;
           if (patch.action === "put" && patch.path.length === 1) {
             owners.length = 0;
-            owners.push(...new Array<number>(String(patch.value).length).fill(index));
+            insertOwners(owners, 0, String(patch.value).length, index);
           } else if (patch.action === "splice") {
-            owners.splice(patch.path[1] as number, 0, ...new Array<number>(patch.value.length).fill(index));
+            insertOwners(owners, patch.path[1] as number, patch.value.length, index);
           } else if (patch.action === "del" && patch.path.length === 2) {
             owners.splice(patch.path[1] as number, patch.length ?? 1);
           }
@@ -203,9 +214,9 @@ export const replayAuthorship = (doc: Automerge.Doc<FileDoc>, from?: Replay): Re
     // The empty change that creates a document carries no message: nobody's.
     // Who, without the request id: one author's edits group together.
     const who = change.message ? authorMessage(authorFrom(change.message)) : "";
-    if (group !== undefined && group.who === who && change.time - group.first <= REPLAY_GROUP_SECONDS) {
+    if (group !== undefined && group.who === who && Math.abs(change.time - group.first) <= REPLAY_GROUP_SECONDS) {
       group.raws.push(raw);
-      group.last = change.time;
+      group.last = Math.max(group.last, change.time);
     } else {
       flush();
       group = { raws: [raw], who, first: change.time, last: change.time };

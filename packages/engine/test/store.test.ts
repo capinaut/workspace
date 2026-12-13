@@ -233,3 +233,19 @@ test("a malformed version is unknown, not an error", async () => {
   assert.equal(store.fileTextAt("MICB", "notes/x.md", ["not-hex"]), undefined);
   await store.close();
 });
+
+test("a very long file's authorship is replayed", async () => {
+  const store = await openStore(tempDir());
+  store.createDossier(micb, { deviceId: "d" });
+  store.writeFile("MICB", "notes/x.md", "x".repeat(200_000), { _tag: "Disk" });
+  const base = store.fileHeads("MICB", "notes/x.md")!;
+  store.editFile("MICB", "notes/x.md", base, [{ from: 0, to: 0, insert: "y".repeat(150_000) }], { _tag: "Analyst" });
+  assert.deepEqual(
+    store.authorship("MICB", "notes/x.md").map((r) => [r.from, r.to, r.author._tag]),
+    [
+      [0, 150_000, "Analyst"],
+      [150_000, 350_000, "Disk"],
+    ],
+  );
+  await store.close();
+});

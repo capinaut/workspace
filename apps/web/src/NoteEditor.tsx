@@ -26,7 +26,7 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { makeNoteSync, marginMark, type NoteSaveState, type NoteSync } from "@capinaut/client-runtime";
+import { type LineBreaks, lineBreaksOf, makeNoteSync, marginMark, type NoteSaveState, type NoteSync } from "@capinaut/client-runtime";
 import type { AuthorshipRange, Citation, NoteView } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
@@ -44,7 +44,7 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
   const status = useSyncExternalStore(connection.subscribe, connection.getSnapshot).status;
   const connected = status === "connected";
   const parent = useRef<HTMLDivElement>(null);
-  const editor = useRef<{ view: EditorView; sync: NoteSync } | undefined>(undefined);
+  const editor = useRef<{ view: EditorView; sync: NoteSync; breaks: LineBreaks } | undefined>(undefined);
   const [saveState, setSaveState] = useState<NoteSaveState>({ _tag: "Saved" });
   // Reloading after a refusal starts a new editor from the latest view.
   const [opened, setOpened] = useState(0);
@@ -59,19 +59,22 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
     if (element === null) return;
     const note = latest.current;
     setSaveState({ _tag: "Saved" });
+    // CodeMirror keeps `\n` only; a note with `\r\n` goes back to the Host with them.
+    const breaks = lineBreaksOf(note.text);
+    const text = breaks.toEditor(note.text);
     const view: EditorView = new EditorView({
       parent: element,
       state: EditorState.create({
-        doc: note.text,
+        doc: text,
         // The cursor starts in the body, never in the front matter.
-        selection: EditorSelection.cursor(bodyStartOf(note.text)),
+        selection: EditorSelection.cursor(bodyStartOf(text)),
         extensions: [
           noteEditing({ onDone: () => done.current() }),
           citationField.init(() => citationInfo(note.citations)),
-          authorshipField.init(() => note.authorship),
+          authorshipField.init(() => breaks.editorRanges(note.text, note.authorship)),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(remoteEdit))) {
-              sync.edited(update.state.doc.toString());
+              sync.edited(breaks.toHost(update.state.doc.toString()));
             }
           }),
         ],
@@ -82,17 +85,23 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
       send: ({ requestId, base, changes }) => connection.editNote({ requestId, dossierId: note.dossierId, path: note.path, base, changes }),
       onRemote: (changes) => {
         view.dispatch({
-          changes: changes.map((c) => ({ from: c.from, to: c.to, insert: c.insert })),
+          changes: breaks.editorChanges(breaks.toHost(view.state.doc.toString()), changes),
           annotations: [remoteEdit.of(true), Transaction.addToHistory.of(false)],
           // The front matter guard is for typing; a change from elsewhere lands wherever it is.
           filter: false,
         });
+        // Front matter that arrived from elsewhere: the cursor moves out of it.
+        const end = view.state.field(frontMatterField).end;
+        if (view.state.selection.ranges.some((r) => r.from < end)) view.dispatch({ selection: clampToBody(view.state.selection, end) });
         // Caught up with a view that came while an edit was out: its margin marks are the Host's.
-        if (view.state.doc.toString() === latest.current.text) view.dispatch({ effects: setAuthorship.of(latest.current.authorship) });
+        const current = latest.current;
+        if (breaks.toHost(view.state.doc.toString()) === current.text) {
+          view.dispatch({ effects: setAuthorship.of(breaks.editorRanges(current.text, current.authorship)) });
+        }
       },
       onSaveState: setSaveState,
     });
-    editor.current = { view, sync };
+    editor.current = { view, sync, breaks };
     view.focus();
     return () => {
       sync.close();
@@ -108,7 +117,9 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
     if (current === undefined) return;
     current.sync.received({ text: note.text, version: note.version, revision: note.revision });
     const effects: Array<StateEffect<unknown>> = [setCitations.of(citationInfo(note.citations))];
-    if (current.view.state.doc.toString() === note.text) effects.push(setAuthorship.of(note.authorship));
+    if (current.breaks.toHost(current.view.state.doc.toString()) === note.text) {
+      effects.push(setAuthorship.of(current.breaks.editorRanges(note.text, note.authorship)));
+    }
     current.view.dispatch({ effects });
   }, [note]);
 
@@ -249,21 +260,33 @@ const noteEditing = ({ onDone }: { onDone: () => void }) => [
     const end = tr.startState.field(frontMatterField).end;
     return end > 0 ? [0, end] : true;
   }),
+  // A note that is front matter only, with no line break after it: typing starts a line.
+  EditorState.transactionFilter.of((tr) => {
+    const end = tr.startState.field(frontMatterField).end;
+    const doc = tr.startState.doc;
+    if (!tr.docChanged || end === 0 || end !== doc.length || doc.sliceString(end - 1) === "\n") return tr;
+    let typedThere = false;
+    tr.changes.iterChangedRanges((from) => (typedThere ||= from === end));
+    return typedThere ? [tr, { changes: { from: end, insert: "\n" }, sequential: true }] : tr;
+  }),
   // Nor is it selected: Select all, the toolbar and the arrows stay in the body.
   EditorState.transactionFilter.of((tr) => {
     if (tr.selection === undefined) return tr;
     const end = tr.state.field(frontMatterField).end;
     if (end === 0 || tr.selection.ranges.every((r) => r.from >= end)) return tr;
-    const clamped = EditorSelection.create(
-      tr.selection.ranges.map((r) => EditorSelection.range(Math.max(r.anchor, end), Math.max(r.head, end))),
-      tr.selection.mainIndex,
-    );
-    return [tr, { selection: clamped, sequential: true }];
+    return [tr, { selection: clampToBody(tr.selection, end), sequential: true }];
   }),
   livePreview,
   EditorView.atomicRanges.of((view) => view.plugin(livePreview)?.atomic ?? Decoration.none),
   authorshipGutter,
 ];
+
+/** The selection, with any part in the front matter moved to the body's start. */
+const clampToBody = (selection: EditorSelection, end: number) =>
+  EditorSelection.create(
+    selection.ranges.map((r) => EditorSelection.range(Math.max(r.anchor, end), Math.max(r.head, end))),
+    selection.mainIndex,
+  );
 
 const markdownStyle = HighlightStyle.define([
   { tag: tags.strong, fontWeight: "600" },

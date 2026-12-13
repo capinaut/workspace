@@ -30,9 +30,11 @@ export {
 export {
   applyChanges,
   diffChanges,
+  lineBreaksOf,
   makeNoteSync,
   mapOffset,
   rebaseChanges,
+  type LineBreaks,
   type NoteSaveState,
   type NoteState,
   type NoteSync,

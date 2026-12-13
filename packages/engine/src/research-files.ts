@@ -112,7 +112,10 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const entry = diskVersions.get(key);
     // The Host stopped mid-write: the file holds the version being written, or the one before.
     if (entry?.writing !== undefined && store.fileTextAt(dossierId, path, entry.writing) === text) setDiskVersion(key, entry.writing);
-    const known = diskVersions.get(key)?.version;
+    // The store saves a moment after an edit: a version written just before a crash may not be in it.
+    // Then the file may hold edits the store lost, and is compared with the store's text as it is.
+    const lost = entry?.writing !== undefined && store.fileTextAt(dossierId, path, entry.writing) === undefined;
+    const known = lost ? undefined : diskVersions.get(key)?.version;
     const heads = store.fileHeads(dossierId, path);
     const atDisk =
       known === undefined ? undefined : sameHeads(known, heads) ? store.fileText(dossierId, path) : store.fileTextAt(dossierId, path, known);
@@ -156,6 +159,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       writeFileSync(temp, renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart));
       diskVersions.set(key, { version: known, writing: heads });
       saveState();
+      // A save by another program between the merge above and this rename is overwritten;
+      // the window is the time a write takes, and the edits stay in version history.
       renameSync(temp, full);
       setDiskVersion(key, heads);
     } catch (error) {

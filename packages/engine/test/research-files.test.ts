@@ -168,7 +168,7 @@ test("an edit not written before the Host stopped goes out after a restart; disk
   again.files.sync();
   assert.equal(again.store.fileText("MICB", note), "one\ntwo\nthree\n");
   await until(() => again.read(`MICB/${note}`).includes("three"));
-  assert.match(again.read(`MICB/${note}`), /^one\ntwo\n<!-- analyst [\d-]+ -->three<!-- \/analyst -->\n$/);
+  assert.match(again.read(`MICB/${note}`), /^one\ntwo<!-- analyst [\d-]+ -->\nthree<!-- \/analyst -->\n$/);
   await again.store.close();
 });
 
@@ -213,5 +213,23 @@ test("a Host stopped before the rename keeps the disk version it had", async () 
   // The file still has the old text: nothing changed on disk, and the edit goes out again.
   assert.equal(again.store.fileText("MICB", note), "one\ntwo\nthree\n");
   await until(() => again.read(key).includes("three"));
+  await again.store.close();
+});
+
+test("a write the store lost in a crash comes back from the file once, not twice", async () => {
+  const first = await setUp({ writeDelayMs: 60_000 });
+  first.write(`MICB/${note}`, "Margins held.\n");
+  first.files.sync();
+  const key = `MICB/${note}`;
+  const known = first.store.fileHeads("MICB", note)!;
+  first.store.editFile("MICB", note, known, [{ from: 13, to: 13, insert: " Mostly" }], analyst);
+  // The file was written with a later edit the store didn't save before the Host stopped.
+  writeFileSync(join(first.researchFolder, "dossiers", key), "Margins held. Mostly on pricing.\n");
+  writeFileSync(join(first.dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: known, writing: ["ab".repeat(32)] } }));
+  await first.store.close();
+
+  const again = await setUp({ researchFolder: first.researchFolder, dataDir: first.dataDir });
+  again.files.sync();
+  assert.equal(again.store.fileText("MICB", note), "Margins held. Mostly on pricing.\n");
   await again.store.close();
 });

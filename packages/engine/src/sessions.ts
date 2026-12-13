@@ -445,8 +445,9 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         add(record, { _tag: "Text", at: at(), text: event.text });
         break;
       case "before-tool":
+        // Nothing in the session changes.
         options.beforeTool?.(record.dossierId);
-        break;
+        return;
       case "tool-start":
         add(record, { _tag: "Tool", at: at(), id: event.id, name: event.name, summary: toolSummary(event.name, event.input), status: "running" });
         break;

@@ -258,8 +258,11 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
       const m = record(message);
       // The PreToolUse hook: the tool call waits until the Host has handled it.
       if (m["type"] === "control_request" && record(m["request"])["subtype"] === "hook_callback") {
-        if (record(m["request"])["callback_id"] === BEFORE_TOOL) run.onEvent({ type: "before-tool" });
-        write({ type: "control_response", response: { subtype: "success", request_id: m["request_id"], response: {} } });
+        try {
+          if (record(m["request"])["callback_id"] === BEFORE_TOOL) run.onEvent({ type: "before-tool" });
+        } finally {
+          write({ type: "control_response", response: { subtype: "success", request_id: m["request_id"], response: {} } });
+        }
         return;
       }
       // Control requests the Host doesn't handle get an answer, so `claude` doesn't wait.
