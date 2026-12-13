@@ -169,12 +169,46 @@ test("a disk edit merged while the state file can't be saved is merged once", as
   env.write(key, "one\ntwo\n");
   env.files.sync();
   await new Promise((r) => setTimeout(r, 200)); // the pending write keeps retrying
-  assert.equal(env.store.fileText("MICB", note), "A one\ntwo\n");
+  assert.equal(env.store.fileText("MICB", note), "A one\n"); // the merge waits for the state file
+  assert.equal(env.read(key), "one\ntwo\n");
   rmSync(`${stateFile}.tmp`, { recursive: true });
   await until(() => env.read(key).includes("A "));
   assert.equal(env.store.fileText("MICB", note), "A one\ntwo\n");
   assert.equal(env.read(key).split("two").length, 2);
   await env.store.close();
+});
+
+test("a disk edit isn't merged twice across a restart when the state file was behind", async () => {
+  // The state file can't be saved: the merge waits, and happens once after the restart.
+  const a = await setUp();
+  const stateA = join(a.dataDir, "disk-versions.json");
+  a.write(key, "one\n");
+  a.files.sync();
+  mkdirSync(`${stateA}.tmp`);
+  a.write(key, "one\ntwo\n");
+  a.files.sync();
+  a.files.flush();
+  await a.store.close();
+  rmSync(`${stateA}.tmp`, { recursive: true });
+  const a2 = await setUp({ researchFolder: a.researchFolder, dataDir: a.dataDir });
+  a2.files.sync();
+  assert.equal(a2.store.fileText("MICB", note), "one\ntwo\n");
+  await a2.store.close();
+
+  // The state file is older than the store (restored, or a save lost): the store already has the text.
+  const b = await setUp();
+  const stateB = join(b.dataDir, "disk-versions.json");
+  b.write(key, "one\n");
+  b.files.sync();
+  const old = readFileSync(stateB, "utf8");
+  b.write(key, "one\ntwo\n");
+  b.files.sync();
+  await b.store.close();
+  writeFileSync(stateB, old);
+  const b2 = await setUp({ researchFolder: b.researchFolder, dataDir: b.dataDir });
+  b2.files.sync();
+  assert.equal(b2.store.fileText("MICB", note), "one\ntwo\n");
+  await b2.store.close();
 });
 
 const restart = async (

@@ -257,14 +257,15 @@ export const openStore = async (dataDir: string): Promise<Store> => {
     // Not `changeAt`: on a document loaded from storage, Automerge 3.5 can leave its in-memory
     // text wrong after it (saved bytes are right). Make the change on a copy at `base`, then apply
     // it. The copy is freed (WASM memory isn't collected); each copy adds an actor to the document.
-    const fork = Automerge.change(Automerge.clone(Automerge.view(handle.doc(), [...base])), options, fn);
+    const copy = Automerge.clone(Automerge.view(handle.doc(), [...base]));
     try {
+      const fork = Automerge.change(copy, options, fn);
       const change = Automerge.getLastLocalChange(fork);
       if (change === undefined) return base;
       handle.update((d) => Automerge.applyChanges(d, [change])[0]);
       return Automerge.getHeads(fork);
     } finally {
-      Automerge.free(fork);
+      Automerge.free(copy); // the same WASM document as `fork`
     }
   };
 

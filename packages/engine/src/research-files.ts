@@ -74,6 +74,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   };
   const setDiskVersion = (key: string, heads: ReadonlyArray<string> | undefined) => {
     const entry = diskVersions.get(key);
+    if (entry === undefined && heads === undefined) return;
     if (!entry?.writing && sameHeads(entry?.version, heads)) return;
     if (heads === undefined) diskVersions.delete(key);
     else diskVersions.set(key, { version: heads });
@@ -134,7 +135,12 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       return true;
     }
     if (atDisk !== text) {
-      setDiskVersion(key, store.writeFileAt(dossierId, path, known!, text, options.attribute(dossierId, path, mtime), mtime));
+      if (current === text) setDiskVersion(key, heads); // already merged, e.g. before a state save failed
+      else {
+        // A state file that can't be saved stops the merge here, so it can't be merged twice.
+        saveState();
+        setDiskVersion(key, store.writeFileAt(dossierId, path, known!, text, options.attribute(dossierId, path, mtime), mtime));
+      }
     }
     // Marker-only disk changes aren't rewritten immediately (to avoid breaking a running session's Edit); pending edits go out.
     if (allowSchedule && !sameHeads(diskVersions.get(key)?.version, store.fileHeads(dossierId, path)) && !writes.has(key)) {
@@ -161,6 +167,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
         saveState();
       } catch (error) {
         diskVersions.set(key, { version: known });
+        unsaved = false; // memory is back to what the file has
         throw error;
       }
       renameSync(temp, full);
@@ -174,6 +181,13 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   };
 
   const flushWrites = (dossierId?: string) => {
+    if (unsaved) {
+      try {
+        saveState();
+      } catch (error) {
+        options.onWriteError?.(options.stateFile!, error);
+      }
+    }
     for (const e of [...writes.values()]) if (dossierId === undefined || e.dossierId === dossierId) writeOut(e.dossierId, e.path);
   };
 
@@ -191,9 +205,13 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       if (present.includes(path)) continue;
       const key = `${dossierId}/${path}`;
       cancelWrite(key);
-      store.removeFile(dossierId, path, options.attribute(dossierId, path, new Date()));
-      setDiskVersion(key, undefined);
       removeTemp(join(dossiersDir, dossierId, path));
+      try {
+        store.removeFile(dossierId, path, options.attribute(dossierId, path, new Date()));
+        setDiskVersion(key, undefined);
+      } catch (error) {
+        options.onWriteError?.(join(dossiersDir, dossierId, path), error);
+      }
     }
   };
 
