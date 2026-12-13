@@ -10,8 +10,13 @@ import {
   type DossierNotFound,
   type CitationNotFound,
   type CitationView,
+  type EditNoteResult,
+  type NoteEditRefused,
   type NoteNotFound,
+  type NoteVersion,
   type NoteView,
+  type RequestId,
+  type TextChange,
   type DossierView,
   type FindCompanyResult,
   HostRpcs,
@@ -115,6 +120,10 @@ export interface HostConnection {
   ) => Promise<Result<void, SessionNotFound | SessionStateConflict | HarnessNotReady | Disconnected>>;
   readonly watchSessions: () => Watch<SessionListView, never>;
   readonly watchSession: (sessionId: string) => Watch<SessionView, SessionNotFound>;
+  readonly editNote: (input: {
+    readonly requestId?: RequestId; readonly dossierId: string; readonly path: string;
+    readonly base: NoteVersion; readonly changes: ReadonlyArray<TextChange>;
+  }) => Promise<Result<EditNoteResult, DossierNotFound | NoteNotFound | NoteEditRefused | Disconnected>>;
   /** A note or calc file in a Dossier, by its path in the Dossier's folder. */
   readonly watchNote: (dossierId: string, path: string) => Watch<NoteView, DossierNotFound | NoteNotFound>;
 }
@@ -252,13 +261,14 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
   const command = <P extends object, A, E>(
     f: (client: HostClient, payload: P & { readonly requestId: any }) => Effect.Effect<A, E | RpcClientError.RpcClientError>,
     payload: P,
+    requestId?: RequestId,
   ) =>
     toResult(
       sendCommand(
         (withId: P & { readonly requestId: any }) =>
           awaitClient.pipe(Effect.flatMap((client) => f(client, withId))),
         payload,
-        { isRetryable: isTransport, retries: 10 },
+        { isRetryable: isTransport, retries: 10, ...(requestId !== undefined ? { requestId } : {}) },
       ).pipe(
         Effect.mapError((e) => (isTransport(e) ? ({ _tag: "Disconnected" } as Disconnected) : (e as E | Disconnected))),
       ),
@@ -359,6 +369,8 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     watchSessions: () => watch<SessionListView, never>("sessions", (client, resume) => client["session.list"]({ resume })),
     watchSession: (sessionId) =>
       watch<SessionView, SessionNotFound>(`session/${sessionId}`, (client, resume) => client["session.watch"]({ sessionId, resume })),
+    editNote: ({ requestId, ...edit }) =>
+      command((client, payload) => client["note.edit"](payload), { ...edit, changes: [...edit.changes] }, requestId),
     watchNote: (dossierId, path) =>
       watch<NoteView, DossierNotFound | NoteNotFound>(`note/${dossierId}/${path}`, (client, resume) =>
         client["note.watch"]({ dossierId, path, resume }),

@@ -167,7 +167,7 @@ test("a run streams events, asks permission and exits when its input ends", asyn
   await exited;
   assert.deepEqual(
     events.map((e) => e.type),
-    ["started", "text", "tool-start", "permission", "tool-end", "turn-end", "exit"],
+    ["started", "text", "tool-start", "before-tool", "permission", "tool-end", "turn-end", "exit"],
   );
   assert.equal(readFileSync(join(cwd, "dossiers/MICB/notes/a.md"), "utf8"), "# a");
   assert.deepEqual(events.at(-1), { type: "exit", code: 0, stderr: "" });

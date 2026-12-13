@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -21,6 +21,9 @@ import { useKey } from "./keys.ts";
 import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { Viewer } from "./Viewer.tsx";
 
+const noop = () => {};
+const NoteEditor = lazy(() => import("./NoteEditor.tsx").then((m) => ({ default: m.NoteEditor })));
+
 /**
  * The reading view (docs/ui/notes-and-citations.md#reading-a-note): the
  * meta line with citation health, the note in a serif column, margin marks
@@ -31,6 +34,10 @@ import { Viewer } from "./Viewer.tsx";
 export function NoteScreen({ dossierId, path }: { dossierId: string; path: string }) {
   const { state, error } = useWatch((c) => c.watchNote(dossierId, path), `note/${dossierId}/${path}`);
   const note = state.value;
+  const [editing, setEditing] = useState(false);
+  const editable = path.startsWith("notes/");
+  const edit = useCallback(() => setEditing(true), []);
+  const read = useCallback(() => setEditing(false), []);
   if (error !== undefined) {
     return (
       <div className="mx-auto mt-24 max-w-md px-6">
@@ -43,7 +50,14 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
     );
   }
   if (note === undefined) return <div className="px-6 py-5 text-muted">Opening the note…</div>;
-  return <Reading note={note} />;
+  if (editing && editable) {
+    return (
+      <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
+        <NoteEditor note={note} onDone={read} />
+      </Suspense>
+    );
+  }
+  return <Reading note={note} onEdit={editable ? edit : undefined} />;
 }
 
 /** Below this the note is too narrow to read beside the viewer: the viewer becomes the document page. */
@@ -60,7 +74,7 @@ const storedWidth = () => {
   }
 };
 
-function Reading({ note }: { note: NoteView }) {
+function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | undefined }) {
   const citations = useMemo(() => new Map(note.citations.map((c) => [c.id.toLowerCase(), c])), [note.citations]);
   const body = note.text.slice(note.bodyStart);
 
@@ -86,6 +100,7 @@ function Reading({ note }: { note: NoteView }) {
   useKey("j", stepNext);
   useKey("k", stepBack);
   useKey("Escape", close, target !== undefined);
+  useKey("e", onEdit ?? noop, onEdit !== undefined);
 
   // Review flagged (⇧C): each press opens the next flagged citation.
   const flagged = useMemo(() => flaggedInOrder(note.citations), [note.citations]);
@@ -216,7 +231,7 @@ function Reading({ note }: { note: NoteView }) {
     <div ref={container} className="flex h-full">
       <div className={`min-w-0 flex-1 overflow-auto ${target !== undefined && mode === "page" ? "hidden" : ""}`}>
         <article className="mx-auto max-w-[40rem] px-10 pt-8 pb-24">
-          <MetaLine note={note} onReview={reviewNext} />
+          <MetaLine note={note} onReview={reviewNext} onEdit={onEdit} />
           <div className="note-body">
             <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
               {body}
@@ -272,7 +287,7 @@ function Reading({ note }: { note: NoteView }) {
   );
 }
 
-function MetaLine({ note, onReview }: { note: NoteView; onReview: () => void }) {
+function MetaLine({ note, onReview, onEdit }: { note: NoteView; onReview: () => void; onEdit: (() => void) | undefined }) {
   const author = note.writtenBy;
   const line = healthLine(note.health);
   return (
@@ -292,6 +307,11 @@ function MetaLine({ note, onReview }: { note: NoteView; onReview: () => void }) 
       </span>
       {note.playbook && <span>Playbook: {note.playbook}</span>}
       {!line.flagged && <span>{line.text}</span>}
+      {onEdit && (
+        <button type="button" onClick={onEdit} className="ml-auto flex h-6 items-center gap-2 rounded border border-line bg-bg px-2 text-fg hover:bg-selected">
+          Edit <Kbd>E</Kbd>
+        </button>
+      )}
     </p>
     {line.flagged && <HealthStrip counts={note.health} text={line.text} onReview={onReview} />}
     </>

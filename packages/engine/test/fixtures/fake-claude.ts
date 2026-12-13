@@ -66,6 +66,21 @@ const askPermission = (tool: string, input: Record<string, unknown>, toolUseId: 
     send({ type: "control_request", request_id: requestId, request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: toolUseId } });
   });
 
+let preToolUse: string[] = [];
+// Like claude, a hook that denies the call stops it; returns the reason.
+const beforeTool = async (tool: string, input: Record<string, unknown>, toolUseId: string) => {
+  for (const callback_id of preToolUse) {
+    const response = await new Promise<Record<string, unknown>>((resolveHook) => {
+      const requestId = `req-${++requests}`;
+      waiting.set(requestId, resolveHook);
+      send({ type: "control_request", request_id: requestId, request: { subtype: "hook_callback", callback_id, input: { hook_event_name: "PreToolUse", session_id: sessionId, tool_name: tool, tool_input: input, tool_use_id: toolUseId }, tool_use_id: toolUseId } });
+    });
+    const out = response["hookSpecificOutput"] as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
+    if (out?.permissionDecision === "deny") return `PreToolUse:${tool} hook error: ${out.permissionDecisionReason}`;
+  }
+  return undefined;
+};
+
 // Like claude, each turn starts with an init message.
 const init = () => send({ type: "system", subtype: "init", session_id: sessionId, model: "claude-fake-1", cwd: process.cwd() });
 const tasks = (list: unknown[]) => send({ type: "system", subtype: "background_tasks_changed", tasks: list });
@@ -85,6 +100,7 @@ const runSteps = async (steps: Step[]) => {
         // The subagent's own tool call still needs the Host's permission.
         const id = `toolu_${++requests}`;
         send({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: tool, input }] }, parent_tool_use_id: taskUse, session_id: sessionId });
+        await beforeTool(tool, input, id);
         const response = await askPermission(tool, input, id);
         const ok = response["behavior"] === "allow";
         send({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: ok ? "ok" : "denied", is_error: !ok }] }, parent_tool_use_id: taskUse, session_id: sessionId });
@@ -120,6 +136,11 @@ const runSteps = async (steps: Step[]) => {
             : step.input;
       const id = `toolu_${++requests}`;
       assistant([{ type: "tool_use", id, name: tool, input }]);
+      const hookDenied = await beforeTool(tool, input, id);
+      if (hookDenied !== undefined) {
+        toolResult(id, hookDenied, true);
+        continue;
+      }
       const response = await askPermission(tool, input, id);
       if (response["behavior"] !== "allow") {
         toolResult(id, String(response["message"] ?? "denied"), true);
@@ -165,6 +186,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const message = JSON.parse(line) as Record<string, any>;
   if (message["type"] === "control_request") {
     const subtype = message["request"]?.["subtype"];
+    if (subtype === "initialize") preToolUse = ((message["request"]?.["hooks"]?.["PreToolUse"] ?? []) as Array<{ hookCallbackIds?: string[] }>).flatMap((m) => m.hookCallbackIds ?? []);
     send({ type: "control_response", response: { subtype: "success", request_id: message["request_id"], response: {} } });
     if (subtype === "interrupt") interrupted?.();
     return;

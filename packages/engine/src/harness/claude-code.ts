@@ -155,6 +155,8 @@ export const translateClaudeMessage = (message: unknown): ReadonlyArray<HarnessE
   }
 };
 
+const BEFORE_TOOL = "capinaut-before-tool";
+
 /** The `claude` arguments for one run. */
 export const claudeArgs = (
   options: Pick<HarnessStartOptions, "resume" | "mcpConfigPath">,
@@ -253,6 +255,22 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
         return;
       }
       const m = record(message);
+      if (m["type"] === "control_request" && record(m["request"])["subtype"] === "hook_callback") {
+        let blocked: string | undefined;
+        try {
+          if (record(m["request"])["callback_id"] === BEFORE_TOOL) run.onEvent({ type: "before-tool", block: (reason) => (blocked = reason) });
+        } catch (error) {
+          // Refused, not rethrown: an error here mustn't stop the Host. The transcript shows why.
+          blocked ??= `The Capinaut Host couldn't prepare for this tool call: ${String(error)}`;
+        } finally {
+          // A denied call doesn't run; the agent sees the reason as the tool's error.
+          const response = blocked === undefined
+            ? {}
+            : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: blocked } };
+          write({ type: "control_response", response: { subtype: "success", request_id: m["request_id"], response } });
+        }
+        return;
+      }
       // Control requests the Host doesn't handle get an answer, so `claude` doesn't wait.
       if (m["type"] === "control_request" && record(m["request"])["subtype"] !== "can_use_tool") {
         write({
@@ -271,7 +289,7 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
     child.on("error", (error) => finish(null, `\n${error.message}`));
     child.on("close", (code) => finish(code));
 
-    write(controlRequest({ subtype: "initialize" }));
+    write(controlRequest({ subtype: "initialize", hooks: { PreToolUse: [{ matcher: null, hookCallbackIds: [BEFORE_TOOL] }] } }));
     write(userMessage(run.prompt));
 
     return {

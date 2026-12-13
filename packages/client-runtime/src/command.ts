@@ -16,10 +16,10 @@ export const newRequestId = (): RequestId => {
 export const sendCommand = <P extends object, A, E, R>(
   run: (payload: P & { readonly requestId: RequestId }) => Effect.Effect<A, E, R>,
   payload: P,
-  options: { readonly isRetryable: (error: E) => boolean; readonly retries?: number; readonly retryDelayMs?: number },
+  options: { readonly isRetryable: (error: E) => boolean; readonly retries?: number; readonly retryDelayMs?: number; readonly requestId?: RequestId },
 ): Effect.Effect<A, E, R> =>
   Effect.suspend(() => {
-    const withId = { ...payload, requestId: newRequestId() };
+    const withId = { ...payload, requestId: options.requestId ?? newRequestId() };
     return run(withId).pipe(
       Effect.retry({
         while: options.isRetryable,

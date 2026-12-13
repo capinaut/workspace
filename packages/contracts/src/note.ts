@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { commandPayload } from "./command.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
 /**
@@ -95,8 +96,15 @@ export const EvidenceGroup = Schema.Struct({
 });
 export type EvidenceGroup = typeof EvidenceGroup.Type;
 
+/** A note or calc version (Automerge heads). */
+export const NoteVersion = Schema.Array(Schema.String);
+export type NoteVersion = typeof NoteVersion.Type;
+
 export const NoteView = Schema.Struct({
   ...NoteSummary.fields,
+  version: NoteVersion,
+  /** Monotonic change count so Clients can order views against edits. */
+  revision: Schema.Number,
   dossierId: Schema.String,
   dossierName: Schema.String,
   method: Schema.optional(Schema.String),
@@ -121,3 +129,29 @@ export const WatchNotePayload = Schema.Struct({
   path: Schema.String,
   resume: Schema.optional(Resume),
 });
+
+/** Replace `from`–`to` (UTF-16 offsets) with `insert`. */
+export const TextChange = Schema.Struct({ from: Schema.Number, to: Schema.Number, insert: Schema.String });
+export type TextChange = typeof TextChange.Type;
+
+/** Analyst edits to a note's body against `base`; `changes` are sorted and non-overlapping. */
+export const EditNotePayload = commandPayload({
+  dossierId: Schema.String,
+  path: Schema.String,
+  base: NoteVersion,
+  changes: Schema.Array(TextChange),
+});
+
+export const EditNoteResult = Schema.Struct({ version: NoteVersion, revision: Schema.Number });
+export type EditNoteResult = typeof EditNoteResult.Type;
+
+/**
+ * - `notEditable`: only evidence notes (`notes/*.md`) are edited here.
+ * - `unknownVersion`: the note never had `base`.
+ * - `badChanges`: changes overlap, aren't sorted, or fall outside the body.
+ */
+export class NoteEditRefused extends Schema.TaggedError<NoteEditRefused>()("NoteEditRefused", {
+  dossierId: Schema.String,
+  path: Schema.String,
+  reason: Schema.Literals(["notEditable", "unknownVersion", "badChanges"]),
+}) {}
