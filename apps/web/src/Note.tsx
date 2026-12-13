@@ -21,7 +21,6 @@ import { useKey } from "./keys.ts";
 import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { Viewer } from "./Viewer.tsx";
 
-// The editor (CodeMirror) loads when the analyst first edits, not with the reading view.
 const NoteEditor = lazy(() => import("./NoteEditor.tsx").then((m) => ({ default: m.NoteEditor })));
 
 /**
@@ -35,10 +34,7 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
   const { state, error } = useWatch((c) => c.watchNote(dossierId, path), `note/${dossierId}/${path}`);
   const note = state.value;
   const [editing, setEditing] = useState(false);
-  // Evidence notes are edited here; calc files are the agent's working.
   const editable = path.startsWith("notes/");
-  const edit = useCallback(() => setEditing(true), []);
-  const read = useCallback(() => setEditing(false), []);
   if (error !== undefined) {
     return (
       <div className="mx-auto mt-24 max-w-md px-6">
@@ -54,11 +50,11 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
   if (editing && editable) {
     return (
       <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
-        <NoteEditor note={note} onDone={read} />
+        <NoteEditor note={note} onDone={() => setEditing(false)} />
       </Suspense>
     );
   }
-  return <Reading note={note} onEdit={editable ? edit : undefined} />;
+  return <Reading note={note} onEdit={editable ? () => setEditing(true) : undefined} />;
 }
 
 /** Below this the note is too narrow to read beside the viewer: the viewer becomes the document page. */
@@ -101,8 +97,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   useKey("j", stepNext);
   useKey("k", stepBack);
   useKey("Escape", close, target !== undefined);
-  const noEdit = useCallback(() => {}, []);
-  useKey("e", onEdit ?? noEdit, onEdit !== undefined);
+  useKey("e", () => onEdit?.(), onEdit !== undefined);
 
   // Review flagged (⇧C): each press opens the next flagged citation.
   const flagged = useMemo(() => flaggedInOrder(note.citations), [note.citations]);
@@ -310,11 +305,7 @@ function MetaLine({ note, onReview, onEdit }: { note: NoteView; onReview: () => 
       {note.playbook && <span>Playbook: {note.playbook}</span>}
       {!line.flagged && <span>{line.text}</span>}
       {onEdit && (
-        <button
-          type="button"
-          onClick={onEdit}
-          className="ml-auto flex h-6 items-center gap-2 rounded border border-line bg-bg px-2 text-fg hover:bg-selected"
-        >
+        <button type="button" onClick={onEdit} className="ml-auto flex h-6 items-center gap-2 rounded border border-line bg-bg px-2 text-fg hover:bg-selected">
           Edit <Kbd>E</Kbd>
         </button>
       )}

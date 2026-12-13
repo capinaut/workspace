@@ -116,136 +116,68 @@ test("a removed file leaves the list but keeps its history", async () => {
   await store.close();
 });
 
-test("an edit made at an older version merges with what came after it, and each keeps its author", async () => {
+const openNote = async (text: string, author: Parameters<Awaited<ReturnType<typeof openStore>>["writeFile"]>[3] = { _tag: "Disk" }) => {
   const store = await openStore(tempDir());
   store.createDossier(micb, { deviceId: "d" });
-  const agent = { _tag: "Agent" as const, harness: "claude-code" };
-  const analyst = { _tag: "Analyst" as const, device: "dev-1" };
-  store.writeFile("MICB", "notes/x.md", "Margins held.\nCapital is thin.\n", agent);
-  const base = store.fileHeads("MICB", "notes/x.md")!;
-  const revision = store.fileRevision("MICB", "notes/x.md")!;
-  // The agent rewrites the second line meanwhile.
-  store.writeFile("MICB", "notes/x.md", "Margins held.\nCapital is adequate.\n", agent);
-  // The analyst's edit was made against the first version.
-  const edited = store.editFile("MICB", "notes/x.md", base, [{ from: 13, to: 13, insert: " Mostly" }], analyst);
-  assert.equal(store.fileText("MICB", "notes/x.md"), "Margins held. Mostly\nCapital is adequate.\n");
-  assert.equal(store.fileTextAt("MICB", "notes/x.md", edited), "Margins held. Mostly\nCapital is thin.\n");
-  assert.equal(store.fileTextAt("MICB", "notes/x.md", base), "Margins held.\nCapital is thin.\n");
-  assert.equal(store.fileRevision("MICB", "notes/x.md"), revision + 2);
-  const text = store.fileText("MICB", "notes/x.md")!;
-  const runs = store.authorship("MICB", "notes/x.md").map((r) => [text.slice(r.from, r.to), r.author._tag]);
+  store.writeFile("MICB", "notes/x.md", text, author);
+  return store;
+};
+
+test("edits and writes at older versions merge, validate heads, and are idempotent by requestId", async () => {
+  const agent = { _tag: "Agent" as const, harness: "claude-code" }, analyst = { _tag: "Analyst" as const, device: "dev-1" }, f = "notes/x.md";
+  const store = await openNote("Margins held.\nCapital is thin.\n", agent);
+  const base = store.fileHeads("MICB", f)!, rev = store.fileRevision("MICB", f)!;
+  store.writeFile("MICB", f, "Margins held.\nCapital is adequate.\n", agent);
+  const edited = store.editFile("MICB", f, base, [{ from: 13, to: 13, insert: " Mostly" }], analyst);
+  assert.equal(store.fileText("MICB", f), "Margins held. Mostly\nCapital is adequate.\n");
+  assert.equal(store.fileTextAt("MICB", f, edited), "Margins held. Mostly\nCapital is thin.\n");
+  assert.equal(store.fileTextAt("MICB", f, base), "Margins held.\nCapital is thin.\n");
+  assert.equal(store.fileRevision("MICB", f), rev + 2);
+  const text = store.fileText("MICB", f)!, runs = store.authorship("MICB", f).map((r) => [text.slice(r.from, r.to), r.author._tag]);
   assert.equal(runs.map(([t]) => t).join(""), text);
   assert.deepEqual(runs.filter(([, who]) => who === "Analyst"), [[" Mostly", "Analyst"]]);
+  for (const bad of [["00".repeat(32)], [], ["not-hex"]]) assert.equal(store.fileTextAt("MICB", f, bad), undefined);
   await store.close();
+
+  const s2 = await openNote("one\ntwo\nthree\n"), onDisk = s2.fileHeads("MICB", f)!;
+  s2.editFile("MICB", f, onDisk, [{ from: 0, to: 3, insert: "ONE" }], { _tag: "Analyst" });
+  s2.writeFileAt("MICB", f, onDisk, "one\ntwo\nthree\nfour\n", { _tag: "Disk" });
+  assert.equal(s2.fileText("MICB", f), "ONE\ntwo\nthree\nfour\n");
+  await s2.close();
+
+  const s3 = await openNote("Margins held.\n"), b3 = s3.fileHeads("MICB", f)!, edit = [{ from: 13, to: 13, insert: " Mostly." }];
+  const first = s3.editFile("MICB", f, b3, edit, { _tag: "Analyst" }, { requestId: "r_1" });
+  assert.deepEqual(s3.editFile("MICB", f, b3, edit, { _tag: "Analyst" }, { requestId: "r_1" }), first);
+  assert.equal(s3.fileText("MICB", f), "Margins held. Mostly.\n");
+  s3.editFile("MICB", f, b3, edit, { _tag: "Analyst" }, { requestId: "r_2" });
+  assert.equal(s3.fileText("MICB", f), "Margins held. Mostly. Mostly.\n");
+  await s3.close();
 });
 
-test("a version the file never had is unknown", async () => {
-  const store = await openStore(tempDir());
-  store.createDossier(micb, { deviceId: "d" });
-  store.writeFile("MICB", "notes/x.md", "x\n", { _tag: "Disk" });
-  assert.equal(store.fileTextAt("MICB", "notes/x.md", ["00".repeat(32)]), undefined);
-  assert.equal(store.fileTextAt("MICB", "notes/x.md", []), undefined);
-  await store.close();
-});
-
-test("text written at an older version keeps the newer edits it doesn't touch", async () => {
-  const store = await openStore(tempDir());
-  store.createDossier(micb, { deviceId: "d" });
-  store.writeFile("MICB", "notes/x.md", "one\ntwo\nthree\n", { _tag: "Disk" });
-  const onDisk = store.fileHeads("MICB", "notes/x.md")!;
-  store.editFile("MICB", "notes/x.md", onDisk, [{ from: 0, to: 3, insert: "ONE" }], { _tag: "Analyst" });
-  store.writeFileAt("MICB", "notes/x.md", onDisk, "one\ntwo\nthree\nfour\n", { _tag: "Disk" });
-  assert.equal(store.fileText("MICB", "notes/x.md"), "ONE\ntwo\nthree\nfour\n");
-  await store.close();
-});
-
-test("text an edit made at an older version merges around keeps its author, however Automerge orders the branches", async () => {
-  // Diffing across a branch, Automerge sometimes takes the other branch's text out and puts it back.
-  // Which branch wins depends on random actor ids, so this runs the case several times.
-  const filler = Array.from({ length: 40 }, (_, i) => `Line ${i} of the agent's note.`).join("\n");
+test("authorship survives concurrent branches, moved words, and very long files", async () => {
+  const filler = Array.from({ length: 40 }, (_, i) => `Line ${i} of the agent's note.`).join("\n"), f = "notes/x.md";
   for (let trial = 0; trial < 12; trial++) {
-    const store = await openStore(tempDir());
-    store.createDossier(micb, { deviceId: "d" });
-    store.writeFile("MICB", "notes/x.md", `Alpha holding.\n${filler}\nEnd.\n`, { _tag: "Agent", harness: "claude-code" });
-    let base = store.fileHeads("MICB", "notes/x.md")!;
-    const type = (insert: string) => {
-      const at = store.fileTextAt("MICB", "notes/x.md", base)!.indexOf("\nEnd.");
-      base = store.editFile("MICB", "notes/x.md", base, [{ from: at, to: at, insert }], { _tag: "Analyst" });
-      store.authorship("MICB", "notes/x.md");
-    };
+    const store = await openNote(`Alpha holding.\n${filler}\nEnd.\n`, { _tag: "Agent", harness: "claude-code" });
+    let base = store.fileHeads("MICB", f)!;
+    const type = (insert: string) => { const at = store.fileTextAt("MICB", f, base)!.indexOf("\nEnd."); base = store.editFile("MICB", f, base, [{ from: at, to: at, insert }], { _tag: "Analyst" }); store.authorship("MICB", f); };
     type(" The NCI share");
-    const onDisk = store.fileHeads("MICB", "notes/x.md")!;
-    store.writeFileAt("MICB", "notes/x.md", onDisk, store.fileTextAt("MICB", "notes/x.md", onDisk)!.replace("Alpha holding.", "Alpha holding company."), { _tag: "Disk" });
-    // Single letters the disk's change has too: each is still the analyst's.
+    const onDisk = store.fileHeads("MICB", f)!;
+    store.writeFileAt("MICB", f, onDisk, store.fileTextAt("MICB", f, onDisk)!.replace("Alpha holding.", "Alpha holding company."), { _tag: "Disk" });
     for (const word of [" needs", " a", " closer", " look", ..." company"]) type(word);
-    const text = store.fileText("MICB", "notes/x.md")!;
-    const by = (tag: string) =>
-      store
-        .authorship("MICB", "notes/x.md")
-        .filter((r) => r.author._tag === tag)
-        .map((r) => text.slice(r.from, r.to))
-        .join("");
+    const text = store.fileText("MICB", f)!, by = (tag: string) => store.authorship("MICB", f).filter((r) => r.author._tag === tag).map((r) => text.slice(r.from, r.to)).join("");
     assert.equal(by("Disk"), " company");
     assert.equal(by("Analyst"), " The NCI share needs a closer look company");
     await store.close();
   }
-});
+  const moved = await openNote("The revenue is 100.\nThe profit is 200.\n", { _tag: "Agent", harness: "claude-code" });
+  moved.editFile("MICB", f, moved.fileHeads("MICB", f)!, [{ from: 4, to: 11, insert: "profit" }, { from: 24, to: 30, insert: "margin" }], { _tag: "Analyst" });
+  const t = moved.fileText("MICB", f)!;
+  assert.equal(t, "The profit is 100.\nThe margin is 200.\n");
+  assert.deepEqual(moved.authorship("MICB", f).filter((r) => r.author._tag === "Analyst").map((r) => t.slice(r.from, r.to)), ["profit", "margin"]);
+  await moved.close();
 
-test("text moved in one edit is the analyst's where it lands", async () => {
-  const store = await openStore(tempDir());
-  store.createDossier(micb, { deviceId: "d" });
-  store.writeFile("MICB", "notes/x.md", "The revenue is 100.\nThe profit is 200.\n", { _tag: "Agent", harness: "claude-code" });
-  const base = store.fileHeads("MICB", "notes/x.md")!;
-  store.editFile("MICB", "notes/x.md", base, [
-    { from: 4, to: 11, insert: "profit" },
-    { from: 24, to: 30, insert: "margin" },
-  ], { _tag: "Analyst" });
-  const text = store.fileText("MICB", "notes/x.md")!;
-  assert.equal(text, "The profit is 100.\nThe margin is 200.\n");
-  const analyst = store
-    .authorship("MICB", "notes/x.md")
-    .filter((r) => r.author._tag === "Analyst")
-    .map((r) => text.slice(r.from, r.to));
-  assert.deepEqual(analyst, ["profit", "margin"]);
-  await store.close();
-});
-
-test("an edit sent again with its request id is made once", async () => {
-  const store = await openStore(tempDir());
-  store.createDossier(micb, { deviceId: "d" });
-  store.writeFile("MICB", "notes/x.md", "Margins held.\n", { _tag: "Disk" });
-  const base = store.fileHeads("MICB", "notes/x.md")!;
-  const edit = [{ from: 13, to: 13, insert: " Mostly." }];
-  const first = store.editFile("MICB", "notes/x.md", base, edit, { _tag: "Analyst" }, { requestId: "r_1" });
-  // The Host restarted before the answer went out; the Client sends the same request again.
-  const again = store.editFile("MICB", "notes/x.md", base, edit, { _tag: "Analyst" }, { requestId: "r_1" });
-  assert.deepEqual(again, first);
-  assert.equal(store.fileText("MICB", "notes/x.md"), "Margins held. Mostly.\n");
-  store.editFile("MICB", "notes/x.md", base, edit, { _tag: "Analyst" }, { requestId: "r_2" });
-  assert.equal(store.fileText("MICB", "notes/x.md"), "Margins held. Mostly. Mostly.\n");
-  await store.close();
-});
-
-test("a malformed version is unknown, not an error", async () => {
-  const store = await openStore(tempDir());
-  store.createDossier(micb, { deviceId: "d" });
-  store.writeFile("MICB", "notes/x.md", "x\n", { _tag: "Disk" });
-  assert.equal(store.fileTextAt("MICB", "notes/x.md", ["not-hex"]), undefined);
-  await store.close();
-});
-
-test("a very long file's authorship is replayed", async () => {
-  const store = await openStore(tempDir());
-  store.createDossier(micb, { deviceId: "d" });
-  store.writeFile("MICB", "notes/x.md", "x".repeat(200_000), { _tag: "Disk" });
-  const base = store.fileHeads("MICB", "notes/x.md")!;
-  store.editFile("MICB", "notes/x.md", base, [{ from: 0, to: 0, insert: "y".repeat(150_000) }], { _tag: "Analyst" });
-  assert.deepEqual(
-    store.authorship("MICB", "notes/x.md").map((r) => [r.from, r.to, r.author._tag]),
-    [
-      [0, 150_000, "Analyst"],
-      [150_000, 350_000, "Disk"],
-    ],
-  );
-  await store.close();
+  const big = await openNote("x".repeat(200_000));
+  big.editFile("MICB", f, big.fileHeads("MICB", f)!, [{ from: 0, to: 0, insert: "y".repeat(150_000) }], { _tag: "Analyst" });
+  assert.deepEqual(big.authorship("MICB", f).map((r) => [r.from, r.to, r.author._tag]), [[0, 150_000, "Analyst"], [150_000, 350_000, "Disk"]]);
+  await big.close();
 });

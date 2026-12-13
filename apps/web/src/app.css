@@ -381,85 +381,25 @@ body.dragging-divider {
   user-select: none;
 }
 
-/* ---- The editor (notes-and-citations.md#editing): the reading column, live ---- */
+/* ---- The editor (notes-and-citations.md#editing) ---- */
 
-.note-editor .cm-editor {
-  font-family: var(--cp-font-read);
-  font-size: var(--cp-size-read, 18.5px);
-  line-height: 1.6;
-  background: transparent;
-}
-.note-editor .cm-editor.cm-focused {
-  outline: none;
-}
-.note-editor .cm-scroller {
-  font-family: inherit;
-  line-height: inherit;
-  overflow: visible;
-}
-.note-editor .cm-content {
-  padding: 0;
-  caret-color: var(--cp-fg);
-}
-.note-editor .cm-line {
-  padding: 0 0 0 4px;
-}
-.note-editor .cm-cursor {
-  border-left: 2px solid var(--cp-fg);
-}
-.note-editor .cm-selectionBackground,
-.note-editor .cm-focused .cm-selectionBackground {
-  background: var(--cp-accent-bg) !important;
-}
-.note-editor .cm-md-h1 {
-  font-size: 1.65em;
-  line-height: 1.3;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.note-editor .cm-md-h2 {
-  font-size: 1.2em;
-  font-weight: 600;
-}
-.note-editor .cm-md-h3 {
-  font-weight: 600;
-}
-.note-editor .cm-md-quote {
-  border-left: 2px solid var(--cp-line);
-  padding-left: 1em;
-  color: var(--cp-muted);
-}
-/* Tables and fenced blocks show as aligned source; footnote lines as small source text. */
-.note-editor .cm-md-source {
-  font-family: var(--cp-font-mono);
-  font-size: 13px;
-  line-height: 1.7;
-}
-.note-editor .cm-md-footnote {
-  font-family: var(--cp-font-mono);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--cp-muted);
-}
-.note-editor .cm-citation {
-  font-size: 0.62em;
-  vertical-align: super;
-  line-height: 0;
-  margin: 0 0.05em;
-}
-/* Margin marks in a gutter, left of the column as in the reading view. */
-.note-editor .cm-gutters {
-  background: transparent;
-  border: none;
-}
-.note-editor .cm-authorship {
-  width: 26px;
-}
-.note-editor .cm-authorship .cm-gutterElement {
-  position: relative;
-}
-.note-editor .cm-authorship .margin-mark {
-  left: 6px;
-  top: 0.25em;
-  bottom: 0.25em;
+.note-editor {
+  .cm-editor { font-family: var(--cp-font-read); font-size: var(--cp-size-read, 18.5px); line-height: 1.6; background: transparent; }
+  .cm-editor.cm-focused { outline: none; }
+  .cm-scroller { font-family: inherit; line-height: inherit; overflow: visible; }
+  .cm-content { padding: 0; caret-color: var(--cp-fg); }
+  .cm-line { padding: 0 0 0 4px; }
+  .cm-cursor { border-left: 2px solid var(--cp-fg); }
+  .cm-selectionBackground, .cm-focused .cm-selectionBackground { background: var(--cp-accent-bg) !important; }
+  .cm-md-h1 { font-size: 1.65em; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; }
+  .cm-md-h2 { font-size: 1.2em; font-weight: 600; }
+  .cm-md-h3 { font-weight: 600; }
+  .cm-md-quote { border-left: 2px solid var(--cp-line); padding-left: 1em; color: var(--cp-muted); }
+  .cm-md-source { font-family: var(--cp-font-mono); font-size: 13px; line-height: 1.7; }
+  .cm-md-footnote { font-family: var(--cp-font-mono); font-size: 12px; line-height: 1.6; color: var(--cp-muted); }
+  .cm-citation { font-size: 0.62em; vertical-align: super; line-height: 0; margin: 0 0.05em; }
+  .cm-gutters { background: transparent; border: none; }
+  .cm-authorship { width: 26px; }
+  .cm-authorship .cm-gutterElement { position: relative; }
+  .cm-authorship .margin-mark { left: 6px; top: 0.25em; bottom: 0.25em; }
 }

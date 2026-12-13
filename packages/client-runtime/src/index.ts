@@ -28,18 +28,6 @@ export {
   type ViewerTarget,
 } from "./document-display.ts";
 export {
-  applyChanges,
-  diffChanges,
-  editorChanges,
-  editorRanges,
-  editorText,
-  hostChanges,
-  makeNoteSync,
-  mapOffset,
-  rebaseChanges,
-  type NoteSaveState,
-  type NoteState,
-  type NoteSync,
-  type NoteSyncOptions,
-  type SendResult,
+  applyChanges, diffChanges, editorChanges, editorRanges, editorText, hostChanges, makeNoteSync, mapOffset, rebaseChanges,
+  type NoteSaveState, type NoteState, type NoteSync, type NoteSyncOptions, type SendResult,
 } from "./note-editing.ts";

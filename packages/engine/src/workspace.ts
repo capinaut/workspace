@@ -57,34 +57,20 @@ export interface Workspace {
     readonly citationId: string;
     readonly figure?: string | undefined;
   }) => Effect.Effect<CitationView, DossierNotFound | NoteNotFound | CitationNotFound>;
-  /** The analyst's edits to an evidence note's body, made at `base` and merged with anything newer. */
   readonly editNote: (
-    input: {
-      readonly dossierId: string;
-      readonly path: string;
-      readonly base: ReadonlyArray<string>;
-      readonly changes: ReadonlyArray<TextChange>;
-    },
+    input: { readonly dossierId: string; readonly path: string; readonly base: ReadonlyArray<string>; readonly changes: ReadonlyArray<TextChange> },
     stamp: Stamp,
   ) => Effect.Effect<EditNoteResult, DossierNotFound | NoteNotFound | NoteEditRefused>;
 }
 
 /** What a Client may open: a note or calc file directly in the Dossier's folder. */
 const READABLE = /^(notes|calcs)\/[^/\\]+\.md$/;
-/** What the analyst edits here: evidence notes. Calc files are the agent's working. */
-const EDITABLE = /^notes\/[^/\\]+\.md$/;
-
-/** Sorted, not overlapping, inside `from`–`to`, whole numbers. */
-const validChanges = (changes: ReadonlyArray<TextChange>, from: number, to: number) => {
-  let last: TextChange | undefined;
-  for (const change of changes) {
-    if (!Number.isInteger(change.from) || !Number.isInteger(change.to) || change.from > change.to) return false;
-    if (change.from < from || change.to > to) return false;
-    if (last !== undefined && (change.from < last.to || change.from === last.from)) return false;
-    last = change;
-  }
-  return true;
-};
+const validChanges = (changes: ReadonlyArray<TextChange>, from: number, to: number) =>
+  changes.every(
+    (c, i) =>
+      Number.isInteger(c.from) && Number.isInteger(c.to) && c.from >= from && c.from <= c.to && c.to <= to &&
+      (i === 0 || (c.from >= changes[i - 1]!.to && c.from > changes[i - 1]!.from)),
+  );
 
 export interface WorkspaceOptions {
   readonly store: Store;
@@ -378,20 +364,16 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
 
       editNote: ({ dossierId, path, base, changes }, stamp) =>
         Effect.gen(function* () {
-          if (store.dossier(dossierId) === undefined) return yield* new DossierNotFound({ dossierId });
+          if (!store.dossier(dossierId)) return yield* new DossierNotFound({ dossierId });
           if (!READABLE.test(path) || store.fileText(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
-          const refused = (reason: NoteEditRefused["reason"]) => new NoteEditRefused({ dossierId, path, reason });
-          if (!EDITABLE.test(path)) return yield* refused("notEditable");
+          const refuse = (reason: NoteEditRefused["reason"]) => new NoteEditRefused({ dossierId, path, reason });
+          if (!path.startsWith("notes/")) return yield* refuse("notEditable");
           const text = store.fileTextAt(dossierId, path, base);
-          if (text === undefined) return yield* refused("unknownVersion");
-          // The front matter isn't edited as text; Mark reviewed changes its status.
-          if (!validChanges(changes, describeNote(path, text).bodyStart, text.length)) return yield* refused("badChanges");
-          const version = store.editFile(dossierId, path, base, changes, { _tag: "Analyst", device: stamp.deviceId }, {
-            ...(stamp.requestId !== undefined ? { requestId: stamp.requestId } : {}),
-          });
-          const revision = store.fileRevision(dossierId, path) ?? 0;
+          if (text === undefined) return yield* refuse("unknownVersion");
+          if (!validChanges(changes, describeNote(path, text).bodyStart, text.length)) return yield* refuse("badChanges");
+          const version = store.editFile(dossierId, path, base, changes, { _tag: "Analyst", device: stamp.deviceId }, stamp.requestId ? { requestId: stamp.requestId } : {});
           options.onNoteEdited?.(dossierId, path);
-          return { version: [...version], revision };
+          return { version: [...version], revision: store.fileRevision(dossierId, path) ?? 0 };
         }),
 
       watchNote: (dossierId, path, resume) => {

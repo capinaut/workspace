@@ -101,8 +101,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const store = await openStore(options.dataDir);
   const commands = makeCommandLog();
   // Notes and calcs written in the research folder come in as changes: a
-  // session's writes are credited to it, anything else to "on disk". The
-  // analyst's edits go out to the folder, merged with whatever changed there.
+  // session's writes are credited to it, anything else to "on disk".
   let sessionsRef: Sessions | undefined;
   const researchFiles = makeResearchFiles({
     researchFolder: options.researchFolder,
@@ -121,7 +120,6 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     gatewayConfigPath: options.gatewayConfigPath,
     ...(options.sessionCap !== undefined ? { cap: options.sessionCap } : {}),
     onFilesWritten: (dossierId) => researchFiles.sync(dossierId),
-    // A session reads and writes the analyst's latest text, not what was on disk a second ago.
     beforeTool: (dossierId) => researchFiles.flush(dossierId),
   });
   sessionsRef = sessions;

@@ -66,23 +66,13 @@ const askPermission = (tool: string, input: Record<string, unknown>, toolUseId: 
     send({ type: "control_request", request_id: requestId, request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: toolUseId } });
   });
 
-// Like claude, a PreToolUse hook the Host registered runs before each tool call, and the call waits for it.
 let preToolUse: string[] = [];
 const beforeTool = async (tool: string, input: Record<string, unknown>, toolUseId: string) => {
-  for (const callbackId of preToolUse) {
+  for (const callback_id of preToolUse) {
     await new Promise<Record<string, unknown>>((resolveHook) => {
       const requestId = `req-${++requests}`;
       waiting.set(requestId, resolveHook);
-      send({
-        type: "control_request",
-        request_id: requestId,
-        request: {
-          subtype: "hook_callback",
-          callback_id: callbackId,
-          input: { hook_event_name: "PreToolUse", session_id: sessionId, tool_name: tool, tool_input: input, tool_use_id: toolUseId },
-          tool_use_id: toolUseId,
-        },
-      });
+      send({ type: "control_request", request_id: requestId, request: { subtype: "hook_callback", callback_id, input: { hook_event_name: "PreToolUse", session_id: sessionId, tool_name: tool, tool_input: input, tool_use_id: toolUseId }, tool_use_id: toolUseId } });
     });
   }
 };
@@ -188,10 +178,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const message = JSON.parse(line) as Record<string, any>;
   if (message["type"] === "control_request") {
     const subtype = message["request"]?.["subtype"];
-    if (subtype === "initialize") {
-      const matchers = (message["request"]?.["hooks"]?.["PreToolUse"] ?? []) as Array<{ hookCallbackIds?: string[] }>;
-      preToolUse = matchers.flatMap((m) => m.hookCallbackIds ?? []);
-    }
+    if (subtype === "initialize") preToolUse = ((message["request"]?.["hooks"]?.["PreToolUse"] ?? []) as Array<{ hookCallbackIds?: string[] }>).flatMap((m) => m.hookCallbackIds ?? []);
     send({ type: "control_response", response: { subtype: "success", request_id: message["request_id"], response: {} } });
     if (subtype === "interrupt") interrupted?.();
     return;

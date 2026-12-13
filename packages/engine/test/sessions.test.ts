@@ -77,7 +77,6 @@ const setUp = async (
     researchFolder,
     store,
     attribute: (dossierId, _path, mtime) => current?.authorOf(dossierId, mtime) ?? { _tag: "Disk" },
-    // Long enough that only the write before a tool call can put an edit on disk in these tests.
     writeDelayMs: 60_000,
   });
   const open = () =>
@@ -430,18 +429,15 @@ test("a session needs a known Method and a harness that is signed in", async (t)
 });
 
 test("the analyst's edit not written yet is on disk before the session's next tool call", async (t) => {
-  const { sessions, store, files, researchFolder } = await setUp({
-    script: [{ tool: "Bash", input: { command: "cat dossiers/MICB/notes/2026-12-08-capital.md" }, output: "" }],
-  });
+  const { sessions, store, files, researchFolder } = await setUp({ script: [{ tool: "Bash", input: { command: "cat dossiers/MICB/notes/2026-12-08-capital.md" }, output: "" }] });
   t.after(() => sessions.close());
-  const path = "notes/2026-12-08-capital.md";
+  const path = "notes/2026-12-08-capital.md", full = join(researchFolder, "dossiers", "MICB", path);
   mkdirSync(join(researchFolder, "dossiers", "MICB", "notes"), { recursive: true });
-  writeFileSync(join(researchFolder, "dossiers", "MICB", path), capitalNote);
+  writeFileSync(full, capitalNote);
   files.sync();
-  const at = capitalNote.indexOf("None found.") + "None found.".length;
+  const at = capitalNote.indexOf("None found.") + 11;
   store.editFile("MICB", path, store.fileHeads("MICB", path)!, [{ from: at, to: at, insert: " Checked the call notes." }], { _tag: "Analyst" });
   files.edited("MICB", path);
-  const id = await start(sessions);
-  await statusIs(sessions, id, "finished");
-  assert.match(readFileSync(join(researchFolder, "dossiers", "MICB", path), "utf8"), /None found\.<!-- analyst [\d-]+ --> Checked the call notes\./);
+  await statusIs(sessions, await start(sessions), "finished");
+  assert.match(readFileSync(full, "utf8"), /None found\.<!-- analyst [\d-]+ --> Checked the call notes\./);
 });

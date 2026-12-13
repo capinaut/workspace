@@ -120,16 +120,9 @@ export interface HostConnection {
   ) => Promise<Result<void, SessionNotFound | SessionStateConflict | HarnessNotReady | Disconnected>>;
   readonly watchSessions: () => Watch<SessionListView, never>;
   readonly watchSession: (sessionId: string) => Watch<SessionView, SessionNotFound>;
-  /**
-   * The analyst's edits to a note, against the version the Client has. Pass
-   * the request id of an earlier try to send the same edits again.
-   */
   readonly editNote: (input: {
-    readonly requestId?: RequestId;
-    readonly dossierId: string;
-    readonly path: string;
-    readonly base: NoteVersion;
-    readonly changes: ReadonlyArray<TextChange>;
+    readonly requestId?: RequestId; readonly dossierId: string; readonly path: string;
+    readonly base: NoteVersion; readonly changes: ReadonlyArray<TextChange>;
   }) => Promise<Result<EditNoteResult, DossierNotFound | NoteNotFound | NoteEditRefused | Disconnected>>;
   /** A note or calc file in a Dossier, by its path in the Dossier's folder. */
   readonly watchNote: (dossierId: string, path: string) => Watch<NoteView, DossierNotFound | NoteNotFound>;
