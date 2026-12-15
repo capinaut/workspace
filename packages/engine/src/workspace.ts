@@ -20,6 +20,8 @@ import {
   type SourceChange,
   NoteNotFound,
   type NoteAuthor,
+  type NoteReview,
+  type NoteStatus,
   type NoteSummary,
   type NoteView,
   type FindCompanyResult,
@@ -36,9 +38,10 @@ import type { CitationHealthService } from "./citation-health.ts";
 import type { CitationViewer } from "./citation-view.ts";
 import type { NoteNotices } from "./note-notices.ts";
 import { countPassages, type FileVersion } from "./file-versions.ts";
+import { fieldChange } from "./front-matter.ts";
 import { describeNote, type NoteDescription, parseCitations } from "./notes.ts";
 import { writeDossierFile } from "./research-folder.ts";
-import type { DossierRecord, Stamp, Store } from "./store.ts";
+import type { DossierRecord, FileReview, Stamp, Store } from "./store.ts";
 import { makeSubscriptionHub, type SubscriptionHub } from "./subscription-hub.ts";
 
 /**
@@ -90,6 +93,11 @@ export interface Workspace {
     input: { readonly dossierId: string; readonly path: string; readonly base: ReadonlyArray<string>; readonly changes: ReadonlyArray<TextChange> },
     stamp: Stamp,
   ) => Effect.Effect<EditNoteResult, DossierNotFound | NoteNotFound | NoteEditRefused>;
+  /** Marks an evidence note reviewed or sets it back to draft, as the analyst saw it at `base`. */
+  readonly setReview: (
+    input: { readonly dossierId: string; readonly path: string; readonly base: ReadonlyArray<string>; readonly status: NoteStatus },
+    stamp: Stamp,
+  ) => Effect.Effect<void, DossierNotFound | NoteNotFound | NoteEditRefused>;
   /** Puts a note deleted on disk back; nothing to do when it's there. */
   readonly restoreNote: (
     input: { readonly dossierId: string; readonly path: string },
@@ -138,7 +146,13 @@ const SITTING_PAUSE_MS = 10 * 60 * 1000;
 const RECONNECT_MS = 30 * 1000;
 
 const COUNTED = new Set(["provider", "calc"]);
+const FLAGGED = new Set(["toCheck", "broken"]);
+/** Evidence notes are reviewed; calc files (and, later, the analyst's own notes) aren't. */
+const REVIEWABLE = /^notes\//;
 const noHealth = (): { -readonly [K in keyof HealthCounts]: number } => ({ verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 });
+
+/** The analyst's review mark, with each source block as it read in the version they reviewed. */
+type Mark = FileReview & { readonly sources: ReadonlyMap<string, string> };
 
 const toProvidersFailed = (error: unknown) =>
   error instanceof ProvidersError
@@ -171,7 +185,10 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const textOf = (dossierId: string, path: string) => store.fileText(dossierId, path) ?? store.removedText(dossierId, path);
 
     // Parsing a note and reading its history is cached until the file changes.
-    const described = new Map<string, { version: string; summary: Omit<NoteSummary, "health">; description: NoteDescription }>();
+    const described = new Map<
+      string,
+      { version: string; summary: Omit<NoteSummary, "health" | "review">; description: NoteDescription; mark: Mark | undefined }
+    >();
     const describe = (dossierId: string, path: string) => {
       const key = `${dossierId}/${path}`;
       const version = store.fileVersion(dossierId, path);
@@ -181,7 +198,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       if (cached?.version === version) return cached;
       const description = describeNote(path, text);
       const history = store.fileHistory(dossierId, path);
-      const summary: Omit<NoteSummary, "health"> = {
+      const summary: Omit<NoteSummary, "health" | "review"> = {
         path,
         title: description.title,
         ...(description.playbook ? { playbook: description.playbook } : {}),
@@ -191,7 +208,15 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         updatedAt: history.at(-1)?.at ?? new Date(0).toISOString(),
         citationCount: description.citationCount,
       };
-      const entry = { version, summary, description };
+      // The analyst's mark counts while the note still says reviewed: a change on disk that set it to draft has
+      // undone it (a session's write keeps the status the analyst set: analyst-guard.ts).
+      const last = REVIEWABLE.test(path) && description.status === "reviewed" ? store.fileReview(dossierId, path) : undefined;
+      const reviewedText = last?.status === "reviewed" && last.author._tag === "Analyst" ? store.fileTextAt(dossierId, path, last.seen) : undefined;
+      const mark =
+        last !== undefined && reviewedText !== undefined
+          ? { ...last, sources: new Map(describeNote(path, reviewedText).citations.map((c) => [c.id, c.text])) }
+          : undefined;
+      const entry = { version, summary, description, mark };
       described.set(key, entry);
       return entry;
     };
@@ -222,10 +247,35 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       return counts;
     };
 
+    const flaggedIds = (citations: ReadonlyArray<Citation>) =>
+      citations.flatMap((c) => (c.health !== undefined && FLAGGED.has(c.health.state) ? [c.id] : []));
+
+    /**
+     * The analyst's review, changed since when a session or the disk changed the note, or a
+     * citation became flagged on a recheck: one whose source reads as it did in the version they
+     * reviewed. A citation the analyst added or changed since is their own edit, which keeps it.
+     */
+    const reviewOf = (mark: Mark | undefined, citations: ReadonlyArray<Citation>): NoteReview | undefined => {
+      if (mark === undefined) return undefined;
+      const flaggedThen = new Set(mark.flagged);
+      const device = mark.author._tag === "Analyst" ? mark.author.device : undefined;
+      const flaggedSince = citations.some(
+        (c) => c.health !== undefined && FLAGGED.has(c.health.state) && !flaggedThen.has(c.id) && mark.sources.get(c.id) === c.text,
+      );
+      return {
+        ...(device ? { device } : {}),
+        at: mark.at,
+        version: mark.version,
+        changedSince: mark.changedSince || flaggedSince,
+      };
+    };
+
     const summaryOf = (dossierId: string, path: string): NoteSummary | undefined => {
       const entry = describe(dossierId, path);
       if (entry === undefined) return undefined;
-      return { ...entry.summary, health: countsOf(withHealth(dossierId, path, entry.description.citations)) };
+      const citations = withHealth(dossierId, path, entry.description.citations);
+      const review = reviewOf(entry.mark, citations);
+      return { ...entry.summary, ...(review ? { review } : {}), health: countsOf(citations) };
     };
 
     /** The latest note per Playbook (or per title, for a note without one), newest first. */
@@ -255,8 +305,10 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       const authorship = store.authorship(record.id, path);
       const devices = labelsOf(authorship.map((r) => r.author));
       const citations = withHealth(record.id, path, entry.description.citations);
+      const review = reviewOf(entry.mark, citations);
       return {
         ...entry.summary,
+        ...(review ? { review } : {}),
         health: countsOf(citations),
         dossierId: record.id,
         dossierName: record.name,
@@ -309,11 +361,13 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           ? "created"
           : version.restored !== undefined
             ? "restored"
-            : diff.removed && !diff.removedBefore
-              ? "deleted"
-              : diff.removedBefore && !diff.removed
-                ? "putBack"
-                : "edited",
+            : version.review !== undefined
+              ? version.review === "reviewed" ? "reviewed" : "markedDraft"
+              : diff.removed && !diff.removedBefore
+                ? "deleted"
+                : diff.removedBefore && !diff.removed
+                  ? "putBack"
+                  : "edited",
         passages: countPassages(diff.text, describeNote(path, diff.text).bodyStart, diff.hunks),
         ...(version.restored !== undefined ? { restoredFrom: { id: version.restored, at: restored?.at ?? version.at } } : {}),
       };
@@ -634,6 +688,31 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
             yield* Effect.logWarning(`Couldn't clear the notice on ${path}: ${String(error)}`);
           }
           return { version: [...version], revision: store.fileRevision(dossierId, path) ?? 0 };
+        }),
+
+      setReview: ({ dossierId, path, base, status }, stamp) =>
+        Effect.gen(function* () {
+          if (!store.dossier(dossierId)) return yield* new DossierNotFound({ dossierId });
+          if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
+          const refuse = (reason: NoteEditRefused["reason"]) => new NoteEditRefused({ dossierId, path, reason });
+          if (!REVIEWABLE.test(path)) return yield* refuse("notEditable");
+          if (store.fileText(dossierId, path) === undefined) return yield* refuse("removed");
+          if (store.fileTextAt(dossierId, path, base) === undefined) return yield* refuse("unknownVersion");
+          const entry = describe(dossierId, path)!;
+          const citations = withHealth(dossierId, path, entry.description.citations);
+          const review = reviewOf(entry.mark, citations);
+          // Already so: a draft stays a draft, and a reviewed note that hasn't changed since stays as marked.
+          if (status === "draft" ? entry.description.status === "draft" : review !== undefined && !review.changedSince) return;
+          // The status line is written on today's text; `base` is what the analyst reviewed.
+          const change = fieldChange(store.fileText(dossierId, path)!, "status", status);
+          store.markReview(dossierId, path, base, change, { _tag: "Analyst", device: stamp.deviceId }, {
+            review: status,
+            // What's flagged now was seen when marking: only citations flagged after this say "changed since".
+            ...(status === "reviewed" ? { flagged: flaggedIds(citations) } : {}),
+            at: now(),
+            ...(stamp.requestId ? { requestId: stamp.requestId } : {}),
+          });
+          options.onNoteEdited?.(dossierId, path);
         }),
 
       restoreNote: ({ dossierId, path }, stamp) =>

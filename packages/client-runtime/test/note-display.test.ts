@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
-import { flaggedInOrder, healthLine, marginMark, sourceLabel } from "../src/note-display.ts";
+import { flaggedInOrder, healthLine, marginMark, nextReviewStatus, reviewLine, sourceLabel } from "../src/note-display.ts";
 
 const agent = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" } as const;
 const analyst = { _tag: "Analyst", device: "laptop" } as const;
@@ -67,4 +67,24 @@ test("Review flagged steps through flagged citations in reading order", () => {
     flaggedInOrder([c("s1", 3, "broken"), c("s2", 1, "toCheck"), c("s3", 2, "verified"), c("n1", 4)]).map((x) => x.id),
     ["s2", "s1"],
   );
+});
+
+test("the review line: draft, reviewed by someone else, reviewed by you and changed since", () => {
+  const review = { device: "laptop", at: "2026-12-15T14:02:00.000Z", version: "v7", changedSince: false };
+  assert.deepEqual(reviewLine({ status: "draft" }), { text: "Draft", changedSince: false });
+  assert.deepEqual(reviewLine({ status: "reviewed" }), { text: "Reviewed", changedSince: false });
+  const mine = reviewLine({ status: "reviewed", review }, "en-US", new Date("2026-12-16T09:00:00.000Z"));
+  assert.match(mine.text, /^Reviewed by you · [A-Z][a-z]{2} \d{1,2}:\d{2}\s[AP]M$/);
+  assert.deepEqual([mine.changedSince, mine.version], [false, "v7"]);
+  assert.equal(reviewLine({ status: "reviewed", review: { ...review, changedSince: true } }).changedSince, true);
+  // Older than a week: the date, so it doesn't read as this week.
+  assert.match(reviewLine({ status: "reviewed", review }, "en-US", new Date("2027-01-05T09:00:00.000Z")).text, /^Reviewed by you · Dec 1[45], \d{1,2}:\d{2}\s[AP]M$/);
+});
+
+test("⇧R marks a draft or a note that changed since reviewed, and sets any other reviewed note back to draft", () => {
+  const review = { at: "2026-12-15T14:02:00.000Z", version: "v7", changedSince: false };
+  assert.equal(nextReviewStatus({ status: "draft" }), "reviewed");
+  assert.equal(nextReviewStatus({ status: "reviewed", review: { ...review, changedSince: true } }), "reviewed");
+  assert.equal(nextReviewStatus({ status: "reviewed", review }), "draft");
+  assert.equal(nextReviewStatus({ status: "reviewed" }), "draft");
 });

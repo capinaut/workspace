@@ -26,6 +26,7 @@ import {
   NoteVersionNotFound,
   RestoreNotePayload,
   RestoreVersionPayload,
+  SetReviewPayload,
   WatchNoteHistoryPayload,
   WatchNotePayload,
   WatchNoteVersionPayload,
@@ -130,6 +131,12 @@ export const RestoreVersionRpc = Rpc.make("note.restoreVersion", {
   error: Schema.Union([DossierNotFound, NoteNotFound, NoteVersionNotFound, NoteEditRefused]),
 });
 
+export const SetReviewRpc = Rpc.make("note.setReview", {
+  payload: SetReviewPayload,
+  success: Schema.Void,
+  error: Schema.Union([DossierNotFound, NoteNotFound, NoteEditRefused]),
+});
+
 // Harness sessions
 export const SessionOptionsRpc = Rpc.make("session.options", {
   payload: SessionOptionsPayload,
@@ -189,6 +196,7 @@ export class HostRpcs extends RpcGroup.make(
   EditNoteRpc,
   RestoreNoteRpc,
   RestoreVersionRpc,
+  SetReviewRpc,
   SessionOptionsRpc,
   SessionListRpc,
   SessionRpc,

@@ -13,6 +13,7 @@ import {
   type EditNoteResult,
   type NoteEditRefused,
   type NoteNotFound,
+  type NoteStatus,
   type NoteVersion,
   type NoteAtVersion,
   type NoteHistory,
@@ -127,6 +128,10 @@ export interface HostConnection {
     readonly requestId?: RequestId; readonly dossierId: string; readonly path: string;
     readonly base: NoteVersion; readonly changes: ReadonlyArray<TextChange>;
   }) => Promise<Result<EditNoteResult, DossierNotFound | NoteNotFound | NoteEditRefused | Disconnected>>;
+  /** Marks an evidence note reviewed, or sets it back to draft, as the analyst saw it at `base`. */
+  readonly setReview: (input: {
+    readonly dossierId: string; readonly path: string; readonly base: NoteVersion; readonly status: NoteStatus;
+  }) => Promise<Result<void, DossierNotFound | NoteNotFound | NoteEditRefused | Disconnected>>;
   /** Puts a note deleted on disk back, with its last text. */
   readonly restoreNote: (dossierId: string, path: string) => Promise<Result<void, DossierNotFound | NoteNotFound | Disconnected>>;
   /** A note or calc file in a Dossier, by its path in the Dossier's folder. */
@@ -390,6 +395,7 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       watch<SessionView, SessionNotFound>(`session/${sessionId}`, (client, resume) => client["session.watch"]({ sessionId, resume })),
     editNote: ({ requestId, ...edit }) =>
       command((client, payload) => client["note.edit"](payload), { ...edit, changes: [...edit.changes] }, requestId),
+    setReview: (input) => command((client, payload) => client["note.setReview"](payload), { ...input, base: [...input.base] }),
     restoreNote: (dossierId, path) => command((client, payload) => client["note.restore"](payload), { dossierId, path }),
     watchNote: (dossierId, path) =>
       watch<NoteView, DossierNotFound | NoteNotFound>(`note/${dossierId}/${path}`, (client, resume) =>

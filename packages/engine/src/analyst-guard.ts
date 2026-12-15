@@ -1,5 +1,6 @@
 import diff from "fast-diff";
 import type { AuthorshipRange, TextChange } from "@capinaut/contracts";
+import { fieldValueRange, frontMatterEnd, setStringField } from "./front-matter.ts";
 
 // A session can't undo the analyst's text (docs/ui/notes-and-citations.md,
 // "Editing while something else changes the note"). A session's write is
@@ -7,6 +8,10 @@ import type { AuthorshipRange, TextChange } from "@capinaut/contracts";
 // of the analyst's text is kept, and the rest applies. Text of the analyst's
 // the session never read (not yet on disk when it read the file) isn't
 // something it meant to change: its words beside that text apply.
+//
+// The guard is for the body. In the front matter the analyst writes only the
+// status line, by marking the note reviewed or draft: a session's write keeps
+// it as the analyst set it, without counting it as kept text.
 
 const LINES = /[^\n]*\n|[^\n]+$/g;
 // A number with its decimals and unit ("18.4%", "0.8x") is one word, so it is never half replaced.
@@ -132,7 +137,11 @@ export const applyChanges = (text: string, changes: ReadonlyArray<TextChange>): 
  * theirs to keep whole.
  */
 const analystSpans = (text: string, authorship: ReadonlyArray<AuthorshipRange>): Array<Span> => {
-  const spans = authorship.filter((r) => r.author._tag === "Analyst" && r.from < r.to).sort((a, b) => a.from - b.from);
+  const bodyStart = frontMatterEnd(text);
+  const spans = authorship
+    .filter((r) => r.author._tag === "Analyst" && r.to > bodyStart && r.from < r.to)
+    .map((r) => (r.from < bodyStart ? { ...r, from: bodyStart } : r))
+    .sort((a, b) => a.from - b.from);
   if (spans.length === 0) return [];
   const words = [...text.matchAll(WHOLE_WORDS)].map((m) => ({ from: m.index, to: m.index + m[0].length }));
   // The word that holds `at` (starts before it and ends after), if any.
@@ -378,14 +387,26 @@ export interface Guarded {
   readonly kept: number;
 }
 
+/** `next` with the status the analyst set in `current`'s front matter, when they set it. */
+const keepingStatus = (current: Version, next: string): string => {
+  const range = fieldValueRange(current.text, "status");
+  if (range === undefined || range.from === range.to) return next;
+  const theirs = current.authorship.some((r) => r.author._tag === "Analyst" && r.from <= range.from && r.to >= range.to);
+  const value = current.text.slice(range.from, range.to);
+  const now = fieldValueRange(next, "status");
+  if (!theirs || (now !== undefined && next.slice(now.from, now.to) === value)) return next;
+  return setStringField(next, "status", value);
+};
+
 /**
- * A session's write `next`, as changes to `current`, the note as the Host has
- * it. `seen`: the version the session could have read, last on disk; the
- * same unless the analyst's latest edits wait to be written. A write that
- * leaves alone what changed since `seen`, and the analyst's text in it,
- * applies to `seen` as it is.
+ * A session's write `written`, as changes to `current`, the note as the Host
+ * has it, keeping the status the analyst set. `seen`: the version the session
+ * could have read, last on disk; the same unless the analyst's latest edits
+ * wait to be written. A write that leaves alone what changed since `seen`,
+ * and the analyst's text in it, applies to `seen` as it is.
  */
-export const guardSessionWrite = (current: Version, next: string, seen: Version = current): Guarded => {
+export const guardSessionWrite = (current: Version, written: string, seen: Version = current): Guarded => {
+  const next = keepingStatus(current, written);
   const plain = (changes: ReadonlyArray<Change>): Array<TextChange> => changes.map(({ from, to, insert }) => ({ from, to, insert }));
   // What's in `current` that wasn't in `seen`: text added since the session read the file.
   const added: Array<Span> = [];

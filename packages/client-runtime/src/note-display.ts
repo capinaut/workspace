@@ -1,4 +1,4 @@
-import type { AuthorshipRange, Citation, HealthCounts, NoteAuthor } from "@capinaut/contracts";
+import type { AuthorshipRange, Citation, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
 
 // How a note reads: margin marks from the change record, and short labels
 // for its source blocks. Pure, so every Client shows the same.
@@ -88,6 +88,38 @@ export const healthLine = (counts: HealthCounts): HealthLine => {
       : `${counts.verified} of ${plural(total, "citation")} verified`;
   return { flagged, text: [head, ...(counts.checking === total ? [] : extra)].join(" · ") };
 };
+
+export interface ReviewLine {
+  /** "Draft", "Reviewed", or "Reviewed by you · Tue 2:02 PM". */
+  readonly text: string;
+  /** Show "changed since you reviewed it", which opens History at `version`. */
+  readonly changedSince: boolean;
+  /** The version the analyst marked reviewed. */
+  readonly version?: string;
+}
+
+/** Within six days a weekday ("Tue") can't be mistaken for another; an older review shows its date. */
+const WEEKDAY_SHOWN_MS = 6 * 24 * 60 * 60 * 1000;
+
+/** The meta line's review status (docs/ui/slice-2.md#4-mark-reviewed). */
+export const reviewLine = (note: Pick<NoteSummary, "status" | "review">, locale?: string, now: Date = new Date()): ReviewLine => {
+  if (note.status === "draft") return { text: "Draft", changedSince: false };
+  if (note.review === undefined) return { text: "Reviewed", changedSince: false };
+  const at = new Date(note.review.at);
+  const when = new Intl.DateTimeFormat(
+    locale,
+    now.getTime() - at.getTime() > WEEKDAY_SHOWN_MS ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" },
+  ).format(at);
+  return { text: `Reviewed by you · ${when}`, changedSince: note.review.changedSince, version: note.review.version };
+};
+
+/**
+ * What ⇧R asks for: a reviewed note that changed since is marked reviewed
+ * again (the new version); any other reviewed note goes back to draft; a
+ * draft is marked reviewed.
+ */
+export const nextReviewStatus = (note: Pick<NoteSummary, "status" | "review">): NoteStatus =>
+  note.status === "draft" || note.review?.changedSince === true ? "reviewed" : "draft";
 
 /** The flagged citations in reading order, for Review flagged. */
 export const flaggedInOrder = (citations: ReadonlyArray<Citation>): ReadonlyArray<Citation> =>

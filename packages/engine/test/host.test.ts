@@ -494,6 +494,63 @@ test("the analyst edits a note while a deep dive rewrites it: both changes survi
   assert.match(readFileSync(file, "utf8"), /Peers trade at 0\.9x\./);
 });
 
+test("the analyst marks a note reviewed, a session then changes it, and the Evidence tab says so", async () => {
+  const researchFolder = temp("capinaut-research-");
+  mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });
+  writeFileSync(join(researchFolder, "methods", "quick.md"), "---\nkind: method\nname: Quick look\nplaybooks:\n  - playbooks/valuation.md\n---\n");
+  writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), "---\nkind: playbook\nname: Valuation\n---\n");
+  const path = "notes/2026-12-08-valuation.md";
+  const file = join(researchFolder, "dossiers", "EXB", path);
+  const note = (status: string) => `---\nkind: note\nplaybook: "Valuation"\nstatus: ${status}\n---\n\n# Valuation\n\nP/B is 0.6x.\n`;
+  const { grant, connection } = await signedIn(await start({
+    researchFolder,
+    harness: fakeClaude([
+      // Written from the copy it read before the mark: its front matter still says draft.
+      { tool: "Write", input: { file_path: `dossiers/EXB/${path}` }, writeFile: { path: `dossiers/EXB/${path}`, content: `${note("draft")}\nPeers trade at 0.9x.\n` } },
+      { sleep: 300 },
+      { tool: "Read", input: { file_path: `dossiers/EXB/${path}` } },
+    ]),
+  }));
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, note("draft"));
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "evidence");
+  const opened = keep(connection.watchNote("EXB", path));
+  await until(() => opened().state.value !== undefined, "note");
+
+  const marked = await connection.setReview({ dossierId: "EXB", path, base: opened().state.value!.version, status: "reviewed" });
+  assert.ok(marked.ok);
+  await until(() => opened().state.value!.review !== undefined, "the review");
+  const review = opened().state.value!.review!;
+  assert.deepEqual([opened().state.value!.status, review.device, review.changedSince], ["reviewed", grant.deviceId, false]);
+  // On disk as the analyst's change, with no analyst markers in the front matter.
+  await until(() => readFileSync(file, "utf8") === note("reviewed"), "the status on disk");
+  // The Host's own write-back isn't read in as a change on disk.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(opened().state.value!.review?.changedSince, false);
+
+  const started = await connection.startSession({ dossierId: "EXB", methodPath: "methods/quick.md", harness: "claude-code" });
+  assert.ok(started.ok);
+  await until(() => dossier().state.value?.evidence[0]?.latest.review?.changedSince === true, "changed since on the Evidence tab", 10_000);
+  const latest = dossier().state.value!.evidence[0]!.latest;
+  assert.deepEqual([latest.status, latest.review?.version], ["reviewed", review.version]);
+  // The session's write keeps the analyst's status, quietly: no notice about kept text.
+  await until(() => opened().state.value!.text === `${note("reviewed")}\nPeers trade at 0.9x.\n`, "the session's change");
+  assert.equal(opened().state.value!.analystTextKept, undefined);
+  await until(() => readFileSync(file, "utf8") === `${note("reviewed")}\nPeers trade at 0.9x.\n`, "the status back on disk", 10_000);
+
+  // ⇧R marks the new version reviewed.
+  const again = await connection.setReview({ dossierId: "EXB", path, base: opened().state.value!.version, status: "reviewed" });
+  assert.ok(again.ok);
+  await until(() => dossier().state.value?.evidence[0]?.latest.review?.changedSince === false, "the line cleared");
+  // A file the Dossier doesn't have (calc files are refused as notEditable: review.test.ts).
+  const missing = await connection.setReview({ dossierId: "EXB", path: "calcs/x.md", base: opened().state.value!.version, status: "reviewed" });
+  assert.equal(!missing.ok && missing.error._tag, "NoteNotFound");
+});
+
 test("a note deleted on disk while open shows as removed, refuses edits, and Restore the file puts it back", async () => {
   const researchFolder = temp("capinaut-research-");
   const { connection } = await signedIn(await start({ researchFolder }));
