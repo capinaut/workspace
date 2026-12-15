@@ -94,10 +94,11 @@ test("authorship gives each run of text the change that wrote it", async () => {
   const path = "notes/x.md";
   store.writeFile("MICB", path, "Alpha. Gamma.", agent, new Date("2026-12-08T10:00:00Z"));
   store.writeFile("MICB", path, "Alpha. Beta. Gamma.", disk, new Date("2026-12-08T11:00:00Z"));
+  const [written, changed] = store.fileVersions("MICB", path).map((v) => v.id);
   assert.deepEqual(store.authorship("MICB", path), [
-    { from: 0, to: 7, author: agent, at: "2026-12-08T10:00:00.000Z" },
-    { from: 7, to: 13, author: disk, at: "2026-12-08T11:00:00.000Z" },
-    { from: 13, to: 19, author: agent, at: "2026-12-08T10:00:00.000Z" },
+    { from: 0, to: 7, author: agent, at: "2026-12-08T10:00:00.000Z", version: written },
+    { from: 7, to: 13, author: disk, at: "2026-12-08T11:00:00.000Z", version: changed },
+    { from: 13, to: 19, author: agent, at: "2026-12-08T10:00:00.000Z", version: written },
   ]);
   await store.close();
 });
@@ -235,4 +236,88 @@ test("a version includes itself and what came before it, not a later or parallel
   assert.equal(store.fileIncludes("MICB", f, parallel, second), false);
   assert.ok(store.fileIncludes("MICB", f, merged, second));
   assert.equal(store.fileIncludes("MICB", f, ["0".repeat(64)], first), false);
+});
+
+// ---- Versions ----------------------------------------------------------------
+
+test("a file's versions: a session's write, a change on disk, a sitting of the analyst's and a restore", async () => {
+  const f = "notes/x.md", mac = { _tag: "Analyst" as const, device: "mac" };
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 8, 10, minute));
+  const store = await openNote("", agent);
+  store.writeFile("MICB", f, "Margins held.\n\nCapital is thin.\n", agent, at(0));
+  store.writeFile("MICB", f, "Margins held.\n\nCapital is thin.\n\nAsk IR.\n", disk, at(5));
+  const base = store.fileHeads("MICB", f)!;
+  const one = store.editFile("MICB", f, base, [{ from: 26, to: 30, insert: "adequate" }], mac, { at: at(6), sitting: "s1" });
+  store.editFile("MICB", f, one, [{ from: 0, to: 0, insert: "Mostly: " }], mac, { at: at(8), sitting: "s1" });
+
+  const versions = store.fileVersions("MICB", f);
+  assert.deepEqual(versions.map((v) => v.author._tag), ["Agent", "Disk", "Analyst"]);
+  const sitting = versions[2]!;
+  assert.equal(sitting.startedAt, at(6).toISOString());
+  assert.equal(sitting.at, at(8).toISOString());
+  assert.deepEqual(sitting.before, [...base].sort());
+
+  const diff = store.versionDiff("MICB", f, sitting.id)!;
+  assert.equal(diff.beforeText, "Margins held.\n\nCapital is thin.\n\nAsk IR.\n");
+  assert.equal(diff.text, "Mostly: Margins held.\n\nCapital is adequate.\n\nAsk IR.\n");
+  assert.deepEqual(diff.hunks, [
+    { from: 0, to: 8, removed: "" },
+    { from: 34, to: 42, removed: "thin" },
+  ]);
+  assert.deepEqual(store.versionDiff("MICB", f, versions[1]!.id)!.hunks, [{ from: 32, to: 41, removed: "" }]);
+
+  // Restoring the disk version adds a version that says so; the sitting's text stays in the history.
+  const old = store.versionDiff("MICB", f, versions[1]!.id)!.text;
+  store.writeFileAt("MICB", f, store.fileHeads("MICB", f)!, old, mac, at(9), { restored: versions[1]!.id });
+  const after = store.fileVersions("MICB", f);
+  assert.equal(after.length, 4);
+  assert.equal(after[3]!.restored, versions[1]!.id);
+  assert.equal(store.fileText("MICB", f), old);
+  assert.equal(store.fileTextAt("MICB", f, sitting.heads), diff.text);
+  assert.equal(store.versionDiff("MICB", f, "nope"), undefined);
+  await store.close();
+});
+
+test("a version's id stays the same while its sitting grows, and across a restart", async () => {
+  const dir = tempDir();
+  const f = "notes/x.md", mac = { _tag: "Analyst" as const, device: "mac" };
+  const store = await openStore(dir);
+  store.createDossier(micb, { deviceId: "d" });
+  store.writeFile("MICB", f, "Alpha.\n", agent);
+  const first = store.editFile("MICB", f, store.fileHeads("MICB", f)!, [{ from: 6, to: 6, insert: " Beta." }], mac, { sitting: "s1" });
+  const id = store.fileVersions("MICB", f).at(-1)!.id;
+  store.editFile("MICB", f, first, [{ from: 0, to: 0, insert: "So: " }], mac, { sitting: "s1" });
+  assert.equal(store.fileVersions("MICB", f).at(-1)!.id, id);
+  assert.equal(store.versionDiff("MICB", f, id)!.text, "So: Alpha. Beta.\n");
+  // The authorship of what the sitting wrote names it.
+  assert.deepEqual(store.authorship("MICB", f).filter((r) => r.author._tag === "Analyst").map((r) => r.version), [id, id]);
+  await store.close();
+  const reopened = await openStore(dir);
+  assert.deepEqual(reopened.fileVersions("MICB", f).map((v) => v.id).at(-1), id);
+  assert.deepEqual(reopened.authorshipAt("MICB", f, reopened.fileVersions("MICB", f)[0]!.heads).map((r) => r.version), [reopened.fileVersions("MICB", f)[0]!.id]);
+  await reopened.close();
+});
+
+test("a past version's authorship names the versions as the file groups them, though a session wrote mid-sitting", async () => {
+  const f = "notes/x.md", mac = { _tag: "Analyst" as const, device: "mac" };
+  // The clone of a past view may order concurrent changes otherwise: a few runs to catch it.
+  for (let run = 0; run < 6; run++) {
+    const store = await openStore(tempDir());
+    store.createDossier(micb, { deviceId: "d" });
+    store.writeFile("MICB", f, "Alpha.\n\nOmega.\n", agent);
+    const a = store.editFile("MICB", f, store.fileHeads("MICB", f)!, [{ from: 6, to: 6, insert: " Beta." }], mac, { sitting: "s1" });
+    store.writeFile("MICB", f, store.fileText("MICB", f)!.replace("Omega.", "Omega, said the session."), agent);
+    // Typed on the base from before the session's write.
+    store.editFile("MICB", f, a, [{ from: 0, to: 0, insert: "So: " }], mac, { sitting: "s1" });
+    const versions = store.fileVersions("MICB", f);
+    store.writeFile("MICB", f, store.fileText("MICB", f)! + "\nMore.\n", { _tag: "Disk" });
+    const ids = new Set(versions.map((v) => v.id));
+    const past = store.authorshipAt("MICB", f, versions.at(-1)!.heads);
+    assert.ok(past.every((r) => ids.has(r.version)), `run ${run}`);
+    assert.deepEqual(
+      past.filter((r) => r.author._tag === "Analyst").map((r) => r.version).sort(),
+      store.authorship("MICB", f).filter((r) => r.author._tag === "Analyst").map((r) => r.version).sort(),
+    );
+    await store.close();
+  }
 });

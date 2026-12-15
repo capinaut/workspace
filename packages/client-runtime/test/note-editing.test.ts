@@ -177,7 +177,7 @@ test("CRLF, mixed, and rewritten line breaks stay faithful between editor and Ho
   const t1 = h1.current().text;
   assert.equal(t1, "---\r\nkind: note\r\n---\r\n# Title\r\nBody, edited\r\nMore\r\n");
   assert.deepEqual(
-    e1.buf.authorship([{ from: t1.indexOf("More"), to: t1.length, author: { _tag: "Analyst" }, at: "2026-12-13T00:00:00Z" }]).map((r) => [r.from, r.to]),
+    e1.buf.authorship([{ from: t1.indexOf("More"), to: t1.length, author: { _tag: "Analyst" }, at: "2026-12-13T00:00:00Z", version: "v" }]).map((r) => [r.from, r.to]),
     [[e1.text().indexOf("More"), e1.text().length]],
   );
   assert.equal(editorText("a\r\nb\r"), "a\nb\n");

@@ -273,9 +273,10 @@ const authorshipField = StateField.define<ReadonlyArray<AuthorshipRange>>({
       .map((r) => ({ ...r, from: tr.changes.mapPos(r.from, 1), to: tr.changes.mapPos(r.to, -1) }))
       .filter((r) => r.from < r.to);
     if (!tr.annotation(remoteEdit)) {
+      // Typed here and not yet in a version.
       const at = new Date().toISOString();
       tr.changes.iterChangedRanges((_a, _b, fromB, toB) => {
-        if (toB > fromB) mapped.push({ from: fromB, to: toB, author: { _tag: "Analyst" }, at });
+        if (toB > fromB) mapped.push({ from: fromB, to: toB, author: { _tag: "Analyst" }, at, version: "" });
       });
     }
     return mapped;

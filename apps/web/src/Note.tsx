@@ -7,16 +7,31 @@ import {
   healthLine,
   marginMark,
   parseViewerQuery,
+  passageChange,
   passageOf,
+  plainWords,
+  removalsBetween,
   sourceLabel,
   viewerQuery,
+  visibleChanges,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
-import type { AuthorshipRange, Citation, CitationHealth, HealthCounts, NoteAuthor, NoteView } from "@capinaut/contracts";
+import type {
+  AuthorshipRange,
+  Citation,
+  CitationHealth,
+  HealthCounts,
+  NoteAtVersion,
+  NoteAuthor,
+  NoteHistory,
+  NoteView,
+  VersionChange,
+} from "@capinaut/contracts";
 import { health as healthTokens } from "@capinaut/tokens";
 import { Kbd } from "./components/Kbd.tsx";
-import { useWatch } from "./connection.tsx";
+import { useWatch, useWatchIf } from "./connection.tsx";
 import { formatDay, formatTime, harnessName } from "./format.ts";
+import { HistoryPanel, historyQuery, parseHistoryQuery, SourcesChanged, VersionBar } from "./History.tsx";
 import { useKey } from "./keys.ts";
 import { markTitle } from "./mark-title.ts";
 import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
@@ -31,7 +46,9 @@ const NoteEditor = lazy(() => import("./NoteEditor.tsx").then((m) => ({ default:
  * meta line with citation health, the note in a serif column, margin marks
  * from version history and, on a wide screen, the sources in the margin
  * with what each check found. A mark opens its source in the document
- * viewer beside the note; `?c=s3` in the URL says which.
+ * viewer beside the note; `?c=s3` in the URL says which. The margin's
+ * other tab is the note's History (`H`); `?history&v=<id>` shows a past
+ * version in place of the note.
  */
 export function NoteScreen({ dossierId, path }: { dossierId: string; path: string }) {
   const { state, error } = useWatch((c) => c.watchNote(dossierId, path), `note/${dossierId}/${path}`);
@@ -87,6 +104,69 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   const base = notePath(note.dossierId, note.path);
   const open = useCallback((next: ViewerTarget) => navigate(base + viewerQuery(next, note.path)), [base, note.path]);
   const close = useCallback(() => navigate(base), [base]);
+
+  // History, the margin's other tab, and a past version shown in place of the note.
+  const historyRoute = useMemo(() => parseHistoryQuery(search), [search]);
+  const versionId = historyRoute.version;
+  const past = versionId !== undefined;
+  const history = useWatchIf(historyRoute.open, (c) => c.watchNoteHistory(note.dossierId, note.path), `history/${note.dossierId}/${note.path}`).state.value;
+  const atVersion = useWatchIf(past, (c) => c.watchNoteVersion(note.dossierId, note.path, versionId!), `version/${note.dossierId}/${note.path}/${versionId}`);
+  const openVersion = useCallback((id: string | undefined) => navigate(base + historyQuery(id)), [base]);
+  // Below `xl`, History lies over the note: picking a version folds it away so the version can be read.
+  // Opened on a past version (a link, a reload), the version is what's read.
+  const [drawer, setDrawer] = useState(() => historyRoute.version === undefined);
+  // Back at now (Back, a restore, `]` to the newest), the list shows again; not when it was picked from the list.
+  const picked = useRef(false);
+  useEffect(() => {
+    if (versionId === undefined && !picked.current) setDrawer(true);
+    picked.current = false;
+  }, [versionId]);
+  const pickVersion = useCallback(
+    (id: string | undefined) => {
+      setDrawer(false);
+      // Only a pick that changes the version runs the effect, which then clears this.
+      picked.current = id !== versionId;
+      openVersion(id);
+    },
+    [openVersion, versionId],
+  );
+  const showDrawer = useCallback(() => setDrawer(true), []);
+  const toggleHistory = useCallback(() => {
+    setDrawer(true);
+    // With the list folded away on a narrow screen (`xl` is 80rem), H brings it back rather than leaving History.
+    if (historyRoute.open && !drawer && !window.matchMedia("(min-width: 80rem)").matches) return;
+    navigate(base + (historyRoute.open ? "" : historyQuery()));
+  }, [base, historyRoute.open, drawer]);
+  // `[` older, `]` newer; the newest is the note as it is now.
+  const stepVersion = useCallback(
+    (delta: 1 | -1) => {
+      const versions = history?.versions ?? [];
+      const at = versionId === undefined ? 0 : versions.findIndex((v) => v.id === versionId);
+      if (at < 0 || versions[at + delta] === undefined) return;
+      openVersion(at + delta === 0 ? undefined : versions[at + delta]!.id);
+    },
+    [history, versionId, openVersion],
+  );
+  const older = useCallback(() => stepVersion(1), [stepVersion]);
+  const newer = useCallback(() => stepVersion(-1), [stepVersion]);
+  useKey("h", toggleHistory);
+  useKey("[", older, historyRoute.open);
+  useKey("]", newer, historyRoute.open);
+  // A margin mark opens the version that wrote its passage.
+  const openMark = useCallback(
+    (event: React.MouseEvent) => {
+      const mark = event.target instanceof Element ? event.target.closest<HTMLElement>(".margin-mark[data-version]") : null;
+      const id = mark?.dataset["version"];
+      if (!id) return;
+      // The latest version is the note as it is: History opens on it, with its list in view.
+      if (id === note.latestVersion) {
+        setDrawer(true);
+        openVersion(undefined);
+      } else pickVersion(id);
+    },
+    [pickVersion, openVersion, note.latestVersion],
+  );
+
   const order = useMemo(() => citationsInOrder(note.citations), [note.citations]);
   const current = target === undefined ? undefined : (target.from ?? (target.path === note.path ? target.citationId : undefined));
   const index = current === undefined ? -1 : order.findIndex((c) => c.id === current);
@@ -100,18 +180,19 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   );
   const stepNext = useCallback(() => step(1), [step]);
   const stepBack = useCallback(() => step(-1), [step]);
-  useKey("j", stepNext);
-  useKey("k", stepBack);
-  useKey("Escape", close, target !== undefined);
-  useKey("e", onEdit ?? noop, onEdit !== undefined);
+  useKey("j", stepNext, !past);
+  useKey("k", stepBack, !past);
+  // Esc closes the viewer, or goes back to now from History.
+  useKey("Escape", close, target !== undefined || historyRoute.open);
+  useKey("e", onEdit ?? noop, onEdit !== undefined && !past);
 
   // Review flagged (⇧C): each press opens the next flagged citation.
   const flagged = useMemo(() => flaggedInOrder(note.citations), [note.citations]);
   const reviewNext = useCallback(() => {
-    if (flagged.length === 0) return;
+    if (flagged.length === 0 || past) return;
     const at = flagged.findIndex((c) => c.id === current);
     open({ path: note.path, citationId: flagged[(at + 1) % flagged.length]!.id });
-  }, [flagged, current, open, note.path]);
+  }, [flagged, current, open, note.path, past]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || !event.shiftKey || event.key.toLowerCase() !== "c") return;
@@ -234,18 +315,34 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   const openSource = (id: string) => open({ path: note.path, citationId: id });
 
   return (
-    <div ref={container} className="flex h-full">
+    <div ref={container} className="relative flex h-full">
       <div className={`min-w-0 flex-1 overflow-auto ${target !== undefined && mode === "page" ? "hidden" : ""}`}>
         <article className="mx-auto max-w-[40rem] px-10 pt-8 pb-24">
-          <RemovedBanner note={note} />
-          <MetaLine note={note} onReview={reviewNext} onEdit={onEdit} />
-          <KeptNotice note={note} />
-          <div className="note-body">
-            <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
-              {body}
-            </Markdown>
-          </div>
-          {sources.length > 0 && (
+          {past ? (
+            <PastVersion
+              note={note}
+              version={atVersion.state.value?.version.id === versionId ? atVersion.state.value : undefined}
+              missing={atVersion.error !== undefined}
+              history={history}
+              onOpenMark={openMark}
+              onBack={close}
+              onRestored={() => openVersion(undefined)}
+              onHistory={showDrawer}
+            />
+          ) : (
+            <>
+              <RemovedBanner note={note} />
+              <MetaLine note={note} onReview={reviewNext} onEdit={onEdit} onHistory={toggleHistory} historyOpen={historyRoute.open} />
+              <KeptNotice note={note} />
+              {/* Clicks on margin marks open History; the marks themselves are drawn by the plugin. */}
+              <div className="note-body" onClick={openMark}>
+                <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
+                  {body}
+                </Markdown>
+              </div>
+            </>
+          )}
+          {sources.length > 0 && !past && (
             <section className={`mt-12 border-t border-line pt-4 ${target === undefined ? "xl:hidden" : ""}`} aria-label="Sources">
               <h2 className="mb-2 text-[11px] uppercase tracking-wide text-muted">Sources</h2>
               <Sources sources={sources} active={current} idPrefix="below" onOpen={openSource} />
@@ -282,20 +379,156 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
           </div>
         </>
       ) : (
-        sources.length > 0 && (
-          <aside className="hidden w-80 shrink-0 overflow-auto border-l border-line px-5 py-8 xl:block" aria-label="Sources">
-            <Sources sources={sources} active={current} idPrefix="source" onOpen={openSource} />
-            <p className="mt-4 text-[11.5px] text-muted">
-              Each figure is checked against the cited page. Click a mark or a source to open it beside the note; J and K step through them.
-            </p>
-          </aside>
-        )
+        // On a narrow screen only History shows here, over the note; the sources are below it.
+        <aside
+          className={`w-80 shrink-0 overflow-auto border-l border-line bg-bg px-5 py-6 ${
+            historyRoute.open && drawer ? "absolute inset-y-0 right-0 z-20 shadow-lg xl:static xl:shadow-none" : "hidden xl:block"
+          }`}
+          aria-label={historyRoute.open ? "History" : "Sources"}
+        >
+          <SideTabs history={historyRoute.open} onToggle={toggleHistory} />
+          {historyRoute.open ? (
+            <HistoryPanel history={history} path={note.path} playbook={note.playbook} shown={versionId} onOpen={pickVersion} />
+          ) : sources.length > 0 ? (
+            <>
+              <Sources sources={sources} active={current} idPrefix="source" onOpen={openSource} />
+              <p className="mt-4 text-[11.5px] text-muted">
+                Each figure is checked against the cited page. Click a mark or a source to open it beside the note; J and K step through them.
+              </p>
+            </>
+          ) : (
+            <p className="text-[12.5px] text-muted">No sources in this {note.path.startsWith("calcs/") ? "calc file" : "note"}.</p>
+          )}
+        </aside>
       )}
     </div>
   );
 }
 
-function MetaLine({ note, onReview, onEdit }: { note: NoteView; onReview: () => void; onEdit: (() => void) | undefined }) {
+/** The margin's two tabs; `H` switches between them. */
+function SideTabs({ history, onToggle }: { history: boolean; onToggle: () => void }) {
+  const tab = (label: string, active: boolean) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={active ? undefined : onToggle}
+      className={`-mb-px border-b-2 py-1.5 ${active ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"}`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div role="tablist" className="mb-4 flex items-center gap-4 border-b border-line text-[12.5px]">
+      {tab("Sources", !history)}
+      {tab("History", history)}
+      <span className="ml-auto pb-1">
+        <Kbd>H</Kbd>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * A past version in the reading view: the bar, the sources it changed, the
+ * note as it was with what the version changed tinted and the old wording
+ * struck through, and plain citation marks (only today's version is checked).
+ */
+function PastVersion({
+  note,
+  version,
+  missing,
+  history,
+  onOpenMark,
+  onBack,
+  onRestored,
+  onHistory,
+}: {
+  note: NoteView;
+  version: NoteAtVersion | undefined;
+  missing: boolean;
+  history: NoteHistory | undefined;
+  onOpenMark: (event: React.MouseEvent) => void;
+  onBack: () => void;
+  onRestored: () => void;
+  onHistory: () => void;
+}) {
+  const rehypePlugins = useMemo(
+    () => (version === undefined ? [] : [changeTints(version.text, version.bodyStart, version.changes), marginMarks(version.authorship, version.bodyStart, version.devices)]),
+    [version],
+  );
+  if (missing) {
+    return (
+      <p className="text-muted">
+        This version isn’t in the {note.path.startsWith("calcs/") ? "calc file’s" : "note’s"} history.{" "}
+        <button type="button" onClick={onBack} className="underline decoration-line underline-offset-2 hover:decoration-fg">
+          Back to now
+        </button>
+      </p>
+    );
+  }
+  if (version === undefined) return <p className="text-muted">Opening the version…</p>;
+  return (
+    <>
+      <VersionBar
+        // A question or a problem belongs to one version.
+        key={version.version.id}
+        dossierId={note.dossierId}
+        path={note.path}
+        version={version.version}
+        playbook={note.playbook}
+        devices={{ ...(history?.devices ?? {}), ...version.devices }}
+        latest={version.latest}
+        restorable={history?.restorable ?? false}
+        onRestored={onRestored}
+        onBack={onBack}
+        onHistory={onHistory}
+      />
+      <SourcesChanged changes={version.sourcesChanged} />
+      <p className="mb-6 rounded border border-line bg-panel px-3 py-2 text-[12.5px] text-muted">Citations are checked on today’s version only</p>
+      <div className="note-body" onClick={onOpenMark}>
+        <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={pastComponents}>
+          {version.text.slice(version.bodyStart)}
+        </Markdown>
+      </div>
+    </>
+  );
+}
+
+/** A past version's marks are plain numbers: its citations aren't checked, and don't open the viewer. */
+const pastComponents: Components = {
+  a: ({ node: _node, href, children, ...props }) => {
+    const record = props as Record<string, unknown>;
+    if (record["data-footnote-ref"] !== undefined || record["dataFootnoteRef"] !== undefined) {
+      return (
+        <span className="citation-mark" data-state="past">
+          {children}
+        </span>
+      );
+    }
+    return (
+      <a href={href} target="_blank" rel="noreferrer noopener" className="text-accent underline decoration-accent/40">
+        {children}
+      </a>
+    );
+  },
+  section: ({ node: _node, children, ...props }) =>
+    (props as Record<string, unknown>)["data-footnotes"] !== undefined ? null : <section>{children}</section>,
+};
+
+function MetaLine({
+  note,
+  onReview,
+  onEdit,
+  onHistory,
+  historyOpen,
+}: {
+  note: NoteView;
+  onReview: () => void;
+  onEdit: (() => void) | undefined;
+  onHistory: () => void;
+  historyOpen: boolean;
+}) {
   const author = note.writtenBy;
   const line = healthLine(note.health);
   return (
@@ -315,11 +548,22 @@ function MetaLine({ note, onReview, onEdit }: { note: NoteView; onReview: () => 
       </span>
       {note.playbook && <span>Playbook: {note.playbook}</span>}
       {!line.flagged && <span>{line.text}</span>}
-      {onEdit && (
-        <button type="button" onClick={onEdit} className="ml-auto flex h-6 items-center gap-2 rounded border border-line bg-bg px-2 text-fg hover:bg-selected">
-          Edit <Kbd>E</Kbd>
+      <span className="ml-auto flex gap-2">
+        {/* The History tab is in the margin on a wide screen; this opens it on any. */}
+        <button
+          type="button"
+          onClick={onHistory}
+          aria-pressed={historyOpen}
+          className={`flex h-6 items-center gap-2 rounded border border-line px-2 text-fg hover:bg-selected xl:hidden ${historyOpen ? "bg-selected" : "bg-bg"}`}
+        >
+          History <Kbd>H</Kbd>
         </button>
-      )}
+        {onEdit && (
+          <button type="button" onClick={onEdit} className="flex h-6 items-center gap-2 rounded border border-line bg-bg px-2 text-fg hover:bg-selected">
+            Edit <Kbd>E</Kbd>
+          </button>
+        )}
+      </span>
     </p>
     {line.flagged && <HealthStrip counts={note.health} text={line.text} onReview={onReview} />}
     </>
@@ -472,7 +716,13 @@ const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, 
     const span: HastNode = {
       type: "element",
       tagName: "span",
-      properties: { className: ["margin-mark"], dataMark: found.kind, title: markTitle(found.authors, found.at, devices), ariaHidden: "true" },
+      properties: {
+        className: ["margin-mark"],
+        dataMark: found.kind,
+        ...(found.version ? { dataVersion: found.version } : {}),
+        title: `${markTitle(found.authors, found.at, devices)}${found.version ? "\nClick to open this version" : ""}`,
+        ariaHidden: "true",
+      },
       children: [],
     };
     // A table can't hold the mark; it goes on a wrapper that also scrolls wide tables.
@@ -494,3 +744,65 @@ const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, 
   });
 };
 
+
+// ---- A past version's changes ---------------------------------------------------
+
+const element = (tagName: string, className: string, children: Array<HastNode>): HastNode => ({
+  type: "element",
+  tagName,
+  properties: { className: [className] },
+  children,
+});
+const textNode = (value: string) => ({ type: "text", value }) as unknown as HastNode;
+
+/**
+ * A rehype plugin: tints each block (each item, for a list) the version
+ * changed, with its old wording struck through under it, and shows where a
+ * passage it took out was. Offsets in the tree are into the body.
+ */
+const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
+
+const changeTints = (text: string, bodyStart: number, changes: ReadonlyArray<VersionChange>) => () => (tree: HastNode) => {
+  const shown = visibleChanges(text, bodyStart, changes);
+  if (shown.length === 0) return;
+  // A list item's passage keeps its list, so a paragraph taken out above the list goes before the list.
+  const passages: Array<{ from: number; to: number; node: HastNode; parent: Array<HastNode>; list?: HastNode }> = [];
+  const collect = (node: HastNode, parent: Array<HastNode>, list?: HastNode) => {
+    const from = node.position?.start.offset;
+    const to = node.position?.end.offset;
+    if (from !== undefined && to !== undefined) passages.push({ from: bodyStart + from, to: bodyStart + to, node, parent, ...(list ? { list } : {}) });
+  };
+  const top = tree.children ?? [];
+  for (const node of top) {
+    if (node.type !== "element" || node.tagName === "section") continue;
+    if (node.tagName === "ul" || node.tagName === "ol") {
+      const items = node.children ?? [];
+      for (const child of items) if (child.type === "element" && child.tagName === "li") collect(child, items, node);
+    } else collect(node, top);
+  }
+  for (const passage of passages) {
+    const change = passageChange(text, passage.from, passage.to, shown);
+    if (!change.changed) continue;
+    const { node } = passage;
+    const className = node.properties?.["className"];
+    node.properties = { ...node.properties, className: [...(Array.isArray(className) ? className : []), "vh-changed"] };
+    const was = change.was === undefined ? "" : plainWords(change.was);
+    if (was !== "" && was !== plainWords(text.slice(passage.from, passage.to)) && node.tagName !== "table") {
+      node.children = [...(node.children ?? []), element("span", "vh-was", [textNode("Was: "), element("del", "", [textNode(was)])])];
+    }
+  }
+  // Removed passages, inserted from the end so earlier positions hold.
+  const removals = removalsBetween(shown, passages);
+  for (const { before, removed } of [...removals].reverse()) {
+    const marker = (tag: string) => element(tag, "vh-removed", [textNode("Taken out: "), element("del", "", [textNode(plainWords(removed))])]);
+    const next = passages[before];
+    if (next === undefined) {
+      const footnotes = top.findIndex((n) => n.tagName === "section");
+      top.splice(footnotes < 0 ? top.length : footnotes, 0, marker("div"));
+    } else if (next.list && !LIST_ITEM.test(removed) && passages[before - 1]?.list !== next.list) {
+      top.splice(top.indexOf(next.list), 0, marker("div"));
+    } else {
+      next.parent.splice(next.parent.indexOf(next.node), 0, marker(next.list ? "li" : "div"));
+    }
+  }
+};

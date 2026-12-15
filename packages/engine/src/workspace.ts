@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import {
@@ -11,7 +12,12 @@ import {
   type EvidenceGroup,
   type EditNoteResult,
   type HealthCounts,
+  type HistoryVersion,
+  type NoteAtVersion,
   NoteEditRefused,
+  type NoteHistory,
+  NoteVersionNotFound,
+  type SourceChange,
   NoteNotFound,
   type NoteAuthor,
   type NoteSummary,
@@ -29,7 +35,8 @@ import { chooseDossierId } from "./dossier-id.ts";
 import type { CitationHealthService } from "./citation-health.ts";
 import type { CitationViewer } from "./citation-view.ts";
 import type { NoteNotices } from "./note-notices.ts";
-import { describeNote, type NoteDescription } from "./notes.ts";
+import { countPassages, type FileVersion } from "./file-versions.ts";
+import { describeNote, type NoteDescription, parseCitations } from "./notes.ts";
 import { writeDossierFile } from "./research-folder.ts";
 import type { DossierRecord, Stamp, Store } from "./store.ts";
 import { makeSubscriptionHub, type SubscriptionHub } from "./subscription-hub.ts";
@@ -47,11 +54,31 @@ export interface Workspace {
   readonly setPinned: (dossierId: string, pinned: boolean, stamp: Stamp) => Effect.Effect<void, DossierNotFound>;
   readonly watchSidebar: (resume?: Resume) => Stream.Stream<SubscriptionEvent<SidebarView>>;
   readonly watchDossier: (dossierId: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<DossierView>, DossierNotFound>;
+  /** `deviceId`: who is watching; when a device's last watch of a note ends, it has left the note, which ends its sitting. */
   readonly watchNote: (
     dossierId: string,
     path: string,
     resume?: Resume,
+    deviceId?: string,
   ) => Stream.Stream<SubscriptionEvent<NoteView>, DossierNotFound | NoteNotFound>;
+  /** The note's or calc file's versions, newest first. */
+  readonly watchHistory: (
+    dossierId: string,
+    path: string,
+    resume?: Resume,
+  ) => Stream.Stream<SubscriptionEvent<NoteHistory>, DossierNotFound | NoteNotFound>;
+  /** The note or calc file as it was at a version, with what that version changed. */
+  readonly watchVersion: (
+    dossierId: string,
+    path: string,
+    version: string,
+    resume?: Resume,
+  ) => Stream.Stream<SubscriptionEvent<NoteAtVersion>, DossierNotFound | NoteNotFound | NoteVersionNotFound>;
+  /** Puts a version's text back as a new version, the analyst's. */
+  readonly restoreVersion: (
+    input: { readonly dossierId: string; readonly path: string; readonly version: string },
+    stamp: Stamp,
+  ) => Effect.Effect<void, DossierNotFound | NoteNotFound | NoteVersionNotFound | NoteEditRefused>;
   /** What the document viewer shows for a citation in a note or calc file. */
   readonly readCitation: (input: {
     readonly dossierId: string;
@@ -101,7 +128,14 @@ export interface WorkspaceOptions {
   readonly notices?: NoteNotices;
   /** What a device is called. */
   readonly deviceLabel?: (deviceId: string) => string | undefined;
+  /** What a Harness session is called in a note's history: its Method. */
+  readonly sessionName?: (sessionId: string) => string | undefined;
 }
+
+/** A sitting of the analyst's ends after this long without an edit. */
+const SITTING_PAUSE_MS = 10 * 60 * 1000;
+/** A watch that comes back this soon after the last one ended is a reconnect, not a return to the note. */
+const RECONNECT_MS = 30 * 1000;
 
 const COUNTED = new Set(["provider", "calc"]);
 const noHealth = (): { -readonly [K in keyof HealthCounts]: number } => ({ verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 });
@@ -219,15 +253,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       if (entry === undefined || text === undefined) return undefined;
       const kept = options.notices?.kept(record.id, path);
       const authorship = store.authorship(record.id, path);
-      const devices: Record<string, string> = {};
-      const looked = new Set<string>();
-      for (const r of authorship) {
-        const id = r.author._tag === "Analyst" ? r.author.device : undefined;
-        if (id === undefined || looked.has(id)) continue;
-        looked.add(id);
-        const label = options.deviceLabel?.(id);
-        if (label !== undefined) devices[id] = label;
-      }
+      const devices = labelsOf(authorship.map((r) => r.author));
       const citations = withHealth(record.id, path, entry.description.citations);
       return {
         ...entry.summary,
@@ -235,6 +261,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         dossierId: record.id,
         dossierName: record.name,
         version: [...(store.fileHeads(record.id, path) ?? [])],
+        latestVersion: store.fileVersions(record.id, path).at(-1)?.id ?? "",
         revision: store.fileRevision(record.id, path) ?? 0,
         ...(entry.description.method ? { method: entry.description.method } : {}),
         text,
@@ -244,6 +271,106 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         devices,
         removed: store.fileText(record.id, path) === undefined,
         ...(kept ? { analystTextKept: { ...(kept.sessionId ? { sessionId: kept.sessionId } : {}), at: kept.at, characters: kept.characters } } : {}),
+      };
+    };
+
+    const labelsOf = (authors: Iterable<NoteAuthor>) => {
+      const devices: Record<string, string> = {};
+      for (const author of authors) {
+        const id = author._tag === "Analyst" ? author.device : undefined;
+        if (id === undefined || id in devices) continue;
+        const label = options.deviceLabel?.(id);
+        if (label !== undefined) devices[id] = label;
+      }
+      return devices;
+    };
+
+    // A version's line only changes while the version grows: kept by its heads, so a change to
+    // the file works out only the newest line again.
+    const historyLines = new Map<string, { readonly signature: string; readonly line: HistoryVersion }>();
+
+    /** One version's line in History; undefined when the file has no such version. */
+    const historyVersion = (dossierId: string, path: string, version: FileVersion, first: boolean, versions: ReadonlyArray<FileVersion>): HistoryVersion | undefined => {
+      const restored = version.restored === undefined ? undefined : versions.find((v) => v.id === version.restored);
+      const cacheKey = `${dossierId}/${path}\n${version.id}`;
+      const sessionName = version.author._tag === "Agent" && version.author.sessionId ? options.sessionName?.(version.author.sessionId) : undefined;
+      const signature = `${version.heads.join(",")}|${first}|${restored?.at ?? ""}|${sessionName ?? ""}`;
+      const cached = historyLines.get(cacheKey);
+      if (cached?.signature === signature) return cached.line;
+      const diff = store.versionDiff(dossierId, path, version.id);
+      if (diff === undefined) return undefined;
+      const line: HistoryVersion = {
+        id: version.id,
+        author: version.author,
+        ...(sessionName ? { sessionName } : {}),
+        startedAt: version.startedAt,
+        at: version.at,
+        kind: first
+          ? "created"
+          : version.restored !== undefined
+            ? "restored"
+            : diff.removed && !diff.removedBefore
+              ? "deleted"
+              : diff.removedBefore && !diff.removed
+                ? "putBack"
+                : "edited",
+        passages: countPassages(diff.text, describeNote(path, diff.text).bodyStart, diff.hunks),
+        ...(version.restored !== undefined ? { restoredFrom: { id: version.restored, at: restored?.at ?? version.at } } : {}),
+      };
+      historyLines.set(cacheKey, { signature, line });
+      return line;
+    };
+
+    const historyView = (dossierId: string, path: string): NoteHistory => {
+      const versions = store.fileVersions(dossierId, path);
+      return {
+        dossierId,
+        path,
+        versions: versions.flatMap((v, i) => historyVersion(dossierId, path, v, i === 0, versions) ?? []).reverse(),
+        devices: labelsOf(versions.map((v) => v.author)),
+        restorable: path.startsWith("notes/") && store.fileText(dossierId, path) !== undefined,
+      };
+    };
+
+    /** The footnotes whose source block the version added, took out or changed. */
+    const sourcesChanged = (path: string, before: string, after: string): Array<SourceChange> => {
+      const body = (text: string) => text.slice(describeNote(path, text).bodyStart);
+      const old = new Map(parseCitations(body(before)).map((c) => [c.id, c]));
+      const changed: Array<SourceChange> = [];
+      for (const citation of parseCitations(body(after))) {
+        const was = old.get(citation.id);
+        old.delete(citation.id);
+        if (was?.text === citation.text) continue;
+        changed.push({ id: citation.id, number: citation.number, ...(was ? { before: was.text } : {}), after: citation.text });
+      }
+      for (const was of old.values()) changed.push({ id: was.id, number: 0, before: was.text });
+      return changed;
+    };
+
+    const versionView = (record: DossierRecord, path: string, versionId: string): NoteAtVersion | undefined => {
+      const versions = store.fileVersions(record.id, path);
+      const index = versions.findIndex((v) => v.id === versionId);
+      const diff = index < 0 ? undefined : store.versionDiff(record.id, path, versionId);
+      const version = diff && historyVersion(record.id, path, versions[index]!, index === 0, versions);
+      if (diff === undefined || version === undefined) return undefined;
+      const description = describeNote(path, diff.text);
+      const authorship = store.authorshipAt(record.id, path, diff.version.heads);
+      return {
+        dossierId: record.id,
+        dossierName: record.name,
+        path,
+        title: description.title,
+        version,
+        latest: index === versions.length - 1,
+        text: diff.text,
+        bodyStart: description.bodyStart,
+        authorship: [...authorship],
+        citations: [...description.citations],
+        // The first version wrote everything: nothing to tint.
+        changes: index === 0 ? [] : diff.hunks.map((h) => ({ from: h.from, to: h.to, removed: h.removed })),
+        sourcesChanged: index === 0 ? [] : sourcesChanged(path, diff.beforeText, diff.text),
+        // The version's own author too: a version that only took text out has no ranges.
+        devices: labelsOf([...authorship.map((r) => r.author), versions[index]!.author]),
       };
     };
 
@@ -282,6 +409,56 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
 
     const noteHubs = new Map<string, { readonly dossierId: string; readonly path: string; readonly hub: SubscriptionHub<NoteView> }>();
 
+    // History and past versions are watched while History is open; each hub
+    // goes when its last watcher does, and is only worked out again when its file changes.
+    interface Watched<A> {
+      readonly dossierId: string;
+      readonly path: string;
+      readonly hub: SubscriptionHub<A>;
+      watchers: number;
+      /** What the value was made from; it's made again only when this changes. */
+      signature: string | undefined;
+      readonly sign: () => string | undefined;
+      readonly make: () => A | undefined;
+    }
+    const historyHubs = new Map<string, Watched<NoteHistory>>();
+    const versionHubs = new Map<string, Watched<NoteAtVersion>>();
+    const refreshWatched = <A>(hubs: Map<string, Watched<A>>) => {
+      for (const entry of hubs.values()) {
+        const signature = entry.sign();
+        if (signature === entry.signature) continue;
+        entry.signature = signature;
+        const value = entry.make();
+        if (value !== undefined) Effect.runSync(entry.hub.update(() => value));
+      }
+    };
+    const watchedStream = <A, E>(
+      hubs: Map<string, Watched<A>>, key: string, file: { readonly dossierId: string; readonly path: string },
+      sign: () => string | undefined, make: () => A | undefined, notFound: E, resume?: Resume,
+    ): Stream.Stream<SubscriptionEvent<A>, E> =>
+      Stream.unwrap(
+        Effect.sync(() => {
+          let watched = hubs.get(key);
+          if (watched === undefined) {
+            const signature = sign();
+            const value = make();
+            if (value === undefined) return Stream.fail(notFound);
+            watched = { ...file, hub: Effect.runSync(makeSubscriptionHub<A>(value, { bufferSize: 16 })), watchers: 0, signature, sign, make };
+            hubs.set(key, watched);
+          }
+          const entry = watched;
+          entry.watchers += 1;
+          return entry.hub.subscribe(resume).pipe(
+            Stream.ensuring(
+              Effect.sync(() => {
+                entry.watchers -= 1;
+                if (entry.watchers === 0 && hubs.get(key) === entry) hubs.delete(key);
+              }),
+            ),
+          );
+        }),
+      );
+
     const refreshAll = () => {
       Effect.runSync(sidebar.update(sidebarView));
       for (const id of dossierHubs.keys()) refreshDossier(id);
@@ -291,6 +468,45 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         // A note deleted on disk shows as removed, with its last text; the Evidence tab no longer lists it.
         if (view !== undefined) Effect.runSync(hub.update(() => view));
       }
+      refreshWatched(historyHubs);
+      refreshWatched(versionHubs);
+    };
+
+    // A sitting of the analyst's: a device's edits to a note until a
+    // 10-minute pause or leaving the note. Kept in memory: after a restart,
+    // the next edit starts a new one.
+    const sittings = new Map<string, { id: string; last: number; leftAt?: number }>();
+    const viewers = new Map<string, number>();
+    const sittingFor = (key: string) => {
+      const at = now().getTime();
+      const current = sittings.get(key);
+      // An edit just after the watch ended (the editor's last save on the way out, or a retry
+      // before a reconnected watch) is still in the sitting.
+      const continues =
+        current !== undefined && at - current.last <= SITTING_PAUSE_MS && (current.leftAt === undefined || at - current.leftAt < RECONNECT_MS);
+      const id = continues ? current.id : randomUUID().slice(0, 8);
+      // Still away: the next edit after the grace starts a new sitting.
+      const away = continues && current.leftAt !== undefined && (viewers.get(key) ?? 0) === 0;
+      sittings.set(key, { id, last: at, ...(away ? { leftAt: current.leftAt! } : {}) });
+      return id;
+    };
+    const viewing = (key: string) => {
+      viewers.set(key, (viewers.get(key) ?? 0) + 1);
+      const sitting = sittings.get(key);
+      if (sitting?.leftAt === undefined) return;
+      // Back within the grace: the same sitting. Later: the next edit starts a new one.
+      if (now().getTime() - sitting.leftAt < RECONNECT_MS) delete sitting.leftAt;
+      else sittings.delete(key);
+    };
+    const stoppedViewing = (key: string) => {
+      const left = (viewers.get(key) ?? 1) - 1;
+      if (left > 0) {
+        viewers.set(key, left);
+        return;
+      }
+      viewers.delete(key);
+      const sitting = sittings.get(key);
+      if (sitting !== undefined) sitting.leftAt = now().getTime();
     };
     store.subscribe(refreshAll);
     options.health?.subscribe(refreshAll);
@@ -406,7 +622,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const version = store.editFile(
             dossierId, path, base, changes,
             { _tag: "Analyst", device: stamp.deviceId },
-            stamp.requestId ? { requestId: stamp.requestId } : {},
+            { at: now(), sitting: sittingFor(`${dossierId}/${path}/${stamp.deviceId}`), ...(stamp.requestId ? { requestId: stamp.requestId } : {}) },
           );
           options.onNoteEdited?.(dossierId, path);
           try {
@@ -430,7 +646,71 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           else store.writeFile(dossierId, path, store.removedText(dossierId, path)!, author);
         }),
 
-      watchNote: (dossierId, path, resume) => {
+      restoreVersion: ({ dossierId, path, version }, stamp) =>
+        Effect.gen(function* () {
+          if (!store.dossier(dossierId)) return yield* new DossierNotFound({ dossierId });
+          if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
+          const refuse = (reason: NoteEditRefused["reason"]) => new NoteEditRefused({ dossierId, path, reason });
+          // Calc files change only by fixing a citation in them (slice 2), so their history is read-only.
+          if (!path.startsWith("notes/")) return yield* refuse("notEditable");
+          if (store.fileText(dossierId, path) === undefined) return yield* refuse("removed");
+          const diff = store.versionDiff(dossierId, path, version);
+          if (diff === undefined) return yield* new NoteVersionNotFound({ dossierId, path, version });
+          // The body comes back; today's front matter (its status, say) stays, as editing never changes it here either.
+          const current = store.fileText(dossierId, path)!;
+          const head = current.slice(0, describeNote(path, current).bodyStart);
+          const body = diff.text.slice(describeNote(path, diff.text).bodyStart);
+          // Front matter ending at the end of the file has no line break after it yet.
+          const text = head + (head !== "" && body !== "" && !head.endsWith("\n") ? (current.includes("\r\n") ? "\r\n" : "\n") : "") + body;
+          if (text === current) return;
+          store.writeFileAt(
+            dossierId, path, store.fileHeads(dossierId, path)!, text,
+            { _tag: "Analyst", device: stamp.deviceId }, now(), { restored: version, ...(stamp.requestId ? { requestId: stamp.requestId } : {}) },
+          );
+          // Edits after a restore are a new sitting.
+          sittings.delete(`${dossierId}/${path}/${stamp.deviceId}`);
+          options.onNoteEdited?.(dossierId, path);
+          try {
+            // The analyst has acted on the note: a notice about kept text has been seen.
+            options.notices?.clear(dossierId, path);
+          } catch (error) {
+            // The restore is in; only the notice stays.
+            yield* Effect.logWarning(`Couldn't clear the notice on ${path}: ${String(error)}`);
+          }
+        }),
+
+      watchHistory: (dossierId, path, resume) => {
+        if (store.dossier(dossierId) === undefined) return Stream.fail(new DossierNotFound({ dossierId }));
+        const notFound = new NoteNotFound({ dossierId, path });
+        if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return Stream.fail(notFound);
+        return watchedStream(
+          historyHubs, `${dossierId}/${path}`, { dossierId, path },
+          // Restore is offered while the note is there: a deletion changes the file too.
+          () => store.fileVersion(dossierId, path), () => historyView(dossierId, path), notFound, resume,
+        );
+      },
+
+      watchVersion: (dossierId, path, version, resume) => {
+        const record = store.dossier(dossierId);
+        if (record === undefined) return Stream.fail(new DossierNotFound({ dossierId }));
+        if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return Stream.fail(new NoteNotFound({ dossierId, path }));
+        return watchedStream(
+          versionHubs, `${dossierId}/${path}\n${version}`, { dossierId, path },
+          // A past version doesn't change: only the newest grows, or stops being the newest.
+          () => {
+            const versions = store.fileVersions(dossierId, path);
+            const found = versions.find((v) => v.id === version);
+            return found && `${found.heads.join(",")}|${versions.at(-1) === found}`;
+          },
+          () => {
+            const current = store.dossier(dossierId);
+            return current === undefined ? undefined : versionView(current, path, version);
+          },
+          new NoteVersionNotFound({ dossierId, path, version }), resume,
+        );
+      },
+
+      watchNote: (dossierId, path, resume, deviceId) => {
         const record = store.dossier(dossierId);
         if (record === undefined) return Stream.fail(new DossierNotFound({ dossierId }));
         const notFound = new NoteNotFound({ dossierId, path });
@@ -444,7 +724,14 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           entry = { dossierId, path, hub: Effect.runSync(makeSubscriptionHub(view, { bufferSize: 16 })) };
           noteHubs.set(key, entry);
         }
-        return entry.hub.subscribe(resume);
+        if (deviceId === undefined) return entry.hub.subscribe(resume);
+        const viewer = `${key}/${deviceId}`;
+        return Stream.unwrap(
+          Effect.sync(() => {
+            viewing(viewer);
+            return entry.hub.subscribe(resume).pipe(Stream.ensuring(Effect.sync(() => stoppedViewing(viewer))));
+          }),
+        );
       },
     };
   });

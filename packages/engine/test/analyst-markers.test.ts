@@ -14,7 +14,7 @@ const render = (marked: string, bodyStart = 0) => {
   const ranges: Array<AuthorshipRange> = [];
   for (const [i, part] of marked.split(/[«»]/).entries()) {
     if (!part) continue;
-    ranges.push({ from: text.length, to: text.length + part.length, author: i % 2 ? analyst : agent, at: "2026-12-13T09:00:00.000Z" });
+    ranges.push({ from: text.length, to: text.length + part.length, author: i % 2 ? analyst : agent, at: "2026-12-13T09:00:00.000Z", version: "v" });
     text += part;
   }
   const out = renderMarkers(text, ranges, bodyStart);

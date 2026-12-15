@@ -6,7 +6,8 @@ import { useSyncExternalStore } from "react";
  *   /                          Sessions
  *   /dossiers/<id>             a Dossier, on Evidence
  *   /dossiers/<id>/sessions    a Dossier, on Sessions
- *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer
+ *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer,
+ *                              `?history` its History, `?history&v=<id>` a past version (also calcs/<f>)
  *   /sessions/<id>             a Harness session, on Results
  *   /sessions/<id>/transcript  a Harness session, on Transcript
  */

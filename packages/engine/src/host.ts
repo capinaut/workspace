@@ -165,6 +165,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       onNoteEdited: (dossierId, path) => researchFiles.edited(dossierId, path),
       restoreFile: (dossierId, path, author) => researchFiles.restore(dossierId, path, author),
       deviceLabel: (deviceId) => auth.label(deviceId),
+      sessionName: (sessionId) => sessions.list().sessions.find((s) => s.id === sessionId)?.methodName,
       notices,
     });
     let port = 0;
@@ -242,7 +243,9 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               workspace.readCitation({ dossierId, path, citationId, figure }),
             "sidebar.watch": ({ resume }) => workspace.watchSidebar(resume),
             "dossier.watch": ({ dossierId, resume }) => workspace.watchDossier(dossierId, resume),
-            "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume),
+            "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume, device.id),
+            "note.history": ({ dossierId, path, resume }) => workspace.watchHistory(dossierId, path, resume),
+            "note.atVersion": ({ dossierId, path, version, resume }) => workspace.watchVersion(dossierId, path, version, resume),
             "dossier.create": ({ requestId, issuerId, listingId }) =>
               once(requestId, workspace.createDossier({ issuerId, listingId }, stamp(requestId))),
             "dossier.setPinned": ({ requestId, dossierId, pinned }) =>
@@ -251,6 +254,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               once(requestId, workspace.editNote({ dossierId, path, base, changes }, stamp(requestId))),
             "note.restore": ({ requestId, dossierId, path }) =>
               once(requestId, workspace.restoreNote({ dossierId, path }, stamp(requestId))),
+            "note.restoreVersion": ({ requestId, dossierId, path, version }) =>
+              once(requestId, workspace.restoreVersion({ dossierId, path, version }, stamp(requestId))),
             "session.options": ({ dossierId }) => sessions.options(dossierId),
             "session.list": ({ resume }) => sessions.watchList(resume),
             "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),

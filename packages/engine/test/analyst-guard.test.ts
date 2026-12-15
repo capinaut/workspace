@@ -12,7 +12,7 @@ const version = (marked: string): Version => {
   const authorship: Array<AuthorshipRange> = [];
   for (const [i, part] of marked.split(/[«»]/).entries()) {
     if (!part) continue;
-    authorship.push({ from: text.length, to: text.length + part.length, author: i % 2 ? analyst : agent, at: "2026-12-13T09:00:00.000Z" });
+    authorship.push({ from: text.length, to: text.length + part.length, author: i % 2 ? analyst : agent, at: "2026-12-13T09:00:00.000Z", version: "v" });
     text += part;
   }
   return { text, authorship };

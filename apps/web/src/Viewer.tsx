@@ -484,13 +484,14 @@ function CalcBody({ calc, from, onOpen, dossierId }: { calc: CalcView; from: str
       <p className="mt-6 text-[12px]">
         <a
           href={notePath(dossierId, calc.path)}
+          title={calc.path}
           onClick={(event) => {
             event.preventDefault();
             navigate(notePath(dossierId, calc.path));
           }}
           className="text-muted underline decoration-line underline-offset-2 hover:text-fg"
         >
-          Open {calc.path}
+          Open calc file
         </a>
       </p>
     </div>
