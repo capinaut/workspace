@@ -246,3 +246,31 @@ test("only evidence notes are reviewed: calc files, deleted notes and unknown ve
   assert.equal(((await refusal(path, store.fileHeads("EXB", path)!)) as NoteEditRefused).reason, "removed");
   await store.close();
 });
+
+test("a mark that splits a session's version re-reads authorship: its later passage belongs to the later version", async () => {
+  const { store, workspace, mark, view, now } = await setUp();
+  const seen = store.fileHeads("EXB", path)!;
+  store.writeFile("EXB", path, `${store.fileText("EXB", path)!}\nPeers trade at 0.9x.\n`, session, now());
+  // Watched in between, so authorship was replayed with both writes in one version.
+  const before = await view();
+  assert.equal(new Set(before.authorship.map((r) => r.version)).size, 1);
+  await mark("reviewed", seen);
+  const after = await view();
+  const peers = after.authorship.find((r) => after.text.slice(r.from, r.to).includes("Peers"))!;
+  assert.notEqual(peers.version, after.review!.version);
+  const history = await first(workspace.watchHistory("EXB", path));
+  assert.deepEqual(history.versions.map((v) => v.kind), ["reviewed", "edited", "created"]);
+  assert.equal(peers.version, history.versions[1]!.id);
+  await store.close();
+});
+
+test("setting a note back to draft doesn't split History versions", async () => {
+  const { store, workspace, mark, now } = await setUp();
+  store.writeFile("EXB", path, note(body, "reviewed"), session, now());
+  const seen = store.fileHeads("EXB", path)!;
+  store.writeFile("EXB", path, `${note(body, "reviewed")}\nPeers.\n`, session, now());
+  await mark("draft", seen);
+  const history = await first(workspace.watchHistory("EXB", path));
+  assert.deepEqual(history.versions.map((v) => v.kind), ["markedDraft", "created"]);
+  await store.close();
+});

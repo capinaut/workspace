@@ -479,6 +479,13 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       }
       // Made on the file as it is, not at `seen`: a status line changed since then would merge
       // into a garble. What the analyst saw is in the message, and "changed since" starts there.
+      // A version ends where the analyst saw the file, which can split one already replayed for
+      // authorship: that replay starts again.
+      const replayed = authorshipCache.get(fileKey(dossierId, path));
+      if (replayed !== undefined) {
+        Automerge.free(replayed.replay.replayed);
+        authorshipCache.delete(fileKey(dossierId, path));
+      }
       handle.change((d) => {
         Automerge.splice(d, ["text"], change.from, change.to - change.from, change.insert);
         d.reviewMarks = (d.reviewMarks ?? 0) + 1;

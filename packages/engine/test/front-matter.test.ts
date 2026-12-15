@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFrontMatter, setStringField } from "../src/front-matter.ts";
+import { fieldValueRange, readFrontMatter, setStringField } from "../src/front-matter.ts";
 
 test("setStringField replaces a field's line and leaves the rest of the file alone", () => {
   const text = '---\nkind: note\nstatus: draft # set by the agent\nplaybook: "Valuation"\n---\n\n# Valuation\n\nstatus: draft\n';
@@ -32,4 +32,12 @@ test("setStringField gives a file without front matter one, and fills an empty o
   assert.equal(setStringField("# Valuation\n", "status", "reviewed"), "---\nstatus: reviewed\n---\n# Valuation\n");
   assert.equal(setStringField("---\n---\n# Valuation\n", "status", "reviewed"), "---\nstatus: reviewed\n---\n# Valuation\n");
   assert.equal(setStringField("---\nkind: note\n---", "status", "draft"), "---\nkind: note\nstatus: draft\n---");
+});
+
+test("fieldValueRange reads a line as readFrontMatter does: a value follows the colon after white space", () => {
+  const text = "---\nkind: note\nstatus: reviewed\n---\n";
+  const range = fieldValueRange(text, "status")!;
+  assert.equal(text.slice(range.from, range.to), "reviewed");
+  assert.equal(fieldValueRange("---\nstatus:reviewed\n---\n", "status"), undefined);
+  assert.equal(readFrontMatter("---\nstatus:reviewed\n---\n")?.fields["status"], undefined);
 });

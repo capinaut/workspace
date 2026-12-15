@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import type { Citation, NoteStatus } from "@capinaut/contracts";
 import { sourceFields } from "./citation-check.ts";
-import { readFrontMatter, stringField } from "./front-matter.ts";
+import { frontMatterEnd, readFrontMatter, stringField } from "./front-matter.ts";
 
 // Reading an evidence note (format v0 §2.2, §3): its front matter, its title
 // and its citations. Footnotes are `[^label]` references with one
@@ -60,8 +60,7 @@ export interface NoteDescription {
 export const describeNote = (path: string, text: string): NoteDescription => {
   const fm = readFrontMatter(text);
   // The body starts after the closing `---` line of the front matter.
-  const close = fm === undefined ? -1 : /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(text.replace(/^﻿/, ""))?.[0].length ?? -1;
-  const bodyStart = close < 0 ? 0 : close + (text.startsWith("﻿") ? 1 : 0);
+  const bodyStart = fm === undefined ? 0 : frontMatterEnd(text);
   const body = text.slice(bodyStart);
   const heading = /^#\s+(.+?)\s*#*\s*$/m.exec(body)?.[1];
   const playbook = stringField(fm, "playbook");

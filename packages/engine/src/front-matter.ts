@@ -68,10 +68,11 @@ export const fieldValueRange = (text: string, key: string): { readonly from: num
   const end = frontMatterEnd(text);
   if (end === 0) return undefined;
   let found: RegExpExecArray | undefined;
-  for (const match of text.slice(0, end).matchAll(new RegExp(`^${escaped(key)}:[ \\t]*([^\\r\\n]*)$`, "gm"))) found = match;
+  // As `readFrontMatter` reads a line: a value follows the colon after white space.
+  for (const match of text.slice(0, end).matchAll(new RegExp(`^${escaped(key)}:(?:[ \\t]+([^\\r\\n]*))?$`, "gm"))) found = match;
   if (found === undefined) return undefined;
   const to = found.index + found[0].length;
-  return { from: to - found[1]!.length, to };
+  return { from: to - (found[1] ?? "").length, to };
 };
 
 /**

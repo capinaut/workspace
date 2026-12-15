@@ -18,7 +18,7 @@ export interface ChangeMessage {
   readonly review?: NoteStatus;
   /** With `review: "reviewed"`: the citations that were flagged when the analyst marked it. */
   readonly flagged?: ReadonlyArray<string>;
-  /** With `review`: the version the analyst saw when marking (the file's heads then). */
+  /** With `review: "reviewed"`: the version the analyst saw when marking (the file's heads then). */
   readonly seen?: ReadonlyArray<string>;
 }
 
@@ -43,7 +43,7 @@ export const writeChangeMessage = (author: NoteAuthor, extra: ChangeExtra = {}) 
     ...(extra.restored ? { restored: extra.restored } : {}),
     ...(extra.review ? { review: extra.review } : {}),
     ...(extra.review === "reviewed" ? { flagged: [...(extra.flagged ?? [])] } : {}),
-    ...(extra.review && extra.seen ? { seen: [...extra.seen] } : {}),
+    ...(extra.review === "reviewed" && extra.seen ? { seen: [...extra.seen] } : {}),
   });
 
 export const readChangeMessage = (message: string | null): ChangeMessage => {
@@ -125,7 +125,8 @@ export const groupVersions = (changes: ReadonlyArray<ChangeMeta>): { versions: A
   const heads = new Set<string>();
   const reviewedAt = new Set<string>();
   for (const change of changes) {
-    if (change.message) for (const hash of readChangeMessage(change.message).seen ?? []) reviewedAt.add(hash);
+    const message = change.message ? readChangeMessage(change.message) : undefined;
+    if (message?.review === "reviewed") for (const hash of message.seen ?? []) reviewedAt.add(hash);
   }
   let run: { id: string; key: string | undefined; message: ChangeMessage; first: number; last: number; before: Array<string> } | undefined;
   const close = () => {

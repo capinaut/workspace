@@ -205,7 +205,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         updatedAt: history.at(-1)?.at ?? new Date(0).toISOString(),
         citationCount: description.citationCount,
       };
-      // The analyst's mark counts while the note still says reviewed: a session that set it to draft has undone it.
+      // The analyst's mark counts while the note still says reviewed: a change on disk that set it to draft has
+      // undone it (a session's write keeps the status the analyst set: analyst-guard.ts).
       const last = REVIEWABLE.test(path) && description.status === "reviewed" ? store.fileReview(dossierId, path) : undefined;
       const mark = last?.status === "reviewed" && last.author._tag === "Analyst" ? last : undefined;
       const entry = { version, summary, description, mark };
