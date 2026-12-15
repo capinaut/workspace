@@ -528,6 +528,9 @@ test("the analyst marks a note reviewed, a session then changes it, and the Evid
   assert.deepEqual([opened().state.value!.status, review.device, review.changedSince], ["reviewed", grant.deviceId, false]);
   // On disk as the analyst's change, with no analyst markers in the front matter.
   await until(() => readFileSync(file, "utf8") === note("reviewed"), "the status on disk");
+  // The Host's own write-back isn't read in as a change on disk.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(opened().state.value!.review?.changedSince, false);
 
   const started = await connection.startSession({ dossierId: "EXB", methodPath: "methods/quick.md", harness: "claude-code" });
   assert.ok(started.ok);
