@@ -31,3 +31,7 @@ export {
   applyChanges, bodyStartOf, diffChanges, editorChanges, editorRanges, editorText, hostChanges, makeBodyBuffer, makeNoteSync, mapOffset, rebaseChanges,
   type BodyBuffer, type NoteSaveState, type NoteState, type NoteSync, type NoteSyncOptions, type SendResult,
 } from "./note-editing.ts";
+export {
+  dayLabel, passageChange, plainWords, removalsBetween, timeOfDay, versionLine, versionsByDay, versionTime, visibleChanges,
+  type PassageChange, type VersionLine,
+} from "./history-display.ts";

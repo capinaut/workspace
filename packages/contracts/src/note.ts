@@ -26,6 +26,8 @@ export const AuthorshipRange = Schema.Struct({
   to: Schema.Number,
   author: NoteAuthor,
   at: Schema.String,
+  /** The version that wrote it (`HistoryVersion.id`). */
+  version: Schema.String,
 });
 export type AuthorshipRange = typeof AuthorshipRange.Type;
 
@@ -112,6 +114,8 @@ export type AnalystTextKept = typeof AnalystTextKept.Type;
 export const NoteView = Schema.Struct({
   ...NoteSummary.fields,
   version: NoteVersion,
+  /** The id of its newest version in History (`HistoryVersion.id`): the note as it is now. */
+  latestVersion: Schema.String,
   /** Monotonic change count so Clients can order views against edits. */
   revision: Schema.Number,
   dossierId: Schema.String,
@@ -176,4 +180,126 @@ export class NoteEditRefused extends Schema.TaggedError<NoteEditRefused>()("Note
 export const RestoreNotePayload = commandPayload({
   dossierId: Schema.String,
   path: Schema.String,
+});
+
+// ---- Version history (docs/ui/slice-2.md#3-go-back-through-a-notes-changes) ----
+
+/** How many passages (stretches between blank lines) of the body a version touched. */
+export const PassageCounts = Schema.Struct({
+  /** Passages with new text where old text was. */
+  changed: Schema.Number,
+  /** Passages with only new text. */
+  added: Schema.Number,
+  /** Passages with only text taken out. */
+  removed: Schema.Number,
+});
+export type PassageCounts = typeof PassageCounts.Type;
+
+/**
+ * One version of a note or calc file: one sitting of the analyst's (a
+ * device's edits until a 10-minute pause or leaving the note), one Harness
+ * session's writing, one change on disk, or one restore.
+ */
+export const HistoryVersion = Schema.Struct({
+  /** Stays the same while a sitting grows. */
+  id: Schema.String,
+  author: NoteAuthor,
+  /** For a session's version: its Method. */
+  sessionName: Schema.optional(Schema.String),
+  startedAt: Schema.String,
+  /** Its last change. */
+  at: Schema.String,
+  /**
+   * - `created`: the first version, which wrote the file;
+   * - `deleted`: the file was deleted on disk; `putBack`: a deleted file came back;
+   * - `restored`: the analyst put an earlier version's text back.
+   */
+  kind: Schema.Literals(["created", "edited", "deleted", "putBack", "restored"]),
+  passages: PassageCounts,
+  /** For a restore: the version it put back, and when that version was. */
+  restoredFrom: Schema.optional(Schema.Struct({ id: Schema.String, at: Schema.String })),
+});
+export type HistoryVersion = typeof HistoryVersion.Type;
+
+export const NoteHistory = Schema.Struct({
+  dossierId: Schema.String,
+  path: Schema.String,
+  /** Newest first: the first is the note as it is now. */
+  versions: Schema.Array(HistoryVersion),
+  /** What the devices in `versions` are called, by id. */
+  devices: Schema.Record(Schema.String, Schema.String),
+  /** Restore is offered: on evidence notes, not calc files, and not while the note is deleted on disk. */
+  restorable: Schema.Boolean,
+});
+export type NoteHistory = typeof NoteHistory.Type;
+
+export const NoteHistoryEvent = subscriptionEvent(NoteHistory);
+
+export const WatchNoteHistoryPayload = Schema.Struct({
+  dossierId: Schema.String,
+  path: Schema.String,
+  resume: Schema.optional(Resume),
+});
+
+/**
+ * What a version changed: `from`–`to` (UTF-16 offsets into the version's
+ * text) is its new text, and `removed` the older text that stood there. A
+ * removal has `from === to`.
+ */
+export const VersionChange = Schema.Struct({ from: Schema.Number, to: Schema.Number, removed: Schema.String });
+export type VersionChange = typeof VersionChange.Type;
+
+/** A footnote's source block before and after a version; one side is missing when it was added or taken out. */
+export const SourceChange = Schema.Struct({
+  id: Schema.String,
+  /** The mark's number in the version. */
+  number: Schema.Number,
+  before: Schema.optional(Schema.String),
+  after: Schema.optional(Schema.String),
+});
+export type SourceChange = typeof SourceChange.Type;
+
+/** A note or calc file as it was at a version. Its citations aren't checked, so they carry no health. */
+export const NoteAtVersion = Schema.Struct({
+  dossierId: Schema.String,
+  dossierName: Schema.String,
+  path: Schema.String,
+  title: Schema.String,
+  version: HistoryVersion,
+  /** This is the note as it is now. */
+  latest: Schema.Boolean,
+  text: Schema.String,
+  bodyStart: Schema.Number,
+  authorship: Schema.Array(AuthorshipRange),
+  citations: Schema.Array(Citation),
+  changes: Schema.Array(VersionChange),
+  sourcesChanged: Schema.Array(SourceChange),
+  devices: Schema.Record(Schema.String, Schema.String),
+});
+export type NoteAtVersion = typeof NoteAtVersion.Type;
+
+export const NoteAtVersionEvent = subscriptionEvent(NoteAtVersion);
+
+export const WatchNoteVersionPayload = Schema.Struct({
+  dossierId: Schema.String,
+  path: Schema.String,
+  version: Schema.String,
+  resume: Schema.optional(Resume),
+});
+
+export class NoteVersionNotFound extends Schema.TaggedError<NoteVersionNotFound>()("NoteVersionNotFound", {
+  dossierId: Schema.String,
+  path: Schema.String,
+  version: Schema.String,
+}) {}
+
+/**
+ * Puts a version's text back as a new version, the analyst's; today's text
+ * stays in the history. Refused (`NoteEditRefused`) on a calc file
+ * (`notEditable`) and on a note deleted on disk (`removed`).
+ */
+export const RestoreVersionPayload = commandPayload({
+  dossierId: Schema.String,
+  path: Schema.String,
+  version: Schema.String,
 });

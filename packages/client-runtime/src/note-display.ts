@@ -11,6 +11,8 @@ export interface MarginMark {
   readonly authors: ReadonlyArray<NoteAuthor>;
   /** The latest change to the block. */
   readonly at: string;
+  /** The version of that change: clicking the mark opens it in History. */
+  readonly version: string;
 }
 
 const sameAuthor = (a: NoteAuthor, b: NoteAuthor) => JSON.stringify(a) === JSON.stringify(b);
@@ -21,14 +23,18 @@ const kindOf = (author: NoteAuthor): Exclude<MarkKind, "mixed"> =>
 export const marginMark = (ranges: ReadonlyArray<AuthorshipRange>, from: number, to: number): MarginMark | undefined => {
   const authors: Array<NoteAuthor> = [];
   let at = "";
+  let version = "";
   for (const range of ranges) {
     if (range.to <= from || range.from >= to) continue;
     if (!authors.some((a) => sameAuthor(a, range.author))) authors.push(range.author);
-    if (range.at > at) at = range.at;
+    if (range.at > at || (range.at === at && range.version !== "")) {
+      at = range.at;
+      version = range.version || version;
+    }
   }
   if (authors.length === 0) return undefined;
   const kinds = new Set(authors.map(kindOf));
-  return { kind: kinds.size === 1 ? kindOf(authors[0]!) : "mixed", authors, at };
+  return { kind: kinds.size === 1 ? kindOf(authors[0]!) : "mixed", authors, at, version };
 };
 
 export interface SourceLabel {

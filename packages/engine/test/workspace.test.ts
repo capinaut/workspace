@@ -190,12 +190,13 @@ test("a note subscription sends its text, authorship and citations, then its cha
   assert.equal(note.method, "Banks short");
   assert.equal(note.text, text);
   assert.equal(text.slice(note.bodyStart).startsWith("\n# Capital"), true);
-  assert.deepEqual(note.authorship, [{ from: 0, to: text.length, author: agentOf("s_bbbbbbbbbb"), at: "2026-12-08T09:00:00.000Z" }]);
+  const [written, changed] = store.fileVersions("EXB", path).map((v) => v.id);
+  assert.deepEqual(note.authorship, [{ from: 0, to: text.length, author: agentOf("s_bbbbbbbbbb"), at: "2026-12-08T09:00:00.000Z", version: written }]);
   assert.deepEqual(note.citations.map((c) => [c.id, c.number, c.kind]), [["s1", 1, "provider"]]);
 
   assert.equal(update!._tag, "Update");
   assert.equal(update!.value.text, `${text}More.\n`);
-  assert.deepEqual(update!.value.authorship.at(-1), { from: text.length, to: text.length + 6, author: { _tag: "Disk" }, at: "2026-12-08T10:00:00.000Z" });
+  assert.deepEqual(update!.value.authorship.at(-1), { from: text.length, to: text.length + 6, author: { _tag: "Disk" }, at: "2026-12-08T10:00:00.000Z", version: changed });
   await store.close();
 });
 

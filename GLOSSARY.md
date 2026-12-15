@@ -95,6 +95,10 @@ _Avoid_: merge conflict, sync error
 The browsable, restorable record of every earlier version of an item, each change marked with who made it, when and from which device. It is the authority on who wrote what, changes made on disk outside Capinaut included.
 _Avoid_: change record
 
+**Sitting**:
+The analyst's edits to one note from one device, until a 10-minute pause or leaving the note. It is one version in the note's **version history**, as is each Harness session that wrote the note and each change on disk.
+_Avoid_: session (that is a Harness session), commit
+
 **Milestone**:
 A named point in an item's **version history**, such as a signed **Thesis** version.
 

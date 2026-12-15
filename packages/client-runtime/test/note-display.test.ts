@@ -6,20 +6,20 @@ import { flaggedInOrder, healthLine, marginMark, sourceLabel } from "../src/note
 const agent = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" } as const;
 const analyst = { _tag: "Analyst", device: "laptop" } as const;
 const ranges: Array<AuthorshipRange> = [
-  { from: 0, to: 10, author: agent, at: "2026-12-08T10:00:00.000Z" },
-  { from: 10, to: 20, author: analyst, at: "2026-12-08T12:00:00.000Z" },
-  { from: 20, to: 30, author: agent, at: "2026-12-08T11:00:00.000Z" },
+  { from: 0, to: 10, author: agent, at: "2026-12-08T10:00:00.000Z", version: "v1" },
+  { from: 10, to: 20, author: analyst, at: "2026-12-08T12:00:00.000Z", version: "v3" },
+  { from: 20, to: 30, author: agent, at: "2026-12-08T11:00:00.000Z", version: "v2" },
 ];
 
 test("a block's margin mark says who wrote it, and the latest change in it", () => {
-  assert.deepEqual(marginMark(ranges, 2, 8), { kind: "agent", authors: [agent], at: "2026-12-08T10:00:00.000Z" });
-  assert.deepEqual(marginMark(ranges, 12, 18), { kind: "analyst", authors: [analyst], at: "2026-12-08T12:00:00.000Z" });
-  assert.deepEqual(marginMark(ranges, 5, 25), { kind: "mixed", authors: [agent, analyst], at: "2026-12-08T12:00:00.000Z" });
+  assert.deepEqual(marginMark(ranges, 2, 8), { kind: "agent", authors: [agent], at: "2026-12-08T10:00:00.000Z", version: "v1" });
+  assert.deepEqual(marginMark(ranges, 12, 18), { kind: "analyst", authors: [analyst], at: "2026-12-08T12:00:00.000Z", version: "v3" });
+  assert.deepEqual(marginMark(ranges, 5, 25), { kind: "mixed", authors: [agent, analyst], at: "2026-12-08T12:00:00.000Z", version: "v3" });
   // Two agent changes are still the agent's.
   assert.equal(marginMark(ranges, 0, 30)?.kind, "mixed");
   assert.equal(marginMark([ranges[0]!, ranges[2]!], 0, 30)?.kind, "agent");
   assert.equal(marginMark(ranges, 40, 50), undefined);
-  assert.equal(marginMark([{ from: 0, to: 5, author: { _tag: "Disk" }, at: "2026-12-08T10:00:00.000Z" }], 0, 5)?.kind, "disk");
+  assert.equal(marginMark([{ from: 0, to: 5, author: { _tag: "Disk" }, at: "2026-12-08T10:00:00.000Z", version: "v" }], 0, 5)?.kind, "disk");
 });
 
 const citation = (id: string, fields: Record<string, string>, kind: Citation["kind"] = "provider"): Citation => ({

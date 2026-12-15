@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
-import type { HostConnection, Watch, WatchSnapshot } from "@capinaut/client-runtime";
+import { emptySubscription, type HostConnection, type Watch, type WatchSnapshot } from "@capinaut/client-runtime";
 
 export const ConnectionContext = createContext<HostConnection | null>(null);
 
@@ -16,3 +16,10 @@ export const useWatch = <A, E>(make: (connection: HostConnection) => Watch<A, E>
   const watch = useMemo(() => make(connection), [connection, key]);
   return useSyncExternalStore(watch.subscribe, watch.getSnapshot);
 };
+
+const idle: WatchSnapshot<never, never> = { state: emptySubscription(), error: undefined };
+const idleWatch: Watch<never, never> = { getSnapshot: () => idle, subscribe: () => () => {} };
+
+/** Watches a subscription only while `enabled`; otherwise nothing, with no value. */
+export const useWatchIf = <A, E>(enabled: boolean, make: (connection: HostConnection) => Watch<A, E>, key: string): WatchSnapshot<A, E> =>
+  useWatch<A, E>((c) => (enabled ? make(c) : idleWatch), enabled ? key : "idle");

@@ -15,7 +15,21 @@ import {
 } from "./dossier.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
 import { CitationNotFound, CitationView, ReadCitationPayload } from "./citation-view.ts";
-import { EditNotePayload, EditNoteResult, NoteEditRefused, NoteEvent, NoteNotFound, RestoreNotePayload, WatchNotePayload } from "./note.ts";
+import {
+  EditNotePayload,
+  EditNoteResult,
+  NoteAtVersionEvent,
+  NoteEditRefused,
+  NoteEvent,
+  NoteHistoryEvent,
+  NoteNotFound,
+  NoteVersionNotFound,
+  RestoreNotePayload,
+  RestoreVersionPayload,
+  WatchNoteHistoryPayload,
+  WatchNotePayload,
+  WatchNoteVersionPayload,
+} from "./note.ts";
 import {
   AnswerPayload,
   HarnessNotReady,
@@ -74,6 +88,19 @@ export const NoteRpc = Rpc.make("note.watch", {
   stream: true,
 });
 
+export const NoteHistoryRpc = Rpc.make("note.history", {
+  payload: WatchNoteHistoryPayload,
+  success: NoteHistoryEvent,
+  error: Schema.Union([DossierNotFound, NoteNotFound]),
+  stream: true,
+});
+export const NoteAtVersionRpc = Rpc.make("note.atVersion", {
+  payload: WatchNoteVersionPayload,
+  success: NoteAtVersionEvent,
+  error: Schema.Union([DossierNotFound, NoteNotFound, NoteVersionNotFound]),
+  stream: true,
+});
+
 // Commands: each carries a request id; the Host stamps who and which device
 export const CreateDossierRpc = Rpc.make("dossier.create", {
   payload: CreateDossierPayload,
@@ -95,6 +122,12 @@ export const RestoreNoteRpc = Rpc.make("note.restore", {
   payload: RestoreNotePayload,
   success: Schema.Void,
   error: Schema.Union([DossierNotFound, NoteNotFound]),
+});
+
+export const RestoreVersionRpc = Rpc.make("note.restoreVersion", {
+  payload: RestoreVersionPayload,
+  success: Schema.Void,
+  error: Schema.Union([DossierNotFound, NoteNotFound, NoteVersionNotFound, NoteEditRefused]),
 });
 
 // Harness sessions
@@ -149,10 +182,13 @@ export class HostRpcs extends RpcGroup.make(
   SidebarRpc,
   DossierRpc,
   NoteRpc,
+  NoteHistoryRpc,
+  NoteAtVersionRpc,
   CreateDossierRpc,
   SetPinnedRpc,
   EditNoteRpc,
   RestoreNoteRpc,
+  RestoreVersionRpc,
   SessionOptionsRpc,
   SessionListRpc,
   SessionRpc,

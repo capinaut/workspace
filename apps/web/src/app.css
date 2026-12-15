@@ -172,6 +172,10 @@ body {
 .note-table > .margin-mark {
   left: -22px;
 }
+/* A mark opens the version that wrote its passage in History. */
+.margin-mark[data-version] {
+  cursor: pointer;
+}
 
 /* Numbered citation marks: grey when verified, amber ? to check, red ✗ broken. */
 .note-body sup {
@@ -210,6 +214,14 @@ body {
 }
 .citation-mark[data-state="analyst"] {
   color: var(--cp-analyst);
+}
+/* On a past version, marks are plain numbers: only today's version is checked. */
+.citation-mark[data-state="past"] {
+  cursor: default;
+}
+.citation-mark[data-state="past"]:hover {
+  color: var(--cp-muted);
+  background: transparent;
 }
 @keyframes citation-flash {
   from {
@@ -402,4 +414,52 @@ body.dragging-divider {
   .cm-authorship { width: 26px; }
   .cm-authorship .cm-gutterElement { position: relative; }
   .cm-authorship .margin-mark { left: 6px; top: 0.25em; bottom: 0.25em; }
+}
+
+/* ---- History (slice-2.md#3-go-back-through-a-notes-changes) ------------------ */
+
+/* What a past version changed: tinted, with the old wording struck through under it. */
+.vh-changed {
+  background: var(--cp-accent-bg);
+  border-radius: 4px;
+  box-shadow: 0 0 0 0.35rem var(--cp-accent-bg);
+}
+.note-body li.vh-changed {
+  box-shadow: 0 0 0 0.2rem var(--cp-accent-bg);
+}
+.vh-was,
+.vh-removed {
+  display: block;
+  margin-top: 0.35em;
+  font-family: var(--cp-font-ui);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--cp-muted);
+}
+.vh-was del,
+.vh-removed del {
+  text-decoration-color: var(--cp-muted);
+}
+/* Where a passage the version took out was. */
+.vh-removed {
+  margin: 0.6em 0;
+  padding-left: 0.6em;
+  border-left: 2px dashed var(--cp-line);
+}
+.note-body li.vh-removed {
+  list-style: none;
+}
+/* The writer's stroke beside a version: dotted agent, solid purple you, dashed disk. */
+.vh-stroke {
+  flex-shrink: 0;
+  align-self: stretch;
+  width: 0;
+  margin: 0.15em 0.15em 0.15em 0;
+  border-left: 2px dotted var(--cp-muted);
+}
+.vh-stroke[data-mark="analyst"] {
+  border-left: 2px solid var(--cp-analyst);
+}
+.vh-stroke[data-mark="disk"] {
+  border-left-style: dashed;
 }

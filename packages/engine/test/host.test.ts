@@ -385,6 +385,45 @@ test("the analyst edits a note over the contract: view updates, disk follows, an
   }
 });
 
+test("History over the contract: the analyst reads an earlier version and restores it", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const { grant, connection } = await signedIn(await start({ researchFolder }));
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const notes = join(researchFolder, "dossiers", "EXB", "notes"), path = "notes/2026-12-08-business-model.md";
+  const note = "---\nkind: note\n---\n\n# Business model\n\nDUH holds 78% of MICB.\n";
+  mkdirSync(notes, { recursive: true });
+  writeFileSync(join(notes, "2026-12-08-business-model.md"), note);
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "evidence");
+  const opened = keep(connection.watchNote("EXB", path));
+  await until(() => opened().state.value !== undefined, "note");
+  const at = note.indexOf("MICB.") + "MICB.".length;
+  const edited = await connection.editNote({ dossierId: "EXB", path, base: opened().state.value!.version, changes: [{ from: at, to: at, insert: " Cheap." }] });
+  assert.ok(edited.ok);
+
+  const history = keep(connection.watchNoteHistory("EXB", path));
+  await until(() => history().state.value?.versions.length === 2, "two versions");
+  const [mine, original] = history().state.value!.versions;
+  assert.deepEqual([mine!.author, mine!.kind, original!.kind], [{ _tag: "Analyst", device: grant.deviceId }, "edited", "created"]);
+
+  const earlier = keep(connection.watchNoteVersion("EXB", path, original!.id));
+  await until(() => earlier().state.value !== undefined, "the earlier version");
+  assert.equal(earlier().state.value!.text, note);
+  assert.equal(earlier().state.value!.latest, false);
+
+  const restored = await connection.restoreVersion("EXB", path, original!.id);
+  assert.ok(restored.ok);
+  await until(() => history().state.value?.versions.length === 3, "the restore");
+  assert.deepEqual(history().state.value!.versions[0]!.restoredFrom?.id, original!.id);
+  await until(() => opened().state.value!.text === note, "the note as it was");
+  await until(() => !readFileSync(join(notes, "2026-12-08-business-model.md"), "utf8").includes("Cheap."), "disk");
+
+  const missing = await connection.restoreVersion("EXB", path, "nope");
+  assert.equal(!missing.ok && missing.error._tag, "NoteVersionNotFound");
+});
+
 test("the analyst edits a note while a deep dive rewrites it: both changes survive, with the right marks", async () => {
   const researchFolder = temp("capinaut-research-");
   mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });

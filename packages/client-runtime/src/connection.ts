@@ -14,6 +14,9 @@ import {
   type NoteEditRefused,
   type NoteNotFound,
   type NoteVersion,
+  type NoteAtVersion,
+  type NoteHistory,
+  type NoteVersionNotFound,
   type NoteView,
   type RequestId,
   type TextChange,
@@ -128,6 +131,20 @@ export interface HostConnection {
   readonly restoreNote: (dossierId: string, path: string) => Promise<Result<void, DossierNotFound | NoteNotFound | Disconnected>>;
   /** A note or calc file in a Dossier, by its path in the Dossier's folder. */
   readonly watchNote: (dossierId: string, path: string) => Watch<NoteView, DossierNotFound | NoteNotFound>;
+  /** A note's or calc file's versions, newest first. */
+  readonly watchNoteHistory: (dossierId: string, path: string) => Watch<NoteHistory, DossierNotFound | NoteNotFound>;
+  /** A note or calc file as it was at a version. */
+  readonly watchNoteVersion: (
+    dossierId: string,
+    path: string,
+    version: string,
+  ) => Watch<NoteAtVersion, DossierNotFound | NoteNotFound | NoteVersionNotFound>;
+  /** Puts a version's text back as a new version. */
+  readonly restoreVersion: (
+    dossierId: string,
+    path: string,
+    version: string,
+  ) => Promise<Result<void, DossierNotFound | NoteNotFound | NoteVersionNotFound | NoteEditRefused | Disconnected>>;
 }
 
 export interface ConnectOptions {
@@ -378,6 +395,16 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       watch<NoteView, DossierNotFound | NoteNotFound>(`note/${dossierId}/${path}`, (client, resume) =>
         client["note.watch"]({ dossierId, path, resume }),
       ),
+    watchNoteHistory: (dossierId, path) =>
+      watch<NoteHistory, DossierNotFound | NoteNotFound>(`history/${dossierId}/${path}`, (client, resume) =>
+        client["note.history"]({ dossierId, path, resume }),
+      ),
+    watchNoteVersion: (dossierId, path, version) =>
+      watch<NoteAtVersion, DossierNotFound | NoteNotFound | NoteVersionNotFound>(`version/${dossierId}/${path}/${version}`, (client, resume) =>
+        client["note.atVersion"]({ dossierId, path, version, resume }),
+      ),
+    restoreVersion: (dossierId, path, version) =>
+      command((client, payload) => client["note.restoreVersion"](payload), { dossierId, path, version }),
   };
 };
 
