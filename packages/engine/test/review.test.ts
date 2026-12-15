@@ -274,3 +274,22 @@ test("setting a note back to draft doesn't split History versions", async () => 
   assert.deepEqual(history.versions.map((v) => v.kind), ["markedDraft", "created"]);
   await store.close();
 });
+
+test("a citation the analyst added or changed since, once flagged, keeps the review: it's their own edit", async () => {
+  const { store, health, mark, edit, view } = await setUp();
+  await mark("reviewed");
+  // A new citation of theirs, which the check can't confirm.
+  await edit("Insurance[^s2]", " Sold in 2025[^s3].");
+  await edit("page=5\n", "[^s3]: provider=ceewire; doc=d1; page=9\n");
+  health.set({ s1: "verified", s2: "verified", s3: "toCheck" });
+  assert.equal((await view()).review?.changedSince, false);
+  // A locator they changed, flagged on the check that follows.
+  await edit("page=5", "1");
+  health.set({ s1: "verified", s2: "toCheck", s3: "toCheck" });
+  assert.equal((await view()).review?.changedSince, false);
+  // A source they reviewed, flagged on a recheck: changed since.
+  health.set({ s1: "broken", s2: "toCheck", s3: "toCheck" });
+  assert.equal((await view()).review?.changedSince, true);
+  assert.match(store.fileText("EXB", path)!, /page=51/);
+  await store.close();
+});

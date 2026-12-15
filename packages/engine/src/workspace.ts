@@ -151,6 +151,9 @@ const FLAGGED = new Set(["toCheck", "broken"]);
 const REVIEWABLE = /^notes\//;
 const noHealth = (): { -readonly [K in keyof HealthCounts]: number } => ({ verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 });
 
+/** The analyst's review mark, with each source block as it read in the version they reviewed. */
+type Mark = FileReview & { readonly sources: ReadonlyMap<string, string> };
+
 const toProvidersFailed = (error: unknown) =>
   error instanceof ProvidersError
     ? new ProvidersFailed({ problems: [...error.problems] })
@@ -184,7 +187,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     // Parsing a note and reading its history is cached until the file changes.
     const described = new Map<
       string,
-      { version: string; summary: Omit<NoteSummary, "health" | "review">; description: NoteDescription; mark: FileReview | undefined }
+      { version: string; summary: Omit<NoteSummary, "health" | "review">; description: NoteDescription; mark: Mark | undefined }
     >();
     const describe = (dossierId: string, path: string) => {
       const key = `${dossierId}/${path}`;
@@ -208,7 +211,11 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       // The analyst's mark counts while the note still says reviewed: a change on disk that set it to draft has
       // undone it (a session's write keeps the status the analyst set: analyst-guard.ts).
       const last = REVIEWABLE.test(path) && description.status === "reviewed" ? store.fileReview(dossierId, path) : undefined;
-      const mark = last?.status === "reviewed" && last.author._tag === "Analyst" ? last : undefined;
+      const reviewedText = last?.status === "reviewed" && last.author._tag === "Analyst" ? store.fileTextAt(dossierId, path, last.seen) : undefined;
+      const mark =
+        last !== undefined && reviewedText !== undefined
+          ? { ...last, sources: new Map(describeNote(path, reviewedText).citations.map((c) => [c.id, c.text])) }
+          : undefined;
       const entry = { version, summary, description, mark };
       described.set(key, entry);
       return entry;
@@ -243,16 +250,23 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const flaggedIds = (citations: ReadonlyArray<Citation>) =>
       citations.flatMap((c) => (c.health !== undefined && FLAGGED.has(c.health.state) ? [c.id] : []));
 
-    /** The analyst's review, changed since when a session or the disk changed the note or a citation became flagged. */
-    const reviewOf = (mark: FileReview | undefined, citations: ReadonlyArray<Citation>): NoteReview | undefined => {
+    /**
+     * The analyst's review, changed since when a session or the disk changed the note, or a
+     * citation became flagged on a recheck: one whose source reads as it did in the version they
+     * reviewed. A citation the analyst added or changed since is their own edit, which keeps it.
+     */
+    const reviewOf = (mark: Mark | undefined, citations: ReadonlyArray<Citation>): NoteReview | undefined => {
       if (mark === undefined) return undefined;
       const flaggedThen = new Set(mark.flagged);
       const device = mark.author._tag === "Analyst" ? mark.author.device : undefined;
+      const flaggedSince = citations.some(
+        (c) => c.health !== undefined && FLAGGED.has(c.health.state) && !flaggedThen.has(c.id) && mark.sources.get(c.id) === c.text,
+      );
       return {
         ...(device ? { device } : {}),
         at: mark.at,
         version: mark.version,
-        changedSince: mark.changedSince || flaggedIds(citations).some((id) => !flaggedThen.has(id)),
+        changedSince: mark.changedSince || flaggedSince,
       };
     };
 

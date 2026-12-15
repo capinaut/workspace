@@ -73,6 +73,8 @@ export interface FileReview {
   readonly at: string;
   /** The citations that were flagged when it was marked reviewed. */
   readonly flagged: ReadonlyArray<string>;
+  /** The file's heads the analyst saw when marking. */
+  readonly seen: ReadonlyArray<string>;
   /** A change by someone other than the analyst that the version they saw doesn't have: a session's, or one on disk. */
   readonly changedSince: boolean;
 }
@@ -513,6 +515,7 @@ export const openStore = async (dataDir: string): Promise<Store> => {
           author: message.author,
           at: new Date(change.time * 1000).toISOString(),
           flagged: message.flagged ?? [],
+          seen,
           changedSince: later.some((c) => c.message !== null && readChangeMessage(c.message).author._tag !== "Analyst"),
         };
       }

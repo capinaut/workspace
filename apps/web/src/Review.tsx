@@ -64,8 +64,19 @@ export const useMarkReview = (note: NoteView, { active = true, onMarked }: { act
 export const reviewedVersionPath = (dossierId: string, note: Pick<NoteSummary, "path" | "review">) =>
   notePath(dossierId, note.path) + historyQuery(note.review?.version);
 
-/** "changed since you reviewed it", opening History at the reviewed version. */
-export function ChangedSince({ dossierId, note }: { dossierId: string; note: Pick<NoteSummary, "path" | "review"> }) {
+/**
+ * "changed since you reviewed it", opening History at the reviewed version.
+ * `onOpen`: how the note's own screen opens a version (folding History away on a narrow screen).
+ */
+export function ChangedSince({
+  dossierId,
+  note,
+  onOpen,
+}: {
+  dossierId: string;
+  note: Pick<NoteSummary, "path" | "review">;
+  onOpen?: ((version: string) => void) | undefined;
+}) {
   const to = reviewedVersionPath(dossierId, note);
   return (
     <a
@@ -73,7 +84,8 @@ export function ChangedSince({ dossierId, note }: { dossierId: string; note: Pic
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey) return;
         event.preventDefault();
-        navigate(to);
+        if (onOpen && note.review) onOpen(note.review.version);
+        else navigate(to);
       }}
       className="text-to-check underline decoration-to-check/40 underline-offset-2 hover:decoration-to-check"
     >
@@ -83,14 +95,14 @@ export function ChangedSince({ dossierId, note }: { dossierId: string; note: Pic
 }
 
 /** The meta line's status: "Draft", "Reviewed by you · Tue 2:02 PM", and what changed since. */
-export function ReviewStatus({ note }: { note: NoteView }) {
+export function ReviewStatus({ note, onOpen }: { note: NoteView; onOpen?: ((version: string) => void) | undefined }) {
   const line = reviewLine(note);
   return (
     <span className="flex flex-wrap items-center gap-x-2">
       <span className="rounded border border-line px-1.5 py-px text-[11.5px]">{line.text}</span>
       {line.changedSince && (
         <span>
-          · <ChangedSince dossierId={note.dossierId} note={note} />
+          · <ChangedSince dossierId={note.dossierId} note={note} onOpen={onOpen} />
         </span>
       )}
     </span>

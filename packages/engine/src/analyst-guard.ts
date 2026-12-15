@@ -387,13 +387,6 @@ export interface Guarded {
   readonly kept: number;
 }
 
-/**
- * A session's write `next`, as changes to `current`, the note as the Host has
- * it. `seen`: the version the session could have read, last on disk; the
- * same unless the analyst's latest edits wait to be written. A write that
- * leaves alone what changed since `seen`, and the analyst's text in it,
- * applies to `seen` as it is.
- */
 /** `next` with the status the analyst set in `current`'s front matter, when they set it. */
 const keepingStatus = (current: Version, next: string): string => {
   const range = fieldValueRange(current.text, "status");
@@ -405,6 +398,13 @@ const keepingStatus = (current: Version, next: string): string => {
   return setStringField(next, "status", value);
 };
 
+/**
+ * A session's write `written`, as changes to `current`, the note as the Host
+ * has it, keeping the status the analyst set. `seen`: the version the session
+ * could have read, last on disk; the same unless the analyst's latest edits
+ * wait to be written. A write that leaves alone what changed since `seen`,
+ * and the analyst's text in it, applies to `seen` as it is.
+ */
 export const guardSessionWrite = (current: Version, written: string, seen: Version = current): Guarded => {
   const next = keepingStatus(current, written);
   const plain = (changes: ReadonlyArray<Change>): Array<TextChange> => changes.map(({ from, to, insert }) => ({ from, to, insert }));

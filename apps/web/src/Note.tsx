@@ -336,6 +336,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
                 onHistory={toggleHistory}
                 historyOpen={historyRoute.open}
                 review={review}
+                onOpenVersion={pickVersion}
               />
               <KeptNotice note={note} />
               {/* Clicks on margin marks open History; the marks themselves are drawn by the plugin. */}
@@ -532,6 +533,7 @@ function MetaLine({
   onHistory,
   historyOpen,
   review,
+  onOpenVersion,
 }: {
   note: NoteView;
   onReview: () => void;
@@ -539,13 +541,14 @@ function MetaLine({
   onHistory: () => void;
   historyOpen: boolean;
   review: { mark: () => void; busy: boolean; problem: string | undefined; enabled: boolean };
+  onOpenVersion: (version: string) => void;
 }) {
   const author = note.writtenBy;
   const line = healthLine(note.health);
   return (
     <>
     <p className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
-      <ReviewStatus note={note} />
+      <ReviewStatus note={note} onOpen={onOpenVersion} />
       <span>
         Written by {authorName(author)}
         {author._tag === "Agent" && author.sessionId && (
