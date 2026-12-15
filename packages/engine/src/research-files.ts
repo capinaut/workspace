@@ -1,6 +1,8 @@
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch as watchFs, writeFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch as watchFs, writeFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import type { NoteAuthor } from "@capinaut/contracts";
+import { applyChanges, guardSessionWrite, type Version } from "./analyst-guard.ts";
 import { renderMarkers, stripMarkers } from "./analyst-markers.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
@@ -12,17 +14,21 @@ import type { Store } from "./store.ts";
 // Field Notes) aren't harness output and aren't read.
 // Analyst edits write back with markers after a short pause or before tool
 // calls; each file's last disk version is tracked so disk edits merge cleanly.
+// A session's write can't undo the analyst's text: it is kept, and the file is
+// written again with it.
 
 const KINDS = ["notes", "calcs"];
 
 export interface ResearchFilesOptions {
   readonly researchFolder: string;
   readonly store: Store;
-  /** Who made the change found in this file, last modified at `mtime`. */
-  readonly attribute: (dossierId: string, path: string, mtime: Date) => NoteAuthor;
+  /** Who made the change found in this file, last modified at `mtime`, to `text` (as on disk, with markers; none when removed). */
+  readonly attribute: (dossierId: string, path: string, mtime: Date, text?: string) => NoteAuthor;
   readonly stateFile?: string;
   readonly writeDelayMs?: number;
   readonly onWriteError?: (path: string, error: unknown) => void;
+  /** A session's write would have deleted or changed `kept` characters of the analyst's text; they were kept. */
+  readonly onKept?: (dossierId: string, path: string, author: NoteAuthor, kept: number) => void;
 }
 
 export interface ResearchFiles {
@@ -33,12 +39,16 @@ export interface ResearchFiles {
   readonly edited: (dossierId: string, path: string) => void;
   /** Writes pending edits now; false if some couldn't be written (they're retried). */
   readonly flush: (dossierId?: string) => boolean;
+  /** Puts a file removed on disk back, with its last text, as `author`'s change; false if there's nothing to restore. */
+  readonly restore: (dossierId: string, path: string, author: NoteAuthor) => boolean;
   /** Stops pending writes and retries; call after the last flush, before the store closes. */
   readonly close: () => void;
 }
 
 const sameHeads = (a: ReadonlyArray<string> | undefined, b: ReadonlyArray<string> | undefined) =>
   a !== undefined && b !== undefined && a.length === b.length && [...a].sort().join() === [...b].sort().join();
+
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
 const TEMP = ".capinaut-write";
 const tempOf = (full: string) => `${full}${TEMP}`;
@@ -59,7 +69,20 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     return found.sort();
   };
 
-  type DiskState = { readonly version: ReadonlyArray<string>; readonly writing?: ReadonlyArray<string> };
+  // `merged`: the disk holds a session's write whose analyst text was kept (the digest of that text).
+  // It's already in the store at `version`, so it isn't merged again; the file is written over.
+  // `guarding`: a session's write (the digest of the disk text) was being merged, keeping the
+  // analyst's text, when the state was last saved. Found on disk at the next sync, it is merged
+  // again as that session's write: against the note as it is, so it is kept again, not undone.
+  // `restoring`: a removed note was being put back on disk, as this author's change; found there
+  // with its last text after a crash, it comes in as theirs.
+  type DiskState = {
+    readonly version: ReadonlyArray<string>;
+    readonly writing?: ReadonlyArray<string>;
+    readonly merged?: string;
+    readonly guarding?: { readonly digest: string; readonly author: NoteAuthor; readonly kept?: number };
+    readonly restoring?: NoteAuthor;
+  };
   const diskVersions = new Map<string, DiskState>(
     options.stateFile && existsSync(options.stateFile)
       ? Object.entries(JSON.parse(readFileSync(options.stateFile, "utf8")) as Record<string, DiskState>)
@@ -87,12 +110,14 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       throw error;
     }
   };
-  const setDiskVersion = (key: string, heads: ReadonlyArray<string> | undefined) => {
+  const setDiskVersion = (key: string, heads: ReadonlyArray<string> | undefined, merged?: string) => {
     const entry = diskVersions.get(key);
     if (entry === undefined && heads === undefined) return;
-    if (!entry?.writing && sameHeads(entry?.version, heads)) return;
+    if (!entry?.writing && !entry?.guarding && !entry?.restoring && entry?.merged === merged && sameHeads(entry?.version, heads)) return;
     if (heads === undefined) diskVersions.delete(key);
-    else diskVersions.set(key, { version: heads });
+    else {
+      diskVersions.set(key, { version: heads, ...(merged ? { merged } : {}) });
+    }
     saveState();
   };
   const removeTemp = (full: string) => {
@@ -120,10 +145,12 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const full = join(dossiersDir, dossierId, path);
     const key = `${dossierId}/${path}`;
     if (unsaved) saveState();
+    let raw: string;
     let text: string;
     let mtime: Date;
     try {
-      text = stripMarkers(readFileSync(full, "utf8"));
+      raw = readFileSync(full, "utf8");
+      text = stripMarkers(raw);
       mtime = statSync(full).mtime;
     } catch {
       return false;
@@ -137,7 +164,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       const renamed = !existsSync(tempOf(full));
       lost = renamed && store.fileTextAt(dossierId, path, entry.writing) === undefined;
       // Resolved now, so a later disk change isn't mistaken for this crash.
-      if (!lost) setDiskVersion(key, renamed ? entry.writing : entry.version);
+      if (!lost) setDiskVersion(key, renamed ? entry.writing : entry.version, renamed ? undefined : entry.merged);
     }
     // Only once `writing` is resolved: before that, the temp file is the evidence.
     if (!lost) removeTemp(full);
@@ -145,35 +172,113 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const current = store.fileText(dossierId, path);
     const heads = store.fileHeads(dossierId, path);
     const atDisk = known === undefined ? undefined : sameHeads(known, heads) ? current : store.fileTextAt(dossierId, path, known);
-    if (current === undefined || atDisk === undefined) {
-      if (current !== text) {
-        checkState();
-        store.writeFile(dossierId, path, text, options.attribute(dossierId, path, mtime), mtime);
+    const textDigest = digest(text);
+    const resumed = diskVersions.get(key)?.guarding;
+    const authorOf = () => (resumed?.digest === textDigest ? resumed.author : options.attribute(dossierId, path, mtime, raw));
+    // Who wrote what in a version is only worked out if the guard needs it.
+    const lazy = (at: ReadonlyArray<string>, atText: string): Version => {
+      let authorship: Version["authorship"] | undefined;
+      return {
+        text: atText,
+        get authorship() {
+          return (authorship ??= store.authorshipAt(dossierId, path, at));
+        },
+      };
+    };
+    // A session's write is guarded: applied to the note as the Host has it (`now`, at `heads`),
+    // keeping the analyst's text. `seen`: the version on disk the session could have read, at
+    // `seenAt`. True when the file was written over at once.
+    const guarded = (now: Version, author: NoteAuthor, seen: Version = now, seenAt: ReadonlyArray<string> = heads!): boolean => {
+      // Saved before the store changes, so a crash before the outcome is saved doesn't leave the
+      // session's text to come in as a disk change that undoes the analyst's.
+      const guard = guardSessionWrite(now, text, seen);
+      // Resumed after a crash: what the session was told is what it was first found to be.
+      const kept = resumed?.digest === textDigest && resumed.kept !== undefined ? resumed.kept : guard.kept;
+      const was = diskVersions.get(key);
+      const wasUnsaved = unsaved;
+      diskVersions.set(key, { ...(was ?? { version: heads! }), guarding: { digest: textDigest, author, kept } });
+      try {
+        saveState();
+      } catch (error) {
+        if (was) diskVersions.set(key, was);
+        else diskVersions.delete(key);
+        unsaved = wasUnsaved;
+        throw error;
       }
-      setDiskVersion(key, store.fileHeads(dossierId, path));
-      return true;
-    }
-    if (atDisk !== text) {
+      const merged = store.editFile(dossierId, path, guard.onSeen ? seenAt : heads!, guard.changes, author, { at: mtime });
+      // The disk holds `text`; when the store's version differs, the file is written over now.
+      const differs = applyChanges(guard.onSeen ? seen.text : now.text, guard.changes) !== text;
+      setDiskVersion(key, merged, differs ? textDigest : undefined);
+      if (kept) {
+        try {
+          options.onKept?.(dossierId, path, author, kept);
+        } catch (error) {
+          options.onWriteError?.(join(dossiersDir, dossierId, path), error);
+        }
+      }
+      if (allowSchedule && store.fileText(dossierId, path) !== text) {
+        writeOut(dossierId, path);
+        return true;
+      }
+      return false;
+    };
+    // A merge left from a crash whose text is no longer on disk is over.
+    if (resumed !== undefined && resumed.digest !== textDigest && known !== undefined) setDiskVersion(key, known, diskVersions.get(key)?.merged);
+    if (current === undefined || atDisk === undefined) {
+      // The note as the Host has it, also when it was removed on disk or the disk version is unknown.
+      const existing = current ?? store.removedText(dossierId, path);
+      const restoring = diskVersions.get(key)?.restoring;
+      const author = current === text ? undefined : restoring && existing === text ? restoring : authorOf();
+      // A session's write with nothing known of the version it came from: read against that note.
+      if (existing !== undefined && heads && author?._tag === "Agent") {
+        if (guarded(lazy(heads, existing), author)) return true;
+      } else {
+        if (author) {
+          checkState();
+          store.writeFile(dossierId, path, text, author, mtime);
+        }
+        setDiskVersion(key, store.fileHeads(dossierId, path));
+        return true;
+      }
+    } else if (atDisk !== text && diskVersions.get(key)?.merged !== textDigest) {
       // Already in the store (merged before a state save failed, or the same text written on both sides).
       if (current === text) setDiskVersion(key, heads);
       else {
-        // A state file that can't be saved stops the merge here, so it can't be merged twice.
-        checkState();
-        setDiskVersion(key, store.writeFileAt(dossierId, path, known!, text, options.attribute(dossierId, path, mtime), mtime));
+        const author = authorOf();
+        if (author._tag === "Agent") {
+          // The session read the file as last written, unless this is a merge resumed after a crash:
+          // then the analyst's text is kept again, though the session's own text can come out a
+          // little differently.
+          const now = lazy(heads!, current);
+          const fresh = resumed?.digest === textDigest || sameHeads(known, heads);
+          if (fresh ? guarded(now, author) : guarded(now, author, lazy(known!, atDisk), known!)) return true;
+        } else {
+          // A state file that can't be saved stops the merge here, so it can't be merged twice.
+          checkState();
+          setDiskVersion(key, store.writeFileAt(dossierId, path, known!, text, author, mtime));
+        }
       }
     }
     // Marker-only disk changes aren't rewritten immediately (to avoid breaking a running session's Edit); pending edits go out.
-    if (allowSchedule && !sameHeads(diskVersions.get(key)?.version, store.fileHeads(dossierId, path)) && !writes.has(key)) {
+    const disk = diskVersions.get(key);
+    if (allowSchedule && (disk?.merged || !sameHeads(disk?.version, store.fileHeads(dossierId, path))) && !writes.has(key)) {
       schedule(dossierId, path);
     }
     return true;
   };
 
-  const writeOut = (dossierId: string, path: string): boolean => {
+  const writeOut = (dossierId: string, path: string, tries = 3): boolean => {
     const key = `${dossierId}/${path}`;
     cancelWrite(key);
     const full = join(dossiersDir, dossierId, path);
     const temp = tempOf(full);
+    const onDisk = () => {
+      try {
+        return readFileSync(full, "utf8");
+      } catch {
+        return undefined;
+      }
+    };
     try {
       // Not readable: written later. Gone: the sync removes it, and there's nothing stale to read.
       if (!syncFile(dossierId, path, false)) {
@@ -182,19 +287,36 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
         schedule(dossierId, path);
         return false;
       }
+      const synced = onDisk();
       const text = store.fileText(dossierId, path);
       const heads = store.fileHeads(dossierId, path);
-      const known = diskVersions.get(key)?.version;
-      if (text === undefined || !heads || !known || sameHeads(heads, known)) return true;
+      const entry = diskVersions.get(key);
+      const known = entry?.version;
+      if (text === undefined || !heads || !known || (sameHeads(heads, known) && !entry?.merged)) return true;
       writeFileSync(temp, renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart));
       // Recovery reads `writing` from the state file, so it's only kept once saved there.
-      diskVersions.set(key, { version: known, writing: heads });
+      const kept = entry?.merged ? { merged: entry.merged } : {};
+      diskVersions.set(key, { version: known, writing: heads, ...kept });
       try {
         saveState();
       } catch (error) {
-        diskVersions.set(key, { version: known });
+        diskVersions.set(key, { version: known, ...kept });
         unsaved = false; // memory is back to what the file has
         throw error;
+      }
+      // Changed since the sync (a session's call writing it): not written over. It's synced, and
+      // the analyst's edits written again on top.
+      if (onDisk() !== synced) {
+        diskVersions.set(key, { version: known, ...kept });
+        try {
+          saveState();
+          removeTemp(full);
+        } catch {
+          // `unsaved` stays set, and so does the temp file: to recovery, the disk is still at `version`.
+        }
+        if (tries > 1) return writeOut(dossierId, path, tries - 1);
+        schedule(dossierId, path);
+        return false;
       }
       renameSync(temp, full);
       setDiskVersion(key, heads);
@@ -305,6 +427,76 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     };
   };
 
+  const restore = (dossierId: string, path: string, author: NoteAuthor): boolean => {
+    const text = store.removedText(dossierId, path);
+    if (text === undefined) return false;
+    const full = join(dossiersDir, dossierId, path);
+    // Something put a file there since: that's the note now, not the old text.
+    if (existsSync(full)) {
+      syncFile(dossierId, path);
+      return false;
+    }
+    // Recorded first, so a crash after the file is back still brings it in as `author`'s.
+    const key = `${dossierId}/${path}`;
+    const was = diskVersions.get(key);
+    const wasUnsaved = unsaved;
+    diskVersions.set(key, { version: store.fileHeads(dossierId, path)!, restoring: author });
+    try {
+      saveState();
+    } catch (error) {
+      // A state file that can't be saved stops the restore before anything changes.
+      if (was) diskVersions.set(key, was);
+      else diskVersions.delete(key);
+      unsaved = wasUnsaved;
+      throw error;
+    }
+    // Not restored: the record goes (saved again before the next sync if this save fails).
+    const forget = () => {
+      if (!diskVersions.get(key)?.restoring) return;
+      if (was) diskVersions.set(key, was);
+      else diskVersions.delete(key);
+      try {
+        saveState();
+      } catch {
+        // `unsaved` stays set.
+      }
+    };
+    // The file first, then the store: a change that only one of them got is found by the next sync.
+    try {
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(tempOf(full), renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart));
+      // A link, unlike a rename, fails if a file was put there meanwhile.
+      const placed = (() => {
+        try {
+          linkSync(tempOf(full), full);
+          return true;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "EEXIST") return false;
+          // A file system without hard links.
+          if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV" && code !== "ENOSYS") throw error;
+          if (existsSync(full)) return false;
+          renameSync(tempOf(full), full);
+          return true;
+        }
+      })();
+      removeTemp(full);
+      if (!placed) {
+        // Someone else's file: not the restore's.
+        forget();
+        syncFile(dossierId, path);
+        return false;
+      }
+    } catch (error) {
+      removeTemp(full);
+      forget();
+      throw error;
+    }
+    store.writeFile(dossierId, path, text, author);
+    setDiskVersion(key, store.fileHeads(dossierId, path));
+    return true;
+  };
+
   const close = () => {
     closed = true;
     for (const key of [...writes.keys()]) cancelWrite(key);
@@ -312,5 +504,5 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     resyncs.clear();
   };
 
-  return { sync, watch, edited: schedule, flush: flushWrites, close };
+  return { sync, watch, edited: schedule, flush: flushWrites, restore, close };
 };

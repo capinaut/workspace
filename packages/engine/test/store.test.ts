@@ -213,3 +213,26 @@ test("authorship survives concurrent branches, moved words, and very long files"
   assert.deepEqual(big.authorship("MICB", f).map((r) => [r.from, r.to, r.author._tag]), [[0, 150_000, "Analyst"], [150_000, 350_000, "Disk"]]);
   await big.close();
 });
+
+test("an edit's changes at the same offset land in the order they're listed", async () => {
+  const agent = { _tag: "Agent" as const, harness: "claude-code" }, f = "notes/x.md";
+  const store = await openNote("Capital is thin.\n", agent);
+  const at = store.fileHeads("MICB", f)!;
+  store.editFile("MICB", f, at, [{ from: 0, to: 0, insert: "New line.\n" }, { from: 0, to: 0, insert: "Really " }, { from: 0, to: 7, insert: "Equity" }], agent);
+  assert.equal(store.fileText("MICB", f), "New line.\nReally Equity is thin.\n");
+});
+
+test("a version includes itself and what came before it, not a later or parallel one", async () => {
+  const analyst = { _tag: "Analyst" as const }, f = "notes/x.md";
+  const store = await openNote("Capital is thin.\n", analyst);
+  const first = store.fileHeads("MICB", f)!;
+  const second = store.editFile("MICB", f, first, [{ from: 0, to: 0, insert: "A" }], analyst);
+  const parallel = store.editFile("MICB", f, first, [{ from: 1, to: 1, insert: "B" }], analyst);
+  const merged = store.fileHeads("MICB", f)!;
+  assert.ok(store.fileIncludes("MICB", f, first, first));
+  assert.ok(store.fileIncludes("MICB", f, second, first));
+  assert.equal(store.fileIncludes("MICB", f, first, second), false);
+  assert.equal(store.fileIncludes("MICB", f, parallel, second), false);
+  assert.ok(store.fileIncludes("MICB", f, merged, second));
+  assert.equal(store.fileIncludes("MICB", f, ["0".repeat(64)], first), false);
+});

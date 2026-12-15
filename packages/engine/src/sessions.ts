@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -25,6 +25,7 @@ import {
   type SubscriptionEvent,
   type TranscriptEntry,
 } from "@capinaut/contracts";
+import { stripMarkers } from "./analyst-markers.ts";
 import { type EvidenceScan, scanEvidence } from "./evidence.ts";
 import { deepDivePrompt, resumePrompt } from "./harness/deep-dive-prompt.ts";
 import type { Harness, HarnessEvent, HarnessRun } from "./harness/harness.ts";
@@ -65,8 +66,43 @@ export interface SessionsOptions {
   readonly now?: () => Date;
 }
 
-/** A file changed this long after a session's last activity is no longer credited to it. */
-const AUTHOR_SLACK_MS = 10_000;
+/**
+ * A change is a session's only when that session wrote the file: a Write or Edit call names it and
+ * the file changed during the call, or it changed during a `Bash` call or this long after it.
+ * Chosen while building slice 2.
+ */
+export const WRITE_WINDOW_MS = 5_000;
+/** File times can trail the clock a little, and some file systems keep whole seconds. */
+const CLOCK_SKEW_MS = 1_000;
+const FILE_WRITES = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+// What a Write or Edit leaves in its file, as the file is read (without markers): a Write's whole
+// text; an Edit's new text, or for a deletion, its old text gone (an Edit's old text is unique in
+// the file, or replaced everywhere). A change to the file without that, such as a text editor's
+// save while the call waits, isn't the call's. A MultiEdit's later edits can rewrite its earlier
+// ones, so one of them showing is enough. Line endings and curly quotes don't count.
+const plainText = (text: string) => text.replace(/\r\n/g, "\n").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
+const wroteIn = (wrote: Wrote | undefined, raw: string): boolean => {
+  if (wrote === undefined) return true;
+  const file = plainText(stripMarkers(raw));
+  if (wrote.whole !== undefined) return file === wrote.whole;
+  // An Edit's old text is unique in the file as it is on disk, markers and all.
+  const disk = plainText(raw);
+  const shows = [...wrote.has.map((t) => file.includes(t)), ...wrote.gone.map((t) => !disk.includes(t))];
+  return shows.length === 0 || shows.some(Boolean);
+};
+type Wrote = { readonly whole?: string; readonly has: ReadonlyArray<string>; readonly gone: ReadonlyArray<string> };
+const wroteBy = (name: string, input: Record<string, unknown>): Wrote => {
+  const edits: Array<Record<string, unknown>> =
+    name === "Edit" ? [input] : name === "MultiEdit" && Array.isArray(input["edits"]) ? (input["edits"] as Array<Record<string, unknown>>) : [];
+  const text = (value: unknown) => (typeof value === "string" && stripMarkers(value).length > 0 ? [plainText(stripMarkers(value))] : []);
+  const asOnDisk = (value: unknown) => (typeof value === "string" && value.length > 0 ? [plainText(value)] : []);
+  if (name === "Write") return { ...(typeof input["content"] === "string" ? { whole: plainText(stripMarkers(input["content"])) } : {}), has: [], gone: [] };
+  return {
+    has: edits.flatMap((e) => text(e["new_string"])),
+    gone: edits.flatMap((e) => (text(e["new_string"]).length ? [] : asOnDisk(e["old_string"]))),
+  };
+};
 
 export interface Sessions {
   readonly options: (dossierId: string) => Effect.Effect<SessionOptions, DossierNotFound>;
@@ -95,8 +131,13 @@ export interface Sessions {
   readonly watch: (sessionId: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<SessionView>, SessionNotFound>;
   readonly list: () => SessionListView;
   readonly view: (sessionId: string) => SessionView | undefined;
-  /** The session that changed a file in this Dossier at `at`: a running one, else the one that was running then. */
-  readonly authorOf: (dossierId: string, at: Date) => NoteAuthor | undefined;
+  /**
+   * The running session that wrote `path` (relative to the Dossier's folder), changed at `at` to
+   * `text` (as on disk, with markers) when known; none for any other change.
+   */
+  readonly authorOf: (dossierId: string, path: string, at: Date, text?: string) => NoteAuthor | undefined;
+  /** Adds a notice to a session's transcript. */
+  readonly notice: (sessionId: string, text: string) => void;
   /** Ends every run (the sessions show as stopped next time) and saves. */
   readonly close: () => Promise<void>;
 }
@@ -149,6 +190,19 @@ interface Live {
   readonly denied: Set<string>;
   /** Messages that came while the harness was ending; they start the next run. */
   readonly later: string[];
+  /** The run's file-writing tool calls: the file a Write or Edit names (none for `Bash`), and when it ran. */
+  // `wrote`: for a Write or Edit, what it leaves in the file.
+  readonly writes: Array<{ readonly id: string; readonly path?: string; readonly wrote?: Wrote; readonly start: number; end?: number }>;
+  /**
+   * Writing the analyst's edits before a tool call (`flushingFor`, if known): what's found on disk
+   * then isn't that call's, or another's not yet let through.
+   */
+  flushing: boolean;
+  flushingFor?: string;
+  /** Tool calls let through after the analyst's edits were written; they may be writing now. */
+  readonly allowed: Set<string>;
+  /** Tool calls the Host stopped before they ran (the analyst's edits couldn't be written first). */
+  readonly notRun: Set<string>;
   killTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -339,6 +393,24 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     };
   };
 
+  // ---- Who wrote a file ---------------------------------------------------------
+  const realResearchFolder = (() => {
+    try {
+      return realpathSync(researchFolder);
+    } catch {
+      return researchFolder;
+    }
+  })();
+  /** `path` relative to the Dossier's folder, with `/`; undefined when it's outside. Either spelling of a linked folder counts. */
+  const inDossierOf = (dossierId: string, path: string): string | undefined => {
+    if (path === "") return undefined;
+    for (const root of new Set([researchFolder, realResearchFolder])) {
+      const rel = relative(join(root, "dossiers", dossierId), resolve(researchFolder, path));
+      if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) return rel.split(sep).join("/");
+    }
+    return undefined;
+  };
+
   const requireReady = Effect.promise(harnessState).pipe(
     Effect.flatMap((state) => (state.state === "ready" ? Effect.void : Effect.fail(new HarnessNotReady({ state })))),
   );
@@ -413,6 +485,20 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
    * harness starts by itself, when background work reports, comes quickly).
    * Closing it earlier would cut off subagents still asking for tools.
    */
+  // The analyst's edits are written before a tool call reads the files. While they are, a write of
+  // the session's still under way isn't what changed a file.
+  const flushBeforeTool = (state: Live, dossierId: string, id: string | undefined): boolean => {
+    state.flushing = true;
+    state.flushingFor = id;
+    try {
+      const written = options.beforeTool?.(dossierId) !== false;
+      if (written && id !== undefined) state.allowed.add(id);
+      return written;
+    } finally {
+      state.flushing = false;
+      state.flushingFor = undefined;
+    }
+  };
   const endWhenIdle = (state: Live) => {
     if (state.idleTimer !== undefined) clearTimeout(state.idleTimer);
     state.idleTimer = undefined;
@@ -444,12 +530,32 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         add(record, { _tag: "Text", at: at(), text: event.text });
         break;
       case "before-tool":
-        if (options.beforeTool?.(record.dossierId) === false) event.block(UNWRITTEN);
+        if (!flushBeforeTool(state, record.dossierId, event.id)) {
+          // Not run, so it changed no file.
+          if (event.id !== undefined) state.notRun.add(event.id);
+          event.block(UNWRITTEN);
+        }
         return;
-      case "tool-start":
+      case "tool-start": {
+        if (event.name === "Bash") state.writes.push({ id: event.id, start: now().getTime() });
+        else if (FILE_WRITES.has(event.name)) {
+          const path = inDossierOf(record.dossierId, str(event.input["file_path"] ?? event.input["notebook_path"] ?? event.input["path"]));
+          if (path !== undefined) state.writes.push({ id: event.id, path, wrote: wroteBy(event.name, event.input), start: now().getTime() });
+        }
         add(record, { _tag: "Tool", at: at(), id: event.id, name: event.name, summary: toolSummary(event.name, event.input), status: "running" });
         break;
+      }
       case "tool-end": {
+        state.allowed.delete(event.id);
+        const writeAt = state.writes.findIndex((w) => w.id === event.id);
+        const write = state.writes[writeAt];
+        // A tool call that was denied, or a Write or Edit that failed, didn't change the file.
+        if (write && (state.denied.has(event.id) || state.notRun.has(event.id) || (write.path !== undefined && !event.ok))) {
+          state.writes.splice(writeAt, 1);
+        }
+        else if (write) write.end = now().getTime();
+        const stale = now().getTime() - WRITE_WINDOW_MS;
+        for (let i = state.writes.length - 1; i >= 0; i--) if ((state.writes[i]!.end ?? Infinity) < stale) state.writes.splice(i, 1);
         const index = record.transcript.findLastIndex((e) => e._tag === "Tool" && e.id === event.id);
         const entry = record.transcript[index];
         if (entry?._tag === "Tool") {
@@ -585,7 +691,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       ...(mcpConfigPath !== undefined ? { mcpConfigPath } : {}),
       onEvent: (event) => (state === undefined ? buffered.push(event) : onEvent(record, state, event)),
     });
-    state = { run, pendingTurns: 1, inTurn: false, background: 0, ending: false, stopping: false, needs: [], denied: new Set(), later: [] };
+    state = { run, pendingTurns: 1, inTurn: false, background: 0, ending: false, stopping: false, needs: [], denied: new Set(), later: [], writes: [], flushing: false, allowed: new Set(), notRun: new Set() };
     live.set(record.id, state);
     for (const event of buffered) onEvent(record, state, event);
     changed(record.id);
@@ -720,8 +826,9 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             message: `The analyst declined this${answer.reason ? `: ${answer.reason}` : "."}`,
           });
           text = need._tag === "Approval" ? `Declined: ${need.summary}${reason}` : `Declined to answer${reason}`;
-        } else if (options.beforeTool?.(record.dossierId) === false && need._tag === "Approval") {
+        } else if (need._tag === "Approval" && !flushBeforeTool(state, record.dossierId, need.toolUseId)) {
           // Only a tool call reads files; answers to a question still go through.
+          if (need.toolUseId !== undefined) state.notRun.add(need.toolUseId);
           state.run.decide(need.requestId, { allow: false, message: UNWRITTEN });
           text = `Allowed, but not run: ${UNWRITTEN}`;
         } else {
@@ -822,19 +929,37 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       return record === undefined ? undefined : sessionView(record);
     },
 
-    authorOf: (dossierId, at) => {
-      const onDossier = [...records.values()]
-        .filter((r) => r.dossierId === dossierId)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      const running = onDossier.find((r) => live.has(r.id));
-      const then = at.getTime();
-      const chosen =
-        running ??
-        onDossier.find((r) => {
-          const last = r.transcript.at(-1)?.at ?? r.createdAt;
-          return Date.parse(r.createdAt) <= then && then <= Date.parse(last) + AUTHOR_SLACK_MS;
+    authorOf: (dossierId, path, at, text) => {
+      const time = at.getTime();
+      const until = now().getTime() - WRITE_WINDOW_MS;
+      for (const [id, state] of live) {
+        const record = records.get(id);
+        if (record?.dossierId !== dossierId) continue;
+        const wrote = state.writes.some((w) => {
+          // Found while writing the analyst's edits before a call: older than the calls not let
+          // through yet. One let through earlier may be writing (parallel calls, subagents).
+          if (state.flushing && w.end === undefined && (state.flushingFor === undefined || w.id === state.flushingFor || !state.allowed.has(w.id))) return false;
+          // A call that was denied or stopped, or still waits for an answer, hasn't changed anything.
+          if (state.denied.has(w.id) || state.notRun.has(w.id) || state.needs.some((n) => n.toolUseId === w.id)) return false;
+          const ended = w.end ?? Infinity;
+          // A Write or Edit naming the file: it changed during the call, and has the text the call writes.
+          if (w.path !== undefined) {
+            const has = text === undefined || wroteIn(w.wrote, text);
+            return w.path === path && has && ended >= until && w.start - CLOCK_SKEW_MS <= time && time <= ended + CLOCK_SKEW_MS;
+          }
+          // A `Bash` call: the file changed while it ran, or just after.
+          return w.start - CLOCK_SKEW_MS <= time && time <= ended + WRITE_WINDOW_MS;
         });
-      return chosen === undefined ? undefined : { _tag: "Agent", harness: chosen.harness, sessionId: chosen.id };
+        if (wrote) return { _tag: "Agent", harness: record.harness, sessionId: record.id };
+      }
+      return undefined;
+    },
+
+    notice: (sessionId, text) => {
+      const record = records.get(sessionId);
+      if (record === undefined) return;
+      add(record, { _tag: "Notice", at: at(), text });
+      changed(sessionId);
     },
 
     close: async () => {

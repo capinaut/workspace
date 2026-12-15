@@ -100,6 +100,15 @@ export type EvidenceGroup = typeof EvidenceGroup.Type;
 export const NoteVersion = Schema.Array(Schema.String);
 export type NoteVersion = typeof NoteVersion.Type;
 
+/** A session's write would have deleted or changed the analyst's text, so the Host kept that text. */
+export const AnalystTextKept = Schema.Struct({
+  sessionId: Schema.optional(Schema.String),
+  at: Schema.String,
+  /** How many of the analyst's characters were kept. */
+  characters: Schema.Number,
+});
+export type AnalystTextKept = typeof AnalystTextKept.Type;
+
 export const NoteView = Schema.Struct({
   ...NoteSummary.fields,
   version: NoteVersion,
@@ -114,6 +123,12 @@ export const NoteView = Schema.Struct({
   bodyStart: Schema.Number,
   authorship: Schema.Array(AuthorshipRange),
   citations: Schema.Array(Citation),
+  /** Deleted on disk, outside Capinaut: `text` is its last text, and editing waits for Restore. */
+  removed: Schema.Boolean,
+  /** Shown on the note until the analyst next edits it. */
+  analystTextKept: Schema.optional(AnalystTextKept),
+  /** What the devices in `authorship` are called, by id. */
+  devices: Schema.Record(Schema.String, Schema.String),
 });
 export type NoteView = typeof NoteView.Type;
 
@@ -149,9 +164,16 @@ export type EditNoteResult = typeof EditNoteResult.Type;
  * - `notEditable`: only evidence notes (`notes/*.md`) are edited here.
  * - `unknownVersion`: the note never had `base`.
  * - `badChanges`: changes overlap, aren't sorted, or fall outside the body.
+ * - `removed`: the note was deleted on disk; restore it first.
  */
 export class NoteEditRefused extends Schema.TaggedError<NoteEditRefused>()("NoteEditRefused", {
   dossierId: Schema.String,
   path: Schema.String,
-  reason: Schema.Literals(["notEditable", "unknownVersion", "badChanges"]),
+  reason: Schema.Literals(["notEditable", "unknownVersion", "badChanges", "removed"]),
 }) {}
+
+/** Puts a note deleted on disk back, with its last text, as the analyst's change. */
+export const RestoreNotePayload = commandPayload({
+  dossierId: Schema.String,
+  path: Schema.String,
+});

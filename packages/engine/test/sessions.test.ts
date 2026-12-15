@@ -76,7 +76,7 @@ const setUp = async (
   const files = makeResearchFiles({
     researchFolder,
     store,
-    attribute: (dossierId, _path, mtime) => current?.authorOf(dossierId, mtime) ?? { _tag: "Disk" },
+    attribute: (dossierId, path, mtime) => current?.authorOf(dossierId, path, mtime) ?? { _tag: "Disk" },
     // Long enough that only the before-tool flush writes edits in these tests.
     writeDelayMs: 60_000,
   });
@@ -197,10 +197,151 @@ test("what a session writes comes into the store as that session's changes", asy
     [{ _tag: "Agent", harness: "claude-code", sessionId: id }],
   );
   await statusIs(sessions, id, "finished");
-  // After the session, a file it wrote is still credited to it; a later edit isn't.
-  assert.deepEqual(sessions.authorOf("MICB", new Date(Date.now() - 50)), { _tag: "Agent", harness: "claude-code", sessionId: id });
-  assert.equal(sessions.authorOf("MICB", new Date(Date.now() + 60 * 60 * 1000)), undefined);
-  assert.equal(sessions.authorOf("OTHER", new Date()), undefined);
+  // Once the session has ended, a change to the file is no longer its.
+  assert.equal(sessions.authorOf("MICB", "notes/2026-12-08-capital.md", new Date()), undefined);
+});
+
+test("a change is a session's only when it wrote the file: other changes while it runs are changed on disk", async (t) => {
+  const { sessions, store, researchFolder, files } = await setUp({
+    script: [
+      {
+        tool: "Write",
+        input: { file_path: "dossiers/MICB/notes/2026-12-08-capital.md", content: capitalNote },
+        writeFile: { path: "dossiers/MICB/notes/2026-12-08-capital.md", content: capitalNote },
+      },
+      { sleep: 400 },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await waitFor(() => store.fileText("MICB", "notes/2026-12-08-capital.md") !== undefined, "the session's note");
+  // A text editor saves another note while the session runs.
+  mkdirSync(join(researchFolder, "dossiers/MICB/notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers/MICB/notes/2026-12-08-mine.md"), "---\nkind: note\n---\nMine.\n");
+  files.sync("MICB");
+  assert.deepEqual(store.fileHistory("MICB", "notes/2026-12-08-mine.md").map((c) => c.author), [{ _tag: "Disk" }]);
+  assert.deepEqual(
+    store.fileHistory("MICB", "notes/2026-12-08-capital.md").map((c) => c.author),
+    [{ _tag: "Agent", harness: "claude-code", sessionId: id }],
+  );
+  // A change to the file the session wrote, timed during its call, is its own; others in the Dossier aren't.
+  const during = store.fileHistory("MICB", "notes/2026-12-08-capital.md")[0]!.at;
+  assert.deepEqual(sessions.authorOf("MICB", "notes/2026-12-08-capital.md", new Date(during)), { _tag: "Agent", harness: "claude-code", sessionId: id });
+  assert.deepEqual(sessions.authorOf("MICB", "notes/2026-12-08-capital.md", new Date(during), capitalNote), { _tag: "Agent", harness: "claude-code", sessionId: id });
+  // Timed during the call but without the text the Write puts there: a text editor's save, not the call's.
+  assert.equal(sessions.authorOf("MICB", "notes/2026-12-08-capital.md", new Date(during), "An editor's save.\n"), undefined);
+  assert.equal(sessions.authorOf("MICB", "notes/2026-12-08-mine.md", new Date()), undefined);
+  assert.equal(sessions.authorOf("OTHER", "notes/2026-12-08-capital.md", new Date()), undefined);
+  await statusIs(sessions, id, "finished");
+});
+
+test("a text editor's save to the file a session just wrote is changed on disk, not the session's", async (t) => {
+  const { sessions, store, researchFolder, files } = await setUp({
+    script: [
+      {
+        tool: "Write",
+        input: { file_path: "dossiers/MICB/notes/2026-12-08-capital.md" },
+        writeFile: { path: "dossiers/MICB/notes/2026-12-08-capital.md", content: capitalNote },
+      },
+      { sleep: 2500 },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await waitFor(() => store.fileText("MICB", "notes/2026-12-08-capital.md") !== undefined, "the session's note");
+  // Past the clock slack after the Write ended, while the session still runs.
+  await new Promise((r) => setTimeout(r, 1300));
+  writeFileSync(join(researchFolder, "dossiers/MICB/notes/2026-12-08-capital.md"), `${capitalNote}\nMine.\n`);
+  files.sync("MICB");
+  assert.deepEqual(
+    store.fileHistory("MICB", "notes/2026-12-08-capital.md").map((c) => c.author),
+    [{ _tag: "Agent", harness: "claude-code", sessionId: id }, { _tag: "Disk" }],
+  );
+  await statusIs(sessions, id, "finished");
+});
+
+test("an Edit that only deletes is the session's where its old text is gone, not where it's still there", async (t) => {
+  const path = "dossiers/MICB/notes/2026-12-08-capital.md";
+  const { sessions, store } = await setUp({
+    script: [
+      { tool: "Write", input: { file_path: path, content: `${capitalNote}Extra line.\n` }, writeFile: { path, content: `${capitalNote}Extra line.\n` } },
+      { tool: "Edit", input: { file_path: path, old_string: "Extra line.\n", new_string: "" }, writeFile: { path, content: capitalNote } },
+      { sleep: 400 },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await waitFor(() => store.fileText("MICB", "notes/2026-12-08-capital.md") === capitalNote, "the session's deletion");
+  const during = store.fileHistory("MICB", "notes/2026-12-08-capital.md").at(-1)!.at;
+  const agent = { _tag: "Agent", harness: "claude-code", sessionId: id };
+  assert.deepEqual(sessions.authorOf("MICB", "notes/2026-12-08-capital.md", new Date(during), capitalNote), agent);
+  // A text editor's save with the line still there, while the Edit waited: not the Edit's.
+  assert.equal(sessions.authorOf("MICB", "notes/2026-12-08-capital.md", new Date(during), `${capitalNote}Extra line.\nMine.\n`), undefined);
+  await statusIs(sessions, id, "finished");
+});
+
+test("an Edit leaving only markers in place of its old text deletes it: the session's where it's gone", async (t) => {
+  const path = "dossiers/MICB/notes/2026-12-08-capital.md";
+  const { sessions, store } = await setUp({
+    script: [
+      { tool: "Write", input: { file_path: path, content: `${capitalNote}Extra line.\n` }, writeFile: { path, content: `${capitalNote}Extra line.\n` } },
+      { tool: "Edit", input: { file_path: path, old_string: "Extra line.\n", new_string: "<!-- analyst 2026-12-14 --><!-- /analyst -->" }, writeFile: { path, content: capitalNote } },
+      { sleep: 400 },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await waitFor(() => store.fileText("MICB", "notes/2026-12-08-capital.md") === capitalNote, "the session's deletion");
+  const during = store.fileHistory("MICB", "notes/2026-12-08-capital.md").at(-1)!.at;
+  assert.deepEqual(sessions.authorOf("MICB", "notes/2026-12-08-capital.md", new Date(during), capitalNote), { _tag: "Agent", harness: "claude-code", sessionId: id });
+  assert.equal(sessions.authorOf("MICB", "notes/2026-12-08-capital.md", new Date(during), `${capitalNote}Extra line.\nMine.\n`), undefined);
+  await statusIs(sessions, id, "finished");
+});
+
+test("an Edit deleting the analyst's marked text is the session's, though the same words are elsewhere in the note", async (t) => {
+  const path = "dossiers/MICB/notes/2026-12-08-capital.md";
+  const marked = "<!-- analyst 2026-12-14 --> Revenue<!-- /analyst -->";
+  const before = `${capitalNote}Net Revenue grew.\nMargins:${marked} thin.\n`;
+  const after = `${capitalNote}Net Revenue grew.\nMargins: thin.\n`;
+  const { sessions, store } = await setUp({
+    script: [
+      { tool: "Write", input: { file_path: path, content: before }, writeFile: { path, content: before } },
+      { tool: "Edit", input: { file_path: path, old_string: marked, new_string: "" }, writeFile: { path, content: after } },
+      { sleep: 400 },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await waitFor(() => store.fileText("MICB", "notes/2026-12-08-capital.md")?.includes("Margins: thin.") === true, "the session's deletion");
+  const during = store.fileHistory("MICB", "notes/2026-12-08-capital.md").at(-1)!.at;
+  assert.deepEqual(sessions.authorOf("MICB", "notes/2026-12-08-capital.md", new Date(during), after), { _tag: "Agent", harness: "claude-code", sessionId: id });
+  assert.equal(sessions.authorOf("MICB", "notes/2026-12-08-capital.md", new Date(during), `${before}Mine.\n`), undefined);
+  await statusIs(sessions, id, "finished");
+});
+
+test("a file changed during a Bash call, or just after it, is the session's", async (t) => {
+  const { sessions, store } = await setUp({
+    script: [
+      {
+        tool: "Bash",
+        input: { command: "cp draft.md dossiers/MICB/notes/2026-12-08-capital.md" },
+        writeFile: { path: "dossiers/MICB/notes/2026-12-08-capital.md", content: capitalNote },
+      },
+      { sleep: 200 },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await waitFor(() => store.fileText("MICB", "notes/2026-12-08-capital.md") !== undefined, "the note in the store");
+  assert.deepEqual(
+    store.fileHistory("MICB", "notes/2026-12-08-capital.md").map((c) => c.author),
+    [{ _tag: "Agent", harness: "claude-code", sessionId: id }],
+  );
+  // Within the window after the call, any file in the Dossier; long after it, none.
+  const agent = { _tag: "Agent", harness: "claude-code", sessionId: id };
+  assert.deepEqual(sessions.authorOf("MICB", "notes/other.md", new Date()), agent);
+  assert.equal(sessions.authorOf("MICB", "notes/other.md", new Date(Date.now() + 60_000)), undefined);
+  await statusIs(sessions, id, "finished");
 });
 
 test("a rerun that keeps an earlier note shows that Playbook as kept, not waiting", async (t) => {
@@ -458,4 +599,34 @@ test("a tool call doesn't run while the analyst's edit can't be written to disk"
   const bash = done.transcript.find((e) => e._tag === "Tool" && e.name === "Bash");
   assert.equal(bash?._tag === "Tool" && bash.status, "error");
   assert.equal(readFileSync(full, "utf8"), capitalNote);
+});
+
+test("a session's write still running when another call writes the analyst's edits first is the session's, and keeps their text", async (t) => {
+  const path = "notes/2026-12-08-capital.md";
+  const { sessions, store, files, researchFolder } = await setUp({
+    script: [
+      // A subagent's call comes while the main agent's Write is still running.
+      { background: { after: 300, tool: "Bash", input: { command: "ls" } } },
+      { tool: "Write", input: { file_path: `dossiers/MICB/${path}` }, writeFile: { path: `dossiers/MICB/${path}`, content: capitalNote }, hold: 1000 },
+    ],
+  });
+  t.after(() => sessions.close());
+  const full = join(researchFolder, "dossiers", "MICB", path);
+  mkdirSync(join(researchFolder, "dossiers", "MICB", "notes"), { recursive: true });
+  writeFileSync(full, capitalNote);
+  files.sync();
+  // On disk, so the session read it, and its Write drops it.
+  const at = capitalNote.indexOf("None found.") + "None found.".length;
+  store.editFile("MICB", path, store.fileHeads("MICB", path)!, [{ from: at, to: at, insert: " Checked the call notes." }], { _tag: "Analyst" });
+  files.edited("MICB", path);
+  files.flush("MICB");
+  const id = await start(sessions);
+  // Another edit of theirs while the Write runs, waiting to be written when the subagent's call comes.
+  await waitFor(() => readFileSync(full, "utf8") === capitalNote, "the session's write");
+  const text = store.fileText("MICB", path)!;
+  store.editFile("MICB", path, store.fileHeads("MICB", path)!, [{ from: text.length, to: text.length, insert: "Mine.\n" }], { _tag: "Analyst" });
+  files.edited("MICB", path);
+  await statusIs(sessions, id, "finished");
+  assert.match(store.fileText("MICB", path)!, /None found\. Checked the call notes\./);
+  assert.match(store.fileText("MICB", path)!, /Mine\.\n$/);
 });

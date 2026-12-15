@@ -45,7 +45,7 @@ Decided in [Editing a note while a Harness session is writing it](https://github
 
 1. **Editing is never locked.** While a session runs on the Dossier, the editor says "A session is working in this Dossier". The agent's changes land live with dotted marks, and the cursor stays put.
 2. **A change on disk merges against the last text the Host read from or wrote to disk.** Both sides keep their change; only edits to the very same passage can collide.
-3. **A session can't undo the analyst's text.** If a session's write would delete or change analyst-written text, for example a whole-file write from an old copy, the Host keeps the analyst's text and applies the rest. It warns on the note and in the session. A change made in a text editor is the analyst's own hand and isn't guarded.
+3. **A session can't undo the analyst's text.** If a session's write would delete or change analyst-written text, for example a whole-file write from an old copy, the Host keeps the analyst's text and applies the rest, then writes the file again with it before the session's next tool call. It warns in the session, and on the note until the analyst next edits it. A change made in a text editor is the analyst's own hand and isn't guarded.
 4. **A change is a session's only when that session wrote the file:** a Write or Edit tool call names the file, and the change follows it. A change after a `Bash` call falls back to a short time window. Any other change is **changed on disk**, with a dashed mark.
 5. **Two tabs or Clients** each send edits against the version they last saw, merged the same way. The other tab shows the edit live, with a solid purple mark naming the device. There are no live cursors.
 6. **A note deleted on disk while it's open:** a red banner says "This note was deleted on disk, outside Capinaut". Editing pauses, the last text stays on screen, and **Restore the file** puts it back.
@@ -180,7 +180,7 @@ Commands still never carry an author: the Host adds who and which device.
 ### Chosen while building slice 2
 
 - **Front matter and file names** for Analyst notes and the overlay's Field Notes, within Harness Pack `FORMAT.md`.
-- **The time window after a `Bash` call** within which a change is still the session's.
+- **The time window after a `Bash` call** within which a change is still the session's: **5 s** after the call ends, and the same after a Write or Edit that names the file. Chosen in [Edit while a session writes the same note](https://github.com/capinaut/workspace/issues/61).
 - **Toolbar layout and the editor's shortcuts,** within the design direction.
 - **The covered company for the done check.**
 

@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import type { NoteAuthor } from "@capinaut/contracts";
 import { makeResearchFiles } from "../src/research-files.ts";
@@ -108,9 +110,11 @@ test("analyst edits write marked, ignore read-back, strip harness markers, and m
   files.sync("MICB");
   assert.equal(store.fileHistory("MICB", note).length, changes);
   assert.equal(store.fileText("MICB", note), "---\nkind: note\n---\n# Capital\n\nCET1 was 18.2%. Comfortable.\n");
-  write(key, "A <!-- analyst 2026-01-01 -->claimed<!-- /analyst --> line.\n");
+  // A harness can't claim analyst text with markers of its own; they're stripped.
+  write(key, "---\nkind: note\n---\n# Capital\n\nA <!-- analyst 2026-01-01 -->claimed<!-- /analyst --> line. Comfortable.\n");
   files.sync();
-  assert.equal(store.fileText("MICB", note), "A claimed line.\n");
+  assert.equal(store.fileText("MICB", note), "---\nkind: note\n---\n# Capital\n\nA claimed line. Comfortable.\n");
+  assert.deepEqual(store.authorship("MICB", note).filter((r) => r.author._tag === "Analyst").map((r) => store.fileText("MICB", note)!.slice(r.from, r.to)), [" Comfortable."]);
   await store.close();
 
   const a = await setUp();
@@ -337,3 +341,294 @@ for (const [name, initial, setup, check] of recoveryCases) {
     await env.store.close();
   });
 }
+
+test("a session's write can't undo the analyst's text: it's kept, the rest applies, and the file is written over", async () => {
+  const kept: Array<{ path: string; author: NoteAuthor; kept: number }> = [];
+  const researchFolder = temp("research");
+  const dataDir = temp("data");
+  const { store, files, write, read } = await setUp({ researchFolder, dataDir, writeDelayMs: 60_000 });
+  files.close();
+  const guarded = makeResearchFiles({
+    researchFolder, store, stateFile: join(dataDir, "disk-versions.json"), writeDelayMs: 60_000,
+    attribute: () => agent,
+    onKept: (_d, path, author, n) => kept.push({ path, author, kept: n }),
+  });
+  const old = "Margins held.\nCapital is thin.\n";
+  write(key, old);
+  guarded.sync();
+  // The analyst adds a sentence; it reaches the file before the session's next tool call.
+  store.editFile("MICB", note, store.fileHeads("MICB", note)!, [{ from: 13, to: 13, insert: " Mostly on pricing." }], analyst);
+  guarded.edited("MICB", note);
+  assert.ok(guarded.flush("MICB"));
+  // The session writes the whole file from its old copy, changing its own line.
+  write(key, "Margins held.\nCapital is adequate.\n", new Date("2026-12-13T09:00:00Z"));
+  guarded.sync("MICB");
+  assert.equal(store.fileText("MICB", note), "Margins held. Mostly on pricing.\nCapital is adequate.\n");
+  assert.deepEqual(kept, [{ path: note, author: agent, kept: " Mostly on pricing.".length }]);
+  // The same disk text isn't merged again; before the next tool call, the file gets the analyst's text back.
+  const changes = store.fileHistory("MICB", note).length;
+  guarded.sync("MICB");
+  assert.equal(store.fileHistory("MICB", note).length, changes);
+  assert.ok(guarded.flush("MICB"));
+  assert.match(read(key), /^Margins held\.<!-- analyst \d{4}-\d{2}-\d{2} --> Mostly on pricing\.<!-- \/analyst -->\nCapital is adequate\.\n$/);
+  guarded.sync("MICB");
+  assert.equal(store.fileHistory("MICB", note).length, changes);
+  assert.equal(kept.length, 1);
+  guarded.close();
+  await store.close();
+});
+
+test("a text editor's change to the analyst's text isn't guarded: it's the analyst's own hand", async () => {
+  const { store, files, write, setAuthor } = await setUp({ writeDelayMs: 60_000 });
+  write(key, "Margins held.\n");
+  files.sync();
+  store.editFile("MICB", note, store.fileHeads("MICB", note)!, [{ from: 13, to: 13, insert: " Mostly." }], analyst);
+  files.edited("MICB", note);
+  assert.ok(files.flush("MICB"));
+  setAuthor({ _tag: "Disk" });
+  write(key, "Margins held.\n", new Date("2026-12-13T09:00:00Z"));
+  files.sync("MICB");
+  assert.equal(store.fileText("MICB", note), "Margins held.\n");
+  files.close();
+  await store.close();
+});
+
+test("a note deleted on disk keeps its last text and is restored as the analyst's change", async () => {
+  const { store, files, write, read, researchFolder } = await setUp();
+  write(key, "Margins held.\n");
+  files.sync();
+  rmSync(join(researchFolder, "dossiers", key));
+  files.sync("MICB");
+  assert.equal(store.fileText("MICB", note), undefined);
+  assert.equal(store.removedText("MICB", note), "Margins held.\n");
+  assert.ok(files.restore("MICB", note, analyst));
+  assert.equal(read(key), "Margins held.\n");
+  assert.equal(store.fileText("MICB", note), "Margins held.\n");
+  assert.deepEqual(store.fileHistory("MICB", note).at(-1)?.author, analyst);
+  const changes = store.fileHistory("MICB", note).length;
+  files.sync("MICB");
+  assert.equal(store.fileHistory("MICB", note).length, changes);
+  assert.equal(files.restore("MICB", note, analyst), false, "nothing to restore once it's back");
+  files.close();
+  await store.close();
+});
+
+test("crash recovery: a guarded session write waiting to be written over isn't merged again after a restart", async () => {
+  for (const beforeRename of [false, true]) {
+    const researchFolder = temp("research");
+    const dataDir = temp("data");
+    const first = await setUp({ researchFolder, dataDir, writeDelayMs: 60_000 });
+    first.write(key, "Margins held.\nCapital is thin.\n");
+    first.files.sync();
+    first.store.editFile("MICB", note, first.store.fileHeads("MICB", note)!, [{ from: 13, to: 13, insert: " Mostly." }], analyst);
+    first.files.edited("MICB", note);
+    assert.ok(first.files.flush("MICB"));
+    // The session's write was merged, keeping the analyst's text, and the Host stopped before writing the file over.
+    const raw = "Margins held.\nCapital is adequate.\n";
+    first.write(key, raw, new Date("2026-12-13T09:00:00Z"));
+    first.files.sync("MICB");
+    const merged = first.store.fileHeads("MICB", note)!;
+    const changes = first.store.fileHistory("MICB", note).length;
+    first.write(key, raw, new Date("2026-12-13T09:00:00Z"));
+    const state = { version: merged, merged: createHash("sha256").update(raw).digest("hex"), ...(beforeRename ? { writing: merged } : {}) };
+    writeFileSync(join(dataDir, "disk-versions.json"), JSON.stringify({ [key]: state }));
+    if (beforeRename) writeFileSync(join(researchFolder, "dossiers", `${key}.capinaut-write`), "half-written");
+    first.files.close();
+    await first.store.close();
+
+    const again = await setUp({ researchFolder, dataDir, writeDelayMs: 30 });
+    again.files.sync();
+    assert.equal(again.store.fileHistory("MICB", note).length, changes, `not merged again (${beforeRename ? "before" : "after"} rename)`);
+    assert.equal(again.store.fileText("MICB", note), "Margins held. Mostly.\nCapital is adequate.\n");
+    await until(() => again.read(key).includes("Mostly"));
+    assert.match(again.read(key), /Mostly\.<!-- \/analyst -->\nCapital is adequate\.\n$/);
+    again.files.close();
+    await again.store.close();
+  }
+});
+
+test("Restore doesn't overwrite a file that's back on disk", async () => {
+  const { store, files, write, read, researchFolder } = await setUp();
+  write(key, "Margins held.\n");
+  files.sync();
+  rmSync(join(researchFolder, "dossiers", key));
+  files.sync("MICB");
+  write(key, "A new note.\n");
+  assert.equal(files.restore("MICB", note, analyst), false);
+  assert.equal(read(key), "A new note.\n");
+  assert.equal(store.fileText("MICB", note), "A new note.\n");
+  files.close();
+  await store.close();
+});
+
+test("a Restore that fails before the note is back leaves no record of it", async () => {
+  const { files, write, researchFolder, dataDir } = await setUp();
+  write(key, "Margins held.\n");
+  files.sync();
+  rmSync(join(researchFolder, "dossiers", key));
+  files.sync("MICB");
+  // A file where the note's folder was: the folder can't be made.
+  const folder = join(researchFolder, "dossiers", key, "..");
+  rmSync(folder, { recursive: true });
+  writeFileSync(folder, "not a folder");
+  assert.throws(() => files.restore("MICB", note, analyst));
+  assert.doesNotMatch(readFileSync(join(dataDir, "disk-versions.json"), "utf8"), /restoring/);
+  files.close();
+});
+
+test("crash recovery: a session's write the Host was merging when it stopped is merged again as the session's, keeping the analyst's text", async () => {
+  for (const storeGotIt of [true, false]) {
+    const researchFolder = temp("research");
+    const dataDir = temp("data");
+    const first = await setUp({ researchFolder, dataDir, writeDelayMs: 60_000 });
+    first.write(key, "Margins held.\nCapital is thin.\n");
+    first.files.sync();
+    first.store.editFile("MICB", note, first.store.fileHeads("MICB", note)!, [{ from: 13, to: 13, insert: " Mostly." }], analyst);
+    first.files.edited("MICB", note);
+    assert.ok(first.files.flush("MICB"));
+    const known = first.store.fileHeads("MICB", note)!;
+    const raw = "Margins held.\nCapital is adequate.\n";
+    first.write(key, raw, new Date("2026-12-13T09:00:00Z"));
+    if (storeGotIt) first.files.sync("MICB");
+    // Stopped before the outcome was saved: the state file still has the merge it was starting.
+    first.write(key, raw, new Date("2026-12-13T09:00:00Z"));
+    const guarding = { digest: createHash("sha256").update(raw).digest("hex"), author: agent };
+    writeFileSync(join(dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: known, guarding } }));
+    first.files.close();
+    await first.store.close();
+
+    // No session is running now: without the record, the raw text would come in as a disk edit.
+    const again = await setUp({ researchFolder, dataDir, writeDelayMs: 30 });
+    again.setAuthor({ _tag: "Disk" });
+    again.files.sync();
+    assert.equal(again.store.fileText("MICB", note), "Margins held. Mostly.\nCapital is adequate.\n", storeGotIt ? "store had the merge" : "store hadn't");
+    await until(() => again.read(key).includes("Mostly"));
+    assert.equal(JSON.parse(readFileSync(join(dataDir, "disk-versions.json"), "utf8"))[key].guarding, undefined);
+    again.files.close();
+    await again.store.close();
+  }
+});
+
+test("a session putting back a note deleted on disk can't undo the analyst's text either", async () => {
+  const { store, files, write, read, researchFolder } = await setUp({ writeDelayMs: 60_000 });
+  write(key, "Margins held.\nCapital is thin.\n");
+  files.sync();
+  store.editFile("MICB", note, store.fileHeads("MICB", note)!, [{ from: 13, to: 13, insert: " Mostly." }], analyst);
+  files.edited("MICB", note);
+  assert.ok(files.flush("MICB"));
+  rmSync(join(researchFolder, "dossiers", key));
+  files.sync("MICB");
+  assert.equal(store.fileText("MICB", note), undefined);
+  write(key, "Margins held.\nCapital is adequate.\n", new Date("2026-12-13T09:00:00Z"));
+  files.sync("MICB");
+  assert.equal(store.fileText("MICB", note), "Margins held. Mostly.\nCapital is adequate.\n");
+  assert.match(read(key), /Mostly\.<!-- \/analyst -->\nCapital is adequate\.\n$/);
+  files.close();
+  await store.close();
+});
+
+test("a session's write while the analyst's latest edit waits to be written is guarded against it too", async () => {
+  const { store, files, write } = await setUp({ writeDelayMs: 60_000 });
+  write(key, "Capital is thin.\n");
+  files.sync();
+  store.editFile("MICB", note, store.fileHeads("MICB", note)!, [{ from: 11, to: 15, insert: "strong" }], analyst);
+  files.edited("MICB", note);
+  write(key, "Summary: capital is weak.\n", new Date("2026-12-13T09:00:00Z"));
+  files.sync("MICB");
+  assert.equal(store.fileText("MICB", note), "strong\nSummary: capital is weak.\n");
+  files.close();
+  await store.close();
+});
+
+test("with no record of the version on disk, a session's write is still read against the note, keeping the analyst's text", async () => {
+  const researchFolder = temp("research");
+  const dataDir = temp("data");
+  const first = await setUp({ researchFolder, dataDir, writeDelayMs: 60_000 });
+  first.write(key, "Margins held.\nCapital is thin.\n");
+  first.files.sync();
+  first.store.editFile("MICB", note, first.store.fileHeads("MICB", note)!, [{ from: 13, to: 13, insert: " Mostly." }], analyst);
+  first.files.edited("MICB", note);
+  assert.ok(first.files.flush("MICB"));
+  first.files.close();
+  await first.store.close();
+  rmSync(join(dataDir, "disk-versions.json"));
+  const again = await setUp({ researchFolder, dataDir, writeDelayMs: 60_000 });
+  again.write(key, "Margins held.\nCapital is adequate.\n", new Date("2026-12-13T09:00:00Z"));
+  again.files.sync();
+  assert.equal(again.store.fileText("MICB", note), "Margins held. Mostly.\nCapital is adequate.\n");
+  again.files.close();
+  await again.store.close();
+});
+
+test("a session's write that meets the analyst's edit not yet on disk reads cleanly: no words run together, none lost", async () => {
+  const cases: Array<[string, { from: number; insert: string }, string, string]> = [
+    ["Intro.\nMargins are thin.\nNext.\n", { from: 19, insert: "very " }, "Intro.\nNext.\n", "Intro.\nvery\nNext.\n"],
+    ["Para A.\n\nPara B.\n", { from: 7, insert: " Key point." }, "Para B.\n", "Key point.\n\nPara B.\n"],
+    ["Margins are thin.\nNext.\n", { from: 16, insert: " because of deposit costs" }, "Margins are thin and falling.\nNext.\n", "Margins are thin and falling because of deposit costs.\nNext.\n"],
+  ];
+  for (const [disk, edit, session, expected] of cases) {
+    const { store, files, write } = await setUp({ writeDelayMs: 60_000 });
+    write(key, disk);
+    files.sync();
+    store.editFile("MICB", note, store.fileHeads("MICB", note)!, [{ from: edit.from, to: edit.from, insert: edit.insert }], analyst);
+    files.edited("MICB", note);
+    write(key, session, new Date("2026-12-13T09:00:00Z"));
+    files.sync("MICB");
+    assert.equal(store.fileText("MICB", note), expected);
+    files.close();
+    await store.close();
+  }
+});
+
+test("crash recovery: a note put back on disk by Restore before the Host recorded it comes in as the analyst's", async () => {
+  const researchFolder = temp("research");
+  const dataDir = temp("data");
+  const first = await setUp({ researchFolder, dataDir });
+  first.write(key, "Margins held.\n");
+  first.files.sync();
+  rmSync(join(researchFolder, "dossiers", key));
+  first.files.sync("MICB");
+  // Restore recorded its intent and placed the file, then the Host stopped.
+  writeFileSync(join(dataDir, "disk-versions.json"), JSON.stringify({ [key]: { version: first.store.fileHeads("MICB", note), restoring: analyst } }));
+  first.write(key, "Margins held.\n");
+  first.files.close();
+  await first.store.close();
+  const again = await setUp({ researchFolder, dataDir });
+  again.setAuthor({ _tag: "Disk" });
+  again.files.sync();
+  assert.equal(again.store.fileText("MICB", note), "Margins held.\n");
+  assert.deepEqual(again.store.fileHistory("MICB", note).at(-1)?.author, analyst);
+  assert.equal(JSON.parse(readFileSync(join(dataDir, "disk-versions.json"), "utf8"))[key].restoring, undefined);
+  again.files.close();
+  await again.store.close();
+});
+
+test("a session's write landing while the analyst's edits are written isn't written over", async () => {
+  const { store, files, write, read, researchFolder, dataDir } = await setUp({ writeDelayMs: 60_000 });
+  write(key, "Margins held.\nCapital is thin.\n");
+  files.sync();
+  store.editFile("MICB", note, store.fileHeads("MICB", note)!, [{ from: 13, to: 13, insert: " Mostly." }], analyst);
+  files.edited("MICB", note);
+  // The session writes the note between the sync before the write-out and its rename.
+  const rename = fs.renameSync;
+  let landed = false;
+  fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    if (!landed && to === join(dataDir, "disk-versions.json") && existsSync(join(researchFolder, "dossiers", `${key}.capinaut-write`))) {
+      landed = true;
+      write(key, "Margins held.\nCapital is adequate.\n", new Date("2026-12-08T10:31:00Z"));
+    }
+    return rename(from, to);
+  }) as typeof fs.renameSync;
+  syncBuiltinESMExports();
+  try {
+    assert.ok(files.flush("MICB"));
+  } finally {
+    fs.renameSync = rename;
+    syncBuiltinESMExports();
+  }
+  assert.ok(landed);
+  assert.equal(store.fileText("MICB", note), "Margins held. Mostly.\nCapital is adequate.\n");
+  assert.match(read(key), /Mostly\.<!-- \/analyst -->\nCapital is adequate\.\n$/);
+  files.close();
+  await store.close();
+});

@@ -27,6 +27,7 @@ import { providerReader } from "./document-reader.ts";
 import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
 import { makeClaudeCode } from "./harness/claude-code.ts";
+import { makeNoteNotices } from "./note-notices.ts";
 import type { Harness } from "./harness/harness.ts";
 import { makeResearchFiles } from "./research-files.ts";
 import { makeSessions, type Sessions } from "./sessions.ts";
@@ -101,14 +102,32 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const store = await openStore(options.dataDir);
   const commands = makeCommandLog();
   // Notes and calcs written in the research folder come in as changes: a
-  // session's writes are credited to it, anything else to "on disk".
+  // session's writes are credited to it, anything else to "on disk". A
+  // session's write that would undo the analyst's text keeps it, and says so
+  // on the note and in the session.
   let sessionsRef: Sessions | undefined;
+  const notices = makeNoteNotices(join(options.dataDir, "note-notices.json"));
   const researchFiles = makeResearchFiles({
     researchFolder: options.researchFolder,
     store,
-    attribute: (dossierId, _path, mtime) => sessionsRef?.authorOf(dossierId, mtime) ?? { _tag: "Disk" },
+    attribute: (dossierId, path, mtime, text) => sessionsRef?.authorOf(dossierId, path, mtime, text) ?? { _tag: "Disk" },
     stateFile: join(options.dataDir, "disk-versions.json"),
     onWriteError: (path, error) => Effect.runFork(Effect.logWarning(`Couldn't write ${path}: ${String(error)}`)),
+    onKept: (dossierId, path, author, characters) => {
+      const sessionId = author._tag === "Agent" ? author.sessionId : undefined;
+      try {
+        const version = store.fileHeads(dossierId, path);
+        notices.setKept(dossierId, path, { ...(sessionId ? { sessionId } : {}), at: new Date().toISOString(), characters, ...(version ? { version } : {}) });
+      } finally {
+        // The session hears of it even if the note's notice couldn't be saved.
+        if (sessionId) {
+          sessionsRef?.notice(
+            sessionId,
+            `This session's write to ${path} would have deleted or changed the analyst's text. The Host kept the analyst's text and applied the rest of the write; read the file again before editing it.`,
+          );
+        }
+      }
+    },
   });
   const sessions = await makeSessions({
     dataDir: options.dataDir,
@@ -144,6 +163,9 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       health,
       citations,
       onNoteEdited: (dossierId, path) => researchFiles.edited(dossierId, path),
+      restoreFile: (dossierId, path, author) => researchFiles.restore(dossierId, path, author),
+      deviceLabel: (deviceId) => auth.label(deviceId),
+      notices,
     });
     let port = 0;
 
@@ -227,6 +249,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               once(requestId, workspace.setPinned(dossierId, pinned, stamp(requestId))),
             "note.edit": ({ requestId, dossierId, path, base, changes }) =>
               once(requestId, workspace.editNote({ dossierId, path, base, changes }, stamp(requestId))),
+            "note.restore": ({ requestId, dossierId, path }) =>
+              once(requestId, workspace.restoreNote({ dossierId, path }, stamp(requestId))),
             "session.options": ({ dossierId }) => sessions.options(dossierId),
             "session.list": ({ resume }) => sessions.watchList(resume),
             "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),

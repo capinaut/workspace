@@ -82,6 +82,8 @@ export interface Store {
   readonly fileHeads: (dossierId: string, path: string) => ReadonlyArray<string> | undefined;
   readonly fileRevision: (dossierId: string, path: string) => number | undefined;
   readonly fileTextAt: (dossierId: string, path: string, heads: ReadonlyArray<string>) => string | undefined;
+  /** Whether the version at `base` has all of the version at `heads` (it is that version or came after it). */
+  readonly fileIncludes: (dossierId: string, path: string, base: ReadonlyArray<string>, heads: ReadonlyArray<string>) => boolean;
   /** Applies `changes` at `base` (merging with newer changes); idempotent by `requestId`. Returns `base` plus these changes. */
   readonly editFile: (
     dossierId: string, path: string, base: ReadonlyArray<string>, changes: ReadonlyArray<TextChange>,
@@ -95,6 +97,10 @@ export interface Store {
   readonly fileVersion: (dossierId: string, path: string) => string | undefined;
   /** Each run of the file's text with the change that wrote it. */
   readonly authorship: (dossierId: string, path: string) => ReadonlyArray<AuthorshipRange>;
+  /** The same, as the file was at `heads`. */
+  readonly authorshipAt: (dossierId: string, path: string, heads: ReadonlyArray<string>) => ReadonlyArray<AuthorshipRange>;
+  /** The last text of a file that was removed; undefined when it's there or never was. */
+  readonly removedText: (dossierId: string, path: string) => string | undefined;
   /** Called after any change to any document. */
   readonly subscribe: (listener: () => void) => () => void;
   readonly close: () => Promise<void>;
@@ -242,6 +248,18 @@ export const openStore = async (dataDir: string): Promise<Store> => {
   const fileKey = (dossierId: string, path: string) => `${dossierId}/${path}`;
   const authorshipCache = new Map<string, { heads: string; replay: Replay }>();
 
+  const authorshipOf = (dossierId: string, path: string): ReadonlyArray<AuthorshipRange> => {
+    const key = fileKey(dossierId, path);
+    const doc = fileHandles.get(key)?.doc();
+    if (doc === undefined) return [];
+    const heads = Automerge.getHeads(doc).join(",");
+    const cached = authorshipCache.get(key);
+    if (cached?.heads === heads) return cached.replay.ranges;
+    const replay = replayAuthorship(doc, cached?.replay);
+    authorshipCache.set(key, { heads, replay });
+    return replay.ranges;
+  };
+
   const docOf = (id: string) => handles.get(id)?.doc();
   const fileDoc = (dossierId: string, path: string) => fileHandles.get(fileKey(dossierId, path))?.doc();
   const changeFileAt = (
@@ -374,10 +392,17 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       if (!doc || !heads.length || !heads.every((h) => /^[0-9a-f]{64}$/.test(h)) || !Automerge.hasHeads(doc, [...heads])) return undefined;
       return Automerge.view(doc, [...heads]).text;
     },
+    fileIncludes: (dossierId, path, base, heads) => {
+      const doc = fileDoc(dossierId, path);
+      if (!doc || !base.every((h) => /^[0-9a-f]{64}$/.test(h)) || !Automerge.hasHeads(doc, [...base])) return false;
+      const later = new Set(Automerge.getChangesMetaSince(doc, [...base]).map((c) => c.hash));
+      return heads.every((h) => !later.has(h));
+    },
     editFile: (dossierId, path, base, changes, author, { at, requestId } = {}) => {
       const doc = fileDoc(dossierId, path);
       if (!doc) throw new Error(`No file ${dossierId}/${path}`);
-      if (!changes.length) return base;
+      // A file removed on disk is brought back by any change to it, even one that keeps its text.
+      if (!changes.length && !doc.removed) return base;
       if (requestId) {
         // Retry idempotency: if already applied at `base`, return that change's head.
         const made = Automerge.getChangesMetaSince(doc, [...base]).find(
@@ -385,10 +410,12 @@ export const openStore = async (dataDir: string): Promise<Store> => {
         );
         if (made) return [made.hash];
       }
-      // Apply from the end so earlier offsets remain valid at `base`.
-      const desc = [...changes].sort((a, b) => b.from - a.from);
+      // Apply from the end so earlier offsets remain valid at `base`. Changes at the same offset
+      // go longest first, then last first, so each lands before the ones listed after it.
+      const desc = changes.map((c, i) => [c, i] as const).sort(([a, i], [b, j]) => b.from - a.from || b.to - a.to || j - i);
       return changeFileAt(dossierId, path, base, (d) => {
-        for (const c of desc) Automerge.splice(d, ["text"], c.from, c.to - c.from, c.insert);
+        if (d.removed) d.removed = false;
+        for (const [c] of desc) Automerge.splice(d, ["text"], c.from, c.to - c.from, c.insert);
       }, author, at, requestId);
     },
     writeFileAt: (dossierId, path, base, text, author, at) =>
@@ -407,16 +434,24 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       const doc = fileHandles.get(fileKey(dossierId, path))?.doc();
       return doc === undefined ? undefined : Automerge.getHeads(doc).join(",");
     },
-    authorship: (dossierId, path) => {
-      const key = fileKey(dossierId, path);
-      const doc = fileHandles.get(key)?.doc();
-      if (doc === undefined) return [];
-      const heads = Automerge.getHeads(doc).join(",");
-      const cached = authorshipCache.get(key);
-      if (cached?.heads === heads) return cached.replay.ranges;
-      const replay = replayAuthorship(doc, cached?.replay);
-      authorshipCache.set(key, { heads, replay });
-      return replay.ranges;
+    authorship: (dossierId, path) => authorshipOf(dossierId, path),
+    authorshipAt: (dossierId, path, heads) => {
+      const doc = fileDoc(dossierId, path);
+      if (!doc || !Automerge.hasHeads(doc, [...heads])) return [];
+      if ([...heads].sort().join() === Automerge.getHeads(doc).sort().join()) return authorshipOf(dossierId, path);
+      // A clone of a view holds only the history up to `heads`; freed, as WASM memory isn't collected.
+      const copy = Automerge.clone(Automerge.view(doc, [...heads]));
+      try {
+        const replay = replayAuthorship(copy);
+        Automerge.free(replay.replayed);
+        return replay.ranges;
+      } finally {
+        Automerge.free(copy);
+      }
+    },
+    removedText: (dossierId, path) => {
+      const doc = fileDoc(dossierId, path);
+      return doc?.removed ? doc.text : undefined;
     },
     subscribe: (listener) => {
       listeners.add(listener);

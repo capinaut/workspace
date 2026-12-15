@@ -124,6 +124,8 @@ export interface HostConnection {
     readonly requestId?: RequestId; readonly dossierId: string; readonly path: string;
     readonly base: NoteVersion; readonly changes: ReadonlyArray<TextChange>;
   }) => Promise<Result<EditNoteResult, DossierNotFound | NoteNotFound | NoteEditRefused | Disconnected>>;
+  /** Puts a note deleted on disk back, with its last text. */
+  readonly restoreNote: (dossierId: string, path: string) => Promise<Result<void, DossierNotFound | NoteNotFound | Disconnected>>;
   /** A note or calc file in a Dossier, by its path in the Dossier's folder. */
   readonly watchNote: (dossierId: string, path: string) => Watch<NoteView, DossierNotFound | NoteNotFound>;
 }
@@ -371,6 +373,7 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       watch<SessionView, SessionNotFound>(`session/${sessionId}`, (client, resume) => client["session.watch"]({ sessionId, resume })),
     editNote: ({ requestId, ...edit }) =>
       command((client, payload) => client["note.edit"](payload), { ...edit, changes: [...edit.changes] }, requestId),
+    restoreNote: (dossierId, path) => command((client, payload) => client["note.restore"](payload), { dossierId, path }),
     watchNote: (dossierId, path) =>
       watch<NoteView, DossierNotFound | NoteNotFound>(`note/${dossierId}/${path}`, (client, resume) =>
         client["note.watch"]({ dossierId, path, resume }),

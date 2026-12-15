@@ -258,7 +258,11 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
       if (m["type"] === "control_request" && record(m["request"])["subtype"] === "hook_callback") {
         let blocked: string | undefined;
         try {
-          if (record(m["request"])["callback_id"] === BEFORE_TOOL) run.onEvent({ type: "before-tool", block: (reason) => (blocked = reason) });
+          const request = record(m["request"]);
+          if (request["callback_id"] === BEFORE_TOOL) {
+            const id = request["tool_use_id"] ?? record(request["input"])["tool_use_id"];
+            run.onEvent({ type: "before-tool", ...(typeof id === "string" ? { id } : {}), block: (reason) => (blocked = reason) });
+          }
         } catch (error) {
           // Refused, not rethrown: an error here mustn't stop the Host. The transcript shows why.
           blocked ??= `The Capinaut Host couldn't prepare for this tool call: ${String(error)}`;
