@@ -32,9 +32,10 @@ import { Kbd } from "./components/Kbd.tsx";
 import { useWatch, useWatchIf } from "./connection.tsx";
 import { formatDay, formatTime, harnessName } from "./format.ts";
 import { HistoryPanel, historyQuery, parseHistoryQuery, SourcesChanged, VersionBar } from "./History.tsx";
-import { useKey } from "./keys.ts";
+import { useKey, useShiftKey } from "./keys.ts";
 import { markTitle } from "./mark-title.ts";
 import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
+import { ReviewButton, ReviewedHere, ReviewStatus, useMarkReview } from "./Review.tsx";
 import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { Viewer } from "./Viewer.tsx";
 
@@ -185,6 +186,8 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   // Esc closes the viewer, or goes back to now from History.
   useKey("Escape", close, target !== undefined || historyRoute.open);
   useKey("e", onEdit ?? noop, onEdit !== undefined && !past);
+  // Mark reviewed (⇧R) works on a past version too: on the reviewed one, it marks today's.
+  const review = useMarkReview(note);
 
   // Review flagged (⇧C): each press opens the next flagged citation.
   const flagged = useMemo(() => flaggedInOrder(note.citations), [note.citations]);
@@ -193,16 +196,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
     const at = flagged.findIndex((c) => c.id === current);
     open({ path: note.path, citationId: flagged[(at + 1) % flagged.length]!.id });
   }, [flagged, current, open, note.path, past]);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || !event.shiftKey || event.key.toLowerCase() !== "c") return;
-      if (event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
-      event.preventDefault();
-      reviewNext();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [reviewNext]);
+  useShiftKey("c", reviewNext);
 
   // The paragraph the open citation is in stays tinted; it flashes when the viewer closes.
   const previous = useRef<string | undefined>(undefined);
@@ -328,11 +322,19 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               onBack={close}
               onRestored={() => openVersion(undefined)}
               onHistory={showDrawer}
+              review={note.review?.changedSince && versionId === note.review.version && review.enabled ? review : undefined}
             />
           ) : (
             <>
               <RemovedBanner note={note} />
-              <MetaLine note={note} onReview={reviewNext} onEdit={onEdit} onHistory={toggleHistory} historyOpen={historyRoute.open} />
+              <MetaLine
+                note={note}
+                onReview={reviewNext}
+                onEdit={onEdit}
+                onHistory={toggleHistory}
+                historyOpen={historyRoute.open}
+                review={review}
+              />
               <KeptNotice note={note} />
               {/* Clicks on margin marks open History; the marks themselves are drawn by the plugin. */}
               <div className="note-body" onClick={openMark}>
@@ -443,6 +445,7 @@ function PastVersion({
   onBack,
   onRestored,
   onHistory,
+  review,
 }: {
   note: NoteView;
   version: NoteAtVersion | undefined;
@@ -452,6 +455,8 @@ function PastVersion({
   onBack: () => void;
   onRestored: () => void;
   onHistory: () => void;
+  /** Shown on the version the analyst reviewed, while the note changed since. */
+  review: { mark: () => void; busy: boolean; problem: string | undefined } | undefined;
 }) {
   const rehypePlugins = useMemo(
     () => (version === undefined ? [] : [changeTints(version.text, version.bodyStart, version.changes), marginMarks(version.authorship, version.bodyStart, version.devices)]),
@@ -484,6 +489,8 @@ function PastVersion({
         onBack={onBack}
         onHistory={onHistory}
       />
+      {review && <ReviewedHere onMark={review.mark} busy={review.busy} />}
+      {review?.problem && <p className="-mt-3 mb-5 text-[12.5px] text-broken">{review.problem}</p>}
       <SourcesChanged changes={version.sourcesChanged} />
       <p className="mb-6 rounded border border-line bg-panel px-3 py-2 text-[12.5px] text-muted">Citations are checked on today’s version only</p>
       <div className="note-body" onClick={onOpenMark}>
@@ -522,19 +529,21 @@ function MetaLine({
   onEdit,
   onHistory,
   historyOpen,
+  review,
 }: {
   note: NoteView;
   onReview: () => void;
   onEdit: (() => void) | undefined;
   onHistory: () => void;
   historyOpen: boolean;
+  review: { mark: () => void; busy: boolean; problem: string | undefined; enabled: boolean };
 }) {
   const author = note.writtenBy;
   const line = healthLine(note.health);
   return (
     <>
     <p className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
-      <span className="rounded border border-line px-1.5 py-px text-[11.5px]">{note.status}</span>
+      <ReviewStatus note={note} />
       <span>
         Written by {authorName(author)}
         {author._tag === "Agent" && author.sessionId && (
@@ -558,6 +567,7 @@ function MetaLine({
         >
           History <Kbd>H</Kbd>
         </button>
+        {review.enabled && <ReviewButton note={note} onMark={review.mark} busy={review.busy} />}
         {onEdit && (
           <button type="button" onClick={onEdit} className="flex h-6 items-center gap-2 rounded border border-line bg-bg px-2 text-fg hover:bg-selected">
             Edit <Kbd>E</Kbd>
@@ -565,6 +575,7 @@ function MetaLine({
         )}
       </span>
     </p>
+    {review.problem && <p className="-mt-3 mb-5 text-[12.5px] text-broken">{review.problem}</p>}
     {line.flagged && <HealthStrip counts={note.health} text={line.text} onReview={onReview} />}
     </>
   );

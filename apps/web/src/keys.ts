@@ -27,6 +27,22 @@ export const useKey = (key: string, action: () => void, enabled = true) => {
   }, [key, action, enabled]);
 };
 
+/** A Shift shortcut such as `⇧C`. Like `useKey`, it doesn't fire while typing or with another modifier held. */
+export const useShiftKey = (key: string, action: () => void, enabled = true) => {
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || !event.shiftKey || typing(event.target)) return;
+      if (event.key.toLowerCase() === key.toLowerCase()) {
+        event.preventDefault();
+        action();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [key, action, enabled]);
+};
+
 /** ⌘K or Ctrl+K, which works even while typing. */
 export const usePaletteKey = (action: () => void) => {
   useEffect(() => {

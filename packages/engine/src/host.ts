@@ -256,6 +256,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               once(requestId, workspace.restoreNote({ dossierId, path }, stamp(requestId))),
             "note.restoreVersion": ({ requestId, dossierId, path, version }) =>
               once(requestId, workspace.restoreVersion({ dossierId, path, version }, stamp(requestId))),
+            "note.setReview": ({ requestId, dossierId, path, base, status }) =>
+              once(requestId, workspace.setReview({ dossierId, path, base, status }, stamp(requestId))),
             "session.options": ({ dossierId }) => sessions.options(dossierId),
             "session.list": ({ resume }) => sessions.watchList(resume),
             "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),

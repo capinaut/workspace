@@ -39,6 +39,11 @@ test("a restore names the version it put back", () => {
   assert.match(line(restored)[1]!, /^restored the version of Tue, Dec 8, \d{1,2}:43 [AP]M$/);
 });
 
+test("marking reviewed or back to draft is its own line", () => {
+  assert.deepEqual(line(version({ kind: "reviewed" })), ["You", "marked this note reviewed", "studio-mac", "analyst"]);
+  assert.deepEqual(line(version({ kind: "markedDraft" })), ["You", "set this note back to draft", "studio-mac", "analyst"]);
+});
+
 test("versions are grouped by day: Today, Yesterday, then dates", () => {
   const now = new Date("2026-12-15T12:00:00");
   assert.equal(dayLabel("2026-12-15T09:00:00", now), "Today");

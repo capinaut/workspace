@@ -76,12 +76,32 @@ export type Citation = typeof Citation.Type;
 export const NoteStatus = Schema.Literals(["draft", "reviewed"]);
 export type NoteStatus = typeof NoteStatus.Type;
 
+/**
+ * The analyst's review of an evidence note (docs/ui/slice-2.md#4-mark-reviewed),
+ * on a note whose status is reviewed because the analyst marked it so.
+ */
+export const NoteReview = Schema.Struct({
+  /** The device the analyst marked it from. */
+  device: Schema.optional(Schema.String),
+  at: Schema.String,
+  /** The version the analyst marked (`HistoryVersion.id`). */
+  version: Schema.String,
+  /**
+   * A session or a change on disk changed the note since, or a citation has
+   * become flagged since. The analyst's own edits don't count.
+   */
+  changedSince: Schema.Boolean,
+});
+export type NoteReview = typeof NoteReview.Type;
+
 /** A note as lists show it. `path` is relative to the Dossier's folder, e.g. `notes/2026-12-08-valuation.md`. */
 export const NoteSummary = Schema.Struct({
   path: Schema.String,
   title: Schema.String,
   playbook: Schema.optional(Schema.String),
   status: NoteStatus,
+  /** Only when the analyst marked it reviewed; a note written as reviewed by someone else has none. */
+  review: Schema.optional(NoteReview),
   writtenBy: NoteAuthor,
   writtenAt: Schema.String,
   updatedAt: Schema.String,
@@ -176,6 +196,20 @@ export class NoteEditRefused extends Schema.TaggedError<NoteEditRefused>()("Note
   reason: Schema.Literals(["notEditable", "unknownVersion", "badChanges", "removed"]),
 }) {}
 
+/**
+ * Marks an evidence note reviewed, or sets it back to draft, as the analyst
+ * saw it at `base`. Marking a reviewed note that changed since marks the new
+ * version. Refused (`NoteEditRefused`) on a calc file (`notEditable`), on a
+ * note deleted on disk (`removed`) and at a version the note never had
+ * (`unknownVersion`).
+ */
+export const SetReviewPayload = commandPayload({
+  dossierId: Schema.String,
+  path: Schema.String,
+  base: NoteVersion,
+  status: NoteStatus,
+});
+
 /** Puts a note deleted on disk back, with its last text, as the analyst's change. */
 export const RestoreNotePayload = commandPayload({
   dossierId: Schema.String,
@@ -212,9 +246,10 @@ export const HistoryVersion = Schema.Struct({
   /**
    * - `created`: the first version, which wrote the file;
    * - `deleted`: the file was deleted on disk; `putBack`: a deleted file came back;
-   * - `restored`: the analyst put an earlier version's text back.
+   * - `restored`: the analyst put an earlier version's text back;
+   * - `reviewed`, `markedDraft`: the analyst marked the note reviewed, or set it back to draft.
    */
-  kind: Schema.Literals(["created", "edited", "deleted", "putBack", "restored"]),
+  kind: Schema.Literals(["created", "edited", "deleted", "putBack", "restored", "reviewed", "markedDraft"]),
   passages: PassageCounts,
   /** For a restore: the version it put back, and when that version was. */
   restoredFrom: Schema.optional(Schema.Struct({ id: Schema.String, at: Schema.String })),

@@ -53,3 +53,24 @@ export const listField = (fm: FrontMatter | undefined, key: string): ReadonlyArr
   const value = fm?.fields[key];
   return Array.isArray(value) ? value : [];
 };
+
+/**
+ * `text` with a top-level `key: value` in its front matter: the key's line is
+ * replaced, or added before the closing `---`. A file without front matter
+ * gains one. Line endings follow the file's.
+ */
+export const setStringField = (text: string, key: string, value: string): string => {
+  const bom = text.startsWith("﻿") ? "﻿" : "";
+  const rest = text.slice(bom.length);
+  const eol = rest.includes("\r\n") ? "\r\n" : "\n";
+  const block = /^---\r?\n([\s\S]*?\r?\n)?---(?=\r?\n|$)/.exec(rest);
+  if (block === null) return `${bom}---${eol}${key}: ${value}${eol}---${eol}${rest}`;
+  const open = /^---\r?\n/.exec(rest)![0].length;
+  const inner = block[1] ?? "";
+  const line = new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:(?:[ \\t][^\\r\\n]*)?$`, "m").exec(inner);
+  const next =
+    line === null
+      ? `${inner}${key}: ${value}${eol}`
+      : `${inner.slice(0, line.index)}${key}: ${value}${inner.slice(line.index + line[0].length)}`;
+  return `${bom}---${rest.slice(3, open)}${next}${rest.slice(open + inner.length)}`;
+};

@@ -1,10 +1,10 @@
-import type { NoteAuthor } from "@capinaut/contracts";
+import type { NoteAuthor, NoteStatus } from "@capinaut/contracts";
 
 // A file's versions (docs/ui/slice-2.md#3-go-back-through-a-notes-changes):
 // its changes grouped the way the analyst thinks of them. One per sitting
 // of the analyst's (a device's edits until a 10-minute pause or leaving the
 // note), one per Harness session that wrote it, one per change on disk, and
-// one per restore. A version is a run of consecutive changes, so each ends
+// one per restore or review mark. A version is a run of consecutive changes, so each ends
 // at a point in history the file can be shown at.
 
 /** What the Host writes in each change's message. */
@@ -14,12 +14,21 @@ export interface ChangeMessage {
   readonly sitting?: string;
   /** The version this change put back. */
   readonly restored?: string;
+  /** The analyst marked the note reviewed, or set it back to draft (docs/ui/slice-2.md#4-mark-reviewed). */
+  readonly review?: NoteStatus;
+  /** With `review: "reviewed"`: the citations that were flagged when the analyst marked it. */
+  readonly flagged?: ReadonlyArray<string>;
 }
 
-export const writeChangeMessage = (
-  author: NoteAuthor,
-  extra: { readonly requestId?: string | undefined; readonly sitting?: string | undefined; readonly restored?: string | undefined } = {},
-) =>
+export interface ChangeExtra {
+  readonly requestId?: string | undefined;
+  readonly sitting?: string | undefined;
+  readonly restored?: string | undefined;
+  readonly review?: NoteStatus | undefined;
+  readonly flagged?: ReadonlyArray<string> | undefined;
+}
+
+export const writeChangeMessage = (author: NoteAuthor, extra: ChangeExtra = {}) =>
   JSON.stringify({
     ...(author._tag === "Agent"
       ? { who: "agent", harness: author.harness, ...(author.sessionId ? { session: author.sessionId } : {}) }
@@ -29,11 +38,14 @@ export const writeChangeMessage = (
     ...(extra.requestId ? { request: extra.requestId } : {}),
     ...(extra.sitting ? { sitting: extra.sitting } : {}),
     ...(extra.restored ? { restored: extra.restored } : {}),
+    ...(extra.review ? { review: extra.review } : {}),
+    ...(extra.review === "reviewed" ? { flagged: [...(extra.flagged ?? [])] } : {}),
   });
 
 export const readChangeMessage = (message: string | null): ChangeMessage => {
   const record = (message ? JSON.parse(message) : {}) as {
     who?: string; harness?: string; session?: string; device?: string; sitting?: string; restored?: string;
+    review?: string; flagged?: unknown;
   };
   const author: NoteAuthor =
     record.who === "agent"
@@ -41,7 +53,14 @@ export const readChangeMessage = (message: string | null): ChangeMessage => {
       : record.who === "analyst"
         ? { _tag: "Analyst", ...(record.device ? { device: record.device } : {}) }
         : { _tag: "Disk" };
-  return { author, ...(record.sitting ? { sitting: record.sitting } : {}), ...(record.restored ? { restored: record.restored } : {}) };
+  const review = record.review === "reviewed" || record.review === "draft" ? record.review : undefined;
+  const flagged = Array.isArray(record.flagged) ? record.flagged.filter((id): id is string => typeof id === "string") : [];
+  return {
+    author,
+    ...(record.sitting ? { sitting: record.sitting } : {}),
+    ...(record.restored ? { restored: record.restored } : {}),
+    ...(review ? { review, ...(review === "reviewed" ? { flagged } : {}) } : {}),
+  };
 };
 
 /** The parts of an Automerge change's metadata grouping needs. */
@@ -66,14 +85,16 @@ export interface FileVersion {
   readonly heads: ReadonlyArray<string>;
   /** The version it put back. */
   readonly restored?: string;
+  /** The analyst marked the note reviewed, or set it back to draft. */
+  readonly review?: NoteStatus;
 }
 
 /** Without a sitting id (changes made before sittings were recorded), a pause this long ends one. */
 export const SITTING_PAUSE_SECONDS = 600;
 
-/** Changes with the same key may share a version; disk changes and restores never do. */
+/** Changes with the same key may share a version; disk changes, restores and review marks never do. */
 const keyOf = (m: ChangeMessage) =>
-  m.restored !== undefined
+  m.restored !== undefined || m.review !== undefined
     ? undefined
     : m.author._tag === "Analyst"
       ? `analyst/${m.author.device ?? ""}/${m.sitting ?? ""}`
@@ -105,6 +126,7 @@ export const groupVersions = (changes: ReadonlyArray<ChangeMeta>): { versions: A
       before: run.before,
       heads: [...heads].sort(),
       ...(run.message.restored ? { restored: run.message.restored } : {}),
+      ...(run.message.review ? { review: run.message.review } : {}),
     });
     run = undefined;
   };

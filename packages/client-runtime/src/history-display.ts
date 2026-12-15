@@ -70,7 +70,11 @@ export const versionLine = (
             ? `wrote this ${file}`
             : version.kind === "putBack"
               ? `put the deleted ${file} back`
-              : passagesDone(passages, "edited", file);
+              : version.kind === "reviewed"
+                ? `marked this ${file} reviewed`
+                : version.kind === "markedDraft"
+                  ? `set this ${file} back to draft`
+                  : passagesDone(passages, "edited", file);
       return { who: "You", what, ...(device ? { device } : {}), kind: "analyst" };
     }
     case "Agent": {

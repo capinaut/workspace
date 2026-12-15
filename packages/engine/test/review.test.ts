@@ -1,0 +1,224 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Stream from "effect/Stream";
+import { NoteEditRefused, type NoteStatus, type SubscriptionEvent } from "@capinaut/contracts";
+import type { CheckResult } from "../src/citation-check.ts";
+import type { CitationHealthService } from "../src/citation-health.ts";
+import { openStore } from "../src/store.ts";
+import { makeWorkspace } from "../src/workspace.ts";
+import { fakeGateway } from "./fake-providers.ts";
+
+// Mark reviewed (docs/ui/slice-2.md#4-mark-reviewed).
+
+const temp = () => mkdtempSync(join(tmpdir(), "capinaut-review-"));
+const path = "notes/2026-12-08-business-model.md";
+const session = { _tag: "Agent", harness: "claude-code", sessionId: "s_bbbbbbbbbb" } as const;
+const note = (body: string, status = "draft") =>
+  `---\nkind: note\nplaybook: "Business Model"\nstatus: ${status}\n---\n\n# Business model\n\n${body}`;
+const body = "DUH holds 78% of MICB[^s1].\n\nInsurance[^s2].\n\n[^s1]: provider=ceewire; doc=d1; page=4\n[^s2]: provider=ceewire; doc=d1; page=5\n";
+const first = <A, E>(stream: Stream.Stream<SubscriptionEvent<A>, E>) => Effect.runPromise(stream.pipe(Stream.take(1), Stream.runCollect)).then(([e]) => e!.value);
+
+/** Citation health the test sets by hand. */
+const fakeHealth = () => {
+  const byId = new Map<string, CheckResult>();
+  const listeners = new Set<() => void>();
+  const service: CitationHealthService = {
+    results: (_dossierId, p) => (p === path ? { checking: false, byId } : undefined),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    idle: async () => {},
+    close: () => {},
+  };
+  const set = (states: Record<string, CheckResult["state"]>) => {
+    byId.clear();
+    for (const [id, state] of Object.entries(states)) byId.set(id, { state, detail: "", checkedAt: "2026-12-08T10:00:00.000Z" });
+    for (const listener of listeners) listener();
+  };
+  set({ s1: "verified", s2: "verified" });
+  return { service, set };
+};
+
+const setUp = async () => {
+  const store = await openStore(temp());
+  let clock = Date.UTC(2026, 11, 8, 10);
+  const edited: Array<string> = [];
+  const health = fakeHealth();
+  const workspace = await Effect.runPromise(
+    makeWorkspace({
+      store,
+      dataProviders: fakeGateway([{ id: "ceewire" }]).dataProviders,
+      gatewayConfigPath: "/nowhere/gateway.json",
+      researchFolder: temp(),
+      now: () => new Date(clock),
+      health: health.service,
+      onNoteEdited: (_dossierId, p) => edited.push(p),
+    }),
+  );
+  await Effect.runPromise(workspace.createDossier({ issuerId: "ceewire:iss-1" }, { deviceId: "dev-1" }));
+  store.writeFile("EXB", path, note(body), session, new Date(clock));
+  const minutes = (n: number) => {
+    clock += n * 60_000;
+  };
+  let request = 0;
+  const stamp = () => ({ deviceId: "dev-1", requestId: `r_${String(request++).padStart(16, "0")}` });
+  const mark = (status: NoteStatus, base = store.fileHeads("EXB", path)!, p = path, requestStamp = stamp()) =>
+    Effect.runPromiseExit(workspace.setReview({ dossierId: "EXB", path: p, base, status }, requestStamp));
+  /** Inserts `insert` after `after` in the note's text, as the analyst. */
+  const edit = (after: string, insert: string) => {
+    const text = store.fileText("EXB", path)!;
+    const at = text.indexOf(after) + after.length;
+    return Effect.runPromise(
+      workspace.editNote({ dossierId: "EXB", path, base: store.fileHeads("EXB", path)!, changes: [{ from: at, to: at, insert }] }, stamp()),
+    );
+  };
+  const view = () => first(workspace.watchNote("EXB", path));
+  const evidence = async () => (await first(workspace.watchDossier("EXB"))).evidence[0]!.latest;
+  return { store, workspace, edited, health, minutes, stamp, mark, edit, view, evidence, now: () => new Date(clock) };
+};
+
+test("Mark reviewed writes status: reviewed as the analyst's change and remembers the version", async () => {
+  const { store, workspace, edited, minutes, mark, view, evidence } = await setUp();
+  minutes(30);
+  assert.ok(Exit.isSuccess(await mark("reviewed")));
+
+  assert.equal(store.fileText("EXB", path), note(body, "reviewed"));
+  assert.deepEqual(edited, [path]);
+  const seen = await view();
+  assert.equal(seen.status, "reviewed");
+  const history = await first(workspace.watchHistory("EXB", path));
+  assert.deepEqual(history.versions.map((v) => [v.author._tag, v.kind]), [["Analyst", "reviewed"], ["Agent", "created"]]);
+  assert.deepEqual(seen.review, { device: "dev-1", at: "2026-12-08T10:30:00.000Z", version: history.versions[0]!.id, changedSince: false });
+  assert.deepEqual((await evidence()).review, seen.review);
+  // The status line is the analyst's text (on disk, analyst markers only wrap the body).
+  assert.equal(seen.authorship.some((r) => r.author._tag === "Analyst" && r.from < seen.bodyStart), true);
+  await store.close();
+});
+
+test("the analyst's own edits keep the review; a session's change says it changed since", async () => {
+  const { store, minutes, mark, edit, view, evidence, now } = await setUp();
+  await mark("reviewed");
+  minutes(1);
+  await edit("Insurance", " sold");
+  assert.equal((await view()).review?.changedSince, false);
+
+  minutes(5);
+  store.writeFile("EXB", path, store.fileText("EXB", path)!.replace("78%", "79%"), session, now());
+  const changed = await view();
+  assert.equal(changed.status, "reviewed");
+  assert.equal(changed.review?.changedSince, true);
+  assert.equal((await evidence()).review?.changedSince, true);
+  await store.close();
+});
+
+test("a change on disk says changed since too", async () => {
+  const { store, mark, view, now } = await setUp();
+  await mark("reviewed");
+  store.writeFile("EXB", path, `${store.fileText("EXB", path)!}\nAsk IR.\n`, { _tag: "Disk" }, now());
+  assert.equal((await view()).review?.changedSince, true);
+  await store.close();
+});
+
+test("⇧R on a note that changed since marks the new version reviewed; on any other reviewed note it goes back to draft", async () => {
+  const { store, workspace, minutes, mark, view, now } = await setUp();
+  await mark("reviewed");
+  minutes(1);
+  store.writeFile("EXB", path, store.fileText("EXB", path)!.replace("78%", "79%"), session, now());
+  const before = (await view()).review!;
+
+  minutes(1);
+  assert.ok(Exit.isSuccess(await mark("reviewed")));
+  const again = (await view()).review!;
+  assert.equal(again.changedSince, false);
+  assert.notEqual(again.version, before.version);
+  assert.equal(store.fileText("EXB", path), note(body.replace("78%", "79%"), "reviewed"));
+
+  // Already reviewed and unchanged: nothing to do.
+  const heads = store.fileHeads("EXB", path);
+  await mark("reviewed");
+  assert.deepEqual(store.fileHeads("EXB", path), heads);
+
+  minutes(1);
+  await mark("draft");
+  const draft = await view();
+  assert.equal(draft.status, "draft");
+  assert.equal(draft.review, undefined);
+  assert.equal(store.fileText("EXB", path), note(body.replace("78%", "79%"), "draft"));
+  const history = await first(workspace.watchHistory("EXB", path));
+  assert.deepEqual(history.versions.map((v) => v.kind), ["markedDraft", "reviewed", "edited", "reviewed", "created"]);
+  // A draft stays a draft.
+  const draftHeads = store.fileHeads("EXB", path);
+  await mark("draft");
+  assert.deepEqual(store.fileHeads("EXB", path), draftHeads);
+  await store.close();
+});
+
+test("marking at the version the analyst saw: a session's concurrent write is changed since", async () => {
+  const { store, mark, view, now } = await setUp();
+  const seen = store.fileHeads("EXB", path)!;
+  store.writeFile("EXB", path, store.fileText("EXB", path)!.replace("78%", "79%"), session, now());
+  await mark("reviewed", seen);
+  const after = await view();
+  assert.equal(after.text, note(body.replace("78%", "79%"), "reviewed"));
+  assert.equal(after.review?.changedSince, true);
+  await store.close();
+});
+
+test("a citation that becomes flagged says changed since; one already flagged when marked doesn't", async () => {
+  const { store, health, mark, view } = await setUp();
+  health.set({ s1: "broken", s2: "verified" });
+  await mark("reviewed");
+  assert.equal((await view()).review?.changedSince, false);
+  // s2 is being checked again: no result yet.
+  health.set({ s1: "broken" });
+  assert.equal((await view()).review?.changedSince, false);
+  health.set({ s1: "broken", s2: "toCheck" });
+  assert.equal((await view()).review?.changedSince, true);
+  // Marking again takes in what's flagged now.
+  await mark("reviewed");
+  assert.equal((await view()).review?.changedSince, false);
+  await store.close();
+});
+
+test("a note a session wrote as reviewed has no review of the analyst's; ⇧R sets it to draft", async () => {
+  const { store, mark, view, now } = await setUp();
+  store.writeFile("EXB", path, note(body, "reviewed"), session, now());
+  const seen = await view();
+  assert.deepEqual([seen.status, seen.review], ["reviewed", undefined]);
+  await mark("draft");
+  assert.equal((await view()).status, "draft");
+  // The analyst's mark, undone by a session writing draft, no longer counts.
+  await mark("reviewed");
+  store.writeFile("EXB", path, note(body, "draft"), session, now());
+  assert.deepEqual([(await view()).status, (await view()).review], ["draft", undefined]);
+  await store.close();
+});
+
+test("only evidence notes are reviewed: calc files, deleted notes and unknown versions are refused; a retry does nothing twice", async () => {
+  const { store, workspace, mark, stamp, now } = await setUp();
+  const calc = "calcs/2026-12-08-business-model.md";
+  store.writeFile("EXB", calc, "# Calcs\n", session, now());
+  const refusal = (p: string, base: ReadonlyArray<string>) =>
+    Effect.runPromise(Effect.flip(workspace.setReview({ dossierId: "EXB", path: p, base, status: "reviewed" }, stamp())));
+
+  assert.deepEqual(await refusal(calc, store.fileHeads("EXB", calc)!), new NoteEditRefused({ dossierId: "EXB", path: calc, reason: "notEditable" }));
+  assert.equal(((await refusal(path, ["00".repeat(32)])) as NoteEditRefused).reason, "unknownVersion");
+  assert.equal((await refusal("notes/nope.md", store.fileHeads("EXB", path)!))._tag, "NoteNotFound");
+
+  const retried = stamp();
+  const base = store.fileHeads("EXB", path)!;
+  await mark("reviewed", base, path, retried);
+  const heads = store.fileHeads("EXB", path);
+  await mark("reviewed", base, path, retried);
+  assert.deepEqual(store.fileHeads("EXB", path), heads);
+
+  store.removeFile("EXB", path, { _tag: "Disk" }, now());
+  assert.equal(((await refusal(path, store.fileHeads("EXB", path)!)) as NoteEditRefused).reason, "removed");
+  await store.close();
+});

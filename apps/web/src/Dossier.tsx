@@ -5,6 +5,7 @@ import { Kbd } from "./components/Kbd.tsx";
 import { useConnection, useWatch } from "./connection.tsx";
 import { useKey } from "./keys.ts";
 import { NewSession } from "./NewSession.tsx";
+import { ChangedSince } from "./Review.tsx";
 import { formatDay, harnessName } from "./format.ts";
 import { dossierPath, navigate, notePath } from "./router.ts";
 import { SessionList } from "./SessionList.tsx";
@@ -149,6 +150,11 @@ function NoteRow({
       </td>
       <td className="py-2 pr-4 align-top">
         <span className="rounded border border-line px-1.5 py-px text-[11.5px]">{note.status}</span>
+        {note.review?.changedSince && (
+          <span className="mt-1 block text-[11.5px]">
+            <ChangedSince dossierId={dossierId} note={note} />
+          </span>
+        )}
       </td>
       <td className="py-2 pr-4 text-right align-top font-mono">{note.citationCount}</td>
       {/* Shows something only when a citation needs checking or is broken. */}

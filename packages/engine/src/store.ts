@@ -3,8 +3,10 @@ import { join } from "node:path";
 import * as Automerge from "@automerge/automerge";
 import { type AutomergeUrl, type DocHandle, Repo } from "@automerge/automerge-repo";
 import { NodeFSStorageAdapter } from "@automerge/automerge-repo-storage-nodefs";
-import type { AuthorshipRange, Listing, NoteAuthor, TextChange } from "@capinaut/contracts";
-import { type FileVersion, groupVersions, type Hunk, hunksOf, readChangeMessage, type TextPatch, writeChangeMessage } from "./file-versions.ts";
+import type { AuthorshipRange, Listing, NoteAuthor, NoteStatus, TextChange } from "@capinaut/contracts";
+import {
+  type ChangeExtra, type FileVersion, groupVersions, type Hunk, hunksOf, readChangeMessage, type TextPatch, writeChangeMessage,
+} from "./file-versions.ts";
 
 /**
  * The Host's store: Automerge documents on disk, with no sync yet (that
@@ -58,6 +60,21 @@ interface FileDoc {
   path: string;
   text: string;
   removed: boolean;
+  /** Counts the analyst's review marks, so marking a note that is already reviewed is still a change. */
+  reviewMarks?: number;
+}
+
+/** The analyst's last review mark on a file (docs/ui/slice-2.md#4-mark-reviewed). */
+export interface FileReview {
+  readonly status: NoteStatus;
+  /** The version the mark is (`FileVersion.id`). */
+  readonly version: string;
+  readonly author: NoteAuthor;
+  readonly at: string;
+  /** The citations that were flagged when it was marked reviewed. */
+  readonly flagged: ReadonlyArray<string>;
+  /** A change by someone other than the analyst that the marked version doesn't have: a session's, or one on disk. */
+  readonly changedSince: boolean;
 }
 
 /** One change to a file: who made it and when. */
@@ -107,6 +124,13 @@ export interface Store {
     dossierId: string, path: string, base: ReadonlyArray<string>, text: string, author: NoteAuthor, at?: Date,
     options?: { readonly restored?: string; readonly requestId?: string },
   ) => ReadonlyArray<string>;
+  /** Writes `text` (made from the file at `base`) as the analyst's review mark. */
+  readonly markReview: (
+    dossierId: string, path: string, base: ReadonlyArray<string>, text: string, author: NoteAuthor,
+    options: { readonly review: NoteStatus; readonly flagged?: ReadonlyArray<string>; readonly at?: Date; readonly requestId?: string },
+  ) => ReadonlyArray<string>;
+  /** The analyst's last review mark; undefined when the file has none. */
+  readonly fileReview: (dossierId: string, path: string) => FileReview | undefined;
   readonly fileHistory: (dossierId: string, path: string) => ReadonlyArray<FileChange>;
   /** The file's versions, oldest first (file-versions.ts). */
   readonly fileVersions: (dossierId: string, path: string) => ReadonlyArray<FileVersion>;
@@ -125,7 +149,7 @@ export interface Store {
   readonly close: () => Promise<void>;
 }
 
-const changeOptions = (author: NoteAuthor, at: Date | undefined, extra: Parameters<typeof writeChangeMessage>[1] = {}) => ({
+const changeOptions = (author: NoteAuthor, at: Date | undefined, extra: ChangeExtra = {}) => ({
   message: writeChangeMessage(author, extra),
   ...(at ? { time: Math.floor(at.getTime() / 1000) } : {}),
 });
@@ -280,7 +304,7 @@ export const openStore = async (dataDir: string): Promise<Store> => {
   const fileDoc = (dossierId: string, path: string) => fileHandles.get(fileKey(dossierId, path))?.doc();
   const changeFileAt = (
     dossierId: string, path: string, base: ReadonlyArray<string>, fn: (d: FileDoc) => void, author: NoteAuthor, at?: Date,
-    extra: Parameters<typeof writeChangeMessage>[1] = {},
+    extra: ChangeExtra = {},
   ) => {
     const handle = fileHandles.get(fileKey(dossierId, path));
     if (!handle) throw new Error(`No file ${dossierId}/${path}`);
@@ -440,6 +464,42 @@ export const openStore = async (dataDir: string): Promise<Store> => {
         d.removed = false;
         Automerge.updateText(d, ["text"], text);
       }, author, at, { restored, requestId }),
+    markReview: (dossierId, path, base, text, author, { review, flagged, at, requestId }) => {
+      const doc = fileDoc(dossierId, path);
+      if (!doc) throw new Error(`No file ${dossierId}/${path}`);
+      if (requestId) {
+        // Retry idempotency, as for edits.
+        const made = Automerge.getChangesMetaSince(doc, [...base]).find(
+          (c) => c.message && (JSON.parse(c.message) as { request?: string }).request === requestId,
+        );
+        if (made) return [made.hash];
+      }
+      return changeFileAt(dossierId, path, base, (d) => {
+        Automerge.updateText(d, ["text"], text);
+        d.reviewMarks = (d.reviewMarks ?? 0) + 1;
+      }, author, at, { review, flagged, requestId });
+    },
+    fileReview: (dossierId, path) => {
+      const key = fileKey(dossierId, path);
+      const doc = fileHandles.get(key)?.doc();
+      if (doc === undefined) return undefined;
+      const changes = Automerge.getChangesMetaSince(doc, []);
+      for (let i = changes.length - 1; i >= 0; i--) {
+        const change = changes[i]!;
+        const message = change.message ? readChangeMessage(change.message) : undefined;
+        if (message?.review === undefined) continue;
+        const later = Automerge.getChangesMetaSince(doc, [change.hash]);
+        return {
+          status: message.review,
+          version: versionsOf(key, doc).versionOf.get(change.hash) ?? change.hash,
+          author: message.author,
+          at: new Date(change.time * 1000).toISOString(),
+          flagged: message.flagged ?? [],
+          changedSince: later.some((c) => c.message !== null && readChangeMessage(c.message).author._tag !== "Analyst"),
+        };
+      }
+      return undefined;
+    },
     fileHistory: (dossierId, path) => {
       const doc = fileDoc(dossierId, path);
       if (!doc) return [];
