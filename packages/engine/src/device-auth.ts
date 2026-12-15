@@ -24,6 +24,8 @@ export interface DeviceAuth {
   readonly issueLinkToken: () => string;
   readonly exchange: (token: string) => SessionGrant | undefined;
   readonly verify: (sessionSecret: string) => Device | undefined;
+  /** What a device is called, to name it where its changes show. */
+  readonly label: (deviceId: string) => string | undefined;
 }
 
 interface StoredLinkToken {
@@ -67,6 +69,9 @@ export const openDeviceAuth = (
   const tokensPath = join(dataDir, LINK_TOKENS_FILE);
   const devicesPath = join(dataDir, DEVICES_FILE);
 
+  // A device's label doesn't change once it's linked.
+  const labels = new Map<string, string>();
+
   const liveTokens = () =>
     readJson<Array<StoredLinkToken>>(tokensPath, []).filter((t) => t.expiresAt > now());
 
@@ -100,6 +105,13 @@ export const openDeviceAuth = (
       if (found === undefined) return undefined;
       const { secretHash: _, ...device } = found;
       return device;
+    },
+    label: (deviceId) => {
+      const known = labels.get(deviceId);
+      if (known !== undefined) return known;
+      const found = readJson<Array<StoredDevice>>(devicesPath, []).find((d) => d.id === deviceId)?.label;
+      if (found !== undefined) labels.set(deviceId, found);
+      return found;
     },
   };
 };

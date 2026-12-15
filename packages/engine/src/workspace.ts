@@ -13,6 +13,7 @@ import {
   type HealthCounts,
   NoteEditRefused,
   NoteNotFound,
+  type NoteAuthor,
   type NoteSummary,
   type NoteView,
   type FindCompanyResult,
@@ -27,6 +28,7 @@ import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
 import type { CitationHealthService } from "./citation-health.ts";
 import type { CitationViewer } from "./citation-view.ts";
+import type { NoteNotices } from "./note-notices.ts";
 import { describeNote, type NoteDescription } from "./notes.ts";
 import { writeDossierFile } from "./research-folder.ts";
 import type { DossierRecord, Stamp, Store } from "./store.ts";
@@ -61,6 +63,11 @@ export interface Workspace {
     input: { readonly dossierId: string; readonly path: string; readonly base: ReadonlyArray<string>; readonly changes: ReadonlyArray<TextChange> },
     stamp: Stamp,
   ) => Effect.Effect<EditNoteResult, DossierNotFound | NoteNotFound | NoteEditRefused>;
+  /** Puts a note deleted on disk back; nothing to do when it's there. */
+  readonly restoreNote: (
+    input: { readonly dossierId: string; readonly path: string },
+    stamp: Stamp,
+  ) => Effect.Effect<void, DossierNotFound | NoteNotFound>;
 }
 
 /** What a Client may open: a note or calc file directly in the Dossier's folder. */
@@ -88,6 +95,12 @@ export interface WorkspaceOptions {
   readonly citations?: CitationViewer;
   /** Called after the analyst edits a note, to write it out. */
   readonly onNoteEdited?: (dossierId: string, path: string) => void;
+  /** Writes a note deleted on disk back, as `author`'s change; false if there's nothing to restore. */
+  readonly restoreFile?: (dossierId: string, path: string, author: NoteAuthor) => boolean;
+  /** What notes say about session writes that kept the analyst's text. */
+  readonly notices?: NoteNotices;
+  /** What a device is called. */
+  readonly deviceLabel?: (deviceId: string) => string | undefined;
 }
 
 const COUNTED = new Set(["provider", "calc"]);
@@ -120,12 +133,15 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       }),
     });
 
+    /** A note's text; a note deleted on disk keeps its last text. */
+    const textOf = (dossierId: string, path: string) => store.fileText(dossierId, path) ?? store.removedText(dossierId, path);
+
     // Parsing a note and reading its history is cached until the file changes.
     const described = new Map<string, { version: string; summary: Omit<NoteSummary, "health">; description: NoteDescription }>();
     const describe = (dossierId: string, path: string) => {
       const key = `${dossierId}/${path}`;
       const version = store.fileVersion(dossierId, path);
-      const text = store.fileText(dossierId, path);
+      const text = textOf(dossierId, path);
       if (version === undefined || text === undefined) return undefined;
       const cached = described.get(key);
       if (cached?.version === version) return cached;
@@ -199,8 +215,19 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
 
     const noteView = (record: DossierRecord, path: string): NoteView | undefined => {
       const entry = describe(record.id, path);
-      const text = store.fileText(record.id, path);
+      const text = textOf(record.id, path);
       if (entry === undefined || text === undefined) return undefined;
+      const kept = options.notices?.kept(record.id, path);
+      const authorship = store.authorship(record.id, path);
+      const devices: Record<string, string> = {};
+      const looked = new Set<string>();
+      for (const r of authorship) {
+        const id = r.author._tag === "Analyst" ? r.author.device : undefined;
+        if (id === undefined || looked.has(id)) continue;
+        looked.add(id);
+        const label = options.deviceLabel?.(id);
+        if (label !== undefined) devices[id] = label;
+      }
       const citations = withHealth(record.id, path, entry.description.citations);
       return {
         ...entry.summary,
@@ -212,8 +239,11 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         ...(entry.description.method ? { method: entry.description.method } : {}),
         text,
         bodyStart: entry.description.bodyStart,
-        authorship: [...store.authorship(record.id, path)],
+        authorship: [...authorship],
         citations,
+        devices,
+        removed: store.fileText(record.id, path) === undefined,
+        ...(kept ? { analystTextKept: { ...(kept.sessionId ? { sessionId: kept.sessionId } : {}), at: kept.at, characters: kept.characters } } : {}),
       };
     };
 
@@ -258,12 +288,13 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       for (const { dossierId, path, hub } of noteHubs.values()) {
         const record = store.dossier(dossierId);
         const view = record === undefined ? undefined : noteView(record, path);
-        // A removed note keeps its last view; the Evidence tab no longer lists it.
+        // A note deleted on disk shows as removed, with its last text; the Evidence tab no longer lists it.
         if (view !== undefined) Effect.runSync(hub.update(() => view));
       }
     };
     store.subscribe(refreshAll);
     options.health?.subscribe(refreshAll);
+    options.notices?.subscribe(refreshAll);
 
     // The price is provider data, shown, not stored: fetched when someone
     // looks at the Dossier, and again once it's older than the TTL.
@@ -365,9 +396,10 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       editNote: ({ dossierId, path, base, changes }, stamp) =>
         Effect.gen(function* () {
           if (!store.dossier(dossierId)) return yield* new DossierNotFound({ dossierId });
-          if (!READABLE.test(path) || store.fileText(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
+          if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
           const refuse = (reason: NoteEditRefused["reason"]) => new NoteEditRefused({ dossierId, path, reason });
           if (!path.startsWith("notes/")) return yield* refuse("notEditable");
+          if (store.fileText(dossierId, path) === undefined) return yield* refuse("removed");
           const text = store.fileTextAt(dossierId, path, base);
           if (text === undefined) return yield* refuse("unknownVersion");
           if (!validChanges(changes, describeNote(path, text).bodyStart, text.length)) return yield* refuse("badChanges");
@@ -377,7 +409,25 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
             stamp.requestId ? { requestId: stamp.requestId } : {},
           );
           options.onNoteEdited?.(dossierId, path);
+          try {
+            // Cleared by an edit made on the note as it was with the notice, not one typed before it showed.
+            const notice = options.notices?.kept(dossierId, path);
+            if (notice && (!notice.version || store.fileIncludes(dossierId, path, base, notice.version))) options.notices?.clear(dossierId, path);
+          } catch (error) {
+            // The edit is in; only the notice stays.
+            yield* Effect.logWarning(`Couldn't clear the notice on ${path}: ${String(error)}`);
+          }
           return { version: [...version], revision: store.fileRevision(dossierId, path) ?? 0 };
+        }),
+
+      restoreNote: ({ dossierId, path }, stamp) =>
+        Effect.gen(function* () {
+          if (!store.dossier(dossierId)) return yield* new DossierNotFound({ dossierId });
+          if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
+          if (store.fileText(dossierId, path) !== undefined) return;
+          const author: NoteAuthor = { _tag: "Analyst", device: stamp.deviceId };
+          if (options.restoreFile) options.restoreFile(dossierId, path, author);
+          else store.writeFile(dossierId, path, store.removedText(dossierId, path)!, author);
         }),
 
       watchNote: (dossierId, path, resume) => {

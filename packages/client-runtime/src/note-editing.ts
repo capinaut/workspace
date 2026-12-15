@@ -236,7 +236,14 @@ export const makeNoteSync = (options: NoteSyncOptions): NoteSync => {
           else schedule();
         }
       } else if (result.error._tag === "Disconnected") {
+        // Not lost: sent again once the Host is back, also after the editor closes.
         setTimeout(() => inFlight === batch && transmit(), retryMs);
+      } else if (result.error.reason === "removed") {
+        // Held until the note is restored. The Host remembers its answer to a request, so the
+        // retry is a new request: this one was refused and not applied.
+        const retry = { ...batch, requestId: newRequestId() };
+        inFlight = retry;
+        setTimeout(() => inFlight === retry && transmit(), retryMs);
       } else {
         inFlight = undefined;
         setSaveState({ _tag: "Refused", reason: result.error.reason ?? result.error._tag });

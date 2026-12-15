@@ -18,6 +18,8 @@ import { Kbd } from "./components/Kbd.tsx";
 import { useWatch } from "./connection.tsx";
 import { formatDay, formatTime, harnessName } from "./format.ts";
 import { useKey } from "./keys.ts";
+import { markTitle } from "./mark-title.ts";
+import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { Viewer } from "./Viewer.tsx";
 
@@ -27,7 +29,7 @@ const NoteEditor = lazy(() => import("./NoteEditor.tsx").then((m) => ({ default:
 /**
  * The reading view (docs/ui/notes-and-citations.md#reading-a-note): the
  * meta line with citation health, the note in a serif column, margin marks
- * from the change record and, on a wide screen, the sources in the margin
+ * from version history and, on a wide screen, the sources in the margin
  * with what each check found. A mark opens its source in the document
  * viewer beside the note; `?c=s3` in the URL says which.
  */
@@ -35,7 +37,7 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
   const { state, error } = useWatch((c) => c.watchNote(dossierId, path), `note/${dossierId}/${path}`);
   const note = state.value;
   const [editing, setEditing] = useState(false);
-  const editable = path.startsWith("notes/");
+  const editable = path.startsWith("notes/") && note?.removed !== true;
   const edit = useCallback(() => setEditing(true), []);
   const read = useCallback(() => setEditing(false), []);
   if (error !== undefined) {
@@ -50,7 +52,8 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
     );
   }
   if (note === undefined) return <div className="px-6 py-5 text-muted">Opening the note…</div>;
-  if (editing && editable) {
+  // A note deleted while it's being edited stays in the editor, paused, with its last text.
+  if (editing && path.startsWith("notes/")) {
     return (
       <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
         <NoteEditor note={note} onDone={read} />
@@ -223,7 +226,10 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
     [citations, current, open, note.path],
   );
 
-  const rehypePlugins = useMemo(() => [marginMarks(note.authorship, note.bodyStart)], [note.authorship, note.bodyStart]);
+  const rehypePlugins = useMemo(
+    () => [marginMarks(note.authorship, note.bodyStart, note.devices)],
+    [note.authorship, note.bodyStart, note.devices],
+  );
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
   const openSource = (id: string) => open({ path: note.path, citationId: id });
 
@@ -231,7 +237,9 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
     <div ref={container} className="flex h-full">
       <div className={`min-w-0 flex-1 overflow-auto ${target !== undefined && mode === "page" ? "hidden" : ""}`}>
         <article className="mx-auto max-w-[40rem] px-10 pt-8 pb-24">
+          <RemovedBanner note={note} />
           <MetaLine note={note} onReview={reviewNext} onEdit={onEdit} />
+          <KeptNotice note={note} />
           <div className="note-body">
             <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
               {body}
@@ -439,17 +447,6 @@ function HealthNote({ health }: { health: CitationHealth }) {
 const authorName = (author: NoteAuthor) =>
   author._tag === "Agent" ? `the agent (${harnessName(author.harness)})` : author._tag === "Analyst" ? "you" : "an edit on disk";
 
-const markTitle = (authors: ReadonlyArray<NoteAuthor>, at: string) =>
-  `${authors
-    .map((a) =>
-      a._tag === "Agent"
-        ? `${harnessName(a.harness)}${a.sessionId ? `, session ${a.sessionId}` : ""}`
-        : a._tag === "Analyst"
-          ? `You${a.device ? ` on ${a.device}` : ""}`
-          : "Changed on disk, outside Capinaut",
-    )
-    .join(" and ")} · ${formatDay(at)} ${formatTime(at)}`;
-
 // ---- Margin marks ------------------------------------------------------------
 
 interface HastNode {
@@ -462,10 +459,10 @@ interface HastNode {
 
 /**
  * A rehype plugin: gives each top-level block (each item, for a list) a
- * margin mark from the change record. Offsets in the tree are into the
- * body; the change record's are into the whole file.
+ * margin mark from version history. Offsets in the tree are into the
+ * body; version history's are into the whole file.
  */
-const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number) => () => (tree: HastNode) => {
+const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, devices: Readonly<Record<string, string>>) => () => (tree: HastNode) => {
   const mark = (node: HastNode) => {
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
@@ -475,7 +472,7 @@ const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number) 
     const span: HastNode = {
       type: "element",
       tagName: "span",
-      properties: { className: ["margin-mark"], dataMark: found.kind, title: markTitle(found.authors, found.at), ariaHidden: "true" },
+      properties: { className: ["margin-mark"], dataMark: found.kind, title: markTitle(found.authors, found.at, devices), ariaHidden: "true" },
       children: [],
     };
     // A table can't hold the mark; it goes on a wrapper that also scrolls wide tables.
@@ -497,18 +494,3 @@ const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number) 
   });
 };
 
-function Link({ to, children }: { to: string; children: React.ReactNode }) {
-  return (
-    <a
-      href={to}
-      onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-        event.preventDefault();
-        navigate(to);
-      }}
-      className="text-fg underline decoration-line underline-offset-2 hover:decoration-fg"
-    >
-      {children}
-    </a>
-  );
-}

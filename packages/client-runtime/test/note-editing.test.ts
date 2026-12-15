@@ -230,3 +230,54 @@ test("body-only buffer handles front-matter-only notes (Enter, save-then-delete,
   assert.deepEqual(bom.applyRemote(diffChanges(bom.hostText(), "\uFEFF---\nstatus: reviewe!\n---\nBody\n")), []);
   assert.equal(bom.editorBody(), "Body\n");
 });
+
+// Like the Host's command log, the fake answers a request it has seen with its first answer.
+const removableHost = () => {
+  const host = { removed: true, sent: [] as Array<string>, applied: [] as Array<ReadonlyArray<TextChange>> };
+  const answers = new Map<string, SendResult>();
+  const send = async (edit: { requestId: string; changes: ReadonlyArray<TextChange> }): Promise<SendResult> => {
+    host.sent.push(edit.requestId);
+    const seen = answers.get(edit.requestId);
+    if (seen) return seen;
+    const answer: SendResult = host.removed
+      ? { ok: false, error: { _tag: "NoteEditRefused", reason: "removed" } }
+      : (host.applied.push(edit.changes), { ok: true, value: { version: [`v${host.applied.length}`], revision: host.applied.length + 1 } });
+    answers.set(edit.requestId, answer);
+    return answer;
+  };
+  return { host, send };
+};
+
+test("an edit refused because the note was deleted on disk waits and goes through once it's restored", async () => {
+  const { host, send } = removableHost();
+  const states: Array<string> = [];
+  const sync = makeNoteSync({
+    start: { text: "a\n", version: ["v0"], revision: 1 },
+    delayMs: 1,
+    retryMs: 5,
+    onRemote: () => {},
+    onSaveState: (s) => states.push(s._tag),
+    send,
+  });
+  sync.edited("a\nb\n");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sync.saveState()._tag, "Saving", "held, not refused");
+  host.removed = false;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sync.saveState()._tag, "Saved");
+  assert.equal(host.applied.length, 1, "applied once");
+  assert.ok(new Set(host.sent).size >= 2, "each retry is a new request, so the Host's remembered refusal isn't replayed");
+  assert.ok(!states.includes("Refused"));
+  sync.close();
+});
+
+test("an edit held for a deleted note still goes through after the editor closes", async () => {
+  const { host, send } = removableHost();
+  const sync = makeNoteSync({ start: { text: "a\n", version: ["v0"], revision: 1 }, delayMs: 50, retryMs: 5, onRemote: () => {}, send });
+  sync.edited("a\nb\n");
+  sync.close();
+  await new Promise((r) => setTimeout(r, 20));
+  host.removed = false;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(host.applied.length, 1);
+});

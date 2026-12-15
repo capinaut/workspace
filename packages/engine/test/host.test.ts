@@ -1,10 +1,10 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as Http from "node:http";
 import * as Net from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { connectToHost, signIn, tokenFromHash, type HostConnection } from "@capinaut/client-runtime";
 import { sessionProtocols } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
@@ -383,4 +383,106 @@ test("the analyst edits a note over the contract: view updates, disk follows, an
     const res = await connection.editNote({ dossierId: "EXB", path: p, base: [...b], changes: [...c] });
     assert.deepEqual(!res.ok && [res.error._tag, "reason" in res.error && res.error.reason], ["NoteEditRefused", reason]);
   }
+});
+
+test("the analyst edits a note while a deep dive rewrites it: both changes survive, with the right marks", async () => {
+  const researchFolder = temp("capinaut-research-");
+  mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });
+  writeFileSync(join(researchFolder, "methods", "quick.md"), "---\nkind: method\nname: Quick look\nplaybooks:\n  - playbooks/valuation.md\n---\n");
+  writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), "---\nkind: playbook\nname: Valuation\n---\n");
+  const path = "notes/2026-12-08-valuation.md";
+  const file = join(researchFolder, "dossiers", "EXB", path);
+  const note = '---\nkind: note\nplaybook: "Valuation"\n---\n\n# Valuation\n\nP/B is 0.6x.\n';
+  // The session rewrites the whole file from the copy it read before the analyst's edit.
+  const rewrite = `${note}\n## Peers\n\nPeers trade at 0.9x.\n`;
+  const { grant, connection } = await signedIn(await start({
+    researchFolder,
+    harness: fakeClaude([
+      { tool: "Write", input: { file_path: `dossiers/EXB/${path}` }, writeFile: { path: `dossiers/EXB/${path}`, content: rewrite } },
+      { sleep: 1500 },
+      { tool: "Read", input: { file_path: `dossiers/EXB/${path}` } },
+    ]),
+  }));
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, note);
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "evidence");
+  const opened = keep(connection.watchNote("EXB", path));
+  await until(() => opened().state.value !== undefined, "note");
+  const before = opened().state.value!;
+  assert.equal(before.removed, false);
+
+  // The analyst's edit, then the deep dive.
+  const at = note.indexOf("0.6x.") + "0.6x.".length;
+  const edited = await connection.editNote({ dossierId: "EXB", path, base: before.version, changes: [{ from: at, to: at, insert: " Cheap." }] });
+  assert.ok(edited.ok);
+  const started = await connection.startSession({ dossierId: "EXB", methodPath: "methods/quick.md", harness: "claude-code" });
+  assert.ok(started.ok);
+  await until(() => opened().state.value!.text.includes("Peers trade"), "the session's rewrite", 10_000);
+  // The session's write would have dropped the analyst's text: it was kept, and the note says so.
+  await until(() => opened().state.value!.analystTextKept !== undefined, "the note's notice");
+  assert.equal(opened().state.value!.analystTextKept!.sessionId, started.value.sessionId);
+  assert.ok(opened().state.value!.text.includes("0.6x. Cheap."));
+  // The analyst keeps typing against the version they last saw, while the session works.
+  const end = note.indexOf("# Valuation") + "# Valuation".length;
+  const heading = await connection.editNote({ dossierId: "EXB", path, base: [...edited.value.version], changes: [{ from: end, to: end, insert: " and peers" }] });
+  assert.ok(heading.ok);
+
+  await until(() => opened().state.value!.text.includes(" and peers"), "the analyst's second edit");
+  const view = opened().state.value!;
+  assert.equal(view.text, `---\nkind: note\nplaybook: "Valuation"\n---\n\n# Valuation and peers\n\nP/B is 0.6x. Cheap.\n\n## Peers\n\nPeers trade at 0.9x.\n`);
+  const by = (tag: string) => view.authorship.filter((r) => r.author._tag === tag).map((r) => view.text.slice(r.from, r.to));
+  assert.deepEqual(by("Analyst"), [" and peers", " Cheap."]);
+  assert.match(by("Agent").join(""), /## Peers\n\nPeers trade at 0\.9x\./);
+  assert.deepEqual(view.authorship.filter((r) => r.author._tag === "Analyst").map((r) => r.author), [
+    { _tag: "Analyst", device: grant.deviceId }, { _tag: "Analyst", device: grant.deviceId },
+  ]);
+  assert.deepEqual(view.authorship.find((r) => r.author._tag === "Agent")?.author, { _tag: "Agent", harness: "claude-code", sessionId: started.value.sessionId });
+  // The session says so too.
+  const session = keep(connection.watchSession(started.value.sessionId));
+  await until(() => session().state.value?.transcript.some((e) => e._tag === "Notice" && e.text.includes("analyst's text")) === true, "the session's notice");
+  // Typed before the notice showed: it stays.
+  assert.equal(view.analystTextKept?.sessionId, started.value.sessionId);
+  // An edit on the note as it is with the notice clears it.
+  const later = await connection.editNote({ dossierId: "EXB", path, base: [...view.version], changes: [{ from: view.text.length, to: view.text.length, insert: "Read it.\n" }] });
+  assert.ok(later.ok);
+  await until(() => opened().state.value!.analystTextKept === undefined, "the notice cleared");
+  // Before the session's next tool call, the file got the analyst's text back.
+  await until(() => readFileSync(file, "utf8").includes("Cheap."), "the analyst's text on disk", 10_000);
+  assert.match(readFileSync(file, "utf8"), /Peers trade at 0\.9x\./);
+});
+
+test("a note deleted on disk while open shows as removed, refuses edits, and Restore the file puts it back", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const { connection } = await signedIn(await start({ researchFolder }));
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const path = "notes/2026-12-08-valuation.md";
+  const file = join(researchFolder, "dossiers", "EXB", path);
+  const note = "---\nkind: note\n---\n\n# Valuation\n\nP/B is 0.6x.\n";
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, note);
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "evidence");
+  const opened = keep(connection.watchNote("EXB", path));
+  await until(() => opened().state.value !== undefined, "note");
+  const base = opened().state.value!;
+  rmSync(file);
+  await until(() => opened().state.value!.removed, "removed");
+  assert.equal(opened().state.value!.text, note, "the last text stays");
+  const refused = await connection.editNote({ dossierId: "EXB", path, base: base.version, changes: [{ from: note.length, to: note.length, insert: "x" }] });
+  assert.deepEqual(!refused.ok && [refused.error._tag, "reason" in refused.error && refused.error.reason], ["NoteEditRefused", "removed"]);
+  const restored = await connection.restoreNote("EXB", path);
+  assert.ok(restored.ok);
+  await until(() => !opened().state.value!.removed, "restored");
+  assert.equal(readFileSync(file, "utf8"), note);
+  assert.equal(opened().state.value!.text, note);
+  const again = await connection.restoreNote("EXB", path);
+  assert.ok(again.ok, "restoring a note that's there does nothing");
+  const missing = await connection.restoreNote("EXB", "notes/nope.md");
+  assert.equal(!missing.ok && missing.error._tag, "NoteNotFound");
 });

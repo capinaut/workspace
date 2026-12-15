@@ -10,7 +10,8 @@ import { createInterface } from "node:readline";
 
 type Step =
   | { text: string }
-  | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string } }
+  /** `hold`: ms the call still runs after writing its file. */
+  | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string }; hold?: number }
   | { question: { question: string; header?: string; options: Array<{ label: string }> } }
   | { questions: Array<{ question: string; header?: string; options: Array<{ label: string }>; multiSelect?: boolean }> }
   | { usage: number; resetsAt?: number }
@@ -157,6 +158,7 @@ const runSteps = async (steps: Step[]) => {
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, step.writeFile.content);
       }
+      if (step.hold) await new Promise((r) => setTimeout(r, step.hold));
       toolResult(id, step.output ?? "ok", false);
     }
   }

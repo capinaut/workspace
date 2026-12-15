@@ -12,11 +12,16 @@ import type { AuthorshipRange, Citation, NoteView } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { isMac } from "./keys.ts";
+import { markTitle } from "./mark-title.ts";
+import { KeptNotice, RemovedBanner, useSessionWorking } from "./NoteBanners.tsx";
 
 /** CodeMirror 6 live-preview editor over the note's body (front matter stays hidden and read-only). */
 export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => void }) {
   const connection = useConnection();
   const connected = useSyncExternalStore(connection.subscribe, connection.getSnapshot).status === "connected";
+  // Editing waits while the Host is away or the note was deleted on disk; it's never locked for a session.
+  const open = connected && !note.removed;
+  const sessionWorking = useSessionWorking(note.dossierId);
   const parent = useRef<HTMLDivElement>(null);
   const editor = useRef<{ view: EditorView; sync: NoteSync; buf: BodyBuffer } | undefined>(undefined);
   const [saveState, setSaveState] = useState<NoteSaveState>({ _tag: "Saved" });
@@ -36,7 +41,7 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
       state: EditorState.create({
         doc: buf.editorBody(),
         extensions: [
-          history(), drawSelection(), EditorView.lineWrapping, editable.of(editableWhen(connected)),
+          history(), drawSelection(), EditorView.lineWrapping, editable.of(editableWhen(open)),
           EditorState.changeFilter.of((tr) => !tr.startState.readOnly),
           keymap.of([
             { key: "Escape", run: () => (done.current(), true) },
@@ -46,6 +51,7 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
           markdown({ base: markdownLanguage }), syntaxHighlighting(markdownStyle),
           citationField.init(() => citationMap(note.citations)),
           authorshipField.init(() => buf.authorship(note.authorship)),
+          devicesField.init(() => note.devices),
           livePreview, EditorView.atomicRanges.of((v) => v.plugin(livePreview)?.atomic ?? Decoration.none), authorshipGutter,
           EditorView.updateListener.of((u) => {
             if (!u.docChanged || u.transactions.some((tr) => tr.annotation(remoteEdit))) return;
@@ -78,18 +84,18 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
     const cur = editor.current;
     if (!cur) return;
     cur.sync.received({ text: note.text, version: note.version, revision: note.revision });
-    const effects: Array<StateEffect<unknown>> = [setCitations.of(citationMap(note.citations))];
+    const effects: Array<StateEffect<unknown>> = [setCitations.of(citationMap(note.citations)), setDevices.of(note.devices)];
     if (cur.buf.hostText() === note.text) effects.push(setAuthorship.of(cur.buf.authorship(note.authorship)));
     cur.view.dispatch({ effects });
   }, [note]);
 
   useEffect(() => {
-    editor.current?.view.dispatch({ effects: editable.reconfigure(editableWhen(connected)) });
-  }, [connected, opened]);
+    editor.current?.view.dispatch({ effects: editable.reconfigure(editableWhen(open)) });
+  }, [open, opened]);
 
   const runTool = (cmd: (v: EditorView) => boolean) => () => {
     const v = editor.current?.view;
-    if (!v || !connected) return;
+    if (!v || !open) return;
     cmd(v);
     v.focus();
   };
@@ -116,7 +122,8 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
                 Not saved: the Host refused the edit ({saveState.reason})
                 <button type="button" onClick={() => setOpened((n) => n + 1)} className="underline hover:text-fg">Reload the note</button>
               </span>
-            ) : !connected ? <span className="text-to-check">Editing paused until the Host is back</span>
+            ) : note.removed ? <span className="text-broken">Editing paused</span>
+              : !connected ? <span className="text-to-check">Editing paused until the Host is back</span>
               : <span>{saveState._tag === "Saving" ? "Saving…" : "Saved"}</span>}
             <button type="button" onClick={onDone} className="flex h-6 items-center gap-2 rounded border border-line bg-panel px-2 text-fg hover:bg-selected">
               Done <Kbd>Esc</Kbd>
@@ -125,7 +132,13 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
         </div>
       </div>
       <article className="mx-auto max-w-[44rem] px-6 pt-6 pb-24">
-        <p className="mb-4 pl-[30px] text-[12.5px] text-muted">Editing · your changes are marked as yours, and the citations are checked again.</p>
+        <RemovedBanner note={note} />
+        <KeptNotice note={note} />
+        <p className="mb-4 pl-[30px] text-[12.5px] text-muted">
+          {sessionWorking
+            ? "A session is working in this Dossier · its changes land here as it writes, and yours are kept."
+            : "Editing · your changes are marked as yours, and the citations are checked again."}
+        </p>
         <div ref={parent} className="note-editor" />
       </article>
     </div>
@@ -269,24 +282,30 @@ const authorshipField = StateField.define<ReadonlyArray<AuthorshipRange>>({
   },
 });
 
+const setDevices = StateEffect.define<Readonly<Record<string, string>>>();
+const devicesField = StateField.define<Readonly<Record<string, string>>>({
+  create: () => ({}),
+  update: (v, tr) => tr.effects.find((e) => e.is(setDevices))?.value ?? v,
+});
+
 class AuthorMark extends GutterMarker {
   readonly kind: string;
-  constructor(kind: string) { super(); this.kind = kind; }
-  override eq(o: AuthorMark) { return o.kind === this.kind; }
+  readonly title: string;
+  constructor(kind: string, title: string) { super(); this.kind = kind; this.title = title; }
+  override eq(o: AuthorMark) { return o.kind === this.kind && o.title === this.title; }
   override toDOM() {
-    const el = Object.assign(document.createElement("span"), { className: "margin-mark" });
+    const el = Object.assign(document.createElement("span"), { className: "margin-mark", title: this.title });
     el.dataset["mark"] = this.kind;
     return el;
   }
 }
-const authorMarks = new Map(["agent", "analyst", "disk", "mixed"].map((k) => [k, new AuthorMark(k)]));
 const authorshipGutter = gutter({
   class: "cm-authorship",
   lineMarker: (view, line) => {
     const found = marginMark(view.state.field(authorshipField), line.from, line.to);
-    return found ? (authorMarks.get(found.kind) ?? null) : null;
+    return found ? new AuthorMark(found.kind, markTitle(found.authors, found.at, view.state.field(devicesField))) : null;
   },
-  lineMarkerChange: (u) => u.docChanged || hasEffect(u, setAuthorship),
+  lineMarkerChange: (u) => u.docChanged || hasEffect(u, setAuthorship) || hasEffect(u, setDevices),
 });
 
 // ---- Formatting commands & toolbar ------------------------------------------
