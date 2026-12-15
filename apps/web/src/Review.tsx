@@ -14,8 +14,12 @@ import { navigate, notePath } from "./router.ts";
 /** Only evidence notes are reviewed, and not while deleted on disk. */
 export const reviewable = (note: NoteView) => note.path.startsWith("notes/") && !note.removed;
 
-/** ⇧R on the note: marks it reviewed, marks the new version reviewed, or sets it back to draft. */
-export const useMarkReview = (note: NoteView) => {
+/**
+ * ⇧R on the note: marks it reviewed, marks the new version reviewed, or sets
+ * it back to draft. `active`: ⇧R works here (where the button and its errors
+ * show); `onMarked` runs after a mark goes through.
+ */
+export const useMarkReview = (note: NoteView, { active = true, onMarked }: { active?: boolean; onMarked?: () => void } = {}) => {
   const connection = useConnection();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
@@ -27,12 +31,15 @@ export const useMarkReview = (note: NoteView) => {
     };
   }, []);
   const enabled = reviewable(note);
+  // A problem is about the note as it was: it goes when the note changes.
+  useEffect(() => setProblem(undefined), [note.status, note.review?.version, note.review?.changedSince, note.removed]);
   const mark = useCallback(async () => {
     if (!enabled || busy) return;
     setBusy(true);
     setProblem(undefined);
     try {
       const result = await connection.setReview({ dossierId: note.dossierId, path: note.path, base: note.version, status: nextReviewStatus(note) });
+      if (mounted.current && result.ok) onMarked?.();
       if (mounted.current && !result.ok) {
         setProblem(
           result.error._tag === "Disconnected"
@@ -47,9 +54,9 @@ export const useMarkReview = (note: NoteView) => {
     } finally {
       if (mounted.current) setBusy(false);
     }
-  }, [connection, note, enabled, busy]);
+  }, [connection, note, enabled, busy, onMarked]);
   const run = useCallback(() => void mark(), [mark]);
-  useShiftKey("r", run, enabled);
+  useShiftKey("r", run, enabled && active);
   return { mark: run, busy, problem, enabled };
 };
 
@@ -113,7 +120,7 @@ export function ReviewedHere({ onMark, busy }: { onMark: () => void; busy: boole
   return (
     <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-line bg-panel px-3 py-2 text-[12.5px]">
       <span className="min-w-0 flex-1 text-muted">
-        You reviewed this version. The note changed since: <Kbd>]</Kbd> steps to the newer versions.
+        You reviewed this version. Since then, the note changed or a citation was flagged: <Kbd>]</Kbd> steps to what came after.
       </span>
       <button
         type="button"

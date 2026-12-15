@@ -94,7 +94,8 @@ test("Mark reviewed writes status: reviewed as the analyst's change and remember
   assert.equal(seen.status, "reviewed");
   const history = await first(workspace.watchHistory("EXB", path));
   assert.deepEqual(history.versions.map((v) => [v.author._tag, v.kind]), [["Analyst", "reviewed"], ["Agent", "created"]]);
-  assert.deepEqual(seen.review, { device: "dev-1", at: "2026-12-08T10:30:00.000Z", version: history.versions[0]!.id, changedSince: false });
+  // The reviewed version is the one the analyst saw: the session's.
+  assert.deepEqual(seen.review, { device: "dev-1", at: "2026-12-08T10:30:00.000Z", version: history.versions[1]!.id, changedSince: false });
   assert.deepEqual((await evidence()).review, seen.review);
   // The status line is the analyst's text (on disk, analyst markers only wrap the body).
   assert.equal(seen.authorship.some((r) => r.author._tag === "Analyst" && r.from < seen.bodyStart), true);
@@ -159,14 +160,37 @@ test("⇧R on a note that changed since marks the new version reviewed; on any o
   await store.close();
 });
 
-test("marking at the version the analyst saw: a session's concurrent write is changed since", async () => {
-  const { store, mark, view, now } = await setUp();
+test("marking at the version the analyst saw: a session's concurrent write is changed since, and History opens before it", async () => {
+  const { store, workspace, minutes, mark, view, now } = await setUp();
   const seen = store.fileHeads("EXB", path)!;
+  minutes(1);
   store.writeFile("EXB", path, store.fileText("EXB", path)!.replace("78%", "79%"), session, now());
+  minutes(1);
   await mark("reviewed", seen);
   const after = await view();
   assert.equal(after.text, note(body.replace("78%", "79%"), "reviewed"));
   assert.equal(after.review?.changedSince, true);
+  // The reviewed version is the text the analyst saw, and the session's change comes after it.
+  const reviewed = await first(workspace.watchVersion("EXB", path, after.review!.version));
+  assert.match(reviewed.text, /78%/);
+  assert.equal(reviewed.latest, false);
+  await store.close();
+});
+
+test("a status line a session changed meanwhile doesn't garble the mark", async () => {
+  const { store, mark, view, now } = await setUp();
+  const seen = store.fileHeads("EXB", path)!;
+  store.writeFile("EXB", path, note(body, "final"), session, now());
+  await mark("reviewed", seen);
+  const after = await view();
+  assert.equal(after.text, note(body, "reviewed"));
+  assert.deepEqual([after.status, after.review?.changedSince], ["reviewed", true]);
+  // And the other way: the note went to draft by a change on disk after the analyst saw it reviewed.
+  await mark("reviewed");
+  const reviewedAt = store.fileHeads("EXB", path)!;
+  store.writeFile("EXB", path, note(body, "draft"), { _tag: "Disk" }, now());
+  await mark("reviewed", reviewedAt);
+  assert.deepEqual([(await view()).status, store.fileText("EXB", path)], ["reviewed", note(body, "reviewed")]);
   await store.close();
 });
 
@@ -186,16 +210,16 @@ test("a citation that becomes flagged says changed since; one already flagged wh
   await store.close();
 });
 
-test("a note a session wrote as reviewed has no review of the analyst's; ⇧R sets it to draft", async () => {
+test("a note a session wrote as reviewed has no review of the analyst's; ⇧R sets it to draft; a draft written on disk undoes a mark", async () => {
   const { store, mark, view, now } = await setUp();
   store.writeFile("EXB", path, note(body, "reviewed"), session, now());
   const seen = await view();
   assert.deepEqual([seen.status, seen.review], ["reviewed", undefined]);
   await mark("draft");
   assert.equal((await view()).status, "draft");
-  // The analyst's mark, undone by a session writing draft, no longer counts.
+  // The analyst's mark, undone in a text editor (a session's writes keep it: see analyst-guard), no longer counts.
   await mark("reviewed");
-  store.writeFile("EXB", path, note(body, "draft"), session, now());
+  store.writeFile("EXB", path, note(body, "draft"), { _tag: "Disk" }, now());
   assert.deepEqual([(await view()).status, (await view()).review], ["draft", undefined]);
   await store.close();
 });

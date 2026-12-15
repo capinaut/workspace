@@ -98,11 +98,18 @@ export interface ReviewLine {
   readonly version?: string;
 }
 
+/** A review older than this shows its date, not only its weekday. */
+const WEEK_MS = 6 * 24 * 60 * 60 * 1000;
+
 /** The meta line's review status (docs/ui/slice-2.md#4-mark-reviewed). */
-export const reviewLine = (note: Pick<NoteSummary, "status" | "review">, locale?: string): ReviewLine => {
+export const reviewLine = (note: Pick<NoteSummary, "status" | "review">, locale?: string, now: Date = new Date()): ReviewLine => {
   if (note.status === "draft") return { text: "Draft", changedSince: false };
   if (note.review === undefined) return { text: "Reviewed", changedSince: false };
-  const when = new Intl.DateTimeFormat(locale, { weekday: "short", hour: "numeric", minute: "2-digit" }).format(new Date(note.review.at));
+  const at = new Date(note.review.at);
+  const when = new Intl.DateTimeFormat(
+    locale,
+    now.getTime() - at.getTime() > WEEK_MS ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" },
+  ).format(at);
   return { text: `Reviewed by you · ${when}`, changedSince: note.review.changedSince, version: note.review.version };
 };
 

@@ -38,7 +38,7 @@ import type { CitationHealthService } from "./citation-health.ts";
 import type { CitationViewer } from "./citation-view.ts";
 import type { NoteNotices } from "./note-notices.ts";
 import { countPassages, type FileVersion } from "./file-versions.ts";
-import { setStringField } from "./front-matter.ts";
+import { fieldChange } from "./front-matter.ts";
 import { describeNote, type NoteDescription, parseCitations } from "./notes.ts";
 import { writeDossierFile } from "./research-folder.ts";
 import type { DossierRecord, FileReview, Stamp, Store } from "./store.ts";
@@ -682,14 +682,15 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const refuse = (reason: NoteEditRefused["reason"]) => new NoteEditRefused({ dossierId, path, reason });
           if (!REVIEWABLE.test(path)) return yield* refuse("notEditable");
           if (store.fileText(dossierId, path) === undefined) return yield* refuse("removed");
-          const text = store.fileTextAt(dossierId, path, base);
-          if (text === undefined) return yield* refuse("unknownVersion");
+          if (store.fileTextAt(dossierId, path, base) === undefined) return yield* refuse("unknownVersion");
           const entry = describe(dossierId, path)!;
           const citations = withHealth(dossierId, path, entry.description.citations);
           const review = reviewOf(entry.mark, citations);
           // Already so: a draft stays a draft, and a reviewed note that hasn't changed since stays as marked.
           if (status === "draft" ? entry.description.status === "draft" : review !== undefined && !review.changedSince) return;
-          store.markReview(dossierId, path, base, setStringField(text, "status", status), { _tag: "Analyst", device: stamp.deviceId }, {
+          // The status line is written on today's text; `base` is what the analyst reviewed.
+          const change = fieldChange(store.fileText(dossierId, path)!, "status", status);
+          store.markReview(dossierId, path, base, change, { _tag: "Analyst", device: stamp.deviceId }, {
             review: status,
             // What's flagged now was seen when marking: only citations flagged after this say "changed since".
             ...(status === "reviewed" ? { flagged: flaggedIds(citations) } : {}),

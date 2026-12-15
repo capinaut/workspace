@@ -505,7 +505,10 @@ test("the analyst marks a note reviewed, a session then changes it, and the Evid
   const { grant, connection } = await signedIn(await start({
     researchFolder,
     harness: fakeClaude([
-      { tool: "Write", input: { file_path: `dossiers/EXB/${path}` }, writeFile: { path: `dossiers/EXB/${path}`, content: `${note("reviewed")}\nPeers trade at 0.9x.\n` } },
+      // Written from the copy it read before the mark: its front matter still says draft.
+      { tool: "Write", input: { file_path: `dossiers/EXB/${path}` }, writeFile: { path: `dossiers/EXB/${path}`, content: `${note("draft")}\nPeers trade at 0.9x.\n` } },
+      { sleep: 300 },
+      { tool: "Read", input: { file_path: `dossiers/EXB/${path}` } },
     ]),
   }));
   const found = await connection.findCompany("Example");
@@ -531,13 +534,18 @@ test("the analyst marks a note reviewed, a session then changes it, and the Evid
   await until(() => dossier().state.value?.evidence[0]?.latest.review?.changedSince === true, "changed since on the Evidence tab", 10_000);
   const latest = dossier().state.value!.evidence[0]!.latest;
   assert.deepEqual([latest.status, latest.review?.version], ["reviewed", review.version]);
+  // The session's write keeps the analyst's status, quietly: no notice about kept text.
+  await until(() => opened().state.value!.text === `${note("reviewed")}\nPeers trade at 0.9x.\n`, "the session's change");
+  assert.equal(opened().state.value!.analystTextKept, undefined);
+  await until(() => readFileSync(file, "utf8") === `${note("reviewed")}\nPeers trade at 0.9x.\n`, "the status back on disk", 10_000);
 
   // ⇧R marks the new version reviewed.
   const again = await connection.setReview({ dossierId: "EXB", path, base: opened().state.value!.version, status: "reviewed" });
   assert.ok(again.ok);
   await until(() => dossier().state.value?.evidence[0]?.latest.review?.changedSince === false, "the line cleared");
-  const calc = await connection.setReview({ dossierId: "EXB", path: "calcs/x.md", base: opened().state.value!.version, status: "reviewed" });
-  assert.equal(!calc.ok && calc.error._tag, "NoteNotFound");
+  // A file the Dossier doesn't have (calc files are refused as notEditable: review.test.ts).
+  const missing = await connection.setReview({ dossierId: "EXB", path: "calcs/x.md", base: opened().state.value!.version, status: "reviewed" });
+  assert.equal(!missing.ok && missing.error._tag, "NoteNotFound");
 });
 
 test("a note deleted on disk while open shows as removed, refuses edits, and Restore the file puts it back", async () => {

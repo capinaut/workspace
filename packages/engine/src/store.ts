@@ -67,13 +67,13 @@ interface FileDoc {
 /** The analyst's last review mark on a file (docs/ui/slice-2.md#4-mark-reviewed). */
 export interface FileReview {
   readonly status: NoteStatus;
-  /** The version the mark is (`FileVersion.id`). */
+  /** The version the analyst saw when marking (`FileVersion.id`): what they reviewed. */
   readonly version: string;
   readonly author: NoteAuthor;
   readonly at: string;
   /** The citations that were flagged when it was marked reviewed. */
   readonly flagged: ReadonlyArray<string>;
-  /** A change by someone other than the analyst that the marked version doesn't have: a session's, or one on disk. */
+  /** A change by someone other than the analyst that the version they saw doesn't have: a session's, or one on disk. */
   readonly changedSince: boolean;
 }
 
@@ -124,9 +124,12 @@ export interface Store {
     dossierId: string, path: string, base: ReadonlyArray<string>, text: string, author: NoteAuthor, at?: Date,
     options?: { readonly restored?: string; readonly requestId?: string },
   ) => ReadonlyArray<string>;
-  /** Writes `text` (made from the file at `base`) as the analyst's review mark. */
+  /**
+   * Applies `change` (the front matter's status line) to the file as it is now, as the analyst's
+   * review mark of the version they saw, `seen`; idempotent by `requestId`.
+   */
   readonly markReview: (
-    dossierId: string, path: string, base: ReadonlyArray<string>, text: string, author: NoteAuthor,
+    dossierId: string, path: string, seen: ReadonlyArray<string>, change: TextChange, author: NoteAuthor,
     options: { readonly review: NoteStatus; readonly flagged?: ReadonlyArray<string>; readonly at?: Date; readonly requestId?: string },
   ) => ReadonlyArray<string>;
   /** The analyst's last review mark; undefined when the file has none. */
@@ -464,20 +467,23 @@ export const openStore = async (dataDir: string): Promise<Store> => {
         d.removed = false;
         Automerge.updateText(d, ["text"], text);
       }, author, at, { restored, requestId }),
-    markReview: (dossierId, path, base, text, author, { review, flagged, at, requestId }) => {
-      const doc = fileDoc(dossierId, path);
-      if (!doc) throw new Error(`No file ${dossierId}/${path}`);
+    markReview: (dossierId, path, seen, change, author, { review, flagged, at, requestId }) => {
+      const handle = fileHandles.get(fileKey(dossierId, path));
+      if (!handle) throw new Error(`No file ${dossierId}/${path}`);
       if (requestId) {
         // Retry idempotency, as for edits.
-        const made = Automerge.getChangesMetaSince(doc, [...base]).find(
+        const made = Automerge.getChangesMetaSince(handle.doc(), [...seen]).find(
           (c) => c.message && (JSON.parse(c.message) as { request?: string }).request === requestId,
         );
         if (made) return [made.hash];
       }
-      return changeFileAt(dossierId, path, base, (d) => {
-        Automerge.updateText(d, ["text"], text);
+      // Made on the file as it is, not at `seen`: a status line changed since then would merge
+      // into a garble. What the analyst saw is in the message, and "changed since" starts there.
+      handle.change((d) => {
+        Automerge.splice(d, ["text"], change.from, change.to - change.from, change.insert);
         d.reviewMarks = (d.reviewMarks ?? 0) + 1;
-      }, author, at, { review, flagged, requestId });
+      }, changeOptions(author, at, { review, flagged, seen, requestId }));
+      return Automerge.getHeads(handle.doc());
     },
     fileReview: (dossierId, path) => {
       const key = fileKey(dossierId, path);
@@ -488,10 +494,15 @@ export const openStore = async (dataDir: string): Promise<Store> => {
         const change = changes[i]!;
         const message = change.message ? readChangeMessage(change.message) : undefined;
         if (message?.review === undefined) continue;
-        const later = Automerge.getChangesMetaSince(doc, [change.hash]);
+        const { versions, versionOf } = versionsOf(key, doc);
+        const seen = message.seen?.length && Automerge.hasHeads(doc, [...message.seen]) ? message.seen : [change.hash];
+        const later = Automerge.getChangesMetaSince(doc, [...seen]);
+        // The newest version the analyst saw a change of.
+        const order = new Map(versions.map((v, i) => [v.id, i]));
+        const version = seen.map((h) => versionOf.get(h) ?? change.hash).sort((a, b) => (order.get(b) ?? -1) - (order.get(a) ?? -1))[0]!;
         return {
           status: message.review,
-          version: versionsOf(key, doc).versionOf.get(change.hash) ?? change.hash,
+          version,
           author: message.author,
           at: new Date(change.time * 1000).toISOString(),
           flagged: message.flagged ?? [],

@@ -54,23 +54,49 @@ export const listField = (fm: FrontMatter | undefined, key: string): ReadonlyArr
   return Array.isArray(value) ? value : [];
 };
 
+/** Where the body starts: after the closing `---` line of the front matter, or 0 without one. */
+export const frontMatterEnd = (text: string): number => {
+  const bom = text.startsWith("\uFEFF") ? 1 : 0;
+  const block = /^---\r?\n(?:[\s\S]*?\r?\n)?---(?:\r?\n|$)/.exec(text.slice(bom));
+  return block === null ? 0 : bom + block[0].length;
+};
+
+const escaped = (key: string) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Where a top-level `key:` line's value is in `text` (the last such line, as `readFrontMatter` reads it). */
+export const fieldValueRange = (text: string, key: string): { readonly from: number; readonly to: number } | undefined => {
+  const end = frontMatterEnd(text);
+  if (end === 0) return undefined;
+  let found: RegExpExecArray | undefined;
+  for (const match of text.slice(0, end).matchAll(new RegExp(`^${escaped(key)}:[ \\t]*([^\\r\\n]*)$`, "gm"))) found = match;
+  if (found === undefined) return undefined;
+  const to = found.index + found[0].length;
+  return { from: to - found[1]!.length, to };
+};
+
 /**
- * `text` with a top-level `key: value` in its front matter: the key's line is
- * replaced, or added before the closing `---`. A file without front matter
- * gains one. Line endings follow the file's.
+ * The change that gives `text` a top-level `key: value` in its front matter:
+ * the whole of the key's line is replaced (the last one, as `readFrontMatter`
+ * reads it), or a line is added before the closing `---`. A file without
+ * front matter gains one. Line endings follow the file's.
  */
+export const fieldChange = (text: string, key: string, value: string): { readonly from: number; readonly to: number; readonly insert: string } => {
+  const bom = text.startsWith("\uFEFF") ? 1 : 0;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const end = frontMatterEnd(text);
+  if (end === 0) return { from: bom, to: bom, insert: `---${eol}${key}: ${value}${eol}---${eol}` };
+  const line = `${key}: ${value}`;
+  let found: RegExpExecArray | undefined;
+  for (const match of text.slice(0, end).matchAll(new RegExp(`^${escaped(key)}:(?:[ \\t][^\\r\\n]*)?$`, "gm"))) found = match;
+  if (found !== undefined) return { from: found.index, to: found.index + found[0].length, insert: line };
+  // Before the closing `---` line, which ends at `end` less its line break.
+  const lineBreak = text.slice(0, end).endsWith("\r\n") ? 2 : text.slice(0, end).endsWith("\n") ? 1 : 0;
+  const close = end - lineBreak - 3;
+  return { from: close, to: close, insert: `${line}${eol}` };
+};
+
+/** `text` with `fieldChange` applied. */
 export const setStringField = (text: string, key: string, value: string): string => {
-  const bom = text.startsWith("﻿") ? "﻿" : "";
-  const rest = text.slice(bom.length);
-  const eol = rest.includes("\r\n") ? "\r\n" : "\n";
-  const block = /^---\r?\n([\s\S]*?\r?\n)?---(?=\r?\n|$)/.exec(rest);
-  if (block === null) return `${bom}---${eol}${key}: ${value}${eol}---${eol}${rest}`;
-  const open = /^---\r?\n/.exec(rest)![0].length;
-  const inner = block[1] ?? "";
-  const line = new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:(?:[ \\t][^\\r\\n]*)?$`, "m").exec(inner);
-  const next =
-    line === null
-      ? `${inner}${key}: ${value}${eol}`
-      : `${inner.slice(0, line.index)}${key}: ${value}${inner.slice(line.index + line[0].length)}`;
-  return `${bom}---${rest.slice(3, open)}${next}${rest.slice(open + inner.length)}`;
+  const change = fieldChange(text, key, value);
+  return text.slice(0, change.from) + change.insert + text.slice(change.to);
 };

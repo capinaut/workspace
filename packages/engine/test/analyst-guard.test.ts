@@ -211,3 +211,18 @@ test("words the session rewrites or deletes next to unread analyst text don't ru
   assert.equal(write("thin.\n", "«CET1» is thin.\n", "Capital is thin.\n").text, "CET1 thin.\n");
   assert.equal(write("Capital.\n", "Capital is «strong».\n", "Capital is thin.\n").text, "Capital strong.\n");
 });
+
+test("the front matter isn't guarded, except the status the analyst set, which stays without counting as kept", () => {
+  // Marked reviewed: the status line is the analyst's. A session writing from its old copy keeps it, quietly.
+  assert.deepEqual(write("---\nkind: note\nstatus: draft\n---\n\nP/B is 0.6x. Peers 0.9x.\n", "---\nkind: note\n«status: reviewed»\n---\n\nP/B is 0.6x.\n"), {
+    text: "---\nkind: note\nstatus: reviewed\n---\n\nP/B is 0.6x. Peers 0.9x.\n",
+    kept: 0,
+  });
+  // A note marked without front matter got one of the analyst's: the session's keys in it apply.
+  assert.deepEqual(write("---\nkind: note\nstatus: reviewed\n---\n# Valuation\n", "«---\nstatus: reviewed\n---\n»# Valuation\n"), {
+    text: "---\nkind: note\nstatus: reviewed\n---\n# Valuation\n",
+    kept: 0,
+  });
+  // A status the session wrote is the session's to change.
+  assert.deepEqual(write("---\nstatus: draft\n---\n\nText.\n", "---\nstatus: reviewed\n---\n\nText.\n"), { text: "---\nstatus: draft\n---\n\nText.\n", kept: 0 });
+});

@@ -186,8 +186,10 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   // Esc closes the viewer, or goes back to now from History.
   useKey("Escape", close, target !== undefined || historyRoute.open);
   useKey("e", onEdit ?? noop, onEdit !== undefined && !past);
-  // Mark reviewed (⇧R) works on a past version too: on the reviewed one, it marks today's.
-  const review = useMarkReview(note);
+  // Mark reviewed (⇧R): on a past version, only on the one the analyst reviewed while the note
+  // changed since. There it marks today's version, and goes back to it.
+  const reviewedHere = past && note.review?.changedSince === true && versionId === note.review.version;
+  const review = useMarkReview(note, { active: !past || reviewedHere, onMarked: past ? close : undefined });
 
   // Review flagged (⇧C): each press opens the next flagged citation.
   const flagged = useMemo(() => flaggedInOrder(note.citations), [note.citations]);
@@ -322,7 +324,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               onBack={close}
               onRestored={() => openVersion(undefined)}
               onHistory={showDrawer}
-              review={note.review?.changedSince && versionId === note.review.version && review.enabled ? review : undefined}
+              review={reviewedHere && review.enabled ? review : undefined}
             />
           ) : (
             <>

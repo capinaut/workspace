@@ -18,6 +18,8 @@ export interface ChangeMessage {
   readonly review?: NoteStatus;
   /** With `review: "reviewed"`: the citations that were flagged when the analyst marked it. */
   readonly flagged?: ReadonlyArray<string>;
+  /** With `review`: the version the analyst saw when marking (the file's heads then). */
+  readonly seen?: ReadonlyArray<string>;
 }
 
 export interface ChangeExtra {
@@ -26,6 +28,7 @@ export interface ChangeExtra {
   readonly restored?: string | undefined;
   readonly review?: NoteStatus | undefined;
   readonly flagged?: ReadonlyArray<string> | undefined;
+  readonly seen?: ReadonlyArray<string> | undefined;
 }
 
 export const writeChangeMessage = (author: NoteAuthor, extra: ChangeExtra = {}) =>
@@ -40,12 +43,13 @@ export const writeChangeMessage = (author: NoteAuthor, extra: ChangeExtra = {}) 
     ...(extra.restored ? { restored: extra.restored } : {}),
     ...(extra.review ? { review: extra.review } : {}),
     ...(extra.review === "reviewed" ? { flagged: [...(extra.flagged ?? [])] } : {}),
+    ...(extra.review && extra.seen ? { seen: [...extra.seen] } : {}),
   });
 
 export const readChangeMessage = (message: string | null): ChangeMessage => {
   const record = (message ? JSON.parse(message) : {}) as {
     who?: string; harness?: string; session?: string; device?: string; sitting?: string; restored?: string;
-    review?: string; flagged?: unknown;
+    review?: string; flagged?: unknown; seen?: unknown;
   };
   const author: NoteAuthor =
     record.who === "agent"
@@ -54,12 +58,14 @@ export const readChangeMessage = (message: string | null): ChangeMessage => {
         ? { _tag: "Analyst", ...(record.device ? { device: record.device } : {}) }
         : { _tag: "Disk" };
   const review = record.review === "reviewed" || record.review === "draft" ? record.review : undefined;
-  const flagged = Array.isArray(record.flagged) ? record.flagged.filter((id): id is string => typeof id === "string") : [];
+  const strings = (value: unknown) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+  const flagged = strings(record.flagged);
+  const seen = strings(record.seen);
   return {
     author,
     ...(record.sitting ? { sitting: record.sitting } : {}),
     ...(record.restored ? { restored: record.restored } : {}),
-    ...(review ? { review, ...(review === "reviewed" ? { flagged } : {}) } : {}),
+    ...(review ? { review, ...(review === "reviewed" ? { flagged } : {}), ...(seen.length ? { seen } : {}) } : {}),
   };
 };
 
@@ -109,12 +115,18 @@ const named = (m: ChangeMessage) => (m.author._tag === "Analyst" ? m.sitting !==
  * Groups changes, in the order Automerge stores them (each after its
  * dependencies), into versions, oldest first. Also returns which version
  * each change is in. A change without a message (the empty one that
- * creates a document) joins the version it falls in, or none.
+ * creates a document) joins the version it falls in, or none. A version
+ * also ends where the analyst saw the file when they marked it reviewed, so
+ * History can show exactly what they reviewed.
  */
 export const groupVersions = (changes: ReadonlyArray<ChangeMeta>): { versions: Array<FileVersion>; versionOf: Map<string, string> } => {
   const versions: Array<FileVersion> = [];
   const versionOf = new Map<string, string>();
   const heads = new Set<string>();
+  const reviewedAt = new Set<string>();
+  for (const change of changes) {
+    if (change.message) for (const hash of readChangeMessage(change.message).seen ?? []) reviewedAt.add(hash);
+  }
   let run: { id: string; key: string | undefined; message: ChangeMessage; first: number; last: number; before: Array<string> } | undefined;
   const close = () => {
     if (!run) return;
@@ -148,6 +160,7 @@ export const groupVersions = (changes: ReadonlyArray<ChangeMeta>): { versions: A
     }
     for (const dep of change.deps) heads.delete(dep);
     heads.add(change.hash);
+    if (reviewedAt.has(change.hash)) close();
   }
   close();
   return { versions, versionOf };
