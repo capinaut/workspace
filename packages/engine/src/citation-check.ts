@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type CalcMismatch, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf } from "@capinaut/contracts";
+import { type CalcMismatch, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, quoteOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 
@@ -538,7 +538,7 @@ export const makeChecker = (options: CheckOptions): Checker => {
     const where = describeLocator(locator);
     const atLocator = await read(provider, doc, locator);
     if (!atLocator.ok) return failed(provider, atLocator);
-    const quote = fields.get("x_quote") ?? fields.get("quote");
+    const quote = quoteOf(fields);
 
     if (quote === undefined && figures.length === 0) {
       return atLocator.text.trim() === ""

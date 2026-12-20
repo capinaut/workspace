@@ -7,6 +7,7 @@ import {
   type DocumentPage,
   describeLocator,
   locatorOf,
+  quoteOf,
 } from "@capinaut/contracts";
 import {
   type CheckResult,
@@ -155,7 +156,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       }
 
       const doc = fields.get("doc")!;
-      const quote = fields.get("x_quote") ?? fields.get("quote");
+      const quote = quoteOf(fields);
       const locator = locatorOf(fields);
       const atLocator = await reader.read(provider, doc, locator);
       if (!atLocator.ok) {
