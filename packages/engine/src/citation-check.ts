@@ -122,7 +122,9 @@ export interface Marker {
    * the mark's own stretch of the cell (since the previous mark), small ones
    * too, but not dates or years; never the row's. In running text, only when
    * a number or range (`a–b`) is attached to the mark, and not said loosely:
-   * then every number in its stretch, the attached one last.
+   * then every number in the attached one's clause (since the last `;` or
+   * sentence end), the attached one last; in the whole stretch when another
+   * mark is stacked right after it, as the marks share it.
    */
   readonly values: ReadonlyArray<string>;
   /**
@@ -138,8 +140,16 @@ const TAIL = /(?:\s+|[%*_)\]"'”’.,;:]+|\((?:computed|reported|estimated?|est
 /** A number said loosely ("more than 50%") isn't a claim of equality. */
 const QUALIFIED =
   /(?:\b(?:more than|less than|over|above|below|under|at least|at most|about|around|nearly|almost|roughly|approximately|up to|some|c\.)|~|>|<)\s*(?:[A-Z]{3}\s*|[$€£]\s*)?$/i;
+/**
+ * Where a clause ends in running text: `;`, or a sentence's end (`.`, `!`, `?`
+ * before a capital or a parenthesis), but not an abbreviation's dot ("vs.", "c.").
+ */
+const CLAUSE_END = /;\s|(?<!\b(?:vs|cf|ca|approx|incl|excl|e\.g|i\.e|no|pp?|c|est))[.!?]["”’')\]]*\s+(?=[A-Z(])/g;
 const ATTACHED_RANGE = new RegExp(`(${NUMBER.source})\\s*%?\\s*(?:–|-|to)\\s*(${NUMBER.source})$`, "u");
 const ATTACHED = new RegExp(`(${NUMBER.source})$`, "u");
+
+/** A stretch up to the number attached to its mark: dates blanked, its tail (unit, `%`, closing marks) taken off. */
+const headOf = (stretch: string) => withoutDates(stretch).replace(TAIL, "");
 
 /**
  * The number a mark in running text is attached to ("EUR 119.18m.[^c5]",
@@ -147,8 +157,6 @@ const ATTACHED = new RegExp(`(${NUMBER.source})$`, "u");
  * written `a–b`. None when the mark ends prose about something else, or the
  * number is said loosely.
  */
-const headOf = (stretch: string) => withoutDates(stretch).replace(TAIL, "");
-
 const attachedValues = (stretch: string): Array<string> => {
   const head = headOf(stretch);
   const range = ATTACHED_RANGE.exec(head);
@@ -157,6 +165,13 @@ const attachedValues = (stretch: string): Array<string> => {
   const found = isRange ? range : single;
   if (found === null || (!isRange && isYear(found[1]!)) || QUALIFIED.test(head.slice(0, found.index))) return [];
   return [isRange ? `${range![1]}–${range![2]}` : found[1]!];
+};
+
+/** The clause of a stretch the number attached to its mark is in: from the last clause end before that number. */
+const clauseOf = (stretch: string): string => {
+  const ends = [...headOf(stretch).matchAll(CLAUSE_END)];
+  const last = ends.at(-1);
+  return last === undefined ? stretch : stretch.slice(last.index + last[0].length);
 };
 
 /** Every number in a text, however short, but not a date or a year. */
@@ -199,9 +214,12 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
       } else {
         stretch = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);
         figures = numbersIn(withoutMarkers(stretch));
-        // Compared only when a number is attached to the mark; then any number in its stretch may be the result.
+        // Compared only when a number is attached to the mark; then any number in its clause may be the result
+        // ("MDL 880.7m vs MDL 816.2m, +7.9%"), or in its whole stretch when marks stacked after it share that.
         const attached = attachedValues(stretch);
-        values = attached.length === 0 ? [] : [...valuesIn(stretch).filter((v) => !attached.includes(v)), ...attached];
+        const stacked = line.startsWith("[^", at + needle.length);
+        const covered = stacked ? stretch : clauseOf(stretch);
+        values = attached.length === 0 ? [] : [...valuesIn(covered).filter((v) => !attached.includes(v)), ...attached];
       }
       const passage = withoutMarkers(/^\s*\|/.test(line) ? line : stretch).replace(/\s+/g, " ").trim();
       const hash = createHash("sha256").update(passage).digest("hex").slice(0, 16);

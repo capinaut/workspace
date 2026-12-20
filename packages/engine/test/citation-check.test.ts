@@ -422,3 +422,14 @@ test("a range is matched in the usual reporting scales too", async () => {
   const lines = ["Bank loans were EUR 33.0–34.0m.[^c1]", "Bank loans were EUR 33.0–34.0m.[^c2]"];
   assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2"]), ["c1 verified", "c2 ≠ 33.0–34.0"]);
 });
+
+test("in running text, the other numbers a calc mark covers are those of its own clause, or of the stretch it shares with marks stacked after it", async () => {
+  const file = calcFileOf(["| c1 | Before | 1 | 100 | EUR m |", "| c2 | Total | 1 | 65,608 | EUR k |", "| c3 | Net | 1 | 57,548 | EUR k |", "| c4 | PPNR | 1 | 880.7 | MDL m |"]);
+  const lines = [
+    "It was 100; now 120.[^c1]",
+    "It was 100. Now 120.[^c1]",
+    "Total: **EUR 65,608k**; net of non-bank cash of EUR 8,060k, EUR 57,548k (computed).[^c2][^c3]",
+    "MICB PPNR was MDL 880.7m in H1 2026 vs MDL 816.2m, +7.9%[^c4]",
+  ];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c4"]), ["c1 ≠ 120", "c1 ≠ 120", "c2 verified", "c4 verified"]);
+});
