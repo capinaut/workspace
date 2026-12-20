@@ -286,22 +286,54 @@ const sameValue = (figure: string, token: string): boolean => {
     ),
   );
 };
-const loose = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/**
+ * A text read loosely (lower case; spacing and punctuation one space), with
+ * where each of its characters came from in the text.
+ */
+const looseWithOffsets = (text: string): { readonly loose: string; readonly from: ReadonlyArray<number> } => {
+  let loose = "";
+  const from: Array<number> = [];
+  let offset = 0;
+  for (const char of text) {
+    const lower = char.toLowerCase();
+    // Lower-casing can add a mark (İ → i̇): each of its characters is read on its own.
+    for (const part of lower) {
+      if (/[\p{L}\p{N}]/u.test(part)) {
+        loose += part;
+        from.push(offset);
+      } else if (loose !== "" && !loose.endsWith(" ")) {
+        loose += " ";
+        from.push(offset);
+      }
+    }
+    offset += char.length;
+  }
+  if (loose.endsWith(" ")) {
+    loose = loose.slice(0, -1);
+    from.pop();
+  }
+  return { loose, from };
+};
+
+/** Where a quote is in a text, matched loosely (case, spacing and punctuation ignored). */
+const placeQuote = (text: string, quote: string): { from: number; to: number } | undefined => {
+  const needle = looseWithOffsets(quote).loose;
+  if (needle === "") return undefined;
+  const haystack = looseWithOffsets(text);
+  const at = haystack.loose.indexOf(needle);
+  if (at < 0) return undefined;
+  const last = haystack.from[at + needle.length - 1]!;
+  return { from: haystack.from[at]!, to: last + String.fromCodePoint(text.codePointAt(last)!).length };
+};
 
 /**
  * The strings in a text a viewer should mark for a citation: the numbers that
  * match its figures, or the quoted passage as the text writes it.
  */
-/** A quote as a pattern that finds it in a text however it's spaced and punctuated. */
-const quotePattern = (quote: string): RegExp | undefined => {
-  const words = quote.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return words.length === 0 ? undefined : new RegExp(words.join("[^\\p{L}\\p{N}]+"), "iu");
-};
-
 export const highlightsIn = (text: string, figures: ReadonlyArray<string>, quote?: string): Array<string> => {
   if (quote !== undefined) {
-    const found = quotePattern(quote)?.exec(text);
-    return found ? [found[0]] : [];
+    const placed = placeQuote(text, quote);
+    return placed ? [text.slice(placed.from, placed.to)] : [];
   }
   return unique(numbersIn(text).filter((token) => figures.some((figure) => hasFigure(figure, [token]))));
 };
@@ -463,13 +495,9 @@ export const makeChecker = (options: CheckOptions): Checker => {
         ? result("broken", `Nothing at ${where} in this document.`)
         : result("verified", `The cited ${where === "the document" ? "document" : where} exists; no figure to match.`);
     }
-    /** Where in `text` the quote, or one of the figures, is; -1 when it's there but can't be placed. */
+    /** Where in `text` the quote, or one of the figures, is. */
     const find = (text: string): { from: number; to: number } | undefined => {
-      if (quote !== undefined) {
-        if (!loose(text).includes(loose(quote))) return undefined;
-        const placed = quotePattern(quote)?.exec(text);
-        return placed ? { from: placed.index, to: placed.index + placed[0].length } : { from: -1, to: -1 };
-      }
+      if (quote !== undefined) return placeQuote(text, quote);
       const token = figureTokens(text).find((t) => figures.some((f) => hasFigure(f, [t.token])));
       return token === undefined ? undefined : { from: token.index, to: token.index + token.token.length };
     };
@@ -500,7 +528,6 @@ export const makeChecker = (options: CheckOptions): Checker => {
       const spot = find(page.text);
       if (spot === undefined) continue;
       if (page.page !== undefined) return result("toCheck", `${shown} isn’t on ${where}; found on p. ${page.page}.`, { page: page.page });
-      if (spot.from < 0) return result("toCheck", `${shown} isn’t at ${where}; it’s elsewhere in the document.`);
       const passage = passageAround(whole.text, page.start + spot.from, page.start + spot.to);
       return result("toCheck", `${shown} isn’t at ${where}; found at characters ${passage.start}–${passage.end}.`, {
         charStart: passage.start,
