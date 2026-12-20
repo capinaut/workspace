@@ -129,8 +129,8 @@ export interface Marker {
   readonly values: ReadonlyArray<string>;
   /**
    * What it vouches for, as plain text with marks taken out: in running text
-   * its stretch since the previous mark (or the line start); in a table, its
-   * row. It names the marker across edits elsewhere in the note.
+   * its stretch since the previous mark (or the line start), shared by marks
+   * stacked together; in a table, its row. It names the marker across edits elsewhere in the note.
    */
   readonly passage: string;
 }
@@ -183,7 +183,8 @@ const valuesIn = (text: string): Array<string> =>
 /**
  * Each marker of a footnote, in the order they appear, with the figures it
  * vouches for: in running text, those between the previous mark (or the line
- * start) and this one; in a table, those in its cell, or when the cell has
+ * start) and this one, for the first of a stack of marks (the others share its
+ * values and passage, but have no figures of their own); in a table, those in its cell, or when the cell has
  * none (a "reported[^s1]" column) those in the row's cells that carry no mark
  * of their own. Definition lines, and marks in code, aren't searched.
  */
@@ -201,9 +202,12 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
     for (; at >= 0; at = line.indexOf(needle, at + needle.length)) {
       // A mark in code isn't a reference, as the note's renderer has it.
       if (inCode(start + at)) continue;
-      const before = line.slice(0, at);
+      // A mark stacked right after others (`[^a][^b]`, `[^a] [^b]`) shares the stack leader's stretch.
+      const before = line.slice(0, at).replace(STACK_BEFORE, "");
+      const follower = before.length < at;
+      const stacked = follower || STACK_AFTER.test(line.slice(at + needle.length));
       let figures: Array<string>;
-      /** The mark's own stretch: since the previous mark, or the line (in a table, the cell) start. */
+      /** The mark's stretch: since the previous stack of marks, or the line (in a table, the cell) start. */
       let stretch: string;
       let values: Array<string>;
       if (/^\s*\|/.test(line)) {
@@ -216,16 +220,20 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
         values = valuesIn(stretch);
       } else {
         stretch = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);
-        figures = numbersIn(withoutMarkers(stretch));
+        // Which of the stretch's figures a stacked source vouches for can't be told: the leader is checked
+        // against them all, as before; a follower's own figures would flag those vouching for another part.
+        figures = follower ? [] : numbersIn(withoutMarkers(stretch));
         // Compared only when a number is attached to the mark; then any number in its clause may be the result
         // ("MDL 880.7m vs MDL 816.2m, +7.9%"), or in its whole stretch when marks stacked after it share that.
         const attached = attachedValues(stretch);
-        const stacked = line.startsWith("[^", at + needle.length);
         const covered = stacked ? stretch : clauseOf(stretch);
         values = attached.length === 0 ? [] : [...valuesIn(covered).filter((v) => !attached.includes(v)), ...attached];
       }
       const passage = withoutMarkers(/^\s*\|/.test(line) ? line : stretch).replace(/\s+/g, " ").trim();
       const hash = createHash("sha256").update(passage).digest("hex").slice(0, 16);
+      // Identical passages of one footnote are numbered in order (`.n`), so another inserted above shifts them.
+      // That's accepted: the same passage citing the same footnote is the same claim, and with no ids in the
+      // Markdown, order is all that tells exact duplicates apart.
       const repeat = repeats.get(hash) ?? 0;
       repeats.set(hash, repeat + 1);
       const key = `${id}#${hash}${repeat > 0 ? `.${repeat}` : ""}`;
@@ -234,6 +242,11 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
   }
   return found;
 };
+
+/** The marks a mark is stacked right after, at the end of the text before it. */
+const STACK_BEFORE = /(?:\[\^[A-Za-z0-9][A-Za-z0-9_-]*\][ \t]*)+$/;
+/** A mark stacked right after this one, at the start of the text after it. */
+const STACK_AFTER = /^[ \t]*\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]/;
 
 /** The figures every marker of a footnote vouches for. */
 export const figuresIn = (body: string, id: string): Array<string> => unique(markersIn(body, id).flatMap((m) => m.figures));
@@ -244,6 +257,9 @@ export const figuresIn = (body: string, id: string): Array<string> => unique(mar
 interface Reading {
   readonly value: number;
   readonly decimals: number;
+  /** How it read `,` or `.`, when the number has one: grouping thousands, or the decimal mark. */
+  readonly group?: string;
+  readonly decimal?: string;
 }
 
 /**
@@ -258,6 +274,8 @@ const readingsOf = (token: string): Array<Reading> => {
     return {
       value: Number(`${integer.split(thousands).join("")}.${fraction || "0"}`),
       decimals: fraction.length,
+      ...(plain.includes(thousands) ? { group: thousands } : {}),
+      ...(decimal ? { decimal } : {}),
     };
   };
   const commas = (plain.match(/,/g) ?? []).length;
@@ -306,14 +324,19 @@ const sameValue = (figure: string, token: string): boolean => {
   );
 };
 
+/** Whether two numbers of one range are read the same way: no mark is the decimal mark in one and groups thousands in the other. */
+const readAlike = (a: Reading, b: Reading) =>
+  (a.decimal === undefined || a.decimal !== b.group) && (b.decimal === undefined || b.decimal !== a.group);
+
 /**
- * Whether a written number is within a range `low–high`, in any of the usual reporting
- * scales; scaled down to round to zero at the range's decimals, it isn't.
+ * Whether a written number is within a range `low–high`, its ends read the same way, in any
+ * of the usual reporting scales; scaled down to round to zero at the range's decimals, it isn't.
  */
 const withinRange = (low: string, high: string, token: string): boolean =>
   readingsOf(token).some((v) =>
     readingsOf(low).some((a) =>
       readingsOf(high).some((b) => {
+        if (!readAlike(a, b)) return false;
         const [min, max] = [Math.min(a.value, b.value), Math.max(a.value, b.value)];
         if (v.value === 0) return min <= 0 && 0 <= max;
         const zero = 0.5 * 10 ** -Math.max(a.decimals, b.decimals);

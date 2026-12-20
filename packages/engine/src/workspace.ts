@@ -153,9 +153,9 @@ const FLAGGED = new Set(["toCheck", "broken"]);
 const REVIEWABLE = /^notes\//;
 const noHealth = (): { -readonly [K in keyof HealthCounts]: number } => ({ verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 });
 
-/** Each counted footnote's markers in a text, in the order they appear, each with its key (`Marker.key`). */
+/** Each footnote's markers in a text, in the order they appear, each with its key (`Marker.key`), counted or not. */
 const markersOf = (text: string, citations: ReadonlyArray<Citation>): ReadonlyMap<string, ReadonlyArray<Marker>> =>
-  new Map(citations.filter((c) => COUNTED.has(c.kind)).map((c) => [c.id, markersIn(text, c.id)] as const));
+  new Map(citations.map((c) => [c.id, markersIn(text, c.id)] as const));
 type Markers = ReturnType<typeof markersOf>;
 
 /**
@@ -218,7 +218,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         writtenAt: history[0]?.at ?? new Date(0).toISOString(),
         updatedAt: history.at(-1)?.at ?? new Date(0).toISOString(),
         // The markers health counts, so the Evidence tab and the Dossier's counts agree.
-        citationCount: [...markers.values()].reduce((n, m) => n + m.length, 0),
+        citationCount: description.citations.filter((c) => COUNTED.has(c.kind)).reduce((n, c) => n + (markers.get(c.id)?.length ?? 0), 0),
       };
       // The analyst's mark counts while the note still says reviewed: a change on disk that set it to draft has
       // undone it (a session's write keeps the status the analyst set: analyst-guard.ts).
@@ -243,12 +243,14 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
      * analyst's own notes carry none. Until the recheck after a change, each marker keeps
      * its result from before by its key; one with none (added, or its passage changed) is "checking".
      */
+    /** Every footnote's markers, with their keys so each mark can be opened; health for those it counts. */
     const withHealth = (dossierId: string, path: string, citations: ReadonlyArray<Citation>, markers: Markers): Array<Citation> => {
-      if (options.health === undefined) return [...citations];
-      const results = options.health.results(dossierId, path);
+      const results = options.health?.results(dossierId, path);
       const checking: CitationHealth = { state: "checking" };
       return citations.map((citation) => {
-        if (!COUNTED.has(citation.kind)) return citation;
+        if (options.health === undefined || !COUNTED.has(citation.kind)) {
+          return { ...citation, markers: (markers.get(citation.id) ?? []).map(({ at, key }) => ({ at, key })) };
+        }
         const result = results?.byId.get(citation.id);
         const health = result === undefined ? checking : healthOf(result);
         return {
@@ -265,7 +267,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     /** Markers count, each once; a footnote nothing references isn't counted. */
     const countsOf = (citations: ReadonlyArray<Citation>): HealthCounts => {
       const counts = noHealth();
-      for (const citation of citations) for (const marker of citation.markers ?? []) counts[marker.health.state] += 1;
+      for (const citation of citations) for (const marker of citation.markers ?? []) if (marker.health) counts[marker.health.state] += 1;
       return counts;
     };
 
@@ -273,11 +275,11 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const footnoteFlagged = (c: Citation) =>
       (c.markers ?? []).length === 0
         ? c.health !== undefined && FLAGGED.has(c.health.state)
-        : c.markers!.some((m) => FLAGGED.has(m.health.state)) && !c.markers!.some((m) => m.health.state === "verified");
+        : c.markers!.some((m) => FLAGGED.has(m.health?.state ?? "")) && !c.markers!.some((m) => m.health?.state === "verified");
 
     /** The flagged markers, by key. */
     const flaggedMarkers = (citations: ReadonlyArray<Citation>) =>
-      citations.flatMap((c) => (c.markers ?? []).flatMap((m) => (FLAGGED.has(m.health.state) ? [m.key] : [])));
+      citations.flatMap((c) => (c.markers ?? []).flatMap((m) => (FLAGGED.has(m.health?.state ?? "") ? [m.key] : [])));
 
     /**
      * The analyst's review, changed since when a session or the disk changed the note, or a
@@ -295,7 +297,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           mark.sources.get(c.id) === c.text &&
           !flaggedThen.has(c.id) &&
           (mark.byMarker
-            ? (c.markers ?? []).some((m) => FLAGGED.has(m.health.state) && mark.markers.has(m.key) && !flaggedThen.has(m.key))
+            ? (c.markers ?? []).some((m) => FLAGGED.has(m.health?.state ?? "") && mark.markers.has(m.key) && !flaggedThen.has(m.key))
             : footnoteFlagged(c)),
       );
       return {

@@ -55,7 +55,7 @@ export interface MarkInText {
   readonly at: number;
   /** Which reference to its footnote it is, from 0: the n-th `[^id]` in the text. */
   readonly ordinal: number;
-  /** Its key (`MarkerHealth.key`), which the viewer opens it by; a citation of the analyst's own note has none. */
+  /** Its key (`MarkerHealth.key`), which the viewer opens it by. */
   readonly key?: string;
   /** Its own health; a citation of the analyst's own note has none. */
   readonly health?: CitationHealth;
@@ -93,6 +93,18 @@ export const marksInOrder = (text: string, citations: ReadonlyArray<Citation>): 
   }
   return marks;
 };
+
+/**
+ * Where the opened mark is in `order`: the one with its key, or the footnote's
+ * first mark when it was opened without one (a calc file's citation). -1 when
+ * it isn't in the order.
+ */
+export const openedIndex = (order: ReadonlyArray<MarkInText>, citationId: string, key: string | undefined): number =>
+  order.findIndex((m) => m.citation.id === citationId && (key === undefined || m.key === key));
+
+/** The mark J (1) or K (-1) goes to from the opened one at `index`, wrapping; from none, the first or the last. */
+export const stepFrom = (length: number, index: number, delta: 1 | -1): number =>
+  index < 0 ? (delta > 0 ? 0 : length - 1) : (index + delta + length) % length;
 
 /** The flagged markers in reading order, for Review flagged: one failing figure flags only its own marker. */
 export const flaggedInOrder = (marks: ReadonlyArray<MarkInText>): Array<MarkInText> =>

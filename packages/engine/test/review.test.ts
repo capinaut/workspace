@@ -335,7 +335,7 @@ test("a marker the analyst inserts above flagged ones while the recheck runs is 
   // No recheck yet: the results are the previous text's.
   await edit("# Business model\n\n", "Staff 5,000[^s1].\n\n");
   const seen = await view();
-  assert.deepEqual(seen.citations.find((c) => c.id === "s1")?.markers?.map((m) => m.health.state), ["checking", "verified", "broken"]);
+  assert.deepEqual(seen.citations.find((c) => c.id === "s1")?.markers?.map((m) => m.health?.state), ["checking", "verified", "broken"]);
   assert.equal(seen.review?.changedSince, false);
   await store.close();
 });

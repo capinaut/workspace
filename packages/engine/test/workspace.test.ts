@@ -199,7 +199,7 @@ test("health is per marker: each marker carries its own state and where it is, a
   const [note] = await first(workspace.watchNote("EXB", "notes/2026-12-08-capital.md"));
   const s1 = note!.value.citations.find((c) => c.id === "s1")!;
   assert.deepEqual(
-    s1.markers?.map((m) => [text.slice(m.at, m.at + 5), m.health.state]),
+    s1.markers?.map((m) => [text.slice(m.at, m.at + 5), m.health?.state]),
     [["[^s1]", "verified"], ["[^s1]", "broken"], ["[^s1]", "verified"]],
   );
   assert.deepEqual(s1.markers?.map((m) => m.at), [...text.matchAll(/\[\^s1\](?!:)/g)].map((m) => m.index));
@@ -210,6 +210,46 @@ test("health is per marker: each marker carries its own state and where it is, a
   assert.deepEqual(dossier!.value.citations, { verified: 3, toCheck: 0, broken: 1 });
   // The Evidence tab counts the same markers as the Dossier's header: four, not two footnotes.
   assert.equal(dossier!.value.evidence[0]!.latest.citationCount, 4);
+  health.close();
+  await store.close();
+});
+
+test("every mark has a key, whether its footnote counts in health or not; only counted ones are counted", async () => {
+  const { makeCitationHealth } = await import("../src/citation-health.ts");
+  const store = await openStore(temp());
+  const reader = { read: async () => ({ ok: true as const, text: "Total 100 and 20." }) };
+  const health = makeCitationHealth({ store, reader, dataDir: temp() });
+  const workspace = await Effect.runPromise(
+    makeWorkspace({ store, dataProviders: fakeGateway([{ id: "ceewire" }]).dataProviders, gatewayConfigPath: "x", researchFolder: temp(), health }),
+  );
+  await Effect.runPromise(workspace.createDossier({ issuerId: "ceewire:iss-1" }, device));
+  const text = [
+    "# Marks",
+    "",
+    "A.[^n1] B 100.[^s1] C.[^n1] D 20.[^s2]",
+    "",
+    "[^n1]: note=notes/other.md",
+    "[^s1]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown; origin=as_filed",
+    "[^s2]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown; origin=as_filed",
+  ].join("\n");
+  store.writeFile("EXB", "notes/2026-12-08-marks.md", text, agentOf("s_bbbbbbbbbb"));
+  await health.idle();
+
+  const [note] = await first(workspace.watchNote("EXB", "notes/2026-12-08-marks.md"));
+  const marks = note!.value.citations
+    .flatMap((c) => (c.markers ?? []).map((m) => ({ id: c.id, at: m.at, key: m.key, state: m.health?.state })))
+    .sort((a, b) => a.at - b.at);
+  assert.deepEqual(marks.map((m) => [m.id, text.slice(m.at, m.at + 5), m.state]), [
+    ["n1", "[^n1]", undefined],
+    ["s1", "[^s1]", "verified"],
+    ["n1", "[^n1]", undefined],
+    ["s2", "[^s2]", "verified"],
+  ]);
+  assert.equal(new Set(marks.map((m) => m.key)).size, 4, "each mark its own key");
+  // The analyst's note isn't counted.
+  assert.deepEqual(note!.value.health, { verified: 2, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 });
+  const [dossier] = await first(workspace.watchDossier("EXB"));
+  assert.equal(dossier!.value.evidence[0]!.latest.citationCount, 2);
   health.close();
   await store.close();
 });
@@ -247,7 +287,7 @@ test("a result kept by an older check (CHECKS_VERSION 5, one per footnote) is ch
   const view = async () => (await first(workspace.watchNote("EXB", path)))[0]!.value;
   const meanwhile = await view();
   const s1 = meanwhile.citations.find((c) => c.id === "s1")!;
-  assert.deepEqual(s1.markers?.map((m) => m.health.state), ["checking", "checking"], "no marker takes the footnote's old state");
+  assert.deepEqual(s1.markers?.map((m) => m.health?.state), ["checking", "checking"], "no marker takes the footnote's old state");
   assert.equal(s1.health?.state, "broken", "the footnote shows what the last check found");
   assert.deepEqual(meanwhile.health, { verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 2 });
 
@@ -255,7 +295,7 @@ test("a result kept by an older check (CHECKS_VERSION 5, one per footnote) is ch
   await health.idle();
   assert.ok(reads > 0, "checked again");
   const after = (await view()).citations.find((c) => c.id === "s1")!;
-  assert.deepEqual(after.markers?.map((m) => m.health.state), ["verified", "broken"]);
+  assert.deepEqual(after.markers?.map((m) => m.health?.state), ["verified", "broken"]);
   health.close();
   await store.close();
 });

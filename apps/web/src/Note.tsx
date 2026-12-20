@@ -8,12 +8,14 @@ import {
   healthText,
   marginMark,
   marksInOrder,
+  openedIndex,
   parseViewerQuery,
   passageChange,
   passageOf,
   plainWords,
   removalsBetween,
   sourceLabel,
+  stepFrom,
   viewerQuery,
   visibleChanges,
   type MarkInText,
@@ -176,10 +178,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   const current = target === undefined ? undefined : (target.from ?? (target.path === note.path ? target.citationId : undefined));
   // The opened marker by its key, which edits elsewhere in the note (⇧R's status line, a session's write) don't change.
   const currentKey = target !== undefined && target.from === undefined && target.path === note.path ? target.marker : undefined;
-  const index =
-    current === undefined
-      ? -1
-      : order.findIndex((m) => m.citation.id === current && (currentKey === undefined || m.key === undefined || m.key === currentKey));
+  const index = current === undefined ? -1 : openedIndex(order, current, currentKey);
   const currentMark = order[index];
   const openMarker = useCallback(
     (mark: MarkInText) => open({ path: note.path, citationId: mark.citation.id, ...(mark.key !== undefined ? { marker: mark.key } : {}) }),
@@ -188,8 +187,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   const step = useCallback(
     (delta: 1 | -1) => {
       if (order.length === 0) return;
-      const next = index < 0 ? (delta > 0 ? 0 : order.length - 1) : (index + delta + order.length) % order.length;
-      openMarker(order[next]!);
+      openMarker(order[stepFrom(order.length, index, delta)]!);
     },
     [order, index, openMarker],
   );
