@@ -139,8 +139,9 @@ const valuesIn = (text: string): Array<string> =>
 /**
  * Each marker of a footnote, in the order they appear, with the figures it
  * vouches for: in running text, those between the previous mark (or the line
- * start) and this one; in a table, those in its cell, or in its row when the
- * cell has none (a "reported[^s1]" column). Definition lines aren't searched.
+ * start) and this one; in a table, those in its cell, or when the cell has
+ * none (a "reported[^s1]" column) those in the row's cells that carry no mark
+ * of their own. Definition lines aren't searched.
  */
 export const markersIn = (text: string, id: string): Array<Marker> => {
   const found: Array<Marker> = [];
@@ -159,7 +160,8 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
         const from = line.lastIndexOf("|", at);
         const end = line.indexOf("|", at);
         const cell = numbersIn(withoutMarkers(line.slice(from + 1, end < 0 ? undefined : end)));
-        figures = cell.length > 0 ? cell : numbersIn(withoutMarkers(line));
+        // A "reported[^s1]" column: the row's figures, but not those another mark vouches for.
+        figures = cell.length > 0 ? cell : numbersIn(line.split("|").filter((c) => !c.includes("[^")).join("|"));
         own = before.slice(Math.max(from, before.lastIndexOf("]")) + 1);
       } else {
         own = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);

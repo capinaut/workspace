@@ -38,6 +38,8 @@ test("the figures next to a mark are what's checked; dates, years and small numb
   // In a table, the figure is in the same cell, or else in the same row.
   assert.deepEqual(figuresIn("| Bank loans | 33,784[^s1] | 42,604 |", "s1"), ["33,784"]);
   assert.deepEqual(figuresIn("| Bank loans | 33,784 | 42,604 | reported[^s1] |", "s1"), ["33,784", "42,604"]);
+  // A row's figures that another mark vouches for aren't this one's.
+  assert.deepEqual(figuresIn("| Commercial paper | 2,300[^s26] | 1,450 | 0[^r1] |", "r1"), ["1,450"]);
 });
 
 test("a citation is verified when its figure is at the cited page, wherever the separators differ", async () => {
