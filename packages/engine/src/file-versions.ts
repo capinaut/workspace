@@ -18,10 +18,12 @@ export interface ChangeMessage {
   readonly review?: NoteStatus;
   /**
    * With `review: "reviewed"`: the markers that were flagged when the analyst marked it, as
-   * `<footnote>#<passage hash>` (`Marker.key`, citation-check.ts); marks from before markers
-   * were judged one by one list footnotes.
+   * `<footnote>#<passage hash>` (`Marker.key`, citation-check.ts) when `byMarker`; marks from
+   * before markers were judged one by one list footnotes.
    */
   readonly flagged?: ReadonlyArray<string>;
+  /** With `review: "reviewed"`: `flagged` lists markers by key, not footnotes. */
+  readonly byMarker?: boolean;
   /** With `review: "reviewed"`: the version the analyst saw when marking (the file's heads then). */
   readonly seen?: ReadonlyArray<string>;
 }
@@ -32,6 +34,7 @@ export interface ChangeExtra {
   readonly restored?: string | undefined;
   readonly review?: NoteStatus | undefined;
   readonly flagged?: ReadonlyArray<string> | undefined;
+  readonly byMarker?: boolean | undefined;
   readonly seen?: ReadonlyArray<string> | undefined;
 }
 
@@ -46,14 +49,14 @@ export const writeChangeMessage = (author: NoteAuthor, extra: ChangeExtra = {}) 
     ...(extra.sitting ? { sitting: extra.sitting } : {}),
     ...(extra.restored ? { restored: extra.restored } : {}),
     ...(extra.review ? { review: extra.review } : {}),
-    ...(extra.review === "reviewed" ? { flagged: [...(extra.flagged ?? [])] } : {}),
+    ...(extra.review === "reviewed" ? { flagged: [...(extra.flagged ?? [])], ...(extra.byMarker ? { markers: true } : {}) } : {}),
     ...(extra.review === "reviewed" && extra.seen ? { seen: [...extra.seen] } : {}),
   });
 
 export const readChangeMessage = (message: string | null): ChangeMessage => {
   const record = (message ? JSON.parse(message) : {}) as {
     who?: string; harness?: string; session?: string; device?: string; sitting?: string; restored?: string;
-    review?: string; flagged?: unknown; seen?: unknown;
+    review?: string; flagged?: unknown; markers?: unknown; seen?: unknown;
   };
   const author: NoteAuthor =
     record.who === "agent"
@@ -69,7 +72,9 @@ export const readChangeMessage = (message: string | null): ChangeMessage => {
     author,
     ...(record.sitting ? { sitting: record.sitting } : {}),
     ...(record.restored ? { restored: record.restored } : {}),
-    ...(review ? { review, ...(review === "reviewed" ? { flagged } : {}), ...(seen.length ? { seen } : {}) } : {}),
+    ...(review
+      ? { review, ...(review === "reviewed" ? { flagged, ...(record.markers === true ? { byMarker: true } : {}) } : {}), ...(seen.length ? { seen } : {}) }
+      : {}),
   };
 };
 

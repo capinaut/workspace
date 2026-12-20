@@ -369,3 +369,32 @@ test("two markers of one footnote with the same figures are told apart: the one 
   assert.equal((await view()).review?.changedSince, true);
   await store.close();
 });
+
+test("a mark from before markers were judged one by one (it lists footnotes) flags a footnote only when none of its markers verify", async () => {
+  const { store, health, edit, view } = await setUp();
+  await edit("78% of MICB[^s1].", " Its stake is worth 1,234[^s1]. Bought at 5,678[^s1].");
+  health.set({ s1: "verified", s2: "verified" });
+  // As main wrote it: the flagged footnotes, none here.
+  const text = store.fileText("EXB", path)!;
+  store.markReview("EXB", path, store.fileHeads("EXB", path)!, fieldChange(text, "status", "reviewed"), { _tag: "Analyst", device: "dev-1" }, {
+    review: "reviewed",
+    flagged: [],
+    at: new Date(Date.UTC(2026, 11, 8, 11)),
+  });
+  // One of s1's three markers is flagged now; main judged s1 verified when any of its figures was found.
+  health.set({ s1: ["verified", "toCheck", "verified"], s2: "verified" });
+  assert.equal((await view()).review?.changedSince, false);
+  health.set({ s1: ["toCheck", "toCheck", "broken"], s2: "verified" });
+  assert.equal((await view()).review?.changedSince, true);
+  await store.close();
+});
+
+test("a mark made now with nothing flagged says changed since when one marker of a footnote is flagged", async () => {
+  const { store, health, edit, mark, view } = await setUp();
+  await edit("78% of MICB[^s1].", " Its stake is worth 1,234[^s1]. Bought at 5,678[^s1].");
+  health.set({ s1: "verified", s2: "verified" });
+  await mark("reviewed");
+  health.set({ s1: ["verified", "toCheck", "verified"], s2: "verified" });
+  assert.equal((await view()).review?.changedSince, true);
+  await store.close();
+});

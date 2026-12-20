@@ -267,6 +267,12 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       return counts;
     };
 
+    /** A footnote flagged as marks from before markers were judged one by one saw it: none of its markers verify. */
+    const footnoteFlagged = (c: Citation) =>
+      (c.markers ?? []).length === 0
+        ? c.health !== undefined && FLAGGED.has(c.health.state)
+        : c.markers!.some((m) => FLAGGED.has(m.health.state)) && !c.markers!.some((m) => m.health.state === "verified");
+
     /** The flagged markers, by key. */
     const flaggedMarkers = (citations: ReadonlyArray<Citation>) =>
       citations.flatMap((c) => (c.markers ?? []).flatMap((m) => (FLAGGED.has(m.health.state) ? [m.key] : [])));
@@ -275,7 +281,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
      * The analyst's review, changed since when a session or the disk changed the note, or a
      * marker became flagged on a recheck: one the version they reviewed had, with its source
      * reading as it did then. A marker or source the analyst added or changed since is their own
-     * edit, which keeps it. Marks from before markers were judged one by one list footnotes.
+     * edit, which keeps it. A mark from before markers were judged one by one lists footnotes, and
+     * is read as it was made: a footnote was flagged only when none of its markers verified.
      */
     const reviewOf = (mark: Mark | undefined, citations: ReadonlyArray<Citation>): NoteReview | undefined => {
       if (mark === undefined) return undefined;
@@ -285,7 +292,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         (c) =>
           mark.sources.get(c.id) === c.text &&
           !flaggedThen.has(c.id) &&
-          (c.markers ?? []).some((m) => FLAGGED.has(m.health.state) && mark.markers.has(m.key) && !flaggedThen.has(m.key)),
+          (mark.byMarker
+            ? (c.markers ?? []).some((m) => FLAGGED.has(m.health.state) && mark.markers.has(m.key) && !flaggedThen.has(m.key))
+            : footnoteFlagged(c)),
       );
       return {
         ...(device ? { device } : {}),
@@ -733,7 +742,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           store.markReview(dossierId, path, base, change, { _tag: "Analyst", device: stamp.deviceId }, {
             review: status,
             // What's flagged now was seen when marking: only citations flagged after this say "changed since".
-            ...(status === "reviewed" ? { flagged: flaggedMarkers(citations) } : {}),
+            ...(status === "reviewed" ? { flagged: flaggedMarkers(citations), byMarker: true } : {}),
             at: now(),
             ...(stamp.requestId ? { requestId: stamp.requestId } : {}),
           });
