@@ -1,3 +1,4 @@
+import { describeLocator, locatorOf, quoteOf } from "@capinaut/contracts";
 import type { AuthorshipRange, Citation, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
 
 // How a note reads: margin marks from the change record, and short labels
@@ -42,12 +43,17 @@ export interface SourceLabel {
   readonly detail?: string;
 }
 
-/** `Q3 2026 interim report` / `p. 4 · “Revenue”`, from a footnote's source block. */
+/** `Q3 2026 interim report` / `p. 4 · “Revenue”`, from a footnote's source block, read as the check and the viewer read it. */
 export const sourceLabel = (citation: Citation): SourceLabel => {
   const f = citation.fields;
   switch (citation.kind) {
     case "provider": {
-      const parts = [f["page"] && f["page"] !== "n/a" ? `p. ${f["page"]}` : f["locator"], f["period"], f["quote"] ? `“${f["quote"]}”` : undefined];
+      const fields = new Map(Object.entries(f));
+      const locator = locatorOf(fields);
+      // Only a page, table or section says where in a margin; a chunk id doesn't.
+      const where = locator?.["page"] ?? locator?.["table"] ?? locator?.["section"];
+      const quote = quoteOf(fields);
+      const parts = [where !== undefined ? describeLocator(locator) : undefined, f["period"], quote ? `“${quote}”` : undefined];
       const detail = parts.filter((p): p is string => p !== undefined && p !== "").join(" · ");
       return { title: f["title"] ?? f["doc"] ?? f["provider"]!, ...(detail ? { detail } : {}) };
     }
