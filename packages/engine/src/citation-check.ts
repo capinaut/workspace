@@ -331,13 +331,14 @@ const readAlike = (a: Reading, b: Reading) =>
 /**
  * Whether a written number is within a range `low–high`, its ends read the same way, in any
  * of the usual reporting scales; scaled down to round to zero at the range's decimals, it isn't.
+ * A reading whose low end is above its high end isn't the range: in `900–1,200`, `1,200` isn't 1.2.
  */
 const withinRange = (low: string, high: string, token: string): boolean =>
   readingsOf(token).some((v) =>
     readingsOf(low).some((a) =>
       readingsOf(high).some((b) => {
-        if (!readAlike(a, b)) return false;
-        const [min, max] = [Math.min(a.value, b.value), Math.max(a.value, b.value)];
+        if (!readAlike(a, b) || a.value > b.value) return false;
+        const [min, max] = [a.value, b.value];
         if (v.value === 0) return min <= 0 && 0 <= max;
         const zero = 0.5 * 10 ** -Math.max(a.decimals, b.decimals);
         return SCALES.some((scale) => {

@@ -102,6 +102,20 @@ export const marksInOrder = (text: string, citations: ReadonlyArray<Citation>): 
 export const openedIndex = (order: ReadonlyArray<MarkInText>, citationId: string, key: string | undefined): number =>
   order.findIndex((m) => m.citation.id === citationId && (key === undefined || m.key === key));
 
+/**
+ * The health the viewer shows for the opened footnote `citation`: the opened
+ * mark's own, by its key. A key no mark has now (its passage changed since it
+ * was opened) is checking, as the Host reads it, for a footnote health counts;
+ * the footnote's other marks aren't its own. Opened with no key (from Sources),
+ * the footnote's own.
+ */
+export const openedHealth = (order: ReadonlyArray<MarkInText>, citation: Citation, key: string | undefined): CitationHealth | undefined => {
+  if (key === undefined) return citation.health;
+  const mark = order[openedIndex(order, citation.id, key)];
+  if (mark !== undefined) return mark.health;
+  return citation.health === undefined ? undefined : { state: "checking" };
+};
+
 /** The mark J (1) or K (-1) goes to from the opened one at `index`, wrapping; from none, the first or the last. */
 export const stepFrom = (length: number, index: number, delta: 1 | -1): number =>
   index < 0 ? (delta > 0 ? 0 : length - 1) : (index + delta + length) % length;

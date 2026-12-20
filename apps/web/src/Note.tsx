@@ -8,6 +8,7 @@ import {
   healthText,
   marginMark,
   marksInOrder,
+  openedHealth,
   openedIndex,
   parseViewerQuery,
   passageChange,
@@ -385,7 +386,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               dossierId={note.dossierId}
               notePath={note.path}
               target={target}
-              noteCitation={target.path === note.path ? openedCitation(note.citations, target, currentMark) : undefined}
+              noteCitation={target.path === note.path ? openedCitation(note.citations, order, target) : undefined}
               position={index >= 0 ? { index, total: order.length } : undefined}
               mode={mode}
               onBeside={tooNarrow ? undefined : beside}
@@ -635,10 +636,13 @@ const referenceOrdinal = (elementId: string, id: string) => {
   return suffix ? Number(suffix[1]) - 1 : 0;
 };
 
-/** The note's citation the viewer opened, with the opened marker's own health. */
-const openedCitation = (citations: ReadonlyArray<Citation>, target: ViewerTarget, mark: MarkInText | undefined) => {
+/** The note's citation the viewer opened, with the health it shows (`openedHealth`). */
+const openedCitation = (citations: ReadonlyArray<Citation>, order: ReadonlyArray<MarkInText>, target: ViewerTarget): Citation | undefined => {
   const citation = citations.find((c) => c.id === target.citationId);
-  return citation && mark?.citation === citation && mark.health ? { ...citation, health: mark.health } : citation;
+  if (citation === undefined) return undefined;
+  const { health: _health, ...rest } = citation;
+  const health = openedHealth(order, citation, target.marker);
+  return health === undefined ? rest : { ...rest, health };
 };
 
 function CitationMark({
