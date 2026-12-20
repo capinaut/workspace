@@ -16,7 +16,10 @@ export interface ChangeMessage {
   readonly restored?: string;
   /** The analyst marked the note reviewed, or set it back to draft (docs/ui/slice-2.md#4-mark-reviewed). */
   readonly review?: NoteStatus;
-  /** With `review: "reviewed"`: the citations that were flagged when the analyst marked it. */
+  /**
+   * With `review: "reviewed"`: the markers that were flagged when the analyst marked it, as
+   * `<footnote>@<figures>`; marks from before markers were judged one by one list footnotes.
+   */
   readonly flagged?: ReadonlyArray<string>;
   /** With `review: "reviewed"`: the version the analyst saw when marking (the file's heads then). */
   readonly seen?: ReadonlyArray<string>;

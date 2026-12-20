@@ -90,6 +90,24 @@ test("a citation not at its locator brings the page the figure is on", async () 
   await store.close();
 });
 
+test("in a document without pages, the found spot is a character range, and the viewer brings that passage", async () => {
+  const whole = `${"Lorem ipsum.\n\n".repeat(20)}Cloud revenue was 58,705.\n\n${"Dolor sit.\n\n".repeat(20)}`;
+  const unpaged: DocumentReader = {
+    read: async (_provider, _doc, locator) => {
+      if (locator === undefined) return { ok: true, text: whole };
+      if (locator["char_start"] !== undefined) return { ok: true, text: whole.slice(Number(locator["char_start"]), Number(locator["char_end"])) };
+      return { ok: true, text: "A chunk without it." };
+    },
+  };
+  const { store, viewer } = await setUp(unpaged);
+  store.writeFile("MICB", "notes/cloud.md", "Cloud 58,705.[^s1]\n\n[^s1]: provider=capinaut-sec; doc=d3; chunk_id=1b961de0-7331-443d-b16e-6cccf5e015b1; as_of=x\n", agent);
+  const view = as(await viewer.read("MICB", "notes/cloud.md", "s1"), "Document");
+  const at = whole.indexOf("Cloud revenue");
+  assert.deepEqual(view.citation.health?.found, { charStart: at, charEnd: at + "Cloud revenue was 58,705.".length });
+  assert.deepEqual({ text: view.found?.text, highlights: view.found?.highlights }, { text: "Cloud revenue was 58,705.", highlights: ["58,705"] });
+  await store.close();
+});
+
 test("a translation comes side by side, highlighted too", async () => {
   const { store, viewer } = await setUp(
     reader({ translation: { text: "<!-- PAGE:107 -->\nLoans from banks 33,784.", origin: { kind: "translated", method: "machine", fromLanguage: "bg", toLanguage: "en" } } }),

@@ -1,4 +1,4 @@
-import type { CalcInput, CalcView, Citation, CitationHealth, CitationView, DocumentPage } from "@capinaut/contracts";
+import type { CalcInput, CalcView, Citation, CitationView, DocumentPage } from "@capinaut/contracts";
 import {
   type CheckResult,
   type DocumentReader,
@@ -13,7 +13,7 @@ import {
   marksIn,
   pagesOf,
 } from "./citation-check.ts";
-import type { CitationHealthService } from "./citation-health.ts";
+import { type CitationHealthService, healthOf } from "./citation-health.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
@@ -43,13 +43,6 @@ const OPENING_CHARS = 20_000;
 const noProviders: DocumentReader = {
   read: async () => ({ ok: false, reason: "unreachable", message: "No Data Providers are set up on this Host." }),
 };
-
-const healthOf = (result: CheckResult): CitationHealth => ({
-  state: result.state,
-  detail: result.detail,
-  ...(result.suggestedPage !== undefined ? { suggestedPage: result.suggestedPage } : {}),
-  checkedAt: result.checkedAt,
-});
 
 const titleOf = (fields: Map<string, string> | undefined, fallback: string) =>
   fields?.get("title") ?? fields?.get("dataset") ?? fields?.get("doc") ?? fields?.get("url") ?? fallback;
@@ -182,12 +175,19 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
         pages = hit !== undefined ? [hit] : [{ ...pages[0]!, text: pages[0]!.text.slice(0, OPENING_CHARS), highlights: [] }];
       }
 
+      // Where the check found the figure: the passage Use this spot would cite.
       let found: DocumentPage | undefined;
-      const suggested = citation.health?.suggestedPage;
-      if (citation.health?.state === "toCheck" && suggested !== undefined) {
-        const elsewhere = await reader.read(provider, doc, { page: suggested });
+      const spot = citation.health?.state === "toCheck" ? citation.health.found : undefined;
+      const spotLocator: Record<string, number> | undefined =
+        spot?.page !== undefined
+          ? { page: spot.page }
+          : spot?.charStart !== undefined && spot.charEnd !== undefined
+            ? { char_start: spot.charStart, char_end: spot.charEnd }
+            : undefined;
+      if (spotLocator !== undefined) {
+        const elsewhere = await reader.read(provider, doc, spotLocator);
         if (elsewhere.ok) found = paired(elsewhere.text, elsewhere.translation?.text)[0];
-        if (found !== undefined && found.page === undefined) found = { ...found, page: suggested };
+        if (found !== undefined && found.page === undefined && spot?.page !== undefined) found = { ...found, page: spot.page };
       }
 
       const meta = there.document;

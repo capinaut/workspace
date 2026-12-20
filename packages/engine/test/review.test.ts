@@ -8,7 +8,7 @@ import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 import { NoteEditRefused, type NoteStatus, type SubscriptionEvent } from "@capinaut/contracts";
 import type { CheckResult } from "../src/citation-check.ts";
-import type { CitationHealthService } from "../src/citation-health.ts";
+import type { CitationHealthService, FootnoteResult } from "../src/citation-health.ts";
 import { openStore } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 import { fakeGateway } from "./fake-providers.ts";
@@ -25,7 +25,7 @@ const first = <A, E>(stream: Stream.Stream<SubscriptionEvent<A>, E>) => Effect.r
 
 /** Citation health the test sets by hand. */
 const fakeHealth = () => {
-  const byId = new Map<string, CheckResult>();
+  const byId = new Map<string, FootnoteResult>();
   const listeners = new Set<() => void>();
   const service: CitationHealthService = {
     results: (_dossierId, p) => (p === path ? { checking: false, byId } : undefined),
@@ -36,9 +36,14 @@ const fakeHealth = () => {
     idle: async () => {},
     close: () => {},
   };
-  const set = (states: Record<string, CheckResult["state"]>) => {
+  /** A footnote's state, or each of its markers' (the footnote then has the worst). */
+  const set = (states: Record<string, CheckResult["state"] | ReadonlyArray<CheckResult["state"]>>) => {
     byId.clear();
-    for (const [id, state] of Object.entries(states)) byId.set(id, { state, detail: "", checkedAt: "2026-12-08T10:00:00.000Z" });
+    const result = (state: CheckResult["state"]): CheckResult => ({ state, detail: "", checkedAt: "2026-12-08T10:00:00.000Z" });
+    for (const [id, state] of Object.entries(states)) {
+      if (typeof state === "string") byId.set(id, result(state));
+      else byId.set(id, { ...result(state.includes("broken") ? "broken" : state.includes("toCheck") ? "toCheck" : "verified"), markers: state.map(result) });
+    }
     for (const listener of listeners) listener();
   };
   set({ s1: "verified", s2: "verified" });
@@ -291,5 +296,26 @@ test("a citation the analyst added or changed since, once flagged, keeps the rev
   health.set({ s1: "broken", s2: "toCheck", s3: "toCheck" });
   assert.equal((await view()).review?.changedSince, true);
   assert.match(store.fileText("EXB", path)!, /page=51/);
+  await store.close();
+});
+
+test("health is per marker: another marker of a flagged footnote, flagged on a recheck, says changed since; one the analyst added doesn't", async () => {
+  const { store, health, mark, edit, view } = await setUp();
+  // Two markers on s1 when marked; the second is flagged.
+  await edit("78% of MICB[^s1].", " Its stake is worth 1,234[^s1].");
+  health.set({ s1: ["verified", "broken"], s2: "verified" });
+  await mark("reviewed");
+  assert.equal((await view()).review?.changedSince, false);
+
+  // The analyst adds a third marker on s1, which the check flags: their own edit.
+  await edit("worth 1,234[^s1].", " Bought at 5,678[^s1].");
+  health.set({ s1: ["verified", "broken", "toCheck"], s2: "verified" });
+  assert.equal((await view()).review?.changedSince, false);
+
+  // A recheck flags the first marker, which they reviewed unflagged.
+  health.set({ s1: ["toCheck", "broken", "toCheck"], s2: "verified" });
+  assert.equal((await view()).review?.changedSince, true);
+  await mark("reviewed");
+  assert.equal((await view()).review?.changedSince, false);
   await store.close();
 });

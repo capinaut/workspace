@@ -280,9 +280,12 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
         if (record["data-footnote-ref"] !== undefined || record["dataFootnoteRef"] !== undefined) {
           const id = decodeURIComponent((href ?? "").replace(/^#user-content-fn-/, "")).toLowerCase();
           const citation = citations.get(id);
+          // The n-th reference to a footnote is `…fnref-<id>-<n>` (the first has no suffix): that marker's own health.
+          const ordinal = Number(/-(\d+)$/.exec(String(record["id"] ?? "").slice(`user-content-fnref-${id}`.length))?.[1] ?? 1) - 1;
+          const marker = citation?.markers?.[ordinal];
           return (
             <CitationMark
-              citation={citation}
+              citation={citation && marker ? { ...citation, health: marker.health } : citation}
               label={String(children)}
               active={citation !== undefined && current === citation.id}
               onShow={() => citation && open({ path: note.path, citationId: citation.id })}
@@ -682,24 +685,26 @@ function Sources({
   );
 }
 
-const stateLabel: Record<CitationHealth["state"], string> = {
+const stateLabels: Record<CitationHealth["state"], string> = {
   checking: "checking…",
   verified: `${healthTokens.verified.symbol} verified`,
   toCheck: `${healthTokens.toCheck.symbol} not at this locator`,
   broken: `${healthTokens.broken.symbol} not found`,
   couldntCheck: "couldn’t check",
 };
+const stateLabel = (health: CitationHealth) =>
+  health.mismatch !== undefined ? `${healthTokens.broken.symbol} doesn’t match its calc` : stateLabels[health.state];
 
-const healthText = (health: CitationHealth) => [stateLabel[health.state], health.detail].filter(Boolean).join(": ");
+const healthText = (health: CitationHealth) => [stateLabel(health), health.detail].filter(Boolean).join(": ");
 
 function HealthNote({ health }: { health: CitationHealth }) {
   const color =
     health.state === "toCheck" ? "text-to-check" : health.state === "broken" ? "text-broken" : "text-muted";
   return (
     <span className={`mt-0.5 block text-[11.5px] ${color}`}>
-      {stateLabel[health.state]}
+      {stateLabel(health)}
       {health.detail && health.state !== "verified" && <span className="text-muted"> · {health.detail}</span>}
-      {health.suggestedPage !== undefined && <span className="text-to-check"> → p. {health.suggestedPage}</span>}
+      {health.found?.page !== undefined && <span className="text-to-check"> → p. {health.found.page}</span>}
     </span>
   );
 }
