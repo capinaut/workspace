@@ -430,6 +430,12 @@ test("a range's two ends are read the same way: not one end with a comma as deci
   assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c3"]), ["c1 ≠ 1,200–1,300", "c2 verified", "c3 verified"]);
 });
 
+test("a range whose low end would read above its high end isn't a range: 900–1,200 isn't 1.2 to 900", async () => {
+  const file = calcFileOf(["| c1 | Revenue | 1 | 50 | EUR m |", "| c2 | Revenue | 1 | 1,000 | EUR m |"]);
+  const lines = ["Revenue was EUR 900–1,200m.[^c1]", "Revenue was EUR 900–1,200m.[^c2]"];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2"]), ["c1 ≠ 900–1,200", "c2 verified"]);
+});
+
 test("in running text, the other numbers a calc mark covers are those of its own clause, or of the stretch it shares with marks stacked after it", async () => {
   const file = calcFileOf(["| c1 | Before | 1 | 100 | EUR m |", "| c2 | Total | 1 | 65,608 | EUR k |", "| c3 | Net | 1 | 57,548 | EUR k |", "| c4 | PPNR | 1 | 880.7 | MDL m |"]);
   const lines = [
