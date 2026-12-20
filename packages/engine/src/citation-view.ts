@@ -144,16 +144,16 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       const doc = fields.get("doc")!;
       const quote = fields.get("x_quote") ?? fields.get("quote");
       const locator = locatorOf(fields);
-      const there = await reader.read(provider, doc, locator);
-      if (!there.ok) {
+      const atLocator = await reader.read(provider, doc, locator);
+      if (!atLocator.ok) {
         return {
           _tag: "Unavailable",
           citation,
-          reason: there.reason === "not-found" ? "notFound" : "unreachable",
+          reason: atLocator.reason === "not-found" ? "notFound" : "unreachable",
           message:
-            there.reason === "not-found"
+            atLocator.reason === "not-found"
               ? `${provider} doesn’t know this document.`
-              : `Couldn’t reach ${provider}, and the Host keeps no copy of document text: ${there.message}`,
+              : `Couldn’t reach ${provider}, and the Host keeps no copy of document text: ${atLocator.message}`,
         };
       }
 
@@ -184,7 +184,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       };
 
       // With no locator the reader returns the whole document: show the page with the figure, or the opening.
-      let pages = paired(there.text, there.translation?.text);
+      let pages = paired(atLocator.text, atLocator.translation?.text);
       if (locator === undefined) {
         const hit = pages.find((p) => p.highlights.length > 0);
         pages = hit !== undefined ? [hit] : [{ ...pages[0]!, text: pages[0]!.text.slice(0, OPENING_CHARS), highlights: [] }];
@@ -205,7 +205,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
         if (found !== undefined && found.page === undefined && spot?.page !== undefined) found = { ...found, page: spot.page };
       }
 
-      const meta = there.document;
+      const meta = atLocator.document;
       return {
         _tag: "Document",
         citation,
@@ -215,9 +215,9 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
         where: describeLocator(locator),
         ...(meta?.url ?? url ? { url: meta?.url ?? url } : {}),
         ...(meta?.language ? { language: meta.language } : {}),
-        ...(there.origin ? { origin: there.origin } : {}),
-        ...(there.translation?.origin ? { translationOrigin: there.translation.origin } : {}),
-        ...(there.asOf ?? fields.get("as_of") ? { asOf: there.asOf ?? fields.get("as_of") } : {}),
+        ...(atLocator.origin ? { origin: atLocator.origin } : {}),
+        ...(atLocator.translation?.origin ? { translationOrigin: atLocator.translation.origin } : {}),
+        ...(atLocator.asOf ?? fields.get("as_of") ? { asOf: atLocator.asOf ?? fields.get("as_of") } : {}),
         pages,
         ...(found ? { found } : {}),
       };
@@ -240,8 +240,8 @@ const calcView = (store: Store, dossierId: string, path: string, rowId: string):
     if (input === undefined) return undefined;
     const [, label = id, value = "", unit, period, source = ""] = input.cells;
     if (input.kind === "calc") {
-      const [, what = id, formula = "", result = "", calcUnit] = input.cells;
-      return { id, kind: "calc", label: what, value: result, ...optional("unit", calcUnit), formula, sources: [], assumption: false };
+      const [, calcLabel = id, formula = "", result = "", calcUnit] = input.cells;
+      return { id, kind: "calc", label: calcLabel, value: result, ...optional("unit", calcUnit), formula, sources: [], assumption: false };
     }
     return {
       id,

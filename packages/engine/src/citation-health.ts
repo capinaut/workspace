@@ -99,13 +99,13 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
 
   /** A note's version for checking: its own, plus every calc file in its Dossier. */
   const versionOf = (dossierId: string, path: string) => {
-    const own = store.fileVersion(dossierId, path);
-    if (own === undefined) return undefined;
+    const noteVersion = store.fileVersion(dossierId, path);
+    if (noteVersion === undefined) return undefined;
     const calcs = store
       .files(dossierId)
       .filter((p) => p.startsWith("calcs/"))
       .map((p) => `${p}@${store.fileVersion(dossierId, p)}`);
-    return [`checks@${CHECKS_VERSION}`, own, ...calcs].join("|");
+    return [`checks@${CHECKS_VERSION}`, noteVersion, ...calcs].join("|");
   };
 
   const queue: Array<{ key: string; dossierId: string; path: string; version: string }> = [];
