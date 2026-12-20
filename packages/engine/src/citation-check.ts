@@ -231,6 +231,9 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
       }
       const passage = withoutMarkers(/^\s*\|/.test(line) ? line : stretch).replace(/\s+/g, " ").trim();
       const hash = createHash("sha256").update(passage).digest("hex").slice(0, 16);
+      // Identical passages of one footnote are numbered in order (`.n`), so another inserted above shifts them.
+      // That's accepted: the same passage citing the same footnote is the same claim, and with no ids in the
+      // Markdown, order is all that tells exact duplicates apart.
       const repeat = repeats.get(hash) ?? 0;
       repeats.set(hash, repeat + 1);
       const key = `${id}#${hash}${repeat > 0 ? `.${repeat}` : ""}`;
