@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CitationView } from "@capinaut/contracts";
-import type { DocumentReader, ReadResult } from "../src/citation-check.ts";
+import { type DocumentReader, markersIn, type ReadResult } from "../src/citation-check.ts";
 import { makeCitationHealth } from "../src/citation-health.ts";
 import { makeCitationViewer } from "../src/citation-view.ts";
 import { openStore } from "../src/store.ts";
@@ -162,15 +162,14 @@ test("an opened marker shows its own health, figures and found spot, not its foo
     "[^s1]: provider=ceewire; doc=d1; page=107; as_of=2026-12-03",
     "",
   ].join("\n");
-  const first = text.indexOf("[^s1]");
-  const second = text.indexOf("[^s1]", first + 1);
+  const [first, second] = markersIn(text, "s1").map((m) => m.key);
   const { store, viewer } = await setUp();
   store.writeFile("MICB", "notes/two.md", text, agent);
-  const verified = as(await viewer.read("MICB", "notes/two.md", "s1", { at: first }), "Document");
+  const verified = as(await viewer.read("MICB", "notes/two.md", "s1", { marker: first }), "Document");
   assert.equal(verified.citation.health?.state, "verified");
   assert.deepEqual(verified.pages[0]!.highlights, ["33,784"]);
   assert.equal(verified.found, undefined);
-  const flagged = as(await viewer.read("MICB", "notes/two.md", "s1", { at: second }), "Document");
+  const flagged = as(await viewer.read("MICB", "notes/two.md", "s1", { marker: second }), "Document");
   assert.equal(flagged.citation.health?.state, "toCheck");
   assert.deepEqual(flagged.pages[0]!.highlights, [], "33,784 is the other marker's figure");
   assert.deepEqual({ page: flagged.found?.page, highlights: flagged.found?.highlights }, { page: 152, highlights: ["33,142"] });
@@ -186,7 +185,7 @@ test("with the note's stored check, an opened marker shows that marker's result"
   const health = makeCitationHealth({ store, reader: reader(), dataDir: mkdtempSync(join(tmpdir(), "capinaut-health-")), now });
   await health.idle();
   const viewer = makeCitationViewer({ store, reader: reader(), health, now });
-  const verified = as(await viewer.read("MICB", "notes/two.md", "s1", { at: text.indexOf("[^s1]") }), "Document");
+  const verified = as(await viewer.read("MICB", "notes/two.md", "s1", { marker: markersIn(text, "s1")[0]!.key }), "Document");
   assert.equal(verified.citation.health?.state, "verified", "the footnote's worst is toCheck; this marker is verified");
   assert.equal(verified.found, undefined);
   health.close();
@@ -197,10 +196,69 @@ test("an opened calc marker whose figure differs from the calc says so; the othe
   const text = "Debt was 34,784.[^c1] Later debt was 36,000.[^c1]\n\n[^c1]: calc=calcs/debt.md#c1\n";
   const { store, viewer } = await setUp();
   store.writeFile("MICB", "notes/calc.md", text, agent);
-  const first = text.indexOf("[^c1]");
-  const matching = as(await viewer.read("MICB", "notes/calc.md", "c1", { at: first }), "Calc");
+  const [first, second] = markersIn(text, "c1").map((m) => m.key);
+  const matching = as(await viewer.read("MICB", "notes/calc.md", "c1", { marker: first }), "Calc");
   assert.equal(matching.citation.health?.state, "verified");
-  const differing = as(await viewer.read("MICB", "notes/calc.md", "c1", { at: text.indexOf("[^c1]", first + 1) }), "Calc");
+  const differing = as(await viewer.read("MICB", "notes/calc.md", "c1", { marker: second }), "Calc");
   assert.deepEqual(differing.citation.health?.mismatch, { figure: "36,000", result: "34,784", unit: "EUR k" });
+  await store.close();
+});
+
+test("an opened marker is found by its key after ⇧R or a session's write above it, with its stored result while the recheck runs", async () => {
+  const text = (status: string, above = "") =>
+    `---\nkind: note\nstatus: ${status}\n---\n\n# Debt\n\n${above}Bank loans were 33,784.[^s1] Floating was 33,142.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=2026-12-03\n`;
+  const store = await openStore(mkdtempSync(join(tmpdir(), "capinaut-view-")));
+  store.createDossier({ id: "MICB", name: "MICB", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, { deviceId: "d" });
+  store.writeFile("MICB", "notes/two.md", text("draft"), agent);
+  const now = () => new Date("2026-12-08T20:00:00Z");
+  // The check's reads wait at a gate, so a recheck is still running while the viewer reads.
+  let release = () => {};
+  let gate = Promise.resolve();
+  const close = () => {
+    gate = new Promise((resolve) => (release = resolve));
+  };
+  let waiting = 0;
+  const gated: DocumentReader = {
+    read: async (...args) => {
+      waiting += 1;
+      await gate;
+      waiting -= 1;
+      return reader().read(...args);
+    },
+  };
+  const health = makeCitationHealth({ store, reader: gated, dataDir: mkdtempSync(join(tmpdir(), "capinaut-health-")), now });
+  await health.idle();
+  const rechecking = async () => {
+    for (let i = 0; i < 100 && waiting === 0; i++) await new Promise((r) => setTimeout(r, 1));
+    assert.ok(waiting > 0);
+  };
+  const viewer = makeCitationViewer({ store, reader: reader(), health, now });
+  const flagged = markersIn(text("draft"), "s1")[1]!.key;
+  const open = async () => as(await viewer.read("MICB", "notes/two.md", "s1", { marker: flagged }), "Document");
+  assert.equal((await open()).citation.health?.state, "toCheck");
+
+  // ⇧R: the status line grows; the recheck it starts hasn't run.
+  close();
+  store.writeFile("MICB", "notes/two.md", text("reviewed"), agent);
+  await rechecking();
+  const afterReview = await open();
+  assert.deepEqual([afterReview.citation.health?.state, afterReview.found?.page], ["toCheck", 152]);
+  release();
+  await health.idle();
+
+  // A session writes a paragraph above the open marker.
+  close();
+  store.writeFile("MICB", "notes/two.md", text("reviewed", "Bonds were 42,604.[^s1]\n\n"), agent);
+  await rechecking();
+  const afterWrite = await open();
+  assert.deepEqual([afterWrite.citation.health?.state, afterWrite.found?.page], ["toCheck", 152]);
+  // The new marker has no result yet: it's checking, not another marker's state.
+  const added = markersIn(text("reviewed", "Bonds were 42,604.[^s1]\n\n"), "s1")[0]!.key;
+  const fresh = as(await viewer.read("MICB", "notes/two.md", "s1", { marker: added }), "Document");
+  assert.equal(fresh.citation.health?.state, "checking");
+  assert.deepEqual(fresh.pages[0]!.highlights, ["42,604"]);
+  release();
+  await health.idle();
+  health.close();
   await store.close();
 });

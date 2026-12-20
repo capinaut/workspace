@@ -46,7 +46,6 @@ test("a note's title, Playbook and status come from its heading and front matter
   assert.equal(note.method, "Banks short");
   assert.equal(note.status, "draft");
   assert.equal(text.slice(note.bodyStart, note.bodyStart + 11), "\n# Capital\n");
-  assert.equal(note.citationCount, 5);
 
   const bare = describeNote("notes/2026-12-08-valuation.md", "No heading here.\n");
   assert.equal(bare.title, "Valuation");

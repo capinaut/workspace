@@ -1,4 +1,5 @@
-import { type CalcMismatch, describeLocator, type FootnoteRef, type FoundSpot, locatorOf } from "@capinaut/contracts";
+import { createHash } from "node:crypto";
+import { type CalcMismatch, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, quoteOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 
@@ -109,13 +110,21 @@ const withoutMarkers = (text: string) => text.replace(marker, " ");
 export interface Marker {
   /** Where `[^id]` starts in the text (UTF-16 offset). */
   readonly at: number;
+  /**
+   * Its identity across edits elsewhere in the text: `<footnote>#<hash of
+   * its passage>`, and `.n` for the n-th repeat of that passage. Its check
+   * result and the review mark name it by this.
+   */
+  readonly key: string;
   readonly figures: ReadonlyArray<string>;
   /**
    * What a calc's result is compared with. In a table cell, every number in
    * the mark's own stretch of the cell (since the previous mark), small ones
    * too, but not dates or years; never the row's. In running text, only when
    * a number or range (`a–b`) is attached to the mark, and not said loosely:
-   * then every number in its stretch, the attached one last.
+   * then every number in the attached one's clause (since the last `;` or
+   * sentence end), the attached one last; in the whole stretch when another
+   * mark is stacked right after it, as the marks share it.
    */
   readonly values: ReadonlyArray<string>;
   /**
@@ -129,9 +138,18 @@ export interface Marker {
 /** What may stand between a number and the mark it's attached to: a unit or scale, `%`, closing marks, "(computed)". */
 const TAIL = /(?:\s+|[%*_)\]"'”’.,;:]+|\((?:computed|reported|estimated?|est\.?)\)|(?<=\d\s?)(?:k|m|bn|mn|x)\b)+$/iu;
 /** A number said loosely ("more than 50%") isn't a claim of equality. */
-const QUALIFIED = /(?:more than|less than|over|above|below|under|at least|at most|about|around|nearly|almost|roughly|approximately|up to|some|c\.|~|>|<)\s*(?:[A-Z]{3}\s*|[$€£]\s*)?$/i;
+const QUALIFIED =
+  /(?:\b(?:more than|less than|over|above|below|under|at least|at most|about|around|nearly|almost|roughly|approximately|up to|some|c\.)|~|>|<)\s*(?:[A-Z]{3}\s*|[$€£]\s*)?$/i;
+/**
+ * Where a clause ends in running text: `;`, or a sentence's end (`.`, `!`, `?`
+ * before a capital or a parenthesis), but not an abbreviation's dot ("vs.", "c.").
+ */
+const CLAUSE_END = /;\s|(?<!\b(?:vs|cf|ca|approx|incl|excl|e\.g|i\.e|no|pp?|c|est))[.!?]["”’')\]]*\s+(?=[A-Z(])/g;
 const ATTACHED_RANGE = new RegExp(`(${NUMBER.source})\\s*%?\\s*(?:–|-|to)\\s*(${NUMBER.source})$`, "u");
 const ATTACHED = new RegExp(`(${NUMBER.source})$`, "u");
+
+/** A stretch up to the number attached to its mark: dates blanked, its tail (unit, `%`, closing marks) taken off. */
+const headOf = (stretch: string) => withoutDates(stretch).replace(TAIL, "");
 
 /**
  * The number a mark in running text is attached to ("EUR 119.18m.[^c5]",
@@ -140,13 +158,20 @@ const ATTACHED = new RegExp(`(${NUMBER.source})$`, "u");
  * number is said loosely.
  */
 const attachedValues = (stretch: string): Array<string> => {
-  const head = withoutDates(stretch).replace(TAIL, "");
+  const head = headOf(stretch);
   const range = ATTACHED_RANGE.exec(head);
   const single = ATTACHED.exec(head);
   const isRange = range !== null && !isYear(range[1]!) && !isYear(range[2]!);
   const found = isRange ? range : single;
   if (found === null || (!isRange && isYear(found[1]!)) || QUALIFIED.test(head.slice(0, found.index))) return [];
   return [isRange ? `${range![1]}–${range![2]}` : found[1]!];
+};
+
+/** The clause of a stretch the number attached to its mark is in: from the last clause end before that number. */
+const clauseOf = (stretch: string): string => {
+  const ends = [...headOf(stretch).matchAll(CLAUSE_END)];
+  const last = ends.at(-1);
+  return last === undefined ? stretch : stretch.slice(last.index + last[0].length);
 };
 
 /** Every number in a text, however short, but not a date or a year. */
@@ -160,10 +185,12 @@ const valuesIn = (text: string): Array<string> =>
  * vouches for: in running text, those between the previous mark (or the line
  * start) and this one; in a table, those in its cell, or when the cell has
  * none (a "reported[^s1]" column) those in the row's cells that carry no mark
- * of their own. Definition lines aren't searched.
+ * of their own. Definition lines, and marks in code, aren't searched.
  */
 export const markersIn = (text: string, id: string): Array<Marker> => {
   const found: Array<Marker> = [];
+  const inCode = codeAt(text);
+  const repeats = new Map<string, number>();
   const needle = `[^${id}]`;
   let lineStart = 0;
   for (const line of text.split(/\n/)) {
@@ -171,7 +198,9 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
     lineStart += line.length + 1;
     if (definition.test(line.replace(/\r$/, ""))) continue;
     let at = line.indexOf(needle);
-    while (at >= 0) {
+    for (; at >= 0; at = line.indexOf(needle, at + needle.length)) {
+      // A mark in code isn't a reference, as the note's renderer has it.
+      if (inCode(start + at)) continue;
       const before = line.slice(0, at);
       let figures: Array<string>;
       /** The mark's own stretch: since the previous mark, or the line (in a table, the cell) start. */
@@ -188,13 +217,19 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
       } else {
         stretch = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);
         figures = numbersIn(withoutMarkers(stretch));
-        // Compared only when a number is attached to the mark; then any number in its stretch may be the result.
+        // Compared only when a number is attached to the mark; then any number in its clause may be the result
+        // ("MDL 880.7m vs MDL 816.2m, +7.9%"), or in its whole stretch when marks stacked after it share that.
         const attached = attachedValues(stretch);
-        values = attached.length === 0 ? [] : [...valuesIn(stretch).filter((v) => !attached.includes(v)), ...attached];
+        const stacked = line.startsWith("[^", at + needle.length);
+        const covered = stacked ? stretch : clauseOf(stretch);
+        values = attached.length === 0 ? [] : [...valuesIn(covered).filter((v) => !attached.includes(v)), ...attached];
       }
       const passage = withoutMarkers(/^\s*\|/.test(line) ? line : stretch).replace(/\s+/g, " ").trim();
-      found.push({ at: start + at, figures: unique(figures), values: unique(values), passage });
-      at = line.indexOf(needle, at + needle.length);
+      const hash = createHash("sha256").update(passage).digest("hex").slice(0, 16);
+      const repeat = repeats.get(hash) ?? 0;
+      repeats.set(hash, repeat + 1);
+      const key = `${id}#${hash}${repeat > 0 ? `.${repeat}` : ""}`;
+      found.push({ at: start + at, key, figures: unique(figures), values: unique(values), passage });
     }
   }
   return found;
@@ -259,17 +294,39 @@ const sameValue = (figure: string, token: string): boolean => {
   const needles = readingsOf(figure);
   return readingsOf(token).some((page) =>
     needles.some((needle) =>
-      SCALES.some((scale) => {
-        const scaled = page.value * scale;
-        const slack = Math.max(0.5 * 10 ** -needle.decimals, 0.5 * 10 ** -page.decimals * scale) * (1 + 1e-9);
-        return Math.abs(Math.abs(scaled) - Math.abs(needle.value)) <= slack;
-      }),
+      // A zero is only a zero: no scale makes it another number, or another number round to it.
+      needle.value === 0 || page.value === 0
+        ? needle.value === page.value
+        : SCALES.some((scale) => {
+            const scaled = page.value * scale;
+            const slack = Math.max(0.5 * 10 ** -needle.decimals, 0.5 * 10 ** -page.decimals * scale) * (1 + 1e-9);
+            return Math.abs(Math.abs(scaled) - Math.abs(needle.value)) <= slack;
+          }),
     ),
   );
 };
+
 /**
- * A text read loosely (lower case; spacing and punctuation one space), with
- * where each of its characters came from in the text.
+ * Whether a written number is within a range `low–high`, in any of the usual reporting
+ * scales; scaled down to round to zero at the range's decimals, it isn't.
+ */
+const withinRange = (low: string, high: string, token: string): boolean =>
+  readingsOf(token).some((v) =>
+    readingsOf(low).some((a) =>
+      readingsOf(high).some((b) => {
+        const [min, max] = [Math.min(a.value, b.value), Math.max(a.value, b.value)];
+        if (v.value === 0) return min <= 0 && 0 <= max;
+        const zero = 0.5 * 10 ** -Math.max(a.decimals, b.decimals);
+        return SCALES.some((scale) => {
+          const scaled = Math.abs(v.value) * scale;
+          return scaled >= zero && min <= scaled && scaled <= max;
+        });
+      }),
+    ),
+  );
+/**
+ * A text read loosely (lower case; combining marks dropped; spacing and
+ * punctuation one space), with where each of its UTF-16 units came from in the text.
  */
 const looseWithOffsets = (text: string): { readonly loose: string; readonly from: ReadonlyArray<number> } => {
   let loose = "";
@@ -277,11 +334,13 @@ const looseWithOffsets = (text: string): { readonly loose: string; readonly from
   let offset = 0;
   for (const char of text) {
     const lower = char.toLowerCase();
-    // Lower-casing can add a mark (İ → i̇): each of its characters is read on its own.
+    // Lower-casing can add a mark (İ → i̇): each of its characters is read on its own, and marks are dropped.
     for (const part of lower) {
+      if (/\p{M}/u.test(part)) continue;
       if (/[\p{L}\p{N}]/u.test(part)) {
         loose += part;
-        from.push(offset);
+        // A character outside the BMP is two UTF-16 units: one entry each.
+        for (let unit = 0; unit < part.length; unit++) from.push(offset);
       } else if (loose !== "" && !loose.endsWith(" ")) {
         loose += " ";
         from.push(offset);
@@ -304,7 +363,10 @@ const placeQuote = (text: string, quote: string): { from: number; to: number } |
   const at = haystack.loose.indexOf(needle);
   if (at < 0) return undefined;
   const last = haystack.from[at + needle.length - 1]!;
-  return { from: haystack.from[at]!, to: last + String.fromCodePoint(text.codePointAt(last)!).length };
+  let to = last + String.fromCodePoint(text.codePointAt(last)!).length;
+  // The marks on its last letter are part of it.
+  while (to < text.length && /\p{M}/u.test(String.fromCodePoint(text.codePointAt(to)!))) to += String.fromCodePoint(text.codePointAt(to)!).length;
+  return { from: haystack.from[at]!, to };
 };
 
 /**
@@ -418,7 +480,7 @@ export const isDataset = (fields: Map<string, string>) => {
 
 const ORDER: Record<CheckState, number> = { verified: 0, couldntCheck: 1, toCheck: 2, broken: 3 };
 
-const worstOf = (results: ReadonlyArray<CheckResult>): CheckResult =>
+const worstOf = <R extends CheckResult>(results: ReadonlyArray<R>): R =>
   results.reduce((a, b) => (ORDER[b.state] > ORDER[a.state] ? b : a));
 
 export interface Checker {
@@ -476,7 +538,7 @@ export const makeChecker = (options: CheckOptions): Checker => {
     const where = describeLocator(locator);
     const atLocator = await read(provider, doc, locator);
     if (!atLocator.ok) return failed(provider, atLocator);
-    const quote = fields.get("x_quote") ?? fields.get("quote");
+    const quote = quoteOf(fields);
 
     if (quote === undefined && figures.length === 0) {
       return atLocator.text.trim() === ""
@@ -592,8 +654,7 @@ export const makeChecker = (options: CheckOptions): Checker => {
       const [low, high] = noted.split("–");
       if (high === undefined) return sameValue(noted, calcNumber);
       // A range: the result is within it, or at one end within rounding.
-      const [a, b, v] = [low!, high, calcNumber].map((t) => readingsOf(t)[0]!.value);
-      return sameValue(low!, calcNumber) || sameValue(high, calcNumber) || (Math.min(a!, b!) <= Math.abs(v!) && Math.abs(v!) <= Math.max(a!, b!));
+      return sameValue(low!, calcNumber) || sameValue(high, calcNumber) || withinRange(low!, high, calcNumber);
     };
     if (values.some((noted) => calcNumbers.some((calcNumber) => matches(noted, calcNumber)))) return undefined;
     const figure = values.at(-1)!;
@@ -607,10 +668,15 @@ export const makeChecker = (options: CheckOptions): Checker => {
   return { checkSource, checkCalc: (ref) => checkCalc(ref, new Set()), compareWithCalc };
 };
 
+/** A marker's check, with the marker it's for (`Marker.key`). */
+export interface MarkerCheck extends CheckResult {
+  readonly key: string;
+}
+
 /** A footnote's check: the worst of its markers, and each marker's own. */
 export interface FootnoteCheck extends CheckResult {
   /** Each marker's result, in the order they appear; empty when nothing in the text references it (then checked with no figure). */
-  readonly markers: ReadonlyArray<CheckResult>;
+  readonly markers: ReadonlyArray<MarkerCheck>;
 }
 
 export const checkNote = async (text: string, options: CheckOptions): Promise<Map<string, FootnoteCheck>> => {
@@ -645,8 +711,8 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
         return pending;
       };
       const marks = markersIn(text, id);
-      const markers = await Promise.all(marks.map((m) => judge(m.figures, m.values)));
-      const footnote = markers.length > 0 ? worstOf(markers) : await judge([], []);
+      const markers = await Promise.all(marks.map(async (m) => ({ ...(await judge(m.figures, m.values)), key: m.key })));
+      const { key: _key, ...footnote } = markers.length > 0 ? worstOf(markers) : { ...(await judge([], [])), key: "" };
       return [id, { ...footnote, markers }] as const;
     }),
   );

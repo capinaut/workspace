@@ -1,7 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
-import { healthHeading, healthLabel, healthLine, healthText, marginMark, nextReviewStatus, reviewLine, sourceLabel } from "../src/note-display.ts";
+import {
+  foundDivider,
+  healthHeading,
+  healthLabel,
+  healthLine,
+  healthText,
+  marginMark,
+  nextReviewStatus,
+  passageLabel,
+  reviewLine,
+  sourceLabel,
+} from "../src/note-display.ts";
 
 const agent = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" } as const;
 const analyst = { _tag: "Analyst", device: "laptop" } as const;
@@ -107,4 +118,13 @@ test("a citation's state is worded once for every Client: the mark, the sources,
   assert.equal(healthHeading({ state: "toCheck", found: { page: 152 } }), "? Not at the cited spot. Found on p. 152.");
   assert.equal(healthHeading({ state: "toCheck", found: { charStart: 1, charEnd: 9 } }), "? Not at the cited spot. Found elsewhere in the document.");
   assert.equal(healthHeading({ state: "couldntCheck" }), "Couldn’t check.");
+});
+
+test("the viewer says where it found a figure: on a page, or for a character range, elsewhere in the document, with that passage", () => {
+  assert.equal(foundDivider({ page: 152 }), "found on p. 152");
+  assert.equal(foundDivider({}), "found elsewhere in the document");
+  assert.equal(passageLabel({ page: 107 }, "cited"), "p. 107");
+  assert.equal(passageLabel({}, "cited"), "the cited text");
+  assert.equal(passageLabel({ page: 152 }, "found"), "p. 152");
+  assert.equal(passageLabel({}, "found"), "the passage where it was found");
 });

@@ -1,14 +1,21 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CitationHealth } from "@capinaut/contracts";
-import { checkNote, type CheckResult, type DocumentReader, type FootnoteCheck } from "./citation-check.ts";
+import { checkNote, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck } from "./citation-check.ts";
 import type { Store } from "./store.ts";
 
 /**
  * A footnote's result as kept: its check, or from checks before markers were
- * judged one by one, only the footnote's result, which then stands for each marker.
+ * judged one by one, only the footnote's result.
  */
-export type FootnoteResult = CheckResult & Partial<Pick<FootnoteCheck, "markers">>;
+export type FootnoteResult = CheckResult & { readonly markers?: ReadonlyArray<CheckResult & Partial<Pick<MarkerCheck, "key">>> };
+
+/**
+ * A marker's result (`Marker.key`), when the check judged that marker: none for a
+ * marker added, or whose passage changed, since, nor from a check before markers had keys.
+ */
+export const markerResult = (footnote: FootnoteResult | undefined, key: string): CheckResult | undefined =>
+  footnote?.markers?.find((m) => m.key === key);
 
 /** A check's result as Clients see it. */
 export const healthOf = (result: CheckResult): CitationHealth => ({
@@ -133,7 +140,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       const before = previous[id];
       byId[id] = {
         ...withLast(result, before),
-        markers: result.markers.map((marker, i) => withLast(marker, before?.markers?.[i] ?? before)),
+        markers: result.markers.map((marker) => ({ ...withLast(marker, markerResult(before, marker.key)), key: marker.key })),
       };
     }
     saved.set(key, { version, byId });

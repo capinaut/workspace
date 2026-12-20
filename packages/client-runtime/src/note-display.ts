@@ -1,5 +1,5 @@
 import { describeLocator, locatorOf, quoteOf } from "@capinaut/contracts";
-import type { AuthorshipRange, Citation, CitationHealth, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
+import type { AuthorshipRange, Citation, CitationHealth, DocumentPage, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
 import { health as healthTokens } from "@capinaut/tokens";
 
 // How a note reads: margin marks from the change record, and short labels
@@ -156,3 +156,11 @@ export const healthHeading = (health: CitationHealth): string => {
   }
   return health.state === "broken" ? `${healthTokens.broken.symbol} Not found in the document.` : "Couldn’t check.";
 };
+
+/** The viewer's divider before the found spot (`CitationView.found`): its page, or, for a character range, no page to name. */
+export const foundDivider = (found: Pick<DocumentPage, "page">): string =>
+  found.page !== undefined ? `found on p. ${found.page}` : "found elsewhere in the document";
+
+/** The label over a passage the viewer shows: its page, or what the passage is, the cited text or where the figure was found. */
+export const passageLabel = (passage: Pick<DocumentPage, "page">, kind: "cited" | "found"): string =>
+  passage.page !== undefined ? `p. ${passage.page}` : kind === "found" ? "the passage where it was found" : "the cited text";

@@ -94,8 +94,8 @@ export interface HostConnection {
     readonly path: string;
     readonly citationId: string;
     readonly figure?: string | undefined;
-    /** The marker opened (`MarkerHealth.at`): the view carries its own health and found spot. */
-    readonly at?: number | undefined;
+    /** The marker opened, by its key (`MarkerHealth.key`): the view carries its own health and found spot. */
+    readonly marker?: string | undefined;
   }) => Promise<Result<CitationView, DossierNotFound | NoteNotFound | CitationNotFound | Disconnected>>;
   readonly createDossier: (input: {
     readonly issuerId: string;
@@ -372,9 +372,9 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       Effect.runFork(Fiber.interrupt(fiber));
     },
     findCompany: (query) => read((client) => client["company.find"]({ query })),
-    readCitation: ({ dossierId, path, citationId, figure, at }) =>
+    readCitation: ({ dossierId, path, citationId, figure, marker }) =>
       read((client) =>
-        client["citation.read"]({ dossierId, path, citationId, ...(figure !== undefined ? { figure } : {}), ...(at !== undefined ? { at } : {}) }),
+        client["citation.read"]({ dossierId, path, citationId, ...(figure !== undefined ? { figure } : {}), ...(marker !== undefined ? { marker } : {}) }),
       ),
     createDossier: (input) =>
       command((client, payload) => client["dossier.create"](payload), {

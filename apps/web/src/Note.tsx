@@ -174,10 +174,17 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   // Each marker is opened, stepped through and flagged on its own.
   const order = useMemo(() => marksInOrder(note.text, note.citations), [note.text, note.citations]);
   const current = target === undefined ? undefined : (target.from ?? (target.path === note.path ? target.citationId : undefined));
-  const currentAt = target !== undefined && target.from === undefined && target.path === note.path ? target.at : undefined;
-  const index = current === undefined ? -1 : order.findIndex((m) => m.citation.id === current && (currentAt === undefined || m.at === currentAt));
+  // The opened marker by its key, which edits elsewhere in the note (⇧R's status line, a session's write) don't change.
+  const currentKey = target !== undefined && target.from === undefined && target.path === note.path ? target.marker : undefined;
+  const index =
+    current === undefined
+      ? -1
+      : order.findIndex((m) => m.citation.id === current && (currentKey === undefined || m.key === undefined || m.key === currentKey));
   const currentMark = order[index];
-  const openMarker = useCallback((mark: MarkInText) => open({ path: note.path, citationId: mark.citation.id, at: mark.at }), [open, note.path]);
+  const openMarker = useCallback(
+    (mark: MarkInText) => open({ path: note.path, citationId: mark.citation.id, ...(mark.key !== undefined ? { marker: mark.key } : {}) }),
+    [open, note.path],
+  );
   const step = useCallback(
     (delta: 1 | -1) => {
       if (order.length === 0) return;

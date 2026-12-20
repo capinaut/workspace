@@ -8,7 +8,7 @@ const note = "notes/2026-12-08-debt.md";
 test("each opened citation has its own URL, and a URL opens it again", () => {
   const cases = [
     { path: note, citationId: "s3" },
-    { path: note, citationId: "s3", at: 120 },
+    { path: note, citationId: "s3", marker: "s3#9f2c4e1a7b3d5c60.1" },
     { path: "calcs/2026-12-08-debt.md", citationId: "s1", figure: "33,784", from: "c1" },
     { path: "calcs/2026-12-08-debt.md", citationId: "#c2", from: "c1" },
   ];
@@ -37,20 +37,20 @@ const at = (mark: string, n = 0) => {
 const health = (state: "verified" | "toCheck" | "broken") => ({ state });
 const citations: Array<Citation> = [
   { id: "s1", number: 1, kind: "provider", fields: {}, text: "", health: health("toCheck"),
-    markers: [{ at: at("[^s1]"), health: health("verified") }, { at: at("[^s1]", 1), health: health("toCheck") }] },
-  { id: "s2", number: 2, kind: "provider", fields: {}, text: "", health: health("broken"), markers: [{ at: at("[^s2]"), health: health("broken") }] },
+    markers: [{ at: at("[^s1]"), key: "s1#a", health: health("verified") }, { at: at("[^s1]", 1), key: "s1#b", health: health("toCheck") }] },
+  { id: "s2", number: 2, kind: "provider", fields: {}, text: "", health: health("broken"), markers: [{ at: at("[^s2]"), key: "s2#a", health: health("broken") }] },
   { id: "a1", number: 3, kind: "analyst", fields: {}, text: "" },
   { id: "s9", number: 0, kind: "provider", fields: {}, text: "" },
 ];
 
 test("J/K and n of N step through the note's markers in reading order, each with its own health", () => {
   assert.deepEqual(
-    marksInOrder(text, citations).map((m) => [m.citation.id, m.at, m.ordinal, m.health?.state]),
+    marksInOrder(text, citations).map((m) => [m.citation.id, m.at, m.ordinal, m.key, m.health?.state]),
     [
-      ["s1", at("[^s1]"), 0, "verified"],
-      ["s2", at("[^s2]"), 0, "broken"],
-      ["s1", at("[^s1]", 1), 1, "toCheck"],
-      ["a1", at("[^a1]"), 0, undefined],
+      ["s1", at("[^s1]"), 0, "s1#a", "verified"],
+      ["s2", at("[^s2]"), 0, "s2#a", "broken"],
+      ["s1", at("[^s1]", 1), 1, "s1#b", "toCheck"],
+      ["a1", at("[^a1]"), 0, undefined, undefined],
     ],
   );
 });
@@ -113,4 +113,23 @@ test("what the note says is the paragraph, item or row with the mark, as plain t
   assert.equal(passageOf(body, "s4"), "Bank loans · 33,784 · 42,604");
   assert.equal(passageOf(body, "s9"), undefined);
   assert.equal(passageOf("Loans 33,784.[^s1]\n\nLeases 1,000.[^s1]\n", "s1", 1), "Leases 1,000.", "the n-th marker's passage");
+});
+
+test("a [^id] in a code span or block isn't a marker, as the note's renderer doesn't make it a reference", () => {
+  const code = [
+    "Write `[^s1]` after the figure.",
+    "",
+    "```",
+    "Loans 1.[^s1]",
+    "```",
+    "",
+    "Loans were 33,784.[^s1] Leases 1,000.[^s1]",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=107",
+  ].join("\n");
+  const s1: Citation = { id: "s1", number: 1, kind: "provider", fields: {}, text: "" };
+  const first = code.indexOf("[^s1] Leases");
+  const second = code.indexOf("[^s1]", first + 1);
+  assert.deepEqual(marksInOrder(code, [s1]).map((m) => [m.at, m.ordinal]), [[first, 0], [second, 1]]);
+  assert.equal(passageOf(code, "s1", 1), "Loans were 33,784. Leases 1,000.");
 });

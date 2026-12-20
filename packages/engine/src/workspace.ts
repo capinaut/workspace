@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import {
@@ -6,7 +6,6 @@ import {
   DossierNotFound,
   type DossierView,
   type Citation,
-  type MarkerHealth,
   CitationNotFound,
   type CitationView,
   type CitationHealth,
@@ -35,8 +34,8 @@ import {
 } from "@capinaut/contracts";
 import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
-import { markersIn } from "./citation-check.ts";
-import { type CitationHealthService, healthOf } from "./citation-health.ts";
+import { type Marker, markersIn } from "./citation-check.ts";
+import { type CitationHealthService, healthOf, markerResult } from "./citation-health.ts";
 import type { CitationViewer } from "./citation-view.ts";
 import type { NoteNotices } from "./note-notices.ts";
 import { countPassages, type FileVersion } from "./file-versions.ts";
@@ -90,7 +89,7 @@ export interface Workspace {
     readonly path: string;
     readonly citationId: string;
     readonly figure?: string | undefined;
-    readonly at?: number | undefined;
+    readonly marker?: string | undefined;
   }) => Effect.Effect<CitationView, DossierNotFound | NoteNotFound | CitationNotFound>;
   readonly editNote: (
     input: { readonly dossierId: string; readonly path: string; readonly base: ReadonlyArray<string>; readonly changes: ReadonlyArray<TextChange> },
@@ -154,34 +153,9 @@ const FLAGGED = new Set(["toCheck", "broken"]);
 const REVIEWABLE = /^notes\//;
 const noHealth = (): { -readonly [K in keyof HealthCounts]: number } => ({ verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 });
 
-/**
- * A marker as the review mark remembers it, so it's the same marker after edits elsewhere
- * move it: `<footnote>#<hash of its passage>`, and `.n` for the n-th repeat of that passage.
- * `legacy` is how marks from before read it (`<footnote>@<figures>`), which two markers with the
- * same figures shared.
- */
-interface MarkerIdentity {
-  readonly key: string;
-  readonly legacy: string;
-}
-
-/** Each counted footnote's markers in a text, by where each starts. */
-const markersOf = (text: string, citations: ReadonlyArray<Citation>) =>
-  new Map(
-    citations
-      .filter((c) => COUNTED.has(c.kind))
-      .map((c) => {
-        const repeats = new Map<string, number>();
-        const byAt = new Map<number, MarkerIdentity>();
-        for (const marker of markersIn(text, c.id)) {
-          const hash = createHash("sha256").update(marker.passage).digest("hex").slice(0, 16);
-          const repeat = repeats.get(hash) ?? 0;
-          repeats.set(hash, repeat + 1);
-          byAt.set(marker.at, { key: `${c.id}#${hash}${repeat > 0 ? `.${repeat}` : ""}`, legacy: `${c.id}@${marker.figures.join(";")}` });
-        }
-        return [c.id, byAt] as const;
-      }),
-  );
+/** Each counted footnote's markers in a text, in the order they appear, each with its key (`Marker.key`). */
+const markersOf = (text: string, citations: ReadonlyArray<Citation>): ReadonlyMap<string, ReadonlyArray<Marker>> =>
+  new Map(citations.filter((c) => COUNTED.has(c.kind)).map((c) => [c.id, markersIn(text, c.id)] as const));
 type Markers = ReturnType<typeof markersOf>;
 
 /**
@@ -233,6 +207,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       const cached = described.get(key);
       if (cached?.version === version) return cached;
       const description = describeNote(path, text);
+      const markers = markersOf(text, description.citations);
       const history = store.fileHistory(dossierId, path);
       const summary: Omit<NoteSummary, "health" | "review"> = {
         path,
@@ -242,7 +217,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         writtenBy: history[0]?.author ?? { _tag: "Disk" },
         writtenAt: history[0]?.at ?? new Date(0).toISOString(),
         updatedAt: history.at(-1)?.at ?? new Date(0).toISOString(),
-        citationCount: description.citationCount,
+        // The markers health counts, so the Evidence tab and the Dossier's counts agree.
+        citationCount: [...markers.values()].reduce((n, m) => n + m.length, 0),
       };
       // The analyst's mark counts while the note still says reviewed: a change on disk that set it to draft has
       // undone it (a session's write keeps the status the analyst set: analyst-guard.ts).
@@ -254,18 +230,18 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           ? {
               ...last,
               sources: new Map(reviewed.map((c) => [c.id, c.text])),
-              markers: new Set([...markersOf(reviewedText, reviewed).values()].flatMap((byAt) => [...byAt.values()].map((m) => m.key))),
+              markers: new Set([...markersOf(reviewedText, reviewed).values()].flatMap((markers) => markers.map((m) => m.key))),
             }
           : undefined;
-      const entry = { version, summary, description, markers: markersOf(text, description.citations), mark };
+      const entry = { version, summary, description, markers, mark };
       described.set(key, entry);
       return entry;
     };
 
     /**
      * Each counted citation's health, and each of its markers' own; citations of the
-     * analyst's own notes carry none. Results from before the last change apply by
-     * position until the recheck; a marker past them is "checking".
+     * analyst's own notes carry none. Until the recheck after a change, each marker keeps
+     * its result from before by its key; one with none (added, or its passage changed) is "checking".
      */
     const withHealth = (dossierId: string, path: string, citations: ReadonlyArray<Citation>, markers: Markers): Array<Citation> => {
       if (options.health === undefined) return [...citations];
@@ -278,9 +254,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         return {
           ...citation,
           health,
-          markers: [...(markers.get(citation.id)?.keys() ?? [])].map((at, i) => {
-            const markerResult = result?.markers === undefined ? result : result.markers[i];
-            return { at, health: markerResult === undefined ? checking : healthOf(markerResult) };
+          markers: (markers.get(citation.id) ?? []).map(({ at, key }) => {
+            const own = markerResult(result, key);
+            return { at, key, health: own === undefined ? checking : healthOf(own) };
           }),
         };
       });
@@ -293,25 +269,24 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       return counts;
     };
 
-    /** A citation's marker as the review mark remembers it. */
-    const identityOf = (markers: Markers, citation: Citation, marker: MarkerHealth) => markers.get(citation.id)?.get(marker.at);
+    /** A footnote flagged as marks from before markers were judged one by one saw it: none of its markers verify. */
+    const footnoteFlagged = (c: Citation) =>
+      (c.markers ?? []).length === 0
+        ? c.health !== undefined && FLAGGED.has(c.health.state)
+        : c.markers!.some((m) => FLAGGED.has(m.health.state)) && !c.markers!.some((m) => m.health.state === "verified");
 
     /** The flagged markers, by key. */
-    const flaggedMarkers = (citations: ReadonlyArray<Citation>, markers: Markers) =>
-      citations.flatMap((c) =>
-        (c.markers ?? []).flatMap((m) => {
-          const identity = identityOf(markers, c, m);
-          return identity !== undefined && FLAGGED.has(m.health.state) ? [identity.key] : [];
-        }),
-      );
+    const flaggedMarkers = (citations: ReadonlyArray<Citation>) =>
+      citations.flatMap((c) => (c.markers ?? []).flatMap((m) => (FLAGGED.has(m.health.state) ? [m.key] : [])));
 
     /**
      * The analyst's review, changed since when a session or the disk changed the note, or a
      * marker became flagged on a recheck: one the version they reviewed had, with its source
      * reading as it did then. A marker or source the analyst added or changed since is their own
-     * edit, which keeps it. Marks from before markers were judged one by one list footnotes.
+     * edit, which keeps it. A mark from before markers were judged one by one lists footnotes, and
+     * is read as it was made: a footnote was flagged only when none of its markers verified.
      */
-    const reviewOf = (mark: Mark | undefined, citations: ReadonlyArray<Citation>, markers: Markers): NoteReview | undefined => {
+    const reviewOf = (mark: Mark | undefined, citations: ReadonlyArray<Citation>): NoteReview | undefined => {
       if (mark === undefined) return undefined;
       const flaggedThen = new Set(mark.flagged);
       const device = mark.author._tag === "Analyst" ? mark.author.device : undefined;
@@ -319,16 +294,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         (c) =>
           mark.sources.get(c.id) === c.text &&
           !flaggedThen.has(c.id) &&
-          (c.markers ?? []).some((m) => {
-            const identity = identityOf(markers, c, m);
-            return (
-              identity !== undefined &&
-              FLAGGED.has(m.health.state) &&
-              mark.markers.has(identity.key) &&
-              !flaggedThen.has(identity.key) &&
-              !flaggedThen.has(identity.legacy)
-            );
-          }),
+          (mark.byMarker
+            ? (c.markers ?? []).some((m) => FLAGGED.has(m.health.state) && mark.markers.has(m.key) && !flaggedThen.has(m.key))
+            : footnoteFlagged(c)),
       );
       return {
         ...(device ? { device } : {}),
@@ -342,7 +310,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       const entry = describe(dossierId, path);
       if (entry === undefined) return undefined;
       const citations = withHealth(dossierId, path, entry.description.citations, entry.markers);
-      const review = reviewOf(entry.mark, citations, entry.markers);
+      const review = reviewOf(entry.mark, citations);
       return { ...entry.summary, ...(review ? { review } : {}), health: countsOf(citations) };
     };
 
@@ -373,7 +341,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       const authorship = store.authorship(record.id, path);
       const devices = labelsOf(authorship.map((r) => r.author));
       const citations = withHealth(record.id, path, entry.description.citations, entry.markers);
-      const review = reviewOf(entry.mark, citations, entry.markers);
+      const review = reviewOf(entry.mark, citations);
       return {
         ...entry.summary,
         ...(review ? { review } : {}),
@@ -721,12 +689,12 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         return hub.subscribe(resume);
       },
 
-      readCitation: ({ dossierId, path, citationId, figure, at }) =>
+      readCitation: ({ dossierId, path, citationId, figure, marker }) =>
         Effect.gen(function* () {
           if (store.dossier(dossierId) === undefined) return yield* new DossierNotFound({ dossierId });
           if (!READABLE.test(path) || store.fileText(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
           const viewer = options.citations;
-          const view = viewer === undefined ? undefined : yield* Effect.promise(() => viewer.read(dossierId, path, citationId, { figure, at }));
+          const view = viewer === undefined ? undefined : yield* Effect.promise(() => viewer.read(dossierId, path, citationId, { figure, marker }));
           if (view === undefined) return yield* new CitationNotFound({ dossierId, path, citationId });
           return view;
         }),
@@ -768,7 +736,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           if (store.fileTextAt(dossierId, path, base) === undefined) return yield* refuse("unknownVersion");
           const entry = describe(dossierId, path)!;
           const citations = withHealth(dossierId, path, entry.description.citations, entry.markers);
-          const review = reviewOf(entry.mark, citations, entry.markers);
+          const review = reviewOf(entry.mark, citations);
           // Already so: a draft stays a draft, and a reviewed note that hasn't changed since stays as marked.
           if (status === "draft" ? entry.description.status === "draft" : review !== undefined && !review.changedSince) return;
           // The status line is written on today's text; `base` is what the analyst reviewed.
@@ -776,7 +744,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           store.markReview(dossierId, path, base, change, { _tag: "Analyst", device: stamp.deviceId }, {
             review: status,
             // What's flagged now was seen when marking: only citations flagged after this say "changed since".
-            ...(status === "reviewed" ? { flagged: flaggedMarkers(citations, entry.markers) } : {}),
+            ...(status === "reviewed" ? { flagged: flaggedMarkers(citations), byMarker: true } : {}),
             at: now(),
             ...(stamp.requestId ? { requestId: stamp.requestId } : {}),
           });

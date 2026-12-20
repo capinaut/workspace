@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   documentBlocks,
+  foundDivider,
   healthHeading,
   healthLabel,
   highlightRuns,
   languageName,
   originLabel,
+  passageLabel,
   sourceLabel,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
@@ -44,7 +46,7 @@ const reads = new Map<string, CitationView>();
 
 const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string) => {
   const connection = useConnection();
-  const key = [dossierId, target.path, target.citationId, target.figure ?? "", target.at ?? "", stamp].join("\u0000");
+  const key = [dossierId, target.path, target.citationId, target.figure ?? "", target.marker ?? "", stamp].join("\u0000");
   const [state, setState] = useState<{ key: string; view?: CitationView; error?: string }>({ key });
   useEffect(() => {
     let current = true;
@@ -55,7 +57,7 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
     }
     setState({ key });
     void connection
-      .readCitation({ dossierId, path: target.path, citationId: target.citationId, figure: target.figure, at: target.at })
+      .readCitation({ dossierId, path: target.path, citationId: target.citationId, figure: target.figure, marker: target.marker })
       .then((result) => {
         if (!current) return;
         if (result.ok) {
@@ -76,7 +78,7 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
     return () => {
       current = false;
     };
-  }, [connection, key, dossierId, target.path, target.citationId, target.figure, target.at]);
+  }, [connection, key, dossierId, target.path, target.citationId, target.figure, target.marker]);
   return state.key === key ? state : { key };
 };
 
@@ -321,12 +323,18 @@ function DocumentText({ view }: { view: Extract<CitationView, { _tag: "Document"
         </div>
       )}
       {view.pages.map((page, i) => (
-        <PageBlock key={`p${page.page ?? i}`} page={page} columns={columns} labels={[`${original} · original, as filed`, translationLabel(view, into)]} />
+        <PageBlock
+          key={`p${page.page ?? i}`}
+          page={page}
+          kind="cited"
+          columns={columns}
+          labels={[`${original} · original, as filed`, translationLabel(view, into)]}
+        />
       ))}
       {view.found && (
         <>
-          <p className="my-6 text-center font-mono text-[11px] text-to-check">··· found on p. {view.found.page} ···</p>
-          <PageBlock page={view.found} columns={columns} labels={[`${original} · original, as filed`, translationLabel(view, into)]} />
+          <p className="my-6 text-center font-mono text-[11px] text-to-check">··· {foundDivider(view.found)} ···</p>
+          <PageBlock page={view.found} kind="found" columns={columns} labels={[`${original} · original, as filed`, translationLabel(view, into)]} />
         </>
       )}
     </div>
@@ -336,13 +344,23 @@ function DocumentText({ view }: { view: Extract<CitationView, { _tag: "Document"
 const translationLabel = (view: Extract<CitationView, { _tag: "Document" }>, into: string) =>
   `${into} · ${view.translationOrigin?.method ? `translation, ${view.translationOrigin.method}` : "translation"}`;
 
-function PageBlock({ page, columns, labels }: { page: DocumentPage; columns: "both" | "original" | "translation"; labels: [string, string] }) {
+function PageBlock({
+  page,
+  kind,
+  columns,
+  labels,
+}: {
+  page: DocumentPage;
+  kind: "cited" | "found";
+  columns: "both" | "original" | "translation";
+  labels: [string, string];
+}) {
   const both = columns === "both" && page.translation !== undefined;
   const original = <Blocks text={page.text} highlights={page.highlights} />;
   const translation = page.translation !== undefined ? <Blocks text={page.translation} highlights={page.translationHighlights ?? []} /> : undefined;
   return (
     <div className="mt-5">
-      <p className="mb-2 border-b border-dashed border-line pb-1 font-mono text-[11px] text-muted">{page.page !== undefined ? `p. ${page.page}` : "the cited text"}</p>
+      <p className="mb-2 border-b border-dashed border-line pb-1 font-mono text-[11px] text-muted">{passageLabel(page, kind)}</p>
       {both ? (
         <div className="grid grid-cols-2 gap-6">
           <div>

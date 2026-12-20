@@ -76,7 +76,7 @@ Decided in [Note editing model](https://github.com/capinaut/workspace/issues/11)
 
 1. **Mark reviewed** (`⇧R`) is its own act on an evidence note: "I checked this". It writes `status: reviewed` to the note's front matter as the analyst's change. The meta line says "Reviewed by you · Tue 2:02 PM". `⇧R` on a reviewed note sets it back to draft.
 2. **Reviewed belongs to the version the analyst marked.** The analyst's own edits keep it.
-3. **A later change by someone else keeps "reviewed" but says so.** This covers a change by a session, a change on disk, or a citation that becomes flagged on a recheck. The meta line and the Evidence tab show "changed since you reviewed it", which opens History at the reviewed version. Here `⇧R` marks the new version reviewed and clears the line.
+3. **A later change by someone else keeps "reviewed" but says so.** This covers a change by a session, a change on disk, or a citation marker that becomes flagged on a recheck. A marker is known by its passage, so edits elsewhere in the note don't make it another marker; one the analyst added or changed since is their own edit. A note reviewed before markers were judged one by one counts a footnote as flagged only when none of its markers verify, as it did then. The meta line and the Evidence tab show "changed since you reviewed it", which opens History at the reviewed version. Here `⇧R` marks the new version reviewed and clears the line.
 4. **Only evidence notes are reviewed.** The analyst's own writing (Analyst notes and Field Notes) has no review status.
 
 ### 5. Fix a flagged citation
