@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   documentBlocks,
+  healthHeading,
+  healthLabel,
   highlightRuns,
   languageName,
   originLabel,
@@ -8,7 +10,6 @@ import {
   type ViewerTarget,
 } from "@capinaut/client-runtime";
 import type { CalcView, Citation, CitationHealth, CitationView, DocumentPage } from "@capinaut/contracts";
-import { health as healthTokens } from "@capinaut/tokens";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay, formatTime } from "./format.ts";
@@ -180,18 +181,10 @@ const headerTitle = (view: CitationView | undefined, citation: Citation | undefi
   return citation ? sourceLabel(citation).title : "…";
 };
 
-const stateText: Record<CitationHealth["state"], string> = {
-  checking: "checking…",
-  verified: `${healthTokens.verified.symbol} verified`,
-  toCheck: `${healthTokens.toCheck.symbol} not at this locator`,
-  broken: `${healthTokens.broken.symbol} not found`,
-  couldntCheck: "couldn’t check",
-};
-
 function StatePill({ health }: { health: CitationHealth }) {
   return (
     <span className="shrink-0 rounded-full border px-2 py-px text-[11.5px]" data-state={health.state} data-pill>
-      {health.mismatch !== undefined ? `${healthTokens.broken.symbol} doesn’t match its calc` : stateText[health.state]}
+      {healthLabel(health)}
     </span>
   );
 }
@@ -296,19 +289,9 @@ function ViewBody({
 
 function Banner({ health }: { health: CitationHealth }) {
   const tone = health.state === "toCheck" ? "to-check" : health.state === "broken" ? "broken" : "muted";
-  const heading =
-    health.state === "toCheck"
-      ? `${healthTokens.toCheck.symbol} Not at the cited spot.${
-          health.found?.page !== undefined ? ` Found on p. ${health.found.page}.` : health.found !== undefined ? " Found elsewhere in the document." : ""
-        }`
-      : health.mismatch !== undefined
-        ? `${healthTokens.broken.symbol} Doesn’t match its calc: the note says ${health.mismatch.figure}, the calc ${health.mismatch.result}${health.mismatch.unit ? ` ${health.mismatch.unit}` : ""}.`
-        : health.state === "broken"
-          ? `${healthTokens.broken.symbol} Not found in the document.`
-          : "Couldn’t check.";
   return (
     <div className={`viewer-banner mx-4 mt-4 rounded border px-3 py-2 text-[12.5px]`} data-tone={tone}>
-      <p className="font-semibold">{heading}</p>
+      <p className="font-semibold">{healthHeading(health)}</p>
       {health.detail && <p className="mt-0.5 text-muted">{health.detail}</p>}
     </div>
   );

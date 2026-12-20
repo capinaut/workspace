@@ -15,7 +15,7 @@ export { checkSession, memorySessionStore, signIn, tokenFromHash, type SessionSt
 export { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } from "./subscription-state.ts";
 export { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "./answer-draft.ts";
 export {
-  healthLine, marginMark, nextReviewStatus, reviewLine, sourceLabel,
+  healthHeading, healthLabel, healthLine, healthText, marginMark, nextReviewStatus, reviewLine, sourceLabel,
   type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
 } from "./note-display.ts";
 export {
