@@ -209,6 +209,9 @@ const hasFigure = (figure: string, numbers: ReadonlyArray<string>): boolean => {
   return numbers.some((token) => significant(token) >= Math.min(4, needleDigits) && sameValue(figure, token));
 };
 
+/** Whether a text, such as a calc's result, shows a figure: one of its numbers is that value (any length). */
+export const showsFigure = (figure: string, text: string): boolean => hasFigure(figure, [...text.matchAll(NUMBER)].map((m) => m[0]));
+
 /** Whether two written numbers are the same value, in any of the usual reporting scales, within the rounding either side shows. */
 const sameValue = (figure: string, token: string): boolean => {
   const needles = readingsOf(figure);
