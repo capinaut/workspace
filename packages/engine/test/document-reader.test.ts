@@ -89,3 +89,19 @@ test("a whole document read in parts is the document's text as it is, so charact
   const whole = await reader.read("capinaut-sec", "10-k");
   assert.equal(whole.ok && whole.text, text);
 });
+
+test("a rate limit that lasts longer than a short wait (a month's budget used up) is unreachable now, not a wait of days", async () => {
+  const { ProvidersError } = await import("../src/data-providers.ts");
+  const slept: Array<number> = [];
+  const reader = providerReader(
+    {
+      readDocument: async () => {
+        throw new ProvidersError([{ provider: "ceewire", message: "Your paid plan's 30,000 credits for this month are used up." }], "rate_limited", 950_000);
+      },
+    } as never,
+    { sleep: async (ms) => void slept.push(ms), now: () => 0 },
+  );
+  const read = await reader.read("ceewire", "d1", { page: 1 });
+  assert.equal(read.ok ? "ok" : read.reason, "unreachable");
+  assert.deepEqual(slept, []);
+});

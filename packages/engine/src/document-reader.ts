@@ -47,7 +47,8 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
         if (wait > 0) await sleep(wait);
         return await task();
       } catch (error) {
-        if (!(error instanceof ProvidersError) || error.code !== "rate_limited" || attempt >= maxRetries) throw error;
+        // A per-minute limit is waited out; a longer one (a month's budget used up) is "unreachable" now.
+        if (!(error instanceof ProvidersError) || error.code !== "rate_limited" || attempt >= maxRetries || (error.retryAfterSeconds ?? 20) > 300) throw error;
         pausedUntil = Math.max(pausedUntil, now() + (error.retryAfterSeconds ?? 20) * 1000);
       } finally {
         running--;
