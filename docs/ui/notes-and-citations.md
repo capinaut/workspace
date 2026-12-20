@@ -44,14 +44,14 @@ The headline of v1 is **checked citations you can click through**.
 | State | Meaning | Counted as |
 | --- | --- | --- |
 | ✓ verified | The figure next to the mark is at the locator, or the quote when the citation gives one | verified |
-| ? not at this locator | The figure or quote is elsewhere in the document, and the viewer suggests that page | to check |
+| ? not at this locator | The figure or quote is elsewhere in the document, and the viewer shows the spot where it is | to check |
 | ✗ not found | The figure or quote isn't anywhere in the document, or the provider doesn't know the document | broken |
 | ✗ doesn't match its calc | The figure next to the mark differs from the result of the calc it cites, beyond rounding | broken |
 | couldn't check | The provider can't be reached, or the source isn't a document text the Host can read. When the provider can't be reached, the last result and its time are shown, and the Host tries again every 15 minutes | not broken |
 
 ### What "verified" checks
 
-- **Each marker on its own.** Several markers can cite one footnote; each is judged by its own figure, so one failing figure flags only its own marker. The check records the spot where it found the figure (a page when there is one, else a chunk or a character range), which **Use this spot** writes.
+- **Each marker on its own.** Several markers can cite one footnote; each is judged by its own figure, so one failing figure flags only its own marker. The check records the spot where it found the figure (a page when there is one, else a chunk or a character range), which **Use this spot** writes. A character range is the passage around the figure: its paragraph, or the lines within about 1,000 characters of it, counted from the start of the whole document.
 - **The figure.** The figures checked are those between the previous mark and this one. In a table, they are the figures in the mark's cell, or in its row when the cell has none. A calc input uses its value. Dates, years and numbers under three digits aren't figures.
 - **Number formats and units are tolerated.** `1 234,5`, `1,234.5` and `1.234,5` are the same number. A figure in units matches a document reporting thousands, millions or billions, within the rounding either side shows (`2,028.6m` matches `2,028,569` thousand). A page number needs at least four significant digits to vouch for a figure.
 - **The calc's result.** When the mark cites a calc, the figure is also compared with the calc's result, with rounding allowed.

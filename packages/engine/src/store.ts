@@ -71,7 +71,7 @@ export interface FileReview {
   readonly version: string;
   readonly author: NoteAuthor;
   readonly at: string;
-  /** The citations that were flagged when it was marked reviewed. */
+  /** The markers (`<footnote>@<figures>`) that were flagged when it was marked reviewed; older marks list footnotes. */
   readonly flagged: ReadonlyArray<string>;
   /** The file's heads the analyst saw when marking. */
   readonly seen: ReadonlyArray<string>;
