@@ -254,6 +254,9 @@ export const figuresIn = (body: string, id: string): Array<string> => unique(mar
 interface Reading {
   readonly value: number;
   readonly decimals: number;
+  /** How it read `,` or `.`, when the number has one: grouping thousands, or the decimal mark. */
+  readonly group?: string;
+  readonly decimal?: string;
 }
 
 /**
@@ -268,6 +271,8 @@ const readingsOf = (token: string): Array<Reading> => {
     return {
       value: Number(`${integer.split(thousands).join("")}.${fraction || "0"}`),
       decimals: fraction.length,
+      ...(plain.includes(thousands) ? { group: thousands } : {}),
+      ...(decimal ? { decimal } : {}),
     };
   };
   const commas = (plain.match(/,/g) ?? []).length;
@@ -316,14 +321,19 @@ const sameValue = (figure: string, token: string): boolean => {
   );
 };
 
+/** Whether two numbers of one range are read the same way: no mark is the decimal mark in one and groups thousands in the other. */
+const readAlike = (a: Reading, b: Reading) =>
+  (a.decimal === undefined || a.decimal !== b.group) && (b.decimal === undefined || b.decimal !== a.group);
+
 /**
- * Whether a written number is within a range `low–high`, in any of the usual reporting
- * scales; scaled down to round to zero at the range's decimals, it isn't.
+ * Whether a written number is within a range `low–high`, its ends read the same way, in any
+ * of the usual reporting scales; scaled down to round to zero at the range's decimals, it isn't.
  */
 const withinRange = (low: string, high: string, token: string): boolean =>
   readingsOf(token).some((v) =>
     readingsOf(low).some((a) =>
       readingsOf(high).some((b) => {
+        if (!readAlike(a, b)) return false;
         const [min, max] = [Math.min(a.value, b.value), Math.max(a.value, b.value)];
         if (v.value === 0) return min <= 0 && 0 <= max;
         const zero = 0.5 * 10 ** -Math.max(a.decimals, b.decimals);

@@ -423,6 +423,13 @@ test("a range is matched in the usual reporting scales too", async () => {
   assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2"]), ["c1 verified", "c2 ≠ 33.0–34.0"]);
 });
 
+test("a range's two ends are read the same way: not one end with a comma as decimal mark and the other as thousands", async () => {
+  const file = calcFileOf(["| c1 | Revenue | 1 | 50 | EUR m |", "| c2 | Revenue | 1 | 1,250 | EUR m |", "| c3 | Rate | 1 | 1.25 | % |"]);
+  const lines = ["Revenue was EUR 1,200–1,300m.[^c1]", "Revenue was EUR 1,200–1,300m.[^c2]", "Rate was 1,200–1,300.[^c3]"];
+  // Both ends with `,` as a decimal mark (1.2–1.3) holds 1.25; both as thousands (1200–1300) holds 1,250; neither holds 50.
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c3"]), ["c1 ≠ 1,200–1,300", "c2 verified", "c3 verified"]);
+});
+
 test("in running text, the other numbers a calc mark covers are those of its own clause, or of the stretch it shares with marks stacked after it", async () => {
   const file = calcFileOf(["| c1 | Before | 1 | 100 | EUR m |", "| c2 | Total | 1 | 65,608 | EUR k |", "| c3 | Net | 1 | 57,548 | EUR k |", "| c4 | PPNR | 1 | 880.7 | MDL m |"]);
   const lines = [
