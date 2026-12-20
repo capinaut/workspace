@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 import { NoteEditRefused, type NoteStatus, type SubscriptionEvent } from "@capinaut/contracts";
-import type { CheckResult } from "../src/citation-check.ts";
+import { type CheckResult, markersIn } from "../src/citation-check.ts";
 import type { CitationHealthService, FootnoteResult } from "../src/citation-health.ts";
 import { fieldChange } from "../src/front-matter.ts";
 import { openStore } from "../src/store.ts";
@@ -24,8 +24,11 @@ const note = (body: string, status = "draft") =>
 const body = "DUH holds 78% of MICB[^s1].\n\nInsurance[^s2].\n\n[^s1]: provider=ceewire; doc=d1; page=4\n[^s2]: provider=ceewire; doc=d1; page=5\n";
 const first = <A, E>(stream: Stream.Stream<SubscriptionEvent<A>, E>) => Effect.runPromise(stream.pipe(Stream.take(1), Stream.runCollect)).then(([e]) => e!.value);
 
-/** Citation health the test sets by hand. */
-const fakeHealth = () => {
+/**
+ * Citation health the test sets by hand, as a check of the note's text as it
+ * is when set: each marker's result carries that marker's key.
+ */
+const fakeHealth = (textNow: () => string | undefined) => {
   const byId = new Map<string, FootnoteResult>();
   const listeners = new Set<() => void>();
   const service: CitationHealthService = {
@@ -37,17 +40,19 @@ const fakeHealth = () => {
     idle: async () => {},
     close: () => {},
   };
-  /** A footnote's state, or each of its markers' (the footnote then has the worst). */
+  /** A footnote's state (each of its markers has it), or each of its markers' (the footnote then has the worst). */
   const set = (states: Record<string, CheckResult["state"] | ReadonlyArray<CheckResult["state"]>>) => {
     byId.clear();
     const result = (state: CheckResult["state"]): CheckResult => ({ state, detail: "", checkedAt: "2026-12-08T10:00:00.000Z" });
+    const text = textNow() ?? "";
     for (const [id, state] of Object.entries(states)) {
-      if (typeof state === "string") byId.set(id, result(state));
-      else byId.set(id, { ...result(state.includes("broken") ? "broken" : state.includes("toCheck") ? "toCheck" : "verified"), markers: state.map(result) });
+      const keys = markersIn(text, id).map((m) => m.key);
+      const each = typeof state === "string" ? keys.map(() => state) : state;
+      const worst = typeof state === "string" ? state : each.includes("broken") ? "broken" : each.includes("toCheck") ? "toCheck" : "verified";
+      byId.set(id, { ...result(worst), markers: each.map((s, i) => ({ ...result(s), key: keys[i]! })) });
     }
     for (const listener of listeners) listener();
   };
-  set({ s1: "verified", s2: "verified" });
   return { service, set };
 };
 
@@ -55,7 +60,7 @@ const setUp = async () => {
   const store = await openStore(temp());
   let clock = Date.UTC(2026, 11, 8, 10);
   const edited: Array<string> = [];
-  const health = fakeHealth();
+  const health = fakeHealth(() => store.fileText("EXB", path));
   const workspace = await Effect.runPromise(
     makeWorkspace({
       store,
@@ -69,6 +74,7 @@ const setUp = async () => {
   );
   await Effect.runPromise(workspace.createDossier({ issuerId: "ceewire:iss-1" }, { deviceId: "dev-1" }));
   store.writeFile("EXB", path, note(body), session, new Date(clock));
+  health.set({ s1: "verified", s2: "verified" });
   const minutes = (n: number) => {
     clock += n * 60_000;
   };
@@ -321,6 +327,35 @@ test("health is per marker: another marker of a flagged footnote, flagged on a r
   await store.close();
 });
 
+test("a marker the analyst inserts above flagged ones while the recheck runs is checking; the others keep their own state and the review", async () => {
+  const { store, health, mark, edit, view } = await setUp();
+  await edit("78% of MICB[^s1].", " Its stake is worth 1,234[^s1].");
+  health.set({ s1: ["verified", "broken"], s2: "verified" });
+  await mark("reviewed");
+  // No recheck yet: the results are the previous text's.
+  await edit("# Business model\n\n", "Staff 5,000[^s1].\n\n");
+  const seen = await view();
+  assert.deepEqual(seen.citations.find((c) => c.id === "s1")?.markers?.map((m) => m.health.state), ["checking", "verified", "broken"]);
+  assert.equal(seen.review?.changedSince, false);
+  await store.close();
+});
+
+test("⇧R while the recheck of a session's write runs remembers the markers that were flagged, not the ones in their place", async () => {
+  const { store, health, mark, edit, view, now } = await setUp();
+  await edit("78% of MICB[^s1].", " Its stake is worth 1,234[^s1].");
+  health.set({ s1: ["verified", "broken"], s2: "verified" });
+  await mark("reviewed");
+  // A session adds a marker above both; its recheck hasn't run when the analyst marks the note again.
+  store.writeFile("EXB", path, store.fileText("EXB", path)!.replace("DUH holds", "Staff 5,000[^s1]. DUH holds"), session, now());
+  assert.equal((await view()).review?.changedSince, true);
+  await mark("reviewed");
+  assert.equal((await view()).review?.changedSince, false);
+  // The recheck finds what was flagged when marked still flagged, and the new marker verified.
+  health.set({ s1: ["verified", "verified", "broken"], s2: "verified" });
+  assert.equal((await view()).review?.changedSince, false);
+  await store.close();
+});
+
 test("two markers of one footnote with the same figures are told apart: the one reviewed unflagged, flagged on a recheck, says changed since", async () => {
   const { store, health, mark, edit, view } = await setUp();
   // Neither marker has a figure: both used to be `s1@`.
@@ -331,22 +366,6 @@ test("two markers of one footnote with the same figures are told apart: the one 
   // An edit elsewhere in the note doesn’t make them new markers.
   await edit("Insurance[^s2].", " More below.");
   health.set({ s1: ["broken", "broken"], s2: "verified" });
-  assert.equal((await view()).review?.changedSince, true);
-  await store.close();
-});
-
-test("a mark written before markers had their own identity (`<footnote>@<figures>`) still reads", async () => {
-  const { store, health, edit, view } = await setUp();
-  await edit("78% of MICB[^s1].", " Its stake is worth 1,234[^s1].");
-  health.set({ s1: ["verified", "broken"], s2: "verified" });
-  const text = store.fileText("EXB", path)!;
-  store.markReview("EXB", path, store.fileHeads("EXB", path)!, fieldChange(text, "status", "reviewed"), { _tag: "Analyst", device: "dev-1" }, {
-    review: "reviewed",
-    flagged: ["s1@1,234"],
-    at: new Date(Date.UTC(2026, 11, 8, 11)),
-  });
-  assert.equal((await view()).review?.changedSince, false, "the flagged marker was flagged when marked");
-  health.set({ s1: ["toCheck", "broken"], s2: "verified" });
   assert.equal((await view()).review?.changedSince, true);
   await store.close();
 });

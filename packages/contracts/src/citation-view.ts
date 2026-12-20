@@ -115,9 +115,9 @@ export const ReadCitationPayload = Schema.Struct({
    */
   figure: Schema.optional(Schema.String),
   /**
-   * The marker opened: where its `[^id]` starts in the file's text
-   * (`MarkerHealth.at`). The view then carries that marker's own health,
+   * The marker opened, by its key (`MarkerHealth.key`), which edits elsewhere
+   * in the file don't change. The view then carries that marker's own health,
    * figures and found spot; without it, the footnote's as a whole.
    */
-  at: Schema.optional(Schema.Number),
+  marker: Schema.optional(Schema.String),
 });

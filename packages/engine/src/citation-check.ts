@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type CalcMismatch, describeLocator, type FootnoteRef, type FoundSpot, locatorOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
@@ -109,6 +110,12 @@ const withoutMarkers = (text: string) => text.replace(marker, " ");
 export interface Marker {
   /** Where `[^id]` starts in the text (UTF-16 offset). */
   readonly at: number;
+  /**
+   * Its identity across edits elsewhere in the text: `<footnote>#<hash of
+   * its passage>`, and `.n` for the n-th repeat of that passage. Its check
+   * result and the review mark name it by this.
+   */
+  readonly key: string;
   readonly figures: ReadonlyArray<string>;
   /**
    * What a calc's result is compared with. In a table cell, every number in
@@ -164,6 +171,7 @@ const valuesIn = (text: string): Array<string> =>
  */
 export const markersIn = (text: string, id: string): Array<Marker> => {
   const found: Array<Marker> = [];
+  const repeats = new Map<string, number>();
   const needle = `[^${id}]`;
   let lineStart = 0;
   for (const line of text.split(/\n/)) {
@@ -193,7 +201,11 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
         values = attached.length === 0 ? [] : [...valuesIn(stretch).filter((v) => !attached.includes(v)), ...attached];
       }
       const passage = withoutMarkers(/^\s*\|/.test(line) ? line : stretch).replace(/\s+/g, " ").trim();
-      found.push({ at: start + at, figures: unique(figures), values: unique(values), passage });
+      const hash = createHash("sha256").update(passage).digest("hex").slice(0, 16);
+      const repeat = repeats.get(hash) ?? 0;
+      repeats.set(hash, repeat + 1);
+      const key = `${id}#${hash}${repeat > 0 ? `.${repeat}` : ""}`;
+      found.push({ at: start + at, key, figures: unique(figures), values: unique(values), passage });
       at = line.indexOf(needle, at + needle.length);
     }
   }
@@ -418,7 +430,7 @@ export const isDataset = (fields: Map<string, string>) => {
 
 const ORDER: Record<CheckState, number> = { verified: 0, couldntCheck: 1, toCheck: 2, broken: 3 };
 
-const worstOf = (results: ReadonlyArray<CheckResult>): CheckResult =>
+const worstOf = <R extends CheckResult>(results: ReadonlyArray<R>): R =>
   results.reduce((a, b) => (ORDER[b.state] > ORDER[a.state] ? b : a));
 
 export interface Checker {
@@ -607,10 +619,15 @@ export const makeChecker = (options: CheckOptions): Checker => {
   return { checkSource, checkCalc: (ref) => checkCalc(ref, new Set()), compareWithCalc };
 };
 
+/** A marker's check, with the marker it's for (`Marker.key`). */
+export interface MarkerCheck extends CheckResult {
+  readonly key: string;
+}
+
 /** A footnote's check: the worst of its markers, and each marker's own. */
 export interface FootnoteCheck extends CheckResult {
   /** Each marker's result, in the order they appear; empty when nothing in the text references it (then checked with no figure). */
-  readonly markers: ReadonlyArray<CheckResult>;
+  readonly markers: ReadonlyArray<MarkerCheck>;
 }
 
 export const checkNote = async (text: string, options: CheckOptions): Promise<Map<string, FootnoteCheck>> => {
@@ -645,8 +662,8 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
         return pending;
       };
       const marks = markersIn(text, id);
-      const markers = await Promise.all(marks.map((m) => judge(m.figures, m.values)));
-      const footnote = markers.length > 0 ? worstOf(markers) : await judge([], []);
+      const markers = await Promise.all(marks.map(async (m) => ({ ...(await judge(m.figures, m.values)), key: m.key })));
+      const { key: _key, ...footnote } = markers.length > 0 ? worstOf(markers) : { ...(await judge([], [])), key: "" };
       return [id, { ...footnote, markers }] as const;
     }),
   );

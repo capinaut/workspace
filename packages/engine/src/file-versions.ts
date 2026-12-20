@@ -18,8 +18,8 @@ export interface ChangeMessage {
   readonly review?: NoteStatus;
   /**
    * With `review: "reviewed"`: the markers that were flagged when the analyst marked it, as
-   * `<footnote>#<passage hash>` (workspace.ts); older marks list `<footnote>@<figures>`, and
-   * marks from before markers were judged one by one list footnotes.
+   * `<footnote>#<passage hash>` (`Marker.key`, citation-check.ts); marks from before markers
+   * were judged one by one list footnotes.
    */
   readonly flagged?: ReadonlyArray<string>;
   /** With `review: "reviewed"`: the version the analyst saw when marking (the file's heads then). */

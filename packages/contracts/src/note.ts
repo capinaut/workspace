@@ -82,6 +82,12 @@ export type CitationHealth = typeof CitationHealth.Type;
 export const MarkerHealth = Schema.Struct({
   /** Where the marker starts in the note's `text` (UTF-16 offset). */
   at: Schema.Number,
+  /**
+   * Which marker it is across edits elsewhere in the note: `<footnote>#<hash
+   * of its passage>`, and `.n` for the n-th repeat of that passage. The viewer
+   * opens a marker by it (`ReadCitationPayload.marker`).
+   */
+  key: Schema.String,
   health: CitationHealth,
 });
 export type MarkerHealth = typeof MarkerHealth.Type;

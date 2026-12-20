@@ -10,22 +10,22 @@ export interface ViewerTarget {
   readonly citationId: string;
   /** The figure to highlight, for a calc input's source. */
   readonly figure?: string;
-  /** The marker opened: where its `[^id]` starts in the note's text (`MarkerHealth.at`). */
-  readonly at?: number;
+  /** The marker opened, by its key (`MarkerHealth.key`), which edits elsewhere in the note don't change. */
+  readonly marker?: string;
   /** The note's citation this one was reached from, for ‹ n of N ›. */
   readonly from?: string;
 }
 
 /**
  * The query string for a target on a note's URL, so each opened citation has
- * its own URL: `?c=s3&m=120` (the marker at 120), or
+ * its own URL: `?c=s3&m=s3%239f2c…` (one marker of s3, by its key), or
  * `?c=calcs/x.md:s1&f=33,784&from=c1` for a footnote of a calc file.
  */
 export const viewerQuery = (target: ViewerTarget | undefined, notePath: string): string => {
   if (target === undefined) return "";
   const params = new URLSearchParams();
   params.set("c", target.path === notePath ? target.citationId : `${target.path}:${target.citationId}`);
-  if (target.at !== undefined) params.set("m", String(target.at));
+  if (target.marker !== undefined) params.set("m", target.marker);
   if (target.figure !== undefined) params.set("f", target.figure);
   if (target.from !== undefined) params.set("from", target.from);
   return `?${params.toString()}`;
@@ -38,11 +38,11 @@ export const parseViewerQuery = (search: string, notePath: string): ViewerTarget
   const split = /^((?:notes|calcs)\/[^:]+\.md):(.+)$/.exec(c);
   const figure = params.get("f");
   const from = params.get("from");
-  const at = Number(params.get("m") ?? Number.NaN);
+  const marker = params.get("m");
   return {
     path: split ? split[1]! : notePath,
     citationId: split ? split[2]! : c,
-    ...(Number.isInteger(at) ? { at } : {}),
+    ...(marker !== null ? { marker } : {}),
     ...(figure !== null ? { figure } : {}),
     ...(from !== null ? { from } : {}),
   };
@@ -55,6 +55,8 @@ export interface MarkInText {
   readonly at: number;
   /** Which reference to its footnote it is, from 0: the n-th `[^id]` in the text. */
   readonly ordinal: number;
+  /** Its key (`MarkerHealth.key`), which the viewer opens it by; a citation of the analyst's own note has none. */
+  readonly key?: string;
   /** Its own health; a citation of the analyst's own note has none. */
   readonly health?: CitationHealth;
 }
@@ -81,8 +83,9 @@ export const marksInOrder = (text: string, citations: ReadonlyArray<Citation>): 
       const at = start + match.index;
       const ordinal = seen.get(citation.id) ?? 0;
       seen.set(citation.id, ordinal + 1);
-      const health = citation.markers?.find((m) => m.at === at)?.health ?? citation.health;
-      marks.push({ citation, at, ordinal, ...(health ? { health } : {}) });
+      const own = citation.markers?.find((m) => m.at === at);
+      const health = own?.health ?? citation.health;
+      marks.push({ citation, at, ordinal, ...(own ? { key: own.key } : {}), ...(health ? { health } : {}) });
     }
   }
   return marks;

@@ -71,7 +71,7 @@ export interface FileReview {
   readonly version: string;
   readonly author: NoteAuthor;
   readonly at: string;
-  /** The markers (`<footnote>#<passage hash>`, workspace.ts) that were flagged when it was marked reviewed; older marks list `<footnote>@<figures>`, or footnotes. */
+  /** The markers (`<footnote>#<passage hash>`, `Marker.key`) that were flagged when it was marked reviewed; marks from before markers were judged one by one list footnotes. */
   readonly flagged: ReadonlyArray<string>;
   /** The file's heads the analyst saw when marking. */
   readonly seen: ReadonlyArray<string>;
