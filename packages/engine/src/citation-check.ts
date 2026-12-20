@@ -323,8 +323,8 @@ const withinRange = (low: string, high: string, token: string): boolean =>
     ),
   );
 /**
- * A text read loosely (lower case; spacing and punctuation one space), with
- * where each of its characters came from in the text.
+ * A text read loosely (lower case; combining marks dropped; spacing and
+ * punctuation one space), with where each of its UTF-16 units came from in the text.
  */
 const looseWithOffsets = (text: string): { readonly loose: string; readonly from: ReadonlyArray<number> } => {
   let loose = "";
@@ -332,11 +332,13 @@ const looseWithOffsets = (text: string): { readonly loose: string; readonly from
   let offset = 0;
   for (const char of text) {
     const lower = char.toLowerCase();
-    // Lower-casing can add a mark (İ → i̇): each of its characters is read on its own.
+    // Lower-casing can add a mark (İ → i̇): each of its characters is read on its own, and marks are dropped.
     for (const part of lower) {
+      if (/\p{M}/u.test(part)) continue;
       if (/[\p{L}\p{N}]/u.test(part)) {
         loose += part;
-        from.push(offset);
+        // A character outside the BMP is two UTF-16 units: one entry each.
+        for (let unit = 0; unit < part.length; unit++) from.push(offset);
       } else if (loose !== "" && !loose.endsWith(" ")) {
         loose += " ";
         from.push(offset);
@@ -359,7 +361,10 @@ const placeQuote = (text: string, quote: string): { from: number; to: number } |
   const at = haystack.loose.indexOf(needle);
   if (at < 0) return undefined;
   const last = haystack.from[at + needle.length - 1]!;
-  return { from: haystack.from[at]!, to: last + String.fromCodePoint(text.codePointAt(last)!).length };
+  let to = last + String.fromCodePoint(text.codePointAt(last)!).length;
+  // The marks on its last letter are part of it.
+  while (to < text.length && /\p{M}/u.test(String.fromCodePoint(text.codePointAt(to)!))) to += String.fromCodePoint(text.codePointAt(to)!).length;
+  return { from: haystack.from[at]!, to };
 };
 
 /**

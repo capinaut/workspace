@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkNote, figuresIn, type DocumentReader } from "../src/citation-check.ts";
+import { checkNote, figuresIn, highlightsIn, type DocumentReader } from "../src/citation-check.ts";
 
 // A provider with one document of three pages, the way CEEWire marks pages.
 const pages: Record<number, string> = {
@@ -432,4 +432,12 @@ test("in running text, the other numbers a calc mark covers are those of its own
     "MICB PPNR was MDL 880.7m in H1 2026 vs MDL 816.2m, +7.9%[^c4]",
   ];
   assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c4"]), ["c1 ≠ 120", "c1 ≠ 120", "c2 verified", "c4 verified"]);
+});
+
+test("a quote is matched without combining marks, and placed right after a character outside the BMP", () => {
+  assert.deepEqual(highlightsIn("Listed on BORSA İSTANBUL since 1990.", [], "borsa istanbul"), ["BORSA İSTANBUL"]);
+  assert.deepEqual(highlightsIn("Listed on BORSA ISTANBUL since 1990.", [], "borsa i̇stanbul"), ["BORSA ISTANBUL"]);
+  assert.deepEqual(highlightsIn("𝐌𝐈𝐂𝐁 is listed on BORSA ISTANBUL since 1990.", [], "borsa istanbul"), ["BORSA ISTANBUL"]);
+  // Decomposed: the mark after the quote's last letter is part of the highlight.
+  assert.deepEqual(highlightsIn("Sold to Royal Cafe\u0301.", [], "royal cafe"), ["Royal Cafe\u0301"]);
 });
