@@ -262,3 +262,26 @@ test("an opened marker is found by its key after ⇧R or a session's write above
   health.close();
   await store.close();
 });
+
+test("a marker key that no longer names a marker shows checking with no figures, not its footnote's result", async () => {
+  const text = (loans: string) => `Floating was 99,999.[^s1] ${loans}.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=2026-12-03\n`;
+  const store = await openStore(mkdtempSync(join(tmpdir(), "capinaut-view-")));
+  store.createDossier({ id: "MICB", name: "MICB", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, { deviceId: "d" });
+  store.writeFile("MICB", "notes/two.md", text("Bank loans were 33,784"), agent);
+  const now = () => new Date("2026-12-08T20:00:00Z");
+  const health = makeCitationHealth({ store, reader: reader(), dataDir: mkdtempSync(join(tmpdir(), "capinaut-health-")), now });
+  await health.idle();
+  const viewer = makeCitationViewer({ store, reader: reader(), health, now });
+  const opened = markersIn(text("Bank loans were 33,784"), "s1")[1]!.key;
+  const before = as(await viewer.read("MICB", "notes/two.md", "s1", { marker: opened }), "Document");
+  assert.equal(before.citation.health?.state, "verified", "marker 1 is broken; marker 2 is verified");
+
+  // Marker 2's passage changes: the key the viewer was opened with names no marker now.
+  store.writeFile("MICB", "notes/two.md", text("Bank loans were EUR 33,784"), agent);
+  await health.idle();
+  const stale = as(await viewer.read("MICB", "notes/two.md", "s1", { marker: opened }), "Document");
+  assert.equal(stale.citation.health?.state, "checking");
+  assert.deepEqual(stale.pages.flatMap((p) => p.highlights), []);
+  health.close();
+  await store.close();
+});

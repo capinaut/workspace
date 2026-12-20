@@ -101,13 +101,21 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       if (described === undefined || fields === undefined) return undefined;
       // The opened marker, judged on its own; without one, the footnote as a whole.
       const marker = opened.marker === undefined ? undefined : markersIn(text, citationId).find((m) => m.key === opened.marker);
+      // A key that names no marker now (its passage changed since it was opened) is checking, with no figures:
+      // the footnote's other markers aren't its own.
+      const gone = opened.marker !== undefined && marker === undefined;
       // The note's own check, when there is one; otherwise checked now (a calc file's footnote). A marker
       // that check didn't judge (added, or its passage changed, since) is checking until the recheck.
       const noteHealth = options.health?.results(dossierId, path);
       const footnote = noteHealth?.byId.get(citationId);
       const own = marker === undefined ? footnote : markerResult(footnote, marker.key);
-      const stored: CitationHealth | undefined =
-        own !== undefined ? healthOf(own) : marker !== undefined && noteHealth !== undefined ? { state: "checking" } : undefined;
+      const stored: CitationHealth | undefined = gone
+        ? { state: "checking" }
+        : own !== undefined
+          ? healthOf(own)
+          : marker !== undefined && noteHealth !== undefined
+            ? { state: "checking" }
+            : undefined;
       const withHealth = (health: CitationHealth): Citation => ({ ...described, health });
 
       if (described.kind === "note" || described.kind === "analyst") {
@@ -143,7 +151,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
           ...(url ? { url } : {}),
         };
       }
-      const figures = opened.figure !== undefined ? [opened.figure] : (marker?.figures ?? figuresIn(text, citationId));
+      const figures = opened.figure !== undefined ? [opened.figure] : gone ? [] : (marker?.figures ?? figuresIn(text, citationId));
       const citation = withHealth(stored ?? healthOf(await checker.checkSource(fields, figures)));
       if (isDataset(fields)) {
         return {
