@@ -207,6 +207,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       const cached = described.get(key);
       if (cached?.version === version) return cached;
       const description = describeNote(path, text);
+      const markers = markersOf(text, description.citations);
       const history = store.fileHistory(dossierId, path);
       const summary: Omit<NoteSummary, "health" | "review"> = {
         path,
@@ -216,7 +217,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         writtenBy: history[0]?.author ?? { _tag: "Disk" },
         writtenAt: history[0]?.at ?? new Date(0).toISOString(),
         updatedAt: history.at(-1)?.at ?? new Date(0).toISOString(),
-        citationCount: description.citationCount,
+        // The markers health counts, so the Evidence tab and the Dossier's counts agree.
+        citationCount: [...markers.values()].reduce((n, m) => n + m.length, 0),
       };
       // The analyst's mark counts while the note still says reviewed: a change on disk that set it to draft has
       // undone it (a session's write keeps the status the analyst set: analyst-guard.ts).
@@ -231,7 +233,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
               markers: new Set([...markersOf(reviewedText, reviewed).values()].flatMap((markers) => markers.map((m) => m.key))),
             }
           : undefined;
-      const entry = { version, summary, description, markers: markersOf(text, description.citations), mark };
+      const entry = { version, summary, description, markers, mark };
       described.set(key, entry);
       return entry;
     };

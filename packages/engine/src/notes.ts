@@ -54,7 +54,6 @@ export interface NoteDescription {
   readonly status: NoteStatus;
   readonly bodyStart: number;
   readonly citations: ReadonlyArray<Citation>;
-  readonly citationCount: number;
 }
 
 export const describeNote = (path: string, text: string): NoteDescription => {
@@ -73,6 +72,5 @@ export const describeNote = (path: string, text: string): NoteDescription => {
     status: stringField(fm, "status") === "reviewed" ? "reviewed" : "draft",
     bodyStart,
     citations,
-    citationCount: citations.length,
   };
 };

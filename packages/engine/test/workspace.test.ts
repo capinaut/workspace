@@ -133,7 +133,8 @@ test("the Evidence tab lists the latest note per Playbook, with earlier runs beh
     writtenBy: agentOf("s_bbbbbbbbbb"),
     writtenAt: "2026-12-08T10:00:00.000Z",
     updatedAt: "2026-12-08T11:00:00.000Z",
-    citationCount: 1,
+    // Its footnote has no marker in the text: nothing to count.
+    citationCount: 0,
     health: { verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 },
   });
   await store.close();
@@ -207,6 +208,8 @@ test("health is per marker: each marker carries its own state and where it is, a
   assert.deepEqual(note!.value.health, { verified: 3, toCheck: 0, broken: 1, couldntCheck: 0, checking: 0 });
   const [dossier] = await first(workspace.watchDossier("EXB"));
   assert.deepEqual(dossier!.value.citations, { verified: 3, toCheck: 0, broken: 1 });
+  // The Evidence tab counts the same markers as the Dossier's header: four, not two footnotes.
+  assert.equal(dossier!.value.evidence[0]!.latest.citationCount, 4);
   health.close();
   await store.close();
 });

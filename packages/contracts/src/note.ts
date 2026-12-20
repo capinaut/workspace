@@ -155,6 +155,7 @@ export const NoteSummary = Schema.Struct({
   writtenBy: NoteAuthor,
   writtenAt: Schema.String,
   updatedAt: Schema.String,
+  /** Its markers of provider citations and calcs: what `health` counts. */
   citationCount: Schema.Number,
   health: HealthCounts,
 });
