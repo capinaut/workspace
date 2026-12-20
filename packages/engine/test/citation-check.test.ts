@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkNote, figuresIn, highlightsIn, type DocumentReader } from "../src/citation-check.ts";
+import { checkNote, figuresIn, highlightsIn, markersIn, type DocumentReader } from "../src/citation-check.ts";
 
 // A provider with one document of three pages, the way CEEWire marks pages.
 const pages: Record<number, string> = {
@@ -440,4 +440,9 @@ test("a quote is matched without combining marks, and placed right after a chara
   assert.deepEqual(highlightsIn("𝐌𝐈𝐂𝐁 is listed on BORSA ISTANBUL since 1990.", [], "borsa istanbul"), ["BORSA ISTANBUL"]);
   // Decomposed: the mark after the quote's last letter is part of the highlight.
   assert.deepEqual(highlightsIn("Sold to Royal Cafe\u0301.", [], "royal cafe"), ["Royal Cafe\u0301"]);
+});
+
+test("a [^id] in a code span or block isn't a marker", () => {
+  const text = ["Write `[^s1]` after 1,234.", "", "~~~", "Loans 5,678.[^s1]", "~~~", "", "Loans were 33,784.[^s1]", "", "[^s1]: provider=ceewire; doc=d1"].join("\n");
+  assert.deepEqual(markersIn(text, "s1").map((m) => [m.at, m.figures]), [[text.indexOf("33,784.[^s1]") + "33,784.".length, ["33,784"]]]);
 });

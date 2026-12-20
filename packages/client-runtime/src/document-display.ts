@@ -1,4 +1,4 @@
-import type { Citation, CitationHealth, TextOrigin } from "@capinaut/contracts";
+import { codeAt, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
 
 // What the document viewer needs that isn't drawing: the URL of an opened
 // citation, provider text as blocks, highlights, and labels.
@@ -66,10 +66,12 @@ const definitionLine = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
 
 /**
  * The note's markers in reading order, each with its own health: what
- * ‹ n of N › and J/K step through. Footnote definitions aren't markers.
+ * ‹ n of N › and J/K step through. Footnote definitions, and marks in code,
+ * aren't markers.
  */
 export const marksInOrder = (text: string, citations: ReadonlyArray<Citation>): Array<MarkInText> => {
   const byId = new Map(citations.map((c) => [c.id, c]));
+  const inCode = codeAt(text);
   const seen = new Map<string, number>();
   const marks: Array<MarkInText> = [];
   let lineStart = 0;
@@ -79,8 +81,9 @@ export const marksInOrder = (text: string, citations: ReadonlyArray<Citation>): 
     if (definitionLine.test(line)) continue;
     for (const match of line.matchAll(markPattern)) {
       const citation = byId.get(match[1]!);
-      if (citation === undefined) continue;
       const at = start + match.index;
+      // A mark in code isn't a reference, as the renderer has it.
+      if (citation === undefined || inCode(at)) continue;
       const ordinal = seen.get(citation.id) ?? 0;
       seen.set(citation.id, ordinal + 1);
       const own = citation.markers?.find((m) => m.at === at);
@@ -191,11 +194,17 @@ export const originLabel = (origin: TextOrigin | undefined): string | undefined 
  */
 export const passageOf = (body: string, citationId: string, ordinal = 0): string | undefined => {
   const mark = `[^${citationId}]`;
-  const lines = body.split(/\r?\n/);
+  const inCode = codeAt(body);
+  const raw = body.split("\n");
+  const lines = raw.map((line) => line.replace(/\r$/, ""));
   let before = 0;
-  const at = lines.findIndex((line) => {
+  let lineStart = 0;
+  const at = raw.findIndex((line) => {
+    const start = lineStart;
+    lineStart += line.length + 1;
     if (line.startsWith(`${mark}:`)) return false;
-    before += line.split(mark).length - 1;
+    // A mark in code isn't a reference, as the renderer has it.
+    for (let i = line.indexOf(mark); i >= 0; i = line.indexOf(mark, i + mark.length)) if (!inCode(start + i)) before += 1;
     return before > ordinal;
   });
   if (at < 0) return undefined;

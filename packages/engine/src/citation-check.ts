@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type CalcMismatch, describeLocator, type FootnoteRef, type FoundSpot, locatorOf } from "@capinaut/contracts";
+import { type CalcMismatch, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 
@@ -185,10 +185,11 @@ const valuesIn = (text: string): Array<string> =>
  * vouches for: in running text, those between the previous mark (or the line
  * start) and this one; in a table, those in its cell, or when the cell has
  * none (a "reported[^s1]" column) those in the row's cells that carry no mark
- * of their own. Definition lines aren't searched.
+ * of their own. Definition lines, and marks in code, aren't searched.
  */
 export const markersIn = (text: string, id: string): Array<Marker> => {
   const found: Array<Marker> = [];
+  const inCode = codeAt(text);
   const repeats = new Map<string, number>();
   const needle = `[^${id}]`;
   let lineStart = 0;
@@ -197,7 +198,9 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
     lineStart += line.length + 1;
     if (definition.test(line.replace(/\r$/, ""))) continue;
     let at = line.indexOf(needle);
-    while (at >= 0) {
+    for (; at >= 0; at = line.indexOf(needle, at + needle.length)) {
+      // A mark in code isn't a reference, as the note's renderer has it.
+      if (inCode(start + at)) continue;
       const before = line.slice(0, at);
       let figures: Array<string>;
       /** The mark's own stretch: since the previous mark, or the line (in a table, the cell) start. */
@@ -227,7 +230,6 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
       repeats.set(hash, repeat + 1);
       const key = `${id}#${hash}${repeat > 0 ? `.${repeat}` : ""}`;
       found.push({ at: start + at, key, figures: unique(figures), values: unique(values), passage });
-      at = line.indexOf(needle, at + needle.length);
     }
   }
   return found;

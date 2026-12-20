@@ -114,3 +114,22 @@ test("what the note says is the paragraph, item or row with the mark, as plain t
   assert.equal(passageOf(body, "s9"), undefined);
   assert.equal(passageOf("Loans 33,784.[^s1]\n\nLeases 1,000.[^s1]\n", "s1", 1), "Leases 1,000.", "the n-th marker's passage");
 });
+
+test("a [^id] in a code span or block isn't a marker, as the note's renderer doesn't make it a reference", () => {
+  const code = [
+    "Write `[^s1]` after the figure.",
+    "",
+    "```",
+    "Loans 1.[^s1]",
+    "```",
+    "",
+    "Loans were 33,784.[^s1] Leases 1,000.[^s1]",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=107",
+  ].join("\n");
+  const s1: Citation = { id: "s1", number: 1, kind: "provider", fields: {}, text: "" };
+  const first = code.indexOf("[^s1] Leases");
+  const second = code.indexOf("[^s1]", first + 1);
+  assert.deepEqual(marksInOrder(code, [s1]).map((m) => [m.at, m.ordinal]), [[first, 0], [second, 1]]);
+  assert.equal(passageOf(code, "s1", 1), "Loans were 33,784. Leases 1,000.");
+});
