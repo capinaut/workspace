@@ -24,6 +24,7 @@ export {
   highlightRuns,
   languageName,
   marksInOrder,
+  openedHealth,
   openedIndex,
   originLabel,
   parseViewerQuery,

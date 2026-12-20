@@ -84,7 +84,8 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
 
 export function Viewer(props: ViewerProps) {
   const { target, noteCitation, mode } = props;
-  // A note's citation is read again when its check changes.
+  // A note's citation is read again when the health it shows changes: the opened mark's own
+  // (`openedHealth`), so a mark whose passage was edited is read again as checking, not kept from before.
   const stamp = noteCitation?.health ? `${noteCitation.health.state}/${noteCitation.health.checkedAt ?? ""}` : "";
   const { view, error } = useCitationView(props.dossierId, target, stamp);
   // The note's live health wins over the one read with the text.
