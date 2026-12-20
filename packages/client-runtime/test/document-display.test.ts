@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation } from "@capinaut/contracts";
-import { documentBlocks, flaggedInOrder, highlightRuns, marksInOrder, originLabel, parseViewerQuery, passageOf, viewerQuery } from "../src/document-display.ts";
+import { documentBlocks, flaggedInOrder, highlightRuns, marksInOrder, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
 
 const note = "notes/2026-12-08-debt.md";
 
@@ -132,4 +132,32 @@ test("a [^id] in a code span or block isn't a marker, as the note's renderer doe
   const second = code.indexOf("[^s1]", first + 1);
   assert.deepEqual(marksInOrder(code, [s1]).map((m) => [m.at, m.ordinal]), [[first, 0], [second, 1]]);
   assert.equal(passageOf(code, "s1", 1), "Loans were 33,784. Leases 1,000.");
+});
+
+test("J steps through every mark, a repeated citation of the analyst's note too, and each opens itself", () => {
+  const text = "A.[^n1] B 100.[^s1] C.[^n1] D 20.[^s2]\n\n[^n1]: note=notes/other.md\n[^s1]: provider=ceewire; doc=d1\n[^s2]: provider=ceewire; doc=d1\n";
+  const nth = (mark: string, n = 0) => {
+    let i = text.indexOf(mark);
+    for (let k = 0; k < n; k++) i = text.indexOf(mark, i + 1);
+    return i;
+  };
+  // As the Host sends them: every mark keyed, only counted ones with health.
+  const citations: Array<Citation> = [
+    { id: "n1", number: 1, kind: "note", fields: {}, text: "", markers: [{ at: nth("[^n1]"), key: "n1#a" }, { at: nth("[^n1]", 1), key: "n1#b" }] },
+    { id: "s1", number: 2, kind: "provider", fields: {}, text: "", health: health("verified"), markers: [{ at: nth("[^s1]"), key: "s1#a", health: health("verified") }] },
+    { id: "s2", number: 3, kind: "provider", fields: {}, text: "", health: health("verified"), markers: [{ at: nth("[^s2]"), key: "s2#a", health: health("verified") }] },
+  ];
+  const order = marksInOrder(text, citations);
+  const visited: Array<string> = [];
+  let index = -1;
+  for (let press = 0; press < 5; press++) {
+    const mark = order[stepFrom(order.length, index, 1)]!;
+    // The viewer opens the mark by its footnote and key; the note finds it in its order again.
+    index = openedIndex(order, mark.citation.id, mark.key);
+    visited.push(`${mark.citation.id}@${order[index]!.at}`);
+  }
+  assert.deepEqual(visited, [`n1@${nth("[^n1]")}`, `s1@${nth("[^s1]")}`, `n1@${nth("[^n1]", 1)}`, `s2@${nth("[^s2]")}`, `n1@${nth("[^n1]")}`]);
+  // K goes back, wrapping.
+  assert.equal(stepFrom(order.length, 0, -1), 3);
+  assert.equal(stepFrom(order.length, -1, -1), 3);
 });

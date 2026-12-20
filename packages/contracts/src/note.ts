@@ -78,7 +78,11 @@ export const CitationHealth = Schema.Struct({
 });
 export type CitationHealth = typeof CitationHealth.Type;
 
-/** One marker `[^id]` in the note's text, judged on its own by the figures next to it. */
+/**
+ * One marker `[^id]` in the note's text, judged on its own by the figures next
+ * to it. Every footnote's markers are listed, so each mark can be opened and
+ * stepped to; only those health counts (provider citations and calcs) are judged.
+ */
 export const MarkerHealth = Schema.Struct({
   /** Where the marker starts in the note's `text` (UTF-16 offset). */
   at: Schema.Number,
@@ -88,7 +92,8 @@ export const MarkerHealth = Schema.Struct({
    * opens a marker by it (`ReadCitationPayload.marker`).
    */
   key: Schema.String,
-  health: CitationHealth,
+  /** None for a footnote health doesn't count (the analyst's note or statement), or on a Host that doesn't check. */
+  health: Schema.optional(CitationHealth),
 });
 export type MarkerHealth = typeof MarkerHealth.Type;
 
@@ -118,7 +123,7 @@ export const Citation = Schema.Struct({
   text: Schema.String,
   /** The worst of its markers' health; a footnote no marker references is checked with no figure. */
   health: Schema.optional(CitationHealth),
-  /** Each marker that references it, in the order they appear in the text, with its own health. */
+  /** Each marker that references it, in the order they appear in the text, with its own health when it's counted. */
   markers: Schema.optional(Schema.Array(MarkerHealth)),
 });
 export type Citation = typeof Citation.Type;
