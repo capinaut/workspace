@@ -128,18 +128,45 @@ export interface Marker {
   readonly at: number;
   readonly figures: ReadonlyArray<string>;
   /**
-   * Every number in the mark's own stretch (since the previous mark in its
-   * line, or in its table cell), small ones too, but not dates or years:
-   * what a calc's result is compared with. Never the row's.
+   * What a calc's result is compared with. In a table cell, every number in
+   * the mark's own stretch of the cell (since the previous mark), small ones
+   * too, but not dates or years; never the row's. In running text, only when
+   * a number or range (`a–b`) is attached to the mark, and not said loosely:
+   * then every number in its stretch, the attached one last.
    */
   readonly values: ReadonlyArray<string>;
 }
+
+const isYear = (token: string) => /^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099;
+
+/** What may stand between a number and the mark it's attached to: a unit or scale, `%`, closing marks, "(computed)". */
+const TAIL = /(?:\s+|[%*_)\]"'”’.,;:]+|\((?:computed|reported|estimated?|est\.?)\)|(?<=\d\s?)(?:k|m|bn|mn|x)\b)+$/iu;
+/** A number said loosely ("more than 50%") isn't a claim of equality. */
+const QUALIFIED = /(?:more than|less than|over|above|below|under|at least|at most|about|around|nearly|almost|roughly|approximately|up to|some|c\.|~|>|<)\s*(?:[A-Z]{3}\s*|[$€£]\s*)?$/i;
+const ATTACHED_RANGE = new RegExp(`(${NUMBER.source})\\s*%?\\s*(?:–|-|to)\\s*(${NUMBER.source})$`, "u");
+const ATTACHED = new RegExp(`(${NUMBER.source})$`, "u");
+
+/**
+ * The number a mark in running text is attached to ("EUR 119.18m.[^c5]",
+ * "9.1% (computed)[^c3]"), or a range ("37.0–38.1%", "2.01% to 2.20%")
+ * written `a–b`. None when the mark ends prose about something else, or the
+ * number is said loosely.
+ */
+const attachedValues = (own: string): Array<string> => {
+  const head = own.replace(DATE, (date) => " ".repeat(date.length)).replace(TAIL, "");
+  const range = ATTACHED_RANGE.exec(head);
+  const single = ATTACHED.exec(head);
+  const isRange = range !== null && !isYear(range[1]!) && !isYear(range[2]!);
+  const found = isRange ? range : single;
+  if (found === null || (!isRange && isYear(found[1]!)) || QUALIFIED.test(head.slice(0, found.index))) return [];
+  return [isRange ? `${range![1]}–${range![2]}` : found[1]!];
+};
 
 /** Every number in a text, however short, but not a date or a year. */
 const valuesIn = (text: string): Array<string> =>
   [...text.replace(DATE, (date) => " ".repeat(date.length)).matchAll(NUMBER)]
     .map((m) => m[0])
-    .filter((token) => !(/^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099));
+    .filter((token) => !isYear(token));
 
 /**
  * Each marker of a footnote, in the order they appear, with the figures it
@@ -161,6 +188,7 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
       const before = line.slice(0, at);
       let figures: Array<string>;
       let own: string;
+      let values: Array<string>;
       if (/^\s*\|/.test(line)) {
         const from = line.lastIndexOf("|", at);
         const end = line.indexOf("|", at);
@@ -168,11 +196,15 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
         // A "reported[^s1]" column: the row's figures, but not those another mark vouches for.
         figures = cell.length > 0 ? cell : numbersIn(line.split("|").filter((c) => !c.includes("[^")).join("|"));
         own = before.slice(Math.max(from, before.lastIndexOf("]")) + 1);
+        values = valuesIn(own);
       } else {
         own = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);
         figures = numbersIn(withoutMarkers(own));
+        // Compared only when a number is attached to the mark; then any number in its stretch may be the result.
+        const attached = attachedValues(own);
+        values = attached.length === 0 ? [] : [...valuesIn(own).filter((v) => !attached.includes(v)), ...attached];
       }
-      found.push({ at: start + at, figures: unique(figures), values: unique(valuesIn(own)) });
+      found.push({ at: start + at, figures: unique(figures), values: unique(values) });
       at = line.indexOf(needle, at + needle.length);
     }
   }
@@ -571,7 +603,14 @@ export const makeChecker = (options: CheckOptions): Checker => {
     // Each cell on its own: a space between them would read as a thousands separator.
     const values = [written, exact].flatMap((cell) => [...cell.matchAll(NUMBER)].map((m) => m[0]));
     if (values.length === 0) return undefined;
-    if (figures.some((figure) => values.some((value) => sameValue(figure, value)))) return undefined;
+    const matches = (figure: string, value: string) => {
+      const [low, high] = figure.split("–");
+      if (high === undefined) return sameValue(figure, value);
+      // A range: the result is within it, or at one end within rounding.
+      const [a, b, v] = [low!, high, value].map((t) => readingsOf(t)[0]!.value);
+      return sameValue(low!, value) || sameValue(high, value) || (Math.min(a!, b!) <= Math.abs(v!) && Math.abs(v!) <= Math.max(a!, b!));
+    };
+    if (figures.some((figure) => values.some((value) => matches(figure, value)))) return undefined;
     const figure = figures.at(-1)!;
     const mismatch: CalcMismatch = { figure, result: written, ...(unit ? { unit } : {}) };
     return {

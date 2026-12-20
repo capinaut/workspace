@@ -345,3 +345,34 @@ test("a calc flagged through an input says which calc file footnote it comes fro
   assert.deepEqual(c1.found, { page: 152 });
   assert.deepEqual(c1.source, { path: "calcs/f.md", citationId: "s7" });
 });
+
+test("in running text a calc mark is compared only when a number is attached to it: prose about a calc isn't a mismatch", async () => {
+  const file = [
+    "## Calculations",
+    "",
+    "| id | what | formula | result | unit |",
+    "|---|---|---|---|---|",
+    "| c1 | Growth | 1 | 52.14 | % |",
+    "| c2 | Cost of funds | 1 | 2.01 | % |",
+    "| c3 | Gross margin | 1 | 37.1 | % |",
+    "| c4 | EV | 1 | 1,642,621 | USD m |",
+    "| c5 | EBITDA | 1 | 119.176 | EUR m |",
+  ].join("\n");
+  const lines = [
+    "Construction and real estate: each up more than 50% in nine months.[^c1]", // not attached
+    "Up more than 50%[^c1] in nine months.", // qualified
+    "The 9M 2026 increase came mainly from non-loan assets.[^c1]", // a label, not a value
+    "The cost of funds rose 19bp (2.01% to 2.20%)[^c2]", // from A to B: the result is within
+    "A stable gross margin of 37.0–38.1%[^c3] over three years.", // a range
+    "The later-filed USD 13,000m was used in the 2023 EV[^c4]", // an input, not attached
+    "EBITDA was EUR 119.18m (computed).[^c5]", // attached, matches
+    "EBITDA was EUR 129.18m.[^c5]", // attached, differs
+    "Margin 39.1%[^c3]", // attached, differs
+    "MDL 119.2m in H1 2026 vs MDL 98.4m in H1 2025, +21.1%[^c5]", // a clause the mark covers: one of its numbers is the result
+    "EBITDA rose 6.6% (EUR 119.18m vs EUR 111.80m)[^c5]",
+  ];
+  const body = [...lines, "", ...["c1", "c2", "c3", "c4", "c5"].map((id) => `[^${id}]: calc=calcs/x.md#${id}`)].join("\n");
+  const results = await checkNote(body, { reader: reader(), calcFile: () => file, now });
+  const mismatches = ["c1", "c2", "c3", "c4", "c5"].flatMap((id) => results.get(id)!.markers.flatMap((m) => (m.mismatch ? [`${id} ${m.mismatch.figure}`] : [])));
+  assert.deepEqual(mismatches, ["c3 39.1", "c5 129.18"]);
+});
