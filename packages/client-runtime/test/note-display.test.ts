@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
-import { flaggedInOrder, healthLine, marginMark, nextReviewStatus, reviewLine, sourceLabel } from "../src/note-display.ts";
+import { healthHeading, healthLabel, healthLine, healthText, marginMark, nextReviewStatus, reviewLine, sourceLabel } from "../src/note-display.ts";
 
 const agent = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" } as const;
 const analyst = { _tag: "Analyst", device: "laptop" } as const;
@@ -78,18 +78,6 @@ test("the health line is quiet when nothing is flagged, and says what is when so
   assert.deepEqual(healthLine(counts({})), { flagged: false, text: "No citations to check" });
 });
 
-test("Review flagged steps through flagged citations in reading order", () => {
-  const c = (id: string, number: number, state?: "verified" | "toCheck" | "broken") => ({
-    ...citation(id, { provider: "x" }),
-    number,
-    ...(state ? { health: { state } } : {}),
-  });
-  assert.deepEqual(
-    flaggedInOrder([c("s1", 3, "broken"), c("s2", 1, "toCheck"), c("s3", 2, "verified"), c("n1", 4)]).map((x) => x.id),
-    ["s2", "s1"],
-  );
-});
-
 test("the review line: draft, reviewed by someone else, reviewed by you and changed since", () => {
   const review = { device: "laptop", at: "2026-12-15T14:02:00.000Z", version: "v7", changedSince: false };
   assert.deepEqual(reviewLine({ status: "draft" }), { text: "Draft", changedSince: false });
@@ -108,4 +96,15 @@ test("⇧R marks a draft or a note that changed since reviewed, and sets any oth
   assert.equal(nextReviewStatus({ status: "reviewed", review: { ...review, changedSince: true } }), "reviewed");
   assert.equal(nextReviewStatus({ status: "reviewed", review }), "draft");
   assert.equal(nextReviewStatus({ status: "reviewed" }), "draft");
+});
+
+test("a citation's state is worded once for every Client: the mark, the sources, the viewer's pill and banner", () => {
+  const mismatch = { state: "broken", detail: "Doesn’t match", mismatch: { figure: "36,000", result: "34,784", unit: "EUR k" } } as const;
+  assert.equal(healthLabel({ state: "toCheck" }), "? not at this locator");
+  assert.equal(healthLabel(mismatch), "✗ doesn’t match its calc");
+  assert.equal(healthText({ state: "broken", detail: "33,784 not found in the document." }), "✗ not found: 33,784 not found in the document.");
+  assert.equal(healthHeading(mismatch), "✗ Doesn’t match its calc: the note says 36,000, the calc 34,784 EUR k.");
+  assert.equal(healthHeading({ state: "toCheck", found: { page: 152 } }), "? Not at the cited spot. Found on p. 152.");
+  assert.equal(healthHeading({ state: "toCheck", found: { charStart: 1, charEnd: 9 } }), "? Not at the cited spot. Found elsewhere in the document.");
+  assert.equal(healthHeading({ state: "couldntCheck" }), "Couldn’t check.");
 });

@@ -1,10 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CitationHealth } from "@capinaut/contracts";
-import { checkNote, type CheckResult, type DocumentReader } from "./citation-check.ts";
+import { checkNote, type CheckResult, type DocumentReader, type FootnoteCheck } from "./citation-check.ts";
+import type { Store } from "./store.ts";
 
-/** A footnote's result: the worst of its markers, and each marker's own, in the order they appear. */
-export type FootnoteResult = CheckResult & { readonly markers?: ReadonlyArray<CheckResult> };
+/**
+ * A footnote's result as kept: its check, or from checks before markers were
+ * judged one by one, only the footnote's result, which then stands for each marker.
+ */
+export type FootnoteResult = CheckResult & Partial<Pick<FootnoteCheck, "markers">>;
 
 /** A check's result as Clients see it. */
 export const healthOf = (result: CheckResult): CitationHealth => ({
@@ -15,7 +19,6 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
   ...(result.source !== undefined ? { source: result.source } : {}),
   checkedAt: result.checkedAt,
 });
-import type { Store } from "./store.ts";
 
 // Citation health on the Host (docs/ui/notes-and-citations.md#citation-health):
 // every evidence note is checked when it arrives and again whenever it, or a
@@ -48,7 +51,7 @@ export interface CitationHealthOptions {
 }
 
 /** Bumped when the checks change, so saved results from older checks are redone. */
-const CHECKS_VERSION = "5";
+const CHECKS_VERSION = "6";
 
 interface Saved {
   readonly version: string;
@@ -96,13 +99,13 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
 
   /** A note's version for checking: its own, plus every calc file in its Dossier. */
   const versionOf = (dossierId: string, path: string) => {
-    const own = store.fileVersion(dossierId, path);
-    if (own === undefined) return undefined;
+    const noteVersion = store.fileVersion(dossierId, path);
+    if (noteVersion === undefined) return undefined;
     const calcs = store
       .files(dossierId)
       .filter((p) => p.startsWith("calcs/"))
       .map((p) => `${p}@${store.fileVersion(dossierId, p)}`);
-    return [`checks@${CHECKS_VERSION}`, own, ...calcs].join("|");
+    return [`checks@${CHECKS_VERSION}`, noteVersion, ...calcs].join("|");
   };
 
   const queue: Array<{ key: string; dossierId: string; path: string; version: string }> = [];
@@ -125,7 +128,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.detail.startsWith("Couldn’t reach")
         ? { ...result, detail: `${result.detail} Last check ${formatTime(before.checkedAt)}: ${before.state}.` }
         : result;
-    const byId: Record<string, FootnoteResult> = {};
+    const byId: Record<string, FootnoteCheck> = {};
     for (const [id, result] of results) {
       const before = previous[id];
       byId[id] = {

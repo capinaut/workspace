@@ -231,7 +231,7 @@ A marker in a note that points to a **source block** or a **calc**.
 The Markdown convention by which an inline marker on a figure links to a footnote holding its full **source block**.
 
 **Citation health**:
-How many of a note's or **Thesis**'s **citations** resolved against their providers, shown as "34 of 35 citations verified". A **calc** counts when every input resolves and the note's figure matches its result; citations of the analyst's own notes are not counted, because they cite judgement, not a document.
+How many of a note's or **Thesis**'s **citations** resolved against their providers, shown as "34 of 35 citations verified". It counts markers: each marker in the text is judged by its own figure, so a footnote cited three times counts three times, and one failing figure flags only its own marker. A **calc** counts when every input resolves and the note's figure matches its result; citations of the analyst's own notes are not counted, because they cite judgement, not a document.
 
 **Document viewer**:
 The view that opens a cited document at its **locator**, highlighted, with original and translation side by side when the **origin** is *translated*.

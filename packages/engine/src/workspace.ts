@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import {
@@ -6,6 +6,7 @@ import {
   DossierNotFound,
   type DossierView,
   type Citation,
+  type MarkerHealth,
   CitationNotFound,
   type CitationView,
   type CitationHealth,
@@ -89,6 +90,7 @@ export interface Workspace {
     readonly path: string;
     readonly citationId: string;
     readonly figure?: string | undefined;
+    readonly at?: number | undefined;
   }) => Effect.Effect<CitationView, DossierNotFound | NoteNotFound | CitationNotFound>;
   readonly editNote: (
     input: { readonly dossierId: string; readonly path: string; readonly base: ReadonlyArray<string>; readonly changes: ReadonlyArray<TextChange> },
@@ -153,17 +155,32 @@ const REVIEWABLE = /^notes\//;
 const noHealth = (): { -readonly [K in keyof HealthCounts]: number } => ({ verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 });
 
 /**
- * A marker as the review mark remembers it: its footnote and the figures next
- * to it, so it's the same marker after edits elsewhere move it.
+ * A marker as the review mark remembers it, so it's the same marker after edits elsewhere
+ * move it: `<footnote>#<hash of its passage>`, and `.n` for the n-th repeat of that passage.
+ * `legacy` is how marks from before read it (`<footnote>@<figures>`), which two markers with the
+ * same figures shared.
  */
-const markerKey = (id: string, figures: ReadonlyArray<string>) => `${id}@${figures.join(";")}`;
+interface MarkerIdentity {
+  readonly key: string;
+  readonly legacy: string;
+}
 
-/** Each counted footnote's markers in a text: where each is, and its key. */
+/** Each counted footnote's markers in a text, by where each starts. */
 const markersOf = (text: string, citations: ReadonlyArray<Citation>) =>
   new Map(
     citations
       .filter((c) => COUNTED.has(c.kind))
-      .map((c) => [c.id, markersIn(text, c.id).map((m) => ({ at: m.at, key: markerKey(c.id, m.figures) }))] as const),
+      .map((c) => {
+        const repeats = new Map<string, number>();
+        const byAt = new Map<number, MarkerIdentity>();
+        for (const marker of markersIn(text, c.id)) {
+          const hash = createHash("sha256").update(marker.passage).digest("hex").slice(0, 16);
+          const repeat = repeats.get(hash) ?? 0;
+          repeats.set(hash, repeat + 1);
+          byAt.set(marker.at, { key: `${c.id}#${hash}${repeat > 0 ? `.${repeat}` : ""}`, legacy: `${c.id}@${marker.figures.join(";")}` });
+        }
+        return [c.id, byAt] as const;
+      }),
   );
 type Markers = ReturnType<typeof markersOf>;
 
@@ -237,7 +254,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           ? {
               ...last,
               sources: new Map(reviewed.map((c) => [c.id, c.text])),
-              markers: new Set([...markersOf(reviewedText, reviewed).values()].flat().map((m) => m.key)),
+              markers: new Set([...markersOf(reviewedText, reviewed).values()].flatMap((byAt) => [...byAt.values()].map((m) => m.key))),
             }
           : undefined;
       const entry = { version, summary, description, markers: markersOf(text, description.citations), mark };
@@ -261,9 +278,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         return {
           ...citation,
           health,
-          markers: (markers.get(citation.id) ?? []).map(({ at }, i) => {
-            const own = result?.markers === undefined ? result : result.markers[i];
-            return { at, health: own === undefined ? checking : healthOf(own) };
+          markers: [...(markers.get(citation.id)?.keys() ?? [])].map((at, i) => {
+            const markerResult = result?.markers === undefined ? result : result.markers[i];
+            return { at, health: markerResult === undefined ? checking : healthOf(markerResult) };
           }),
         };
       });
@@ -276,10 +293,16 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       return counts;
     };
 
+    /** A citation's marker as the review mark remembers it. */
+    const identityOf = (markers: Markers, citation: Citation, marker: MarkerHealth) => markers.get(citation.id)?.get(marker.at);
+
     /** The flagged markers, by key. */
     const flaggedMarkers = (citations: ReadonlyArray<Citation>, markers: Markers) =>
       citations.flatMap((c) =>
-        (c.markers ?? []).flatMap((m, i) => (FLAGGED.has(m.health.state) ? [markers.get(c.id)![i]!.key] : [])),
+        (c.markers ?? []).flatMap((m) => {
+          const identity = identityOf(markers, c, m);
+          return identity !== undefined && FLAGGED.has(m.health.state) ? [identity.key] : [];
+        }),
       );
 
     /**
@@ -296,9 +319,15 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         (c) =>
           mark.sources.get(c.id) === c.text &&
           !flaggedThen.has(c.id) &&
-          (c.markers ?? []).some((m, i) => {
-            const key = markers.get(c.id)![i]!.key;
-            return FLAGGED.has(m.health.state) && !flaggedThen.has(key) && mark.markers.has(key);
+          (c.markers ?? []).some((m) => {
+            const identity = identityOf(markers, c, m);
+            return (
+              identity !== undefined &&
+              FLAGGED.has(m.health.state) &&
+              mark.markers.has(identity.key) &&
+              !flaggedThen.has(identity.key) &&
+              !flaggedThen.has(identity.legacy)
+            );
           }),
       );
       return {
@@ -692,12 +721,12 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         return hub.subscribe(resume);
       },
 
-      readCitation: ({ dossierId, path, citationId, figure }) =>
+      readCitation: ({ dossierId, path, citationId, figure, at }) =>
         Effect.gen(function* () {
           if (store.dossier(dossierId) === undefined) return yield* new DossierNotFound({ dossierId });
           if (!READABLE.test(path) || store.fileText(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
           const viewer = options.citations;
-          const view = viewer === undefined ? undefined : yield* Effect.promise(() => viewer.read(dossierId, path, citationId, figure));
+          const view = viewer === undefined ? undefined : yield* Effect.promise(() => viewer.read(dossierId, path, citationId, { figure, at }));
           if (view === undefined) return yield* new CitationNotFound({ dossierId, path, citationId });
           return view;
         }),

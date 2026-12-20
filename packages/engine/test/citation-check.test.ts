@@ -376,3 +376,17 @@ test("in running text a calc mark is compared only when a number is attached to 
   const mismatches = ["c1", "c2", "c3", "c4", "c5"].flatMap((id) => results.get(id)!.markers.flatMap((m) => (m.mismatch ? [`${id} ${m.mismatch.figure}`] : [])));
   assert.deepEqual(mismatches, ["c3 39.1", "c5 129.18"]);
 });
+
+test("a quote matched loosely is always placed, even where lower-casing changes its length (İ → i̇)", async () => {
+  const whole = `${"Lorem ipsum.\n\n".repeat(5)}Listed on BORSA İSTANBUL since 1990.\n\n${"Dolor sit.\n\n".repeat(5)}`;
+  const unpaged: DocumentReader = {
+    read: async (_provider, _doc, locator) => ({ ok: true, text: locator === undefined ? whole : "A chunk without it." }),
+  };
+  // A harness lower-cased the quote: JavaScript writes İ as i + a combining dot.
+  const quote = "borsa İstanbul".toLowerCase();
+  const body = `Listed in Istanbul.[^s1]\n\n[^s1]: provider=capinaut-sec; doc=d3; chunk_id=c1; as_of=x; x_quote="${quote}"\n`;
+  const s1 = (await checkNote(body, { reader: unpaged, calcFile: () => undefined, now })).get("s1")!;
+  assert.equal(s1.state, "toCheck");
+  const at = whole.indexOf("Listed on");
+  assert.deepEqual(s1.found, { charStart: at, charEnd: at + "Listed on BORSA İSTANBUL since 1990.".length });
+});

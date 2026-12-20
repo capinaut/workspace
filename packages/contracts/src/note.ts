@@ -52,6 +52,14 @@ export const CalcMismatch = Schema.Struct({
 });
 export type CalcMismatch = typeof CalcMismatch.Type;
 
+/** A footnote of a note or calc file: the file, and the footnote's label. */
+export const FootnoteRef = Schema.Struct({
+  /** The note or calc file, e.g. `calcs/2026-12-08-valuation.md`. */
+  path: Schema.String,
+  citationId: Schema.String,
+});
+export type FootnoteRef = typeof FootnoteRef.Type;
+
 /**
  * What the Host found when it checked a citation (notes-and-citations.md#states).
  * `checking` until the first check is done. Citations of the analyst's own
@@ -65,7 +73,7 @@ export const CitationHealth = Schema.Struct({
   /** Set for "doesn't match its calc", one of the ways a citation is `broken`. */
   mismatch: Schema.optional(CalcMismatch),
   /** For a calc: the calc file's footnote this state comes from (an input's source); `found` is in its document. */
-  source: Schema.optional(Schema.Struct({ path: Schema.String, citationId: Schema.String })),
+  source: Schema.optional(FootnoteRef),
   checkedAt: Schema.optional(Schema.String),
 });
 export type CitationHealth = typeof CitationHealth.Type;

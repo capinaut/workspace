@@ -1,4 +1,5 @@
-import { type FoundSpot, type DocumentReader, calcRowsOf, isDataset, makeChecker, showsFigure } from "./citation-check.ts";
+import type { FootnoteRef, FoundSpot } from "@capinaut/contracts";
+import { type DocumentReader, calcRowsOf, isDataset, makeChecker, rowValue, showsFigure } from "./citation-check.ts";
 import { parseCitations } from "./notes.ts";
 import type { Store } from "./store.ts";
 
@@ -8,10 +9,8 @@ import type { Store } from "./store.ts";
 // the Dossier's notes and calc files are searched, through the same reader
 // and matching as the citation check.
 
-export interface SourceMatch {
-  /** The note or calc file whose footnote it is; a note's comes before an identical one in a calc file. */
-  readonly path: string;
-  readonly citationId: string;
+/** A recorded source showing the figure: its footnote (a note's comes before an identical one in a calc file). */
+export interface SourceMatch extends FootnoteRef {
   /** The source block as written. */
   readonly text: string;
   /** Where the figure is when it isn't at the source's own locator. */
@@ -53,7 +52,7 @@ export const searchSources = async (options: FigureSearchOptions): Promise<Figur
 
   // Each distinct source once, a note's first.
   const seen = new Set<string>();
-  const candidates: Array<{ path: string; citationId: string; text: string; fields: Map<string, string> }> = [];
+  const candidates: Array<FootnoteRef & { text: string; fields: Map<string, string> }> = [];
   for (const path of kinds.flat()) {
     for (const citation of parseCitations(store.fileText(dossierId, path) ?? "")) {
       const fields = new Map(Object.entries(citation.fields));
@@ -84,7 +83,7 @@ export const searchSources = async (options: FigureSearchOptions): Promise<Figur
   const calcs: Array<CalcMatch> = [];
   for (const path of kinds[1]!) {
     for (const [id, row] of calcRowsOf(store.fileText(dossierId, path) ?? "")) {
-      const [value = "", unit = ""] = row.kind === "calc" ? [row.cells[3], row.cells[4]] : [row.cells[2], row.cells[3]];
+      const { value, unit } = rowValue(row);
       if (showsFigure(figure, value)) calcs.push({ path, id, value, ...(unit ? { unit } : {}) });
     }
   }
