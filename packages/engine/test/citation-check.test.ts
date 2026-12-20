@@ -322,3 +322,26 @@ test("a calc mark is compared with the numbers in its own stretch of text or cel
   assert.deepEqual(results.get("c11")!.markers.map((m) => m.mismatch?.figure ?? m.state), ["verified", "verified", "9.1"]);
   assert.deepEqual(results.get("c12")!.markers.map((m) => m.state), ["verified"]);
 });
+
+test("a calc flagged through an input says which calc file footnote it comes from, with its found spot", async () => {
+  const file = [
+    "## Inputs",
+    "",
+    "| id | input | value | unit | period | source |",
+    "|---|---|---|---|---|---|",
+    "| i1 | Floating loans | 33,142 | EUR k | 2026 | [^s7] |",
+    "",
+    "## Calculations",
+    "",
+    "| id | what | formula | result | unit |",
+    "|---|---|---|---|---|",
+    "| c1 | Floating | i1 | 33,142 | EUR k |",
+    "",
+    "[^s7]: provider=ceewire; doc=d1; page=107; as_of=x",
+  ].join("\n");
+  const body = "Floating 33,142.[^c1]\n\n[^c1]: calc=calcs/f.md#c1";
+  const c1 = (await checkNote(body, { reader: reader(), calcFile: () => file, now })).get("c1")!;
+  assert.equal(c1.state, "toCheck");
+  assert.deepEqual(c1.found, { page: 152 });
+  assert.deepEqual(c1.source, { path: "calcs/f.md", citationId: "s7" });
+});

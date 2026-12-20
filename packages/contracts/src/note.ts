@@ -64,6 +64,8 @@ export const CitationHealth = Schema.Struct({
   found: Schema.optional(FoundSpot),
   /** Set for "doesn't match its calc", one of the ways a citation is `broken`. */
   mismatch: Schema.optional(CalcMismatch),
+  /** For a calc: the calc file's footnote this state comes from (an input's source); `found` is in its document. */
+  source: Schema.optional(Schema.Struct({ path: Schema.String, citationId: Schema.String })),
   checkedAt: Schema.optional(Schema.String),
 });
 export type CitationHealth = typeof CitationHealth.Type;

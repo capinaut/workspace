@@ -12,6 +12,7 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
   detail: result.detail,
   ...(result.found !== undefined ? { found: result.found } : {}),
   ...(result.mismatch !== undefined ? { mismatch: result.mismatch } : {}),
+  ...(result.source !== undefined ? { source: result.source } : {}),
   checkedAt: result.checkedAt,
 });
 import type { Store } from "./store.ts";

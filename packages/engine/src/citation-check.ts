@@ -35,6 +35,11 @@ export interface CheckResult {
   readonly found?: FoundSpot;
   /** "Doesn't match its calc" (broken). */
   readonly mismatch?: CalcMismatch;
+  /**
+   * For a calc: the calc file's footnote the state comes from (an input's
+   * source), which a fix changes and `found` belongs to.
+   */
+  readonly source?: { readonly path: string; readonly citationId: string };
   readonly checkedAt: string;
 }
 
@@ -533,7 +538,8 @@ export const makeChecker = (options: CheckOptions): Checker => {
           const calc = fields.get("calc");
           if (calc !== undefined) return checkCalc(calc, next);
           if (fields.get("provider") === undefined) return undefined; // the analyst's note or statement
-          return checkSource(fields, numbersIn(row.cells[2] ?? "").length > 0 ? [row.cells[2]!] : []);
+          const checked = await checkSource(fields, numbersIn(row.cells[2] ?? "").length > 0 ? [row.cells[2]!] : []);
+          return { ...checked, source: { path, citationId: label } };
         }),
       );
       return worst(checks, id);
