@@ -43,7 +43,7 @@ const reads = new Map<string, CitationView>();
 
 const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string) => {
   const connection = useConnection();
-  const key = [dossierId, target.path, target.citationId, target.figure ?? "", stamp].join("\u0000");
+  const key = [dossierId, target.path, target.citationId, target.figure ?? "", target.at ?? "", stamp].join("\u0000");
   const [state, setState] = useState<{ key: string; view?: CitationView; error?: string }>({ key });
   useEffect(() => {
     let current = true;
@@ -54,7 +54,7 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
     }
     setState({ key });
     void connection
-      .readCitation({ dossierId, path: target.path, citationId: target.citationId, figure: target.figure })
+      .readCitation({ dossierId, path: target.path, citationId: target.citationId, figure: target.figure, at: target.at })
       .then((result) => {
         if (!current) return;
         if (result.ok) {
@@ -75,7 +75,7 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
     return () => {
       current = false;
     };
-  }, [connection, key, dossierId, target.path, target.citationId, target.figure]);
+  }, [connection, key, dossierId, target.path, target.citationId, target.figure, target.at]);
   return state.key === key ? state : { key };
 };
 

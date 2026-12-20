@@ -89,6 +89,7 @@ export interface Workspace {
     readonly path: string;
     readonly citationId: string;
     readonly figure?: string | undefined;
+    readonly at?: number | undefined;
   }) => Effect.Effect<CitationView, DossierNotFound | NoteNotFound | CitationNotFound>;
   readonly editNote: (
     input: { readonly dossierId: string; readonly path: string; readonly base: ReadonlyArray<string>; readonly changes: ReadonlyArray<TextChange> },
@@ -692,12 +693,12 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         return hub.subscribe(resume);
       },
 
-      readCitation: ({ dossierId, path, citationId, figure }) =>
+      readCitation: ({ dossierId, path, citationId, figure, at }) =>
         Effect.gen(function* () {
           if (store.dossier(dossierId) === undefined) return yield* new DossierNotFound({ dossierId });
           if (!READABLE.test(path) || store.fileText(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
           const viewer = options.citations;
-          const view = viewer === undefined ? undefined : yield* Effect.promise(() => viewer.read(dossierId, path, citationId, figure));
+          const view = viewer === undefined ? undefined : yield* Effect.promise(() => viewer.read(dossierId, path, citationId, { figure, at }));
           if (view === undefined) return yield* new CitationNotFound({ dossierId, path, citationId });
           return view;
         }),

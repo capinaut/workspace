@@ -126,9 +126,3 @@ export const reviewLine = (note: Pick<NoteSummary, "status" | "review">, locale?
  */
 export const nextReviewStatus = (note: Pick<NoteSummary, "status" | "review">): NoteStatus =>
   note.status === "draft" || note.review?.changedSince === true ? "reviewed" : "draft";
-
-/** The flagged citations in reading order, for Review flagged. */
-export const flaggedInOrder = (citations: ReadonlyArray<Citation>): ReadonlyArray<Citation> =>
-  citations
-    .filter((c) => c.health?.state === "toCheck" || c.health?.state === "broken")
-    .sort((a, b) => (a.number || Infinity) - (b.number || Infinity));

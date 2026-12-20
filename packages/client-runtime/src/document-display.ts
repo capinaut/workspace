@@ -1,4 +1,4 @@
-import type { Citation, TextOrigin } from "@capinaut/contracts";
+import type { Citation, CitationHealth, TextOrigin } from "@capinaut/contracts";
 
 // What the document viewer needs that isn't drawing: the URL of an opened
 // citation, provider text as blocks, highlights, and labels.
@@ -10,19 +10,22 @@ export interface ViewerTarget {
   readonly citationId: string;
   /** The figure to highlight, for a calc input's source. */
   readonly figure?: string;
+  /** The marker opened: where its `[^id]` starts in the note's text (`MarkerHealth.at`). */
+  readonly at?: number;
   /** The note's citation this one was reached from, for ‹ n of N ›. */
   readonly from?: string;
 }
 
 /**
  * The query string for a target on a note's URL, so each opened citation has
- * its own URL: `?c=s3`, or `?c=calcs/x.md:s1&f=33,784&from=c1` for a footnote
- * of a calc file.
+ * its own URL: `?c=s3&m=120` (the marker at 120), or
+ * `?c=calcs/x.md:s1&f=33,784&from=c1` for a footnote of a calc file.
  */
 export const viewerQuery = (target: ViewerTarget | undefined, notePath: string): string => {
   if (target === undefined) return "";
   const params = new URLSearchParams();
   params.set("c", target.path === notePath ? target.citationId : `${target.path}:${target.citationId}`);
+  if (target.at !== undefined) params.set("m", String(target.at));
   if (target.figure !== undefined) params.set("f", target.figure);
   if (target.from !== undefined) params.set("from", target.from);
   return `?${params.toString()}`;
@@ -35,17 +38,59 @@ export const parseViewerQuery = (search: string, notePath: string): ViewerTarget
   const split = /^((?:notes|calcs)\/[^:]+\.md):(.+)$/.exec(c);
   const figure = params.get("f");
   const from = params.get("from");
+  const at = Number(params.get("m") ?? Number.NaN);
   return {
     path: split ? split[1]! : notePath,
     citationId: split ? split[2]! : c,
+    ...(Number.isInteger(at) ? { at } : {}),
     ...(figure !== null ? { figure } : {}),
     ...(from !== null ? { from } : {}),
   };
 };
 
-/** The note's citations with a mark, in reading order: what ‹ n of N › and J/K step through. */
-export const citationsInOrder = (citations: ReadonlyArray<Citation>): Array<Citation> =>
-  citations.filter((c) => c.number > 0).sort((a, b) => a.number - b.number);
+/** A marker `[^id]` in a note's text. */
+export interface MarkInText {
+  readonly citation: Citation;
+  /** Where its `[^id]` starts in the note's text (`MarkerHealth.at`). */
+  readonly at: number;
+  /** Which reference to its footnote it is, from 0: the n-th `[^id]` in the text. */
+  readonly ordinal: number;
+  /** Its own health; a citation of the analyst's own note has none. */
+  readonly health?: CitationHealth;
+}
+
+const markPattern = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]/g;
+const definitionLine = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
+
+/**
+ * The note's markers in reading order, each with its own health: what
+ * ‹ n of N › and J/K step through. Footnote definitions aren't markers.
+ */
+export const marksInOrder = (text: string, citations: ReadonlyArray<Citation>): Array<MarkInText> => {
+  const byId = new Map(citations.map((c) => [c.id, c]));
+  const seen = new Map<string, number>();
+  const marks: Array<MarkInText> = [];
+  let lineStart = 0;
+  for (const line of text.split("\n")) {
+    const start = lineStart;
+    lineStart += line.length + 1;
+    if (definitionLine.test(line)) continue;
+    for (const match of line.matchAll(markPattern)) {
+      const citation = byId.get(match[1]!);
+      if (citation === undefined) continue;
+      const at = start + match.index;
+      const ordinal = seen.get(citation.id) ?? 0;
+      seen.set(citation.id, ordinal + 1);
+      const health = citation.markers?.find((m) => m.at === at)?.health ?? citation.health;
+      marks.push({ citation, at, ordinal, ...(health ? { health } : {}) });
+    }
+  }
+  return marks;
+};
+
+/** The flagged markers in reading order, for Review flagged: one failing figure flags only its own marker. */
+export const flaggedInOrder = (marks: ReadonlyArray<MarkInText>): Array<MarkInText> =>
+  marks.filter((m) => m.health?.state === "toCheck" || m.health?.state === "broken");
 
 export type DocumentBlock =
   | { readonly kind: "line"; readonly text: string }
@@ -137,13 +182,19 @@ export const originLabel = (origin: TextOrigin | undefined): string | undefined 
 };
 
 /**
- * What the note says where a citation's mark is: its paragraph, list item or
- * table row, as plain text with the marks and Markdown emphasis taken out.
+ * What the note says where a citation's mark is (its `ordinal`-th, from 0):
+ * its paragraph, list item or table row, as plain text with the marks and
+ * Markdown emphasis taken out.
  */
-export const passageOf = (body: string, citationId: string): string | undefined => {
+export const passageOf = (body: string, citationId: string, ordinal = 0): string | undefined => {
   const mark = `[^${citationId}]`;
   const lines = body.split(/\r?\n/);
-  const at = lines.findIndex((line) => line.includes(mark) && !line.startsWith(`${mark}:`));
+  let before = 0;
+  const at = lines.findIndex((line) => {
+    if (line.startsWith(`${mark}:`)) return false;
+    before += line.split(mark).length - 1;
+    return before > ordinal;
+  });
   if (at < 0) return undefined;
   const plain = (text: string) =>
     text

@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation } from "@capinaut/contracts";
-import { citationsInOrder, documentBlocks, highlightRuns, originLabel, parseViewerQuery, passageOf, viewerQuery } from "../src/document-display.ts";
+import { documentBlocks, flaggedInOrder, highlightRuns, marksInOrder, originLabel, parseViewerQuery, passageOf, viewerQuery } from "../src/document-display.ts";
 
 const note = "notes/2026-12-08-debt.md";
 
 test("each opened citation has its own URL, and a URL opens it again", () => {
   const cases = [
     { path: note, citationId: "s3" },
+    { path: note, citationId: "s3", at: 120 },
     { path: "calcs/2026-12-08-debt.md", citationId: "s1", figure: "33,784", from: "c1" },
     { path: "calcs/2026-12-08-debt.md", citationId: "#c2", from: "c1" },
   ];
@@ -17,9 +18,48 @@ test("each opened citation has its own URL, and a URL opens it again", () => {
   assert.equal(parseViewerQuery("", note), undefined);
 });
 
-test("J/K and n of N step through the note's marks in reading order", () => {
-  const c = (id: string, number: number): Citation => ({ id, number, kind: "provider", fields: {}, text: "" });
-  assert.deepEqual(citationsInOrder([c("s2", 2), c("s9", 0), c("s1", 1)]).map((x) => x.id), ["s1", "s2"]);
+const text = [
+  "---",
+  "title: Debt",
+  "---",
+  "Loans were 33,784.[^s1] Floating 33,142.[^s2] Leases 1,000.[^s1] My view.[^a1]",
+  "",
+  "[^s1]: provider=ceewire; doc=d1; page=107",
+  "[^s2]: provider=ceewire; doc=d1; page=107",
+  "[^a1]: analyst=Niki",
+  "",
+].join("\n");
+const at = (mark: string, n = 0) => {
+  let i = text.indexOf(mark);
+  for (let k = 0; k < n; k++) i = text.indexOf(mark, i + 1);
+  return i;
+};
+const health = (state: "verified" | "toCheck" | "broken") => ({ state });
+const citations: Array<Citation> = [
+  { id: "s1", number: 1, kind: "provider", fields: {}, text: "", health: health("toCheck"),
+    markers: [{ at: at("[^s1]"), health: health("verified") }, { at: at("[^s1]", 1), health: health("toCheck") }] },
+  { id: "s2", number: 2, kind: "provider", fields: {}, text: "", health: health("broken"), markers: [{ at: at("[^s2]"), health: health("broken") }] },
+  { id: "a1", number: 3, kind: "analyst", fields: {}, text: "" },
+  { id: "s9", number: 0, kind: "provider", fields: {}, text: "" },
+];
+
+test("J/K and n of N step through the note's markers in reading order, each with its own health", () => {
+  assert.deepEqual(
+    marksInOrder(text, citations).map((m) => [m.citation.id, m.at, m.ordinal, m.health?.state]),
+    [
+      ["s1", at("[^s1]"), 0, "verified"],
+      ["s2", at("[^s2]"), 0, "broken"],
+      ["s1", at("[^s1]", 1), 1, "toCheck"],
+      ["a1", at("[^a1]"), 0, undefined],
+    ],
+  );
+});
+
+test("Review flagged steps through flagged markers in reading order, not whole footnotes", () => {
+  assert.deepEqual(
+    flaggedInOrder(marksInOrder(text, citations)).map((m) => [m.citation.id, m.ordinal]),
+    [["s2", 0], ["s1", 1]],
+  );
 });
 
 test("provider text becomes lines and tables; blank lines and the provider's page headings go", () => {
@@ -72,4 +112,5 @@ test("what the note says is the paragraph, item or row with the mark, as plain t
   assert.equal(passageOf(body, "s3"), "Loans were 33,784.");
   assert.equal(passageOf(body, "s4"), "Bank loans · 33,784 · 42,604");
   assert.equal(passageOf(body, "s9"), undefined);
+  assert.equal(passageOf("Loans 33,784.[^s1]\n\nLeases 1,000.[^s1]\n", "s1", 1), "Leases 1,000.", "the n-th marker's passage");
 });

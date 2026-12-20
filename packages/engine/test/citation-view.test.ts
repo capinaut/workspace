@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CitationView } from "@capinaut/contracts";
 import type { DocumentReader, ReadResult } from "../src/citation-check.ts";
+import { makeCitationHealth } from "../src/citation-health.ts";
 import { makeCitationViewer } from "../src/citation-view.ts";
 import { openStore } from "../src/store.ts";
 
@@ -131,7 +132,7 @@ test("a calc opens as its formula and inputs; each input links to its own source
     ],
   );
   // An input's source is a footnote of the calc file, highlighted by that input's value.
-  const source = as(await viewer.read("MICB", "calcs/debt.md", "s1", "33,784"), "Document");
+  const source = as(await viewer.read("MICB", "calcs/debt.md", "s1", { figure: "33,784" }), "Document");
   assert.deepEqual(source.pages[0]!.highlights, ["33,784"]);
   // A calc row inside a calc: `#c1`.
   const nested = as(await viewer.read("MICB", "calcs/debt.md", "#c2"), "Calc");
@@ -152,4 +153,54 @@ test("datasets, unreachable providers and the analyst's own statements say why t
   assert.equal(view.reason, "unreachable");
   assert.match(view.message, /keeps no copy/);
   await down.store.close();
+});
+
+test("an opened marker shows its own health, figures and found spot, not its footnote's", async () => {
+  const text = [
+    "Bank loans were 33,784.[^s1] Floating was 33,142.[^s1]",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=107; as_of=2026-12-03",
+    "",
+  ].join("\n");
+  const first = text.indexOf("[^s1]");
+  const second = text.indexOf("[^s1]", first + 1);
+  const { store, viewer } = await setUp();
+  store.writeFile("MICB", "notes/two.md", text, agent);
+  const verified = as(await viewer.read("MICB", "notes/two.md", "s1", { at: first }), "Document");
+  assert.equal(verified.citation.health?.state, "verified");
+  assert.deepEqual(verified.pages[0]!.highlights, ["33,784"]);
+  assert.equal(verified.found, undefined);
+  const flagged = as(await viewer.read("MICB", "notes/two.md", "s1", { at: second }), "Document");
+  assert.equal(flagged.citation.health?.state, "toCheck");
+  assert.deepEqual(flagged.pages[0]!.highlights, [], "33,784 is the other marker's figure");
+  assert.deepEqual({ page: flagged.found?.page, highlights: flagged.found?.highlights }, { page: 152, highlights: ["33,142"] });
+  await store.close();
+});
+
+test("with the note's stored check, an opened marker shows that marker's result", async () => {
+  const text = "Bank loans were 33,784.[^s1] Floating was 33,142.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=2026-12-03\n";
+  const store = await openStore(mkdtempSync(join(tmpdir(), "capinaut-view-")));
+  store.createDossier({ id: "MICB", name: "MICB", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, { deviceId: "d" });
+  store.writeFile("MICB", "notes/two.md", text, agent);
+  const now = () => new Date("2026-12-08T20:00:00Z");
+  const health = makeCitationHealth({ store, reader: reader(), dataDir: mkdtempSync(join(tmpdir(), "capinaut-health-")), now });
+  await health.idle();
+  const viewer = makeCitationViewer({ store, reader: reader(), health, now });
+  const verified = as(await viewer.read("MICB", "notes/two.md", "s1", { at: text.indexOf("[^s1]") }), "Document");
+  assert.equal(verified.citation.health?.state, "verified", "the footnote's worst is toCheck; this marker is verified");
+  assert.equal(verified.found, undefined);
+  health.close();
+  await store.close();
+});
+
+test("an opened calc marker whose figure differs from the calc says so; the other marker doesn't", async () => {
+  const text = "Debt was 34,784.[^c1] Later debt was 36,000.[^c1]\n\n[^c1]: calc=calcs/debt.md#c1\n";
+  const { store, viewer } = await setUp();
+  store.writeFile("MICB", "notes/calc.md", text, agent);
+  const first = text.indexOf("[^c1]");
+  const matching = as(await viewer.read("MICB", "notes/calc.md", "c1", { at: first }), "Calc");
+  assert.equal(matching.citation.health?.state, "verified");
+  const differing = as(await viewer.read("MICB", "notes/calc.md", "c1", { at: text.indexOf("[^c1]", first + 1) }), "Calc");
+  assert.deepEqual(differing.citation.health?.mismatch, { figure: "36,000", result: "34,784", unit: "EUR k" });
+  await store.close();
 });
