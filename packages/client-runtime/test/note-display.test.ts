@@ -44,6 +44,27 @@ test("a source block reads as a short label", () => {
   assert.deepEqual(sourceLabel({ ...citation("x", {}, "other"), text: "see the AGM minutes" }), { title: "see the AGM minutes" });
 });
 
+test("a source's label shows its v0 quote, x_quote, and still reads a legacy quote", () => {
+  assert.deepEqual(
+    sourceLabel(citation("s1", { provider: "ceewire", doc: "d1", title: "Annual report 2025", page: "12", x_quote: "Net revenue rose 8%" })),
+    { title: "Annual report 2025", detail: "p. 12 · “Net revenue rose 8%”" },
+  );
+  assert.equal(sourceLabel(citation("s2", { provider: "ceewire", doc: "d1", x_quote: "new", quote: "old" })).detail, "“new”");
+});
+
+test("a source's label reads where it points from the v0 locator keys", () => {
+  const detail = (fields: Record<string, string>) => sourceLabel(citation("s1", { provider: "ceewire", doc: "d1", ...fields })).detail;
+  assert.equal(detail({ page: "4", page_end: "5" }), "pp. 4–5");
+  // As real notes write it: free text after the page, and a range in it.
+  assert.equal(detail({ page: "4-5 (consolidated statement of financial position)" }), "pp. 4–5");
+  assert.equal(detail({ section: "Risk factors", period: "FY2025" }), "section “Risk factors” · FY2025");
+  assert.equal(detail({ table: "Segment revenue" }), "table “Segment revenue”");
+  // No page, or only a chunk id, says nothing about where; `locator` isn't a v0 key.
+  assert.equal(detail({ page: "n/a" }), undefined);
+  assert.equal(detail({ page: "n/a (chunk 1b96c0de-0000-4000-8000-000000000000)" }), undefined);
+  assert.equal(detail({ locator: "p. 3" }), undefined);
+});
+
 const counts = (c: Partial<Record<"verified" | "toCheck" | "broken" | "couldntCheck" | "checking", number>>) => ({
   verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0, ...c,
 });
