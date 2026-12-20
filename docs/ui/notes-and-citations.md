@@ -36,7 +36,7 @@ The headline of v1 is **checked citations you can click through**.
 
 - **What counts:** provider citations and calcs, judged per marker. A calc counts as verified when every one of its inputs is and the note's figure matches its result. Citations of the analyst's own notes aren't counted, because they cite judgement, not a document. They keep the purple mark. The same rule applies to a calc's inputs and to the Thesis.
 - **When nothing is flagged,** a quiet line in the meta row: "7 of 7 citations verified".
-- **When something is flagged,** a strip with a segment bar and **Review flagged** (`⇧C`), which steps through only the flagged citations.
+- **When something is flagged,** a strip with a segment bar and **Review flagged** (`⇧C`), which steps through only the flagged markers.
 - **The Host computes health** and rechecks a note's citations every time the note changes ([Client–Host contract](client-host.md)).
 
 ### States
@@ -51,10 +51,10 @@ The headline of v1 is **checked citations you can click through**.
 
 ### What "verified" checks
 
-- **Each marker on its own.** Several markers can cite one footnote; each is judged by its own figure, so one failing figure flags only its own marker. The check records the spot where it found the figure (a page when there is one, else a chunk or a character range), which **Use this spot** writes. A character range is the passage around the figure: its paragraph, or the lines within about 1,000 characters of it, counted from the start of the whole document.
-- **The figure.** The figures checked are those between the previous mark and this one. In a table, they are the figures in the mark's cell, or in its row when the cell has none. A calc input uses its value. Dates, years and numbers under three digits aren't figures.
+- **Each marker on its own.** Several markers can cite one footnote; each is judged by its own figure, so one failing figure flags only its own marker. The check records the spot where it found the figure or quote (a page when the document has pages, else a character range), which **Use this spot** writes. A character range is the passage around the figure: its paragraph, or the lines within about 1,000 characters of it, counted from the start of the whole document.
+- **The figure.** The figures checked are those between the previous mark and this one. In a table, they are the figures in the mark's cell, or, when the cell has none (a "reported" column), those in the row's cells that carry no mark of their own. A calc input uses its value. Dates, years and numbers under three digits aren't figures.
 - **Number formats and units are tolerated.** `1 234,5`, `1,234.5` and `1.234,5` are the same number. A figure in units matches a document reporting thousands, millions or billions, within the rounding either side shows (`2,028.6m` matches `2,028,569` thousand). A page number needs at least four significant digits to vouch for a figure.
-- **The calc's result.** When the mark cites a calc, the figure is also compared with the calc's result, with rounding allowed.
+- **The calc's result.** When the mark cites a calc, the numbers next to it are also compared with the calc's result, with rounding allowed. In a table, they are every number in the mark's own stretch of its cell. In running text, the comparison runs only when a number (or a range `a–b`) is attached to the mark, as in `EUR 119.18m.[^c5]` or `9.1% (computed)[^c3]`, and isn't said loosely ("more than", "about", `~`): prose about a calc isn't a mismatch.
 - **The quote, when given.** Citation syntax v0 is Harness Pack [`FORMAT.md` §4](https://github.com/capinaut/harness-pack/blob/main/FORMAT.md#4-citation-syntax-v0). A harness may write `x_quote="…"`, and then the quote is matched loosely (case, spacing and punctuation ignored) instead of the figures.
 - **With no figure and no quote,** the check is that the cited page exists and has text.
 - **Not checked yet:** web pages (the Host doesn't fetch the web), datasets such as prices and FX, and structured facts (`concept=…`) whose figure isn't in the document's text. These show "couldn't check". Checking them comes after v1: [Check citations of datasets and structured facts](https://github.com/capinaut/workspace/issues/40).
@@ -82,7 +82,7 @@ The Host reads cited documents through the gateway and holds their text in memor
 - **Getting back to the note:**
   - `Esc` closes the viewer, and the note never scrolls away while the viewer is beside it.
   - The paragraph you came from flashes on return.
-  - `J`/`K` step through citations in order.
+  - `J`/`K` step through the markers in reading order. Each marker opens with its own state, figure and found spot.
   - Each opened citation has its own URL, so browser Back works and the link opens on another device.
 - **The Host reads the cited spot when the viewer opens it,** through the same reader as the citation check, so a page the check just read opens without another call. Text is held in memory for an hour.
 - **When the provider is down,** the Host keeps no copy of document text in slice 1. The viewer says it can't show the document and gives the last check result. Offline reading is decided in slice 6, per provider licence.
