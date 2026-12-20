@@ -136,6 +136,12 @@ export interface Marker {
    * then every number in its stretch, the attached one last.
    */
   readonly values: ReadonlyArray<string>;
+  /**
+   * What it vouches for, as plain text with marks taken out: in running text
+   * its stretch since the previous mark (or the line start); in a table, its
+   * row. It names the marker across edits elsewhere in the note.
+   */
+  readonly passage: string;
 }
 
 const isYear = (token: string) => /^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099;
@@ -205,7 +211,8 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
         const attached = attachedValues(own);
         values = attached.length === 0 ? [] : [...valuesIn(own).filter((v) => !attached.includes(v)), ...attached];
       }
-      found.push({ at: start + at, figures: unique(figures), values: unique(values) });
+      const passage = withoutMarkers(/^\s*\|/.test(line) ? line : own).replace(/\s+/g, " ").trim();
+      found.push({ at: start + at, figures: unique(figures), values: unique(values), passage });
       at = line.indexOf(needle, at + needle.length);
     }
   }

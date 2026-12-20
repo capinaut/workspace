@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import { NoteEditRefused, type NoteStatus, type SubscriptionEvent } from "@capinaut/contracts";
 import type { CheckResult } from "../src/citation-check.ts";
 import type { CitationHealthService, FootnoteResult } from "../src/citation-health.ts";
+import { fieldChange } from "../src/front-matter.ts";
 import { openStore } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 import { fakeGateway } from "./fake-providers.ts";
@@ -317,5 +318,35 @@ test("health is per marker: another marker of a flagged footnote, flagged on a r
   assert.equal((await view()).review?.changedSince, true);
   await mark("reviewed");
   assert.equal((await view()).review?.changedSince, false);
+  await store.close();
+});
+
+test("two markers of one footnote with the same figures are told apart: the one reviewed unflagged, flagged on a recheck, says changed since", async () => {
+  const { store, health, mark, edit, view } = await setUp();
+  // Neither marker has a figure: both used to be `s1@`.
+  await edit("78% of MICB[^s1].", " Its stake is held directly[^s1].");
+  health.set({ s1: ["verified", "broken"], s2: "verified" });
+  await mark("reviewed");
+  assert.equal((await view()).review?.changedSince, false);
+  // An edit elsewhere in the note doesn’t make them new markers.
+  await edit("Insurance[^s2].", " More below.");
+  health.set({ s1: ["broken", "broken"], s2: "verified" });
+  assert.equal((await view()).review?.changedSince, true);
+  await store.close();
+});
+
+test("a mark written before markers had their own identity (`<footnote>@<figures>`) still reads", async () => {
+  const { store, health, edit, view } = await setUp();
+  await edit("78% of MICB[^s1].", " Its stake is worth 1,234[^s1].");
+  health.set({ s1: ["verified", "broken"], s2: "verified" });
+  const text = store.fileText("EXB", path)!;
+  store.markReview("EXB", path, store.fileHeads("EXB", path)!, fieldChange(text, "status", "reviewed"), { _tag: "Analyst", device: "dev-1" }, {
+    review: "reviewed",
+    flagged: ["s1@1,234"],
+    at: new Date(Date.UTC(2026, 11, 8, 11)),
+  });
+  assert.equal((await view()).review?.changedSince, false, "the flagged marker was flagged when marked");
+  health.set({ s1: ["toCheck", "broken"], s2: "verified" });
+  assert.equal((await view()).review?.changedSince, true);
   await store.close();
 });
