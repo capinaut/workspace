@@ -390,3 +390,35 @@ test("a quote matched loosely is always placed, even where lower-casing changes 
   const at = whole.indexOf("Listed on");
   assert.deepEqual(s1.found, { charStart: at, charEnd: at + "Listed on BORSA İSTANBUL since 1990.".length });
 });
+
+const calcFileOf = (rows: ReadonlyArray<string>) =>
+  ["## Calculations", "", "| id | what | formula | result | unit |", "|---|---|---|---|---|", ...rows].join("\n");
+const calcMismatches = async (lines: ReadonlyArray<string>, file: string, ids: ReadonlyArray<string>) => {
+  const body = [...lines, "", ...ids.map((id) => `[^${id}]: calc=calcs/x.md#${id}`)].join("\n");
+  const results = await checkNote(body, { reader: reader(), calcFile: () => file, now });
+  return ids.flatMap((id) => results.get(id)!.markers.map((m) => `${id} ${m.mismatch ? `≠ ${m.mismatch.figure}` : m.state}`));
+};
+
+test("a zero matches only a zero: a calc of 0 isn't any figure, and a figure of 0 isn't a result scaled down to round to it", async () => {
+  const file = calcFileOf(["| c1 | Write-offs | 1 | 0 | EUR m |", "| c2 | EBITDA | 1 | 119.176 | EUR m |", "| c3 | Fees | 1 | 0.00 | % |"]);
+  const lines = ["Write-offs were EUR 129.18m.[^c1]", "EBITDA margin moved 0.00%.[^c2]", "Fees were 0%.[^c3]"];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c3"]), ["c1 ≠ 129.18", "c2 ≠ 0.00", "c3 verified"]);
+});
+
+test("a zero figure in the note isn't found in a document by any number scaled down to it", async () => {
+  const body = "Impairment 0.00.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=x\n";
+  const s1 = (await checkNote(body, { reader: reader(), calcFile: () => undefined, now })).get("s1")!;
+  assert.equal(s1.state, "broken");
+});
+
+test("a word that ends like a qualifier (turnover, cover) doesn't make a number loose", async () => {
+  const file = calcFileOf(["| c1 | Turnover | 1 | 119.176 | EUR m |", "| c2 | Interest cover | 1 | 3.9 | x |"]);
+  const lines = ["Turnover 129.18m.[^c1]", "Interest cover 4.5x[^c2]", "Turnover over 129.18m.[^c1]"];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2"]), ["c1 ≠ 129.18", "c1 verified", "c2 ≠ 4.5"]);
+});
+
+test("a range is matched in the usual reporting scales too", async () => {
+  const file = calcFileOf(["| c1 | Bank loans | 1 | 33,784 | EUR k |", "| c2 | Bank loans | 1 | 35,784 | EUR k |"]);
+  const lines = ["Bank loans were EUR 33.0–34.0m.[^c1]", "Bank loans were EUR 33.0–34.0m.[^c2]"];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2"]), ["c1 verified", "c2 ≠ 33.0–34.0"]);
+});

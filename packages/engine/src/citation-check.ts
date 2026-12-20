@@ -136,7 +136,8 @@ export interface Marker {
 /** What may stand between a number and the mark it's attached to: a unit or scale, `%`, closing marks, "(computed)". */
 const TAIL = /(?:\s+|[%*_)\]"'”’.,;:]+|\((?:computed|reported|estimated?|est\.?)\)|(?<=\d\s?)(?:k|m|bn|mn|x)\b)+$/iu;
 /** A number said loosely ("more than 50%") isn't a claim of equality. */
-const QUALIFIED = /(?:more than|less than|over|above|below|under|at least|at most|about|around|nearly|almost|roughly|approximately|up to|some|c\.|~|>|<)\s*(?:[A-Z]{3}\s*|[$€£]\s*)?$/i;
+const QUALIFIED =
+  /(?:\b(?:more than|less than|over|above|below|under|at least|at most|about|around|nearly|almost|roughly|approximately|up to|some|c\.)|~|>|<)\s*(?:[A-Z]{3}\s*|[$€£]\s*)?$/i;
 const ATTACHED_RANGE = new RegExp(`(${NUMBER.source})\\s*%?\\s*(?:–|-|to)\\s*(${NUMBER.source})$`, "u");
 const ATTACHED = new RegExp(`(${NUMBER.source})$`, "u");
 
@@ -146,8 +147,10 @@ const ATTACHED = new RegExp(`(${NUMBER.source})$`, "u");
  * written `a–b`. None when the mark ends prose about something else, or the
  * number is said loosely.
  */
+const headOf = (stretch: string) => withoutDates(stretch).replace(TAIL, "");
+
 const attachedValues = (stretch: string): Array<string> => {
-  const head = withoutDates(stretch).replace(TAIL, "");
+  const head = headOf(stretch);
   const range = ATTACHED_RANGE.exec(head);
   const single = ATTACHED.exec(head);
   const isRange = range !== null && !isYear(range[1]!) && !isYear(range[2]!);
@@ -271,14 +274,36 @@ const sameValue = (figure: string, token: string): boolean => {
   const needles = readingsOf(figure);
   return readingsOf(token).some((page) =>
     needles.some((needle) =>
-      SCALES.some((scale) => {
-        const scaled = page.value * scale;
-        const slack = Math.max(0.5 * 10 ** -needle.decimals, 0.5 * 10 ** -page.decimals * scale) * (1 + 1e-9);
-        return Math.abs(Math.abs(scaled) - Math.abs(needle.value)) <= slack;
-      }),
+      // A zero is only a zero: no scale makes it another number, or another number round to it.
+      needle.value === 0 || page.value === 0
+        ? needle.value === page.value
+        : SCALES.some((scale) => {
+            const scaled = page.value * scale;
+            const slack = Math.max(0.5 * 10 ** -needle.decimals, 0.5 * 10 ** -page.decimals * scale) * (1 + 1e-9);
+            return Math.abs(Math.abs(scaled) - Math.abs(needle.value)) <= slack;
+          }),
     ),
   );
 };
+
+/**
+ * Whether a written number is within a range `low–high`, in any of the usual reporting
+ * scales; scaled down to round to zero at the range's decimals, it isn't.
+ */
+const withinRange = (low: string, high: string, token: string): boolean =>
+  readingsOf(token).some((v) =>
+    readingsOf(low).some((a) =>
+      readingsOf(high).some((b) => {
+        const [min, max] = [Math.min(a.value, b.value), Math.max(a.value, b.value)];
+        if (v.value === 0) return min <= 0 && 0 <= max;
+        const zero = 0.5 * 10 ** -Math.max(a.decimals, b.decimals);
+        return SCALES.some((scale) => {
+          const scaled = Math.abs(v.value) * scale;
+          return scaled >= zero && min <= scaled && scaled <= max;
+        });
+      }),
+    ),
+  );
 /**
  * A text read loosely (lower case; spacing and punctuation one space), with
  * where each of its characters came from in the text.
@@ -604,8 +629,7 @@ export const makeChecker = (options: CheckOptions): Checker => {
       const [low, high] = noted.split("–");
       if (high === undefined) return sameValue(noted, calcNumber);
       // A range: the result is within it, or at one end within rounding.
-      const [a, b, v] = [low!, high, calcNumber].map((t) => readingsOf(t)[0]!.value);
-      return sameValue(low!, calcNumber) || sameValue(high, calcNumber) || (Math.min(a!, b!) <= Math.abs(v!) && Math.abs(v!) <= Math.max(a!, b!));
+      return sameValue(low!, calcNumber) || sameValue(high, calcNumber) || withinRange(low!, high, calcNumber);
     };
     if (values.some((noted) => calcNumbers.some((calcNumber) => matches(noted, calcNumber)))) return undefined;
     const figure = values.at(-1)!;
