@@ -294,3 +294,29 @@ test("a figure that differs from the result of the calc it cites, beyond roundin
   // An input row's value is its result.
   assert.deepEqual(results.get("c4")!.markers.map((m) => m.mismatch?.result), [undefined, "33,784"]);
 });
+
+test("a calc mark is compared with the numbers in its own stretch of text or cell, small ones too, never its row's", async () => {
+  const shares = [
+    "## Calculations",
+    "",
+    "| id | what | formula | result | unit | exact |",
+    "|---|---|---|---|---|---|",
+    "| c10 | Network share FY2023 | 1 | 10.2 | % | 10.18 |",
+    "| c11 | Network share FY2024 | 1 | 8.7 | % | 8.6740 |",
+    "| c12 | EBITDA | 1 | 119.176 | EUR m | 119.1763156764495347172512526843236 |",
+  ].join("\n");
+  const body = [
+    "| Google Network | 31,312[^s1] | 30,359[^s1] | 10.2%[^c10] / 8.7%[^c11] |",
+    "",
+    "The share fell from 10.2% in 2023 to 8.7%[^c11]. EBITDA was EUR 119.18m.[^c12] It was 9.1%.[^c11]",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=4; as_of=x",
+    "[^c10]: calc=calcs/s.md#c10",
+    "[^c11]: calc=calcs/s.md#c11",
+    "[^c12]: calc=calcs/s.md#c12",
+  ].join("\n");
+  const results = await checkNote(body, { reader: reader(), calcFile: () => shares, now });
+  assert.deepEqual(results.get("c10")!.markers.map((m) => m.state), ["verified"]);
+  assert.deepEqual(results.get("c11")!.markers.map((m) => m.mismatch?.figure ?? m.state), ["verified", "verified", "9.1"]);
+  assert.deepEqual(results.get("c12")!.markers.map((m) => m.state), ["verified"]);
+});

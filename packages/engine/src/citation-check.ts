@@ -122,7 +122,19 @@ export interface Marker {
   /** Where `[^id]` starts in the text (UTF-16 offset). */
   readonly at: number;
   readonly figures: ReadonlyArray<string>;
+  /**
+   * Every number in the mark's own stretch (since the previous mark in its
+   * line, or in its table cell), small ones too, but not dates or years:
+   * what a calc's result is compared with. Never the row's.
+   */
+  readonly values: ReadonlyArray<string>;
 }
+
+/** Every number in a text, however short, but not a date or a year. */
+const valuesIn = (text: string): Array<string> =>
+  [...text.replace(DATE, (date) => " ".repeat(date.length)).matchAll(NUMBER)]
+    .map((m) => m[0])
+    .filter((token) => !(/^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099));
 
 /**
  * Each marker of a footnote, in the order they appear, with the figures it
@@ -140,18 +152,20 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
     if (definition.test(line.replace(/\r$/, ""))) continue;
     let at = line.indexOf(needle);
     while (at >= 0) {
+      const before = line.slice(0, at);
       let figures: Array<string>;
+      let own: string;
       if (/^\s*\|/.test(line)) {
         const from = line.lastIndexOf("|", at);
         const end = line.indexOf("|", at);
         const cell = numbersIn(withoutMarkers(line.slice(from + 1, end < 0 ? undefined : end)));
         figures = cell.length > 0 ? cell : numbersIn(withoutMarkers(line));
+        own = before.slice(Math.max(from, before.lastIndexOf("]")) + 1);
       } else {
-        const before = line.slice(0, at);
-        const previous = Math.max(before.lastIndexOf("]"), -1);
-        figures = numbersIn(withoutMarkers(before.slice(previous + 1)));
+        own = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);
+        figures = numbersIn(withoutMarkers(own));
       }
-      found.push({ at: start + at, figures: unique(figures) });
+      found.push({ at: start + at, figures: unique(figures), values: unique(valuesIn(own)) });
       at = line.indexOf(needle, at + needle.length);
     }
   }
@@ -382,11 +396,12 @@ export interface Checker {
   /** A calc row, `calcs/x.md#c1`: the worst of what it rests on; undefined when only assumptions. */
   readonly checkCalc: (ref: string) => Promise<CheckResult | undefined>;
   /**
-   * A mark's figures against the calc row it cites (a calc's result, an
-   * input's value): "doesn't match its calc" when none of them is that
-   * value, within rounding. Undefined when they match or there's nothing to compare.
+   * The numbers next to a mark (`Marker.values`) against the calc row it
+   * cites (a calc's result, an input's value): "doesn't match its calc" when
+   * none of them is that value, within rounding. Undefined when one is, or
+   * there's nothing to compare.
    */
-  readonly compareWithCalc: (ref: string, figures: ReadonlyArray<string>) => CheckResult | undefined;
+  readonly compareWithCalc: (ref: string, values: ReadonlyArray<string>) => CheckResult | undefined;
 }
 
 /** Checks that share reads: one read per document spot, however many citations point at it. */
@@ -545,7 +560,8 @@ export const makeChecker = (options: CheckOptions): Checker => {
     if (row === undefined) return undefined;
     // A calc row: | id | what | formula | result | unit | exact |; an input: | id | input | value | unit | … |.
     const [written = "", unit = "", exact = ""] = row.kind === "calc" ? [row.cells[3], row.cells[4], row.cells[5]] : [row.cells[2], row.cells[3]];
-    const values = [...`${written} ${exact}`.matchAll(NUMBER)].map((m) => m[0]);
+    // Each cell on its own: a space between them would read as a thousands separator.
+    const values = [written, exact].flatMap((cell) => [...cell.matchAll(NUMBER)].map((m) => m[0]));
     if (values.length === 0) return undefined;
     if (figures.some((figure) => values.some((value) => sameValue(figure, value)))) return undefined;
     const figure = figures.at(-1)!;
@@ -583,12 +599,12 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
       if (calc === undefined && fields.get("provider") === undefined) return undefined; // Analyst notes and statements cite judgement: not checked.
       // Markers with the same figures share a check.
       const byFigures = new Map<string, Promise<CheckResult>>();
-      const judge = (figures: ReadonlyArray<string>) => {
-        const key = figures.join("\u0000");
+      const judge = (figures: ReadonlyArray<string>, values: ReadonlyArray<string>) => {
+        const key = `${figures.join("\u0000")}\u0001${calc === undefined ? "" : values.join("\u0000")}`;
         let pending = byFigures.get(key);
         if (pending === undefined) {
           // A figure that differs from its calc is the mark's own problem, whatever the calc's inputs say.
-          const mismatch = calc === undefined ? undefined : checker.compareWithCalc(calc, figures);
+          const mismatch = calc === undefined ? undefined : checker.compareWithCalc(calc, values);
           pending =
             mismatch !== undefined
               ? Promise.resolve(mismatch)
@@ -600,8 +616,8 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
         return pending;
       };
       const marks = markersIn(text, id);
-      const markers = await Promise.all(marks.map((m) => judge(m.figures)));
-      const whole = markers.length > 0 ? worstOf(markers) : await judge([]);
+      const markers = await Promise.all(marks.map((m) => judge(m.figures, m.values)));
+      const whole = markers.length > 0 ? worstOf(markers) : await judge([], []);
       return [id, { ...whole, markers }] as const;
     }),
   );
