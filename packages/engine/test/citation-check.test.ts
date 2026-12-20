@@ -431,7 +431,22 @@ test("in running text, the other numbers a calc mark covers are those of its own
     "Total: **EUR 65,608k**; net of non-bank cash of EUR 8,060k, EUR 57,548k (computed).[^c2][^c3]",
     "MICB PPNR was MDL 880.7m in H1 2026 vs MDL 816.2m, +7.9%[^c4]",
   ];
-  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c4"]), ["c1 ≠ 120", "c1 ≠ 120", "c2 verified", "c4 verified"]);
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c3", "c4"]), ["c1 ≠ 120", "c1 ≠ 120", "c2 verified", "c3 verified", "c4 verified"]);
+});
+
+test("every mark of a stack shares the leader's stretch for its values and passage; in running text only the leader has figures", async () => {
+  const file = calcFileOf(["| c1 | Total | 1 | 65,608 | EUR k |", "| c2 | Net | 1 | 50,000 | EUR k |", "| c3 | Net | 1 | 57,548 | EUR k |"]);
+  const lines = ["Net was EUR 57,548k (computed).[^c1][^c2]", "Net was EUR 57,548k (computed).[^c3] [^c2]"];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c3"]), ["c1 ≠ 57,548", "c2 ≠ 57,548", "c2 ≠ 57,548", "c3 verified"]);
+  const text = "Debt was EUR 65,608k.[^s1][^s2] Then 7,648.[^s1] [^s2]";
+  const [s1, s2] = [markersIn(text, "s1"), markersIn(text, "s2")];
+  // Which figure a stacked source vouches for can't be told: the leader is checked against them all.
+  assert.deepEqual(s1.map((m) => m.figures), [["65,608"], ["7,648"]]);
+  assert.deepEqual(s2.map((m) => m.figures), [[], []]);
+  assert.deepEqual(s2.map((m) => m.passage), s1.map((m) => m.passage));
+  assert.deepEqual(s2.map((m) => m.passage), ["Debt was EUR 65,608k.", "Then 7,648."]);
+  // In a table cell too.
+  assert.deepEqual(markersIn("| Net | 57,548[^c1][^c2] |", "c2").map((m) => m.values), [["57,548"]]);
 });
 
 test("a quote is matched without combining marks, and placed right after a character outside the BMP", () => {
