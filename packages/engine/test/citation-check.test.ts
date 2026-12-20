@@ -59,7 +59,7 @@ test("a figure found elsewhere in the document is 'not at this locator', with th
   const body = "Floating-rate loans were 33,142.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed";
   const results = await checkNote(body, { reader: reader(), calcFile: () => undefined, now });
   assert.deepEqual(
-    { state: results.get("s1")?.state, page: results.get("s1")?.suggestedPage },
+    { state: results.get("s1")?.state, page: results.get("s1")?.found?.page },
     { state: "toCheck", page: 152 },
   );
 });
@@ -75,7 +75,7 @@ test("a figure nowhere in the document, or a document the provider doesn't know,
   assert.equal(results.get("s1")?.state, "broken");
   assert.match(results.get("s1")!.detail, /not found in the document/);
 
-  const row = "| Loans | 111,111[^s1] | 222,222[^s1] | 333,333[^s1] | 444,444[^s1] | 555,555[^s1] |\n\n[^s1]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown";
+  const row = "| Loans | 111,111 | 222,222 | 333,333 | 444,444 | 555,555 | reported[^s1] |\n\n[^s1]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown";
   const many = await checkNote(row, { reader: reader(), calcFile: () => undefined, now });
   assert.equal(many.get("s1")?.detail, "111,111, 222,222, 333,333 and 2 more not found in the document.");
   assert.equal(results.get("s2")?.state, "broken");
@@ -226,4 +226,71 @@ test("the same document page is read once for many citations", async () => {
   const results = await checkNote(body, { reader: reader(), calcFile: () => undefined, now });
   assert.deepEqual([...results.values()].map((r) => r.state), ["verified", "verified", "verified"]);
   assert.equal(reads.length, 1);
+});
+
+// ---- Slice 2: each marker on its own (docs/ui/slice-2.md#5-fix-a-flagged-citation) ----
+
+test("each marker is judged by its own figure: one failing figure flags only its own marker", async () => {
+  const body = [
+    "| Loans | 33,784[^s1] | 42,604[^s1] |",
+    "| Deposits | 1,856,434[^s1] | 26,136[^s1] |",
+    "",
+    "Not referenced at all, the source is still checked.",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed",
+  ].join("\n");
+  const results = await checkNote(body, { reader: reader(), calcFile: () => undefined, now });
+  const s1 = results.get("s1")!;
+  assert.deepEqual(s1.markers.map((m) => m.state), ["verified", "verified", "broken", "verified"]);
+  assert.match(s1.markers[2]!.detail, /1,856,434 not found/);
+  // The footnote as a whole is the worst of its markers.
+  assert.equal(s1.state, "broken");
+  assert.match(s1.detail, /1,856,434/);
+});
+
+test("the check records the spot where it found the figure: a page when there is one, else a character range", async () => {
+  const paged = "Floating-rate loans were 33,142.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed";
+  assert.deepEqual((await checkNote(paged, { reader: reader(), calcFile: () => undefined, now })).get("s1")!.found, { page: 152 });
+
+  // A document with no pages, cited by a chunk: the paragraph with the figure, counted from the start of the whole document.
+  const filler = "Lorem ipsum dolor sit amet.\n\n".repeat(40);
+  const whole = `${filler}Note 2. Revenues\nGoogle Cloud revenue was 58,705 in 2025.\n\n${filler}`;
+  const unpaged: DocumentReader = {
+    read: async (_provider, _doc, locator) =>
+      locator === undefined ? { ok: true, text: whole } : { ok: true, text: "Chunk text without the figure." },
+  };
+  const chunked = "Cloud 58,705.[^s1]\n\n[^s1]: provider=capinaut-sec; doc=d2; chunk_id=1b961de0-7331-443d-b16e-6cccf5e015b1; as_of=x";
+  const s1 = (await checkNote(chunked, { reader: unpaged, calcFile: () => undefined, now })).get("s1")!;
+  assert.equal(s1.state, "toCheck");
+  const { charStart, charEnd } = s1.found!;
+  assert.ok(charStart !== undefined && charEnd !== undefined);
+  const passage = whole.slice(charStart, charEnd);
+  assert.equal(passage, "Note 2. Revenues\nGoogle Cloud revenue was 58,705 in 2025.");
+
+  // In a long paragraph, the lines around the figure, at most about a thousand characters.
+  const long = `${"x".repeat(60)}\n`.repeat(100);
+  const dense = `${long}Cloud revenue 58,705.\n${long}`;
+  const one: DocumentReader = { read: async (_p, _d, locator) => ({ ok: true, text: locator === undefined ? dense : "" }) };
+  const spot = (await checkNote(chunked, { reader: one, calcFile: () => undefined, now })).get("s1")!.found!;
+  const lines = dense.slice(spot.charStart, spot.charEnd);
+  assert.ok(lines.includes("Cloud revenue 58,705.") && lines.length <= 1_100, `${lines.length} characters`);
+  assert.ok(dense[spot.charStart! - 1] === "\n" && dense[spot.charEnd!] === "\n");
+});
+
+test("a figure that differs from the result of the calc it cites, beyond rounding, doesn't match its calc", async () => {
+  const body = [
+    "Debt was 33,786.5,[^c1] about 33,787,[^c1] or EUR 33.8m.[^c1] Debt was 34,786.5.[^c1] Debt rose.[^c1]",
+    "Bank loans 33,784.[^c4] Bank loans 33,794.[^c4]",
+    "",
+    "[^c1]: calc=calcs/x.md#c1",
+    "[^c4]: calc=calcs/x.md#i1",
+  ].join("\n");
+  const results = await checkNote(body, { reader: reader(), calcFile: (path) => (path === "calcs/x.md" ? calcs : undefined), now });
+  const c1 = results.get("c1")!;
+  assert.deepEqual(c1.markers.map((m) => m.state), ["verified", "verified", "verified", "broken", "verified"]);
+  assert.deepEqual(c1.markers[3]!.mismatch, { figure: "34,786.5", result: "33,786.5", unit: "EUR k" });
+  assert.match(c1.markers[3]!.detail, /34,786\.5.*33,786\.5/);
+  assert.equal(c1.markers[0]!.mismatch, undefined);
+  // An input row's value is its result.
+  assert.deepEqual(results.get("c4")!.markers.map((m) => m.mismatch?.result), [undefined, "33,784"]);
 });

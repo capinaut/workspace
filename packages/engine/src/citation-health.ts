@@ -1,6 +1,19 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { CitationHealth } from "@capinaut/contracts";
 import { checkNote, type CheckResult, type DocumentReader } from "./citation-check.ts";
+
+/** A footnote's result: the worst of its markers, and each marker's own, in the order they appear. */
+export type FootnoteResult = CheckResult & { readonly markers?: ReadonlyArray<CheckResult> };
+
+/** A check's result as Clients see it. */
+export const healthOf = (result: CheckResult): CitationHealth => ({
+  state: result.state,
+  detail: result.detail,
+  ...(result.found !== undefined ? { found: result.found } : {}),
+  ...(result.mismatch !== undefined ? { mismatch: result.mismatch } : {}),
+  checkedAt: result.checkedAt,
+});
 import type { Store } from "./store.ts";
 
 // Citation health on the Host (docs/ui/notes-and-citations.md#citation-health):
@@ -11,7 +24,7 @@ import type { Store } from "./store.ts";
 export interface NoteHealth {
   /** A check is running; `byId` holds the previous results meanwhile. */
   readonly checking: boolean;
-  readonly byId: ReadonlyMap<string, CheckResult>;
+  readonly byId: ReadonlyMap<string, FootnoteResult>;
 }
 
 export interface CitationHealthService {
@@ -34,11 +47,11 @@ export interface CitationHealthOptions {
 }
 
 /** Bumped when the checks change, so saved results from older checks are redone. */
-const CHECKS_VERSION = "4";
+const CHECKS_VERSION = "5";
 
 interface Saved {
   readonly version: string;
-  readonly byId: Record<string, CheckResult>;
+  readonly byId: Record<string, FootnoteResult>;
 }
 
 const noProviders: DocumentReader = {
@@ -107,13 +120,17 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     });
     // A provider that can't be reached says what the last check found.
     const previous = saved.get(key)?.byId ?? {};
-    const byId: Record<string, CheckResult> = {};
+    const withLast = (result: CheckResult, before: CheckResult | undefined): CheckResult =>
+      result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.detail.startsWith("Couldn’t reach")
+        ? { ...result, detail: `${result.detail} Last check ${formatTime(before.checkedAt)}: ${before.state}.` }
+        : result;
+    const byId: Record<string, FootnoteResult> = {};
     for (const [id, result] of results) {
       const before = previous[id];
-      byId[id] =
-        result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.detail.startsWith("Couldn’t reach")
-          ? { ...result, detail: `${result.detail} Last check ${formatTime(before.checkedAt)}: ${before.state}.` }
-          : result;
+      byId[id] = {
+        ...withLast(result, before),
+        markers: result.markers.map((marker, i) => withLast(marker, before?.markers?.[i] ?? before)),
+      };
     }
     saved.set(key, { version, byId });
     save();

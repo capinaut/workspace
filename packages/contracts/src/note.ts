@@ -32,6 +32,27 @@ export const AuthorshipRange = Schema.Struct({
 export type AuthorshipRange = typeof AuthorshipRange.Type;
 
 /**
+ * Where the check found a figure (or quote) that isn't at the cited locator:
+ * what **Use this spot** writes. A page (the provider's page) when the
+ * document has pages, else a character range counted from the start of the
+ * whole document, as the locator keys `char_start`/`char_end`.
+ */
+export const FoundSpot = Schema.Struct({
+  page: Schema.optional(Schema.Number),
+  charStart: Schema.optional(Schema.Number),
+  charEnd: Schema.optional(Schema.Number),
+});
+export type FoundSpot = typeof FoundSpot.Type;
+
+/** "Doesn't match its calc": the figure next to the mark, and the result of the calc row it cites as written there. */
+export const CalcMismatch = Schema.Struct({
+  figure: Schema.String,
+  result: Schema.String,
+  unit: Schema.optional(Schema.String),
+});
+export type CalcMismatch = typeof CalcMismatch.Type;
+
+/**
  * What the Host found when it checked a citation (notes-and-citations.md#states).
  * `checking` until the first check is done. Citations of the analyst's own
  * notes and statements aren't checked and carry no health.
@@ -39,13 +60,23 @@ export type AuthorshipRange = typeof AuthorshipRange.Type;
 export const CitationHealth = Schema.Struct({
   state: Schema.Literals(["checking", "verified", "toCheck", "broken", "couldntCheck"]),
   detail: Schema.optional(Schema.String),
-  /** For "not at this locator": the page where the figure is. */
-  suggestedPage: Schema.optional(Schema.Number),
+  /** For "not at this locator" (`toCheck`): where the figure is, when the check could place it. */
+  found: Schema.optional(FoundSpot),
+  /** Set for "doesn't match its calc", one of the ways a citation is `broken`. */
+  mismatch: Schema.optional(CalcMismatch),
   checkedAt: Schema.optional(Schema.String),
 });
 export type CitationHealth = typeof CitationHealth.Type;
 
-/** A note's citations by health. Only provider citations and calcs count. */
+/** One marker `[^id]` in the note's text, judged on its own by the figures next to it. */
+export const MarkerHealth = Schema.Struct({
+  /** Where the marker starts in the note's `text` (UTF-16 offset). */
+  at: Schema.Number,
+  health: CitationHealth,
+});
+export type MarkerHealth = typeof MarkerHealth.Type;
+
+/** A note's citation markers by health. Only markers of provider citations and calcs count. */
 export const HealthCounts = Schema.Struct({
   verified: Schema.Number,
   toCheck: Schema.Number,
@@ -69,7 +100,10 @@ export const Citation = Schema.Struct({
   fields: Schema.Record(Schema.String, Schema.String),
   /** The block as written. */
   text: Schema.String,
+  /** The worst of its markers' health; a footnote no marker references is checked with no figure. */
   health: Schema.optional(CitationHealth),
+  /** Each marker that references it, in the order they appear in the text, with its own health. */
+  markers: Schema.optional(Schema.Array(MarkerHealth)),
 });
 export type Citation = typeof Citation.Type;
 

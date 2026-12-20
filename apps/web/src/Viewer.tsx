@@ -191,7 +191,7 @@ const stateText: Record<CitationHealth["state"], string> = {
 function StatePill({ health }: { health: CitationHealth }) {
   return (
     <span className="shrink-0 rounded-full border px-2 py-px text-[11.5px]" data-state={health.state} data-pill>
-      {stateText[health.state]}
+      {health.mismatch !== undefined ? `${healthTokens.broken.symbol} doesn’t match its calc` : stateText[health.state]}
     </span>
   );
 }
@@ -298,10 +298,14 @@ function Banner({ health }: { health: CitationHealth }) {
   const tone = health.state === "toCheck" ? "to-check" : health.state === "broken" ? "broken" : "muted";
   const heading =
     health.state === "toCheck"
-      ? `${healthTokens.toCheck.symbol} Not at the cited spot.${health.suggestedPage !== undefined ? ` Found on p. ${health.suggestedPage}.` : ""}`
-      : health.state === "broken"
-        ? `${healthTokens.broken.symbol} Not found in the document.`
-        : "Couldn’t check.";
+      ? `${healthTokens.toCheck.symbol} Not at the cited spot.${
+          health.found?.page !== undefined ? ` Found on p. ${health.found.page}.` : health.found !== undefined ? " Found elsewhere in the document." : ""
+        }`
+      : health.mismatch !== undefined
+        ? `${healthTokens.broken.symbol} Doesn’t match its calc: the note says ${health.mismatch.figure}, the calc ${health.mismatch.result}${health.mismatch.unit ? ` ${health.mismatch.unit}` : ""}.`
+        : health.state === "broken"
+          ? `${healthTokens.broken.symbol} Not found in the document.`
+          : "Couldn’t check.";
   return (
     <div className={`viewer-banner mx-4 mt-4 rounded border px-3 py-2 text-[12.5px]`} data-tone={tone}>
       <p className="font-semibold">{heading}</p>

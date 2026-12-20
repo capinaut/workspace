@@ -172,6 +172,45 @@ test("with citation health, each citation carries its state and the Dossier coun
   await store.close();
 });
 
+test("health is per marker: each marker carries its own state and where it is, and the counts count markers", async () => {
+  const { makeCitationHealth } = await import("../src/citation-health.ts");
+  const store = await openStore(temp());
+  const reader = { read: async () => ({ ok: true as const, text: "Total 33,784 and 42,604." }) };
+  const health = makeCitationHealth({ store, reader, dataDir: temp() });
+  const workspace = await Effect.runPromise(
+    makeWorkspace({ store, dataProviders: fakeGateway([{ id: "ceewire" }]).dataProviders, gatewayConfigPath: "x", researchFolder: temp(), health }),
+  );
+  await Effect.runPromise(workspace.createDossier({ issuerId: "ceewire:iss-1" }, device));
+  const text = [
+    "---",
+    'playbook: "Capital"',
+    "---",
+    "# Capital",
+    "",
+    "Loans 33,784.[^s1] Deposits 1,856,434.[^s1] Bonds 42,604.[^s1] Unused.[^s2]",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown; origin=as_filed",
+    "[^s2]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown; origin=as_filed",
+  ].join("\n");
+  store.writeFile("EXB", "notes/2026-12-08-capital.md", text, agentOf("s_bbbbbbbbbb"));
+  await health.idle();
+
+  const [note] = await first(workspace.watchNote("EXB", "notes/2026-12-08-capital.md"));
+  const s1 = note!.value.citations.find((c) => c.id === "s1")!;
+  assert.deepEqual(
+    s1.markers?.map((m) => [text.slice(m.at, m.at + 5), m.health.state]),
+    [["[^s1]", "verified"], ["[^s1]", "broken"], ["[^s1]", "verified"]],
+  );
+  assert.deepEqual(s1.markers?.map((m) => m.at), [...text.matchAll(/\[\^s1\](?!:)/g)].map((m) => m.index));
+  // The footnote's own health is its worst marker.
+  assert.equal(s1.health?.state, "broken");
+  assert.deepEqual(note!.value.health, { verified: 3, toCheck: 0, broken: 1, couldntCheck: 0, checking: 0 });
+  const [dossier] = await first(workspace.watchDossier("EXB"));
+  assert.deepEqual(dossier!.value.citations, { verified: 3, toCheck: 0, broken: 1 });
+  health.close();
+  await store.close();
+});
+
 test("a note subscription sends its text, authorship and citations, then its changes", async () => {
   const { store, workspace } = await setUp();
   await Effect.runPromise(workspace.createDossier({ issuerId: "ceewire:iss-1" }, device));

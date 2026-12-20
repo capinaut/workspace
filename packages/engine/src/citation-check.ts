@@ -10,11 +10,31 @@ import type { DocumentText } from "./data-providers.ts";
 
 export type CheckState = "verified" | "toCheck" | "broken" | "couldntCheck";
 
+/**
+ * Where the check found a figure or quote that isn't at the cited locator: a
+ * page when the document has pages, else a character range counted from the
+ * start of the whole document (the passage around it).
+ */
+export interface FoundSpot {
+  readonly page?: number;
+  readonly charStart?: number;
+  readonly charEnd?: number;
+}
+
+/** For "doesn't match its calc": the figure next to the mark and the result of the calc it cites. */
+export interface CalcMismatch {
+  readonly figure: string;
+  readonly result: string;
+  readonly unit?: string;
+}
+
 export interface CheckResult {
   readonly state: CheckState;
   readonly detail: string;
-  /** For "not at this locator": the page the figure is on. */
-  readonly suggestedPage?: number;
+  /** For "not at this locator": where the figure is. */
+  readonly found?: FoundSpot;
+  /** "Doesn't match its calc" (broken). */
+  readonly mismatch?: CalcMismatch;
   readonly checkedAt: string;
 }
 
@@ -79,46 +99,67 @@ const NUMBER =
 
 const digits = (token: string) => token.replace(/\D/g, "");
 
+const isFigure = (token: string) => {
+  const d = digits(token);
+  if (d.length < 3) return false;
+  return !(/^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099);
+};
+
+/** The figures in a text with where each starts. Dates are blanked out, keeping offsets. */
+const figureTokens = (text: string): Array<{ token: string; index: number }> =>
+  [...text.replace(DATE, (date) => " ".repeat(date.length)).matchAll(NUMBER)]
+    .filter((m) => isFigure(m[0]))
+    .map((m) => ({ token: m[0], index: m.index }));
+
 /** Figures in a piece of text: three digits or more, not a date or a year. */
-export const numbersIn = (text: string): Array<string> =>
-  [...text.replace(DATE, " ").matchAll(NUMBER)]
-    .map((m) => m[0])
-    .filter((token) => {
-      const d = digits(token);
-      if (d.length < 3) return false;
-      return !(/^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099);
-    });
+export const numbersIn = (text: string): Array<string> => figureTokens(text).map((t) => t.token);
 
 const unique = <A>(values: ReadonlyArray<A>) => [...new Set(values)];
 const withoutMarkers = (text: string) => text.replace(marker, " ");
 
+/** A marker `[^id]` in a note's text and the figures it vouches for. */
+export interface Marker {
+  /** Where `[^id]` starts in the text (UTF-16 offset). */
+  readonly at: number;
+  readonly figures: ReadonlyArray<string>;
+}
+
 /**
- * The figures a mark vouches for: in running text, those between the previous
- * mark (or the line start) and this one; in a table, those in its cell, or in
- * its row when the cell has none (a "reported[^s1]" column).
+ * Each marker of a footnote, in the order they appear, with the figures it
+ * vouches for: in running text, those between the previous mark (or the line
+ * start) and this one; in a table, those in its cell, or in its row when the
+ * cell has none (a "reported[^s1]" column). Definition lines aren't searched.
  */
-export const figuresIn = (body: string, id: string): Array<string> => {
-  const found: Array<string> = [];
+export const markersIn = (text: string, id: string): Array<Marker> => {
+  const found: Array<Marker> = [];
   const needle = `[^${id}]`;
-  for (const line of body.split(/\r?\n/)) {
-    if (definition.test(line)) continue;
+  let lineStart = 0;
+  for (const line of text.split(/\n/)) {
+    const start = lineStart;
+    lineStart += line.length + 1;
+    if (definition.test(line.replace(/\r$/, ""))) continue;
     let at = line.indexOf(needle);
     while (at >= 0) {
+      let figures: Array<string>;
       if (/^\s*\|/.test(line)) {
-        const start = line.lastIndexOf("|", at);
+        const from = line.lastIndexOf("|", at);
         const end = line.indexOf("|", at);
-        const cell = numbersIn(withoutMarkers(line.slice(start + 1, end < 0 ? undefined : end)));
-        found.push(...(cell.length > 0 ? cell : numbersIn(withoutMarkers(line))));
+        const cell = numbersIn(withoutMarkers(line.slice(from + 1, end < 0 ? undefined : end)));
+        figures = cell.length > 0 ? cell : numbersIn(withoutMarkers(line));
       } else {
         const before = line.slice(0, at);
         const previous = Math.max(before.lastIndexOf("]"), -1);
-        found.push(...numbersIn(withoutMarkers(before.slice(previous + 1))));
+        figures = numbersIn(withoutMarkers(before.slice(previous + 1)));
       }
+      found.push({ at: start + at, figures: unique(figures) });
       at = line.indexOf(needle, at + needle.length);
     }
   }
-  return unique(found);
+  return found;
 };
+
+/** The figures every marker of a footnote vouches for. */
+export const figuresIn = (body: string, id: string): Array<string> => unique(markersIn(body, id).flatMap((m) => m.figures));
 
 // ---- Matching in a document -----------------------------------------------------
 
@@ -164,20 +205,22 @@ const SCALES = [1, 1e3, 1e6, 1e9, 1e-3, 1e-6, 1e-9];
  * in any of the usual reporting scales, within the rounding either side shows.
  */
 const hasFigure = (figure: string, numbers: ReadonlyArray<string>): boolean => {
-  const needles = readingsOf(figure);
   const needleDigits = significant(figure);
-  return numbers.some((token) => {
-    if (significant(token) < Math.min(4, needleDigits)) return false;
-    return readingsOf(token).some((page) =>
-      needles.some((needle) =>
-        SCALES.some((scale) => {
-          const scaled = page.value * scale;
-          const slack = Math.max(0.5 * 10 ** -needle.decimals, 0.5 * 10 ** -page.decimals * scale) * (1 + 1e-9);
-          return Math.abs(Math.abs(scaled) - Math.abs(needle.value)) <= slack;
-        }),
-      ),
-    );
-  });
+  return numbers.some((token) => significant(token) >= Math.min(4, needleDigits) && sameValue(figure, token));
+};
+
+/** Whether two written numbers are the same value, in any of the usual reporting scales, within the rounding either side shows. */
+const sameValue = (figure: string, token: string): boolean => {
+  const needles = readingsOf(figure);
+  return readingsOf(token).some((page) =>
+    needles.some((needle) =>
+      SCALES.some((scale) => {
+        const scaled = page.value * scale;
+        const slack = Math.max(0.5 * 10 ** -needle.decimals, 0.5 * 10 ** -page.decimals * scale) * (1 + 1e-9);
+        return Math.abs(Math.abs(scaled) - Math.abs(needle.value)) <= slack;
+      }),
+    ),
+  );
 };
 const loose = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
@@ -185,24 +228,67 @@ const loose = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "
  * The strings in a text a viewer should mark for a citation: the numbers that
  * match its figures, or the quoted passage as the text writes it.
  */
+/** A quote as a pattern that finds it in a text however it's spaced and punctuated. */
+const quotePattern = (quote: string): RegExp | undefined => {
+  const words = quote.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return words.length === 0 ? undefined : new RegExp(words.join("[^\\p{L}\\p{N}]+"), "iu");
+};
+
 export const highlightsIn = (text: string, figures: ReadonlyArray<string>, quote?: string): Array<string> => {
   if (quote !== undefined) {
-    const words = quote.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    if (words.length === 0) return [];
-    const found = new RegExp(words.join("[^\\p{L}\\p{N}]+"), "iu").exec(text);
+    const found = quotePattern(quote)?.exec(text);
     return found ? [found[0]] : [];
   }
   return unique(numbersIn(text).filter((token) => figures.some((figure) => hasFigure(figure, [token]))));
 };
 
 /** The document split at CEEWire-style `<!-- PAGE:n -->` markers; one unnumbered page when there are none. */
-export const pagesOf = (text: string): Array<{ page?: number; text: string }> => {
-  const parts = text.split(/<!--\s*PAGE:(\d+)\s*-->/);
-  if (parts.length === 1) return [{ text }];
-  const pages: Array<{ page?: number; text: string }> = [];
-  if (parts[0]!.trim() !== "") pages.push({ text: parts[0]! });
-  for (let i = 1; i < parts.length; i += 2) pages.push({ page: Number(parts[i]), text: parts[i + 1] ?? "" });
+export const pagesOf = (text: string): Array<{ page?: number; text: string; start: number }> => {
+  const pages: Array<{ page?: number; text: string; start: number }> = [];
+  const marks = [...text.matchAll(/<!--\s*PAGE:(\d+)\s*-->/g)];
+  if (marks.length === 0) return [{ text, start: 0 }];
+  const before = text.slice(0, marks[0]!.index);
+  if (before.trim() !== "") pages.push({ text: before, start: 0 });
+  marks.forEach((mark, i) => {
+    const start = mark.index + mark[0].length;
+    pages.push({ page: Number(mark[1]), text: text.slice(start, marks[i + 1]?.index ?? text.length), start });
+  });
   return pages;
+};
+
+/** About how long a found passage is at most, when its paragraph is longer. */
+const MAX_PASSAGE = 1_000;
+
+/**
+ * The passage around `from`–`to`: its paragraph (between blank lines), or
+ * when that's long, the whole lines within about MAX_PASSAGE characters.
+ */
+export const passageAround = (text: string, from: number, to: number): { start: number; end: number } => {
+  let start = 0;
+  let end = text.length;
+  for (const blank of text.matchAll(/\n[ \t\r]*\n/g)) {
+    if (blank.index + blank[0].length <= from) start = blank.index + blank[0].length;
+    else if (blank.index >= to) {
+      end = blank.index;
+      break;
+    }
+  }
+  if (end - start > MAX_PASSAGE) {
+    const half = Math.max(0, (MAX_PASSAGE - (to - from)) / 2);
+    const windowStart = Math.max(start, Math.floor(from - half));
+    const windowEnd = Math.min(end, Math.ceil(to + half));
+    if (windowStart > start) {
+      const lineStart = text.indexOf("\n", windowStart - 1) + 1;
+      start = lineStart > 0 && lineStart <= from ? lineStart : windowStart;
+    }
+    if (windowEnd < end) {
+      const lineEnd = text.lastIndexOf("\n", windowEnd);
+      end = lineEnd >= to ? lineEnd : windowEnd;
+    }
+  }
+  while (start < from && /\s/.test(text[start]!)) start++;
+  while (end > to && /\s/.test(text[end - 1]!)) end--;
+  return { start, end };
 };
 
 const LOCATOR_KEYS = ["page", "page_end", "section", "table", "row", "column", "cell", "char_start", "char_end", "chunk_id"];
@@ -292,16 +378,22 @@ export interface Checker {
   readonly checkSource: (fields: Map<string, string>, figures: ReadonlyArray<string>) => Promise<CheckResult>;
   /** A calc row, `calcs/x.md#c1`: the worst of what it rests on; undefined when only assumptions. */
   readonly checkCalc: (ref: string) => Promise<CheckResult | undefined>;
+  /**
+   * A mark's figures against the calc row it cites (a calc's result, an
+   * input's value): "doesn't match its calc" when none of them is that
+   * value, within rounding. Undefined when they match or there's nothing to compare.
+   */
+  readonly compareWithCalc: (ref: string, figures: ReadonlyArray<string>) => CheckResult | undefined;
 }
 
 /** Checks that share reads: one read per document spot, however many citations point at it. */
 export const makeChecker = (options: CheckOptions): Checker => {
   const { reader, calcFile, now } = options;
   const at = () => now().toISOString();
-  const result = (state: CheckState, detail: string, suggestedPage?: number): CheckResult => ({
+  const result = (state: CheckState, detail: string, found?: FoundSpot): CheckResult => ({
     state,
     detail,
-    ...(suggestedPage !== undefined ? { suggestedPage } : {}),
+    ...(found !== undefined ? { found } : {}),
     checkedAt: at(),
   });
 
@@ -342,12 +434,18 @@ export const makeChecker = (options: CheckOptions): Checker => {
         ? result("broken", `Nothing at ${where} in this document.`)
         : result("verified", `The cited ${where === "the document" ? "document" : where} exists; no figure to match.`);
     }
-    const found = (text: string) => {
-      if (quote !== undefined) return loose(text).includes(loose(quote)) ? "The quoted passage" : undefined;
-      const numbers = numbersIn(text);
-      return figures.find((f) => hasFigure(f, numbers));
+    /** Where in `text` the quote, or one of the figures, is; -1 when it's there but can't be placed. */
+    const find = (text: string): { from: number; to: number } | undefined => {
+      if (quote !== undefined) {
+        if (!loose(text).includes(loose(quote))) return undefined;
+        const placed = quotePattern(quote)?.exec(text);
+        return placed ? { from: placed.index, to: placed.index + placed[0].length } : { from: -1, to: -1 };
+      }
+      const token = figureTokens(text).find((t) => figures.some((f) => hasFigure(f, [t.token])));
+      return token === undefined ? undefined : { from: token.index, to: token.index + token.token.length };
     };
-    const isAt = (text: string) => found(text) !== undefined;
+    const what = (text: string) =>
+      quote !== undefined ? "The quoted passage" : figures.find((f) => hasFigure(f, numbersIn(text)));
     const shown =
       quote !== undefined
         ? "The quoted passage"
@@ -359,8 +457,7 @@ export const makeChecker = (options: CheckOptions): Checker => {
       fields.has("concept")
         ? result("couldntCheck", `${shown} is a structured fact (${fields.get("concept")}); facts aren’t checked against the document’s text yet.`)
         : result("broken", `${shown} not found in the document.`);
-    const what = found(there.text);
-    if (what !== undefined) return result("verified", `${what} found on ${where}.`);
+    if (find(there.text) !== undefined) return result("verified", `${what(there.text)} found on ${where}.`);
     if (locator === undefined) return missing();
 
     const whole = await read(provider, doc, undefined);
@@ -369,11 +466,19 @@ export const makeChecker = (options: CheckOptions): Checker => {
     if (typeof locator["page"] === "number") {
       for (let p = locator["page"]; p <= Number(locator["page_end"] ?? locator["page"]); p++) cited.add(p);
     }
-    const elsewhere = pagesOf(whole.text).find((page) => (page.page === undefined || !cited.has(page.page)) && isAt(page.text));
-    if (elsewhere === undefined) return missing();
-    return elsewhere.page === undefined
-      ? result("toCheck", `${shown} isn’t at ${where}; it’s elsewhere in the document.`)
-      : result("toCheck", `${shown} isn’t on ${where}; found on p. ${elsewhere.page}.`, elsewhere.page);
+    for (const page of pagesOf(whole.text)) {
+      if (page.page !== undefined && cited.has(page.page)) continue;
+      const spot = find(page.text);
+      if (spot === undefined) continue;
+      if (page.page !== undefined) return result("toCheck", `${shown} isn’t on ${where}; found on p. ${page.page}.`, { page: page.page });
+      if (spot.from < 0) return result("toCheck", `${shown} isn’t at ${where}; it’s elsewhere in the document.`);
+      const passage = passageAround(whole.text, page.start + spot.from, page.start + spot.to);
+      return result("toCheck", `${shown} isn’t at ${where}; found at characters ${passage.start}–${passage.end}.`, {
+        charStart: passage.start,
+        charEnd: passage.end,
+      });
+    }
+    return missing();
   };
 
   // Calcs: a calc row rests on the rows its formula names; an input on its source.
@@ -430,24 +535,71 @@ export const makeChecker = (options: CheckOptions): Checker => {
     return bad;
   };
 
-  return { checkSource, checkCalc: (ref) => checkCalc(ref, new Set()) };
+  const compareWithCalc = (ref: string, figures: ReadonlyArray<string>): CheckResult | undefined => {
+    if (figures.length === 0) return undefined;
+    const [path = "", id = ""] = ref.split("#");
+    const row = rowsOf(path)?.get(id);
+    if (row === undefined) return undefined;
+    // A calc row: | id | what | formula | result | unit | exact |; an input: | id | input | value | unit | … |.
+    const [written = "", unit = "", exact = ""] = row.kind === "calc" ? [row.cells[3], row.cells[4], row.cells[5]] : [row.cells[2], row.cells[3]];
+    const values = [...`${written} ${exact}`.matchAll(NUMBER)].map((m) => m[0]);
+    if (values.length === 0) return undefined;
+    if (figures.some((figure) => values.some((value) => sameValue(figure, value)))) return undefined;
+    const figure = figures.at(-1)!;
+    const mismatch: CalcMismatch = { figure, result: written, ...(unit ? { unit } : {}) };
+    return {
+      ...result("broken", `Doesn’t match its calc: the note says ${figure}; ${id} is ${written}${unit ? ` ${unit}` : ""}.`),
+      mismatch,
+    };
+  };
+
+  return { checkSource, checkCalc: (ref) => checkCalc(ref, new Set()), compareWithCalc };
 };
 
-export const checkNote = async (text: string, options: CheckOptions): Promise<Map<string, CheckResult>> => {
+/** A footnote's check: the worst of its markers, and each marker in the order they appear. */
+export interface FootnoteCheck extends CheckResult {
+  /** Empty when nothing in the text references it: then the footnote is checked with no figure. */
+  readonly markers: ReadonlyArray<CheckResult>;
+}
+
+const worstOf = (results: ReadonlyArray<CheckResult>): CheckResult =>
+  results.reduce((a, b) => (ORDER[b.state] > ORDER[a.state] ? b : a));
+
+export const checkNote = async (text: string, options: CheckOptions): Promise<Map<string, FootnoteCheck>> => {
   const checker = makeChecker(options);
   const assumptionsOnly = (): CheckResult => ({
     state: "verified",
     detail: "Rests only on stated assumptions; nothing to check.",
     checkedAt: options.now().toISOString(),
   });
-  const out = new Map<string, CheckResult>();
+  const out = new Map<string, FootnoteCheck>();
   const entries = [...footnotes(text).entries()];
   const checked = await Promise.all(
-    entries.map(async ([id, fields]) => {
+    entries.map(async ([id, fields]): Promise<readonly [string, FootnoteCheck] | undefined> => {
       const calc = fields.get("calc");
-      if (calc !== undefined) return [id, (await checker.checkCalc(calc)) ?? assumptionsOnly()] as const;
-      if (fields.get("provider") !== undefined) return [id, await checker.checkSource(fields, figuresIn(text, id))] as const;
-      return undefined; // Analyst notes and statements cite judgement: not checked.
+      if (calc === undefined && fields.get("provider") === undefined) return undefined; // Analyst notes and statements cite judgement: not checked.
+      // Markers with the same figures share a check.
+      const byFigures = new Map<string, Promise<CheckResult>>();
+      const judge = (figures: ReadonlyArray<string>) => {
+        const key = figures.join("\u0000");
+        let pending = byFigures.get(key);
+        if (pending === undefined) {
+          // A figure that differs from its calc is the mark's own problem, whatever the calc's inputs say.
+          const mismatch = calc === undefined ? undefined : checker.compareWithCalc(calc, figures);
+          pending =
+            mismatch !== undefined
+              ? Promise.resolve(mismatch)
+              : calc !== undefined
+                ? checker.checkCalc(calc).then((r) => r ?? assumptionsOnly())
+                : checker.checkSource(fields, figures);
+          byFigures.set(key, pending);
+        }
+        return pending;
+      };
+      const marks = markersIn(text, id);
+      const markers = await Promise.all(marks.map((m) => judge(m.figures)));
+      const whole = markers.length > 0 ? worstOf(markers) : await judge([]);
+      return [id, { ...whole, markers }] as const;
     }),
   );
   for (const entry of checked) if (entry !== undefined) out.set(entry[0], entry[1]);
