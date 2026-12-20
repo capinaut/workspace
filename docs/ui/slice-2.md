@@ -85,7 +85,7 @@ Decided in [How Capinaut writes citations into a note](https://github.com/capina
 
 **The check, first.** Slice 1 judged each footnote, so one failing figure flagged every marker on it. From slice 2, the citation check:
 - **judges each marker,** and citation health counts markers;
-- **records the spot where it found the figure:** a page when there is one, else a chunk or a character range, chunk-only documents included;
+- **records the spot where it found the figure:** a page when there is one, else a character range (the passage around it), chunk-only documents included;
 - **compares a note's figure with the result of the calc it cites,** with rounding allowed. A mismatch is a new flagged state, **doesn't match its calc** ([States](notes-and-citations.md#states)).
 
 **The fix, in the viewer's flagged banner.** **Review flagged** (`⇧C`) steps through the flagged citations as in slice 1.
