@@ -76,3 +76,16 @@ test("an urgent read (the viewer's) goes ahead of reads already waiting for the 
   await queued;
   assert.deepEqual(order, ["ceewire:check-1", "ceewire:viewer", "ceewire:check-2"]);
 });
+
+test("a whole document read in parts is the document's text as it is, so character offsets count from its start", async () => {
+  const text = "Note 2. Revenues\nGoogle Cloud 58,705.\n".repeat(10);
+  const reader = providerReader({
+    readDocument: async (_documentId: string, options: { cursor?: string; maxChars?: number }) => {
+      const from = Number(options.cursor ?? 0);
+      const to = Math.min(text.length, from + 50);
+      return { text: text.slice(from, to), ...(to < text.length ? { nextCursor: String(to) } : {}) };
+    },
+  } as never);
+  const whole = await reader.read("capinaut-sec", "10-k");
+  assert.equal(whole.ok && whole.text, text);
+});

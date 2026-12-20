@@ -77,7 +77,8 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
           urgent,
         );
         if (call === 0) first = { ...(page.document ? { document: page.document } : {}), ...(page.origin ? { origin: page.origin } : {}), ...(page.asOf ? { asOf: page.asOf } : {}) };
-        text += `${page.text}\n`;
+        // Parts join as they are: offsets in the text are the document's (a found spot's char_start).
+        text += page.text;
         cursor = page.nextCursor;
         if (cursor === undefined) break;
       }
