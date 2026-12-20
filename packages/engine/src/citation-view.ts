@@ -1,15 +1,13 @@
-import type { CalcInput, CalcView, Citation, CitationView, DocumentPage } from "@capinaut/contracts";
+import { type CalcInput, type CalcView, type Citation, type CitationView, type DocumentPage, describeLocator, locatorOf } from "@capinaut/contracts";
 import {
   type CheckResult,
   type DocumentReader,
   calcRowsOf,
-  describeLocator,
   figuresIn,
   footnotes,
   markersIn,
   highlightsIn,
   isDataset,
-  locatorOf,
   makeChecker,
   marksIn,
   pagesOf,

@@ -35,7 +35,7 @@ apps/host    → engine → contracts · gateway
 
 ## Shared with the iPhone app
 
-- **Shared:** `contracts`, `client-runtime` and `tokens`. The display helpers live in `client-runtime`, so both Clients word things the same way, e.g. "34 of 35 citations verified".
+- **Shared:** `contracts`, `client-runtime` and `tokens`. The display helpers live in `client-runtime`, so both Clients word things the same way, e.g. "34 of 35 citations verified". Display wording the engine needs too, such as `describeLocator` ("p. 107"), lives in `contracts`, the one package the engine and Clients share; the engine imports it from there.
 - **Not shared:**
   - **UI components,** because DOM and native don't mix.
   - **Chart drawing.** Both draw the same chart spec, each with its own code.

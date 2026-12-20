@@ -1,10 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CitationHealth } from "@capinaut/contracts";
-import { checkNote, type CheckResult, type DocumentReader } from "./citation-check.ts";
+import { checkNote, type CheckResult, type DocumentReader, type FootnoteCheck } from "./citation-check.ts";
+import type { Store } from "./store.ts";
 
-/** A footnote's result: the worst of its markers, and each marker's own, in the order they appear. */
-export type FootnoteResult = CheckResult & { readonly markers?: ReadonlyArray<CheckResult> };
+/**
+ * A footnote's result as kept: its check, or from checks before markers were
+ * judged one by one, only the footnote's result, which then stands for each marker.
+ */
+export type FootnoteResult = CheckResult & Partial<Pick<FootnoteCheck, "markers">>;
 
 /** A check's result as Clients see it. */
 export const healthOf = (result: CheckResult): CitationHealth => ({
@@ -15,7 +19,6 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
   ...(result.source !== undefined ? { source: result.source } : {}),
   checkedAt: result.checkedAt,
 });
-import type { Store } from "./store.ts";
 
 // Citation health on the Host (docs/ui/notes-and-citations.md#citation-health):
 // every evidence note is checked when it arrives and again whenever it, or a
@@ -125,7 +128,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.detail.startsWith("Couldn’t reach")
         ? { ...result, detail: `${result.detail} Last check ${formatTime(before.checkedAt)}: ${before.state}.` }
         : result;
-    const byId: Record<string, FootnoteResult> = {};
+    const byId: Record<string, FootnoteCheck> = {};
     for (const [id, result] of results) {
       const before = previous[id];
       byId[id] = {

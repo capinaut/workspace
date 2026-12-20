@@ -1,4 +1,4 @@
-import { describeLocator, locatorOf } from "@capinaut/contracts";
+import { type CalcMismatch, describeLocator, type FootnoteRef, type FoundSpot, locatorOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 
@@ -11,24 +11,6 @@ import type { DocumentText } from "./data-providers.ts";
 
 export type CheckState = "verified" | "toCheck" | "broken" | "couldntCheck";
 
-/**
- * Where the check found a figure or quote that isn't at the cited locator: a
- * page when the document has pages, else a character range counted from the
- * start of the whole document (the passage around it).
- */
-export interface FoundSpot {
-  readonly page?: number;
-  readonly charStart?: number;
-  readonly charEnd?: number;
-}
-
-/** For "doesn't match its calc": the figure next to the mark and the result of the calc it cites. */
-export interface CalcMismatch {
-  readonly figure: string;
-  readonly result: string;
-  readonly unit?: string;
-}
-
 export interface CheckResult {
   readonly state: CheckState;
   readonly detail: string;
@@ -40,7 +22,7 @@ export interface CheckResult {
    * For a calc: the calc file's footnote the state comes from (an input's
    * source), which a fix changes and `found` belongs to.
    */
-  readonly source?: { readonly path: string; readonly citationId: string };
+  readonly source?: FootnoteRef;
   readonly checkedAt: string;
 }
 
@@ -105,15 +87,15 @@ const NUMBER =
 
 const digits = (token: string) => token.replace(/\D/g, "");
 
-const isFigure = (token: string) => {
-  const d = digits(token);
-  if (d.length < 3) return false;
-  return !(/^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099);
-};
+const isYear = (token: string) => /^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099;
+const isFigure = (token: string) => digits(token).length >= 3 && !isYear(token);
 
-/** The figures in a text with where each starts. Dates are blanked out, keeping offsets. */
+/** A text with its dates blanked out, so their numbers aren't read, keeping offsets. */
+const withoutDates = (text: string) => text.replace(DATE, (date) => " ".repeat(date.length));
+
+/** The figures in a text with where each starts. */
 const figureTokens = (text: string): Array<{ token: string; index: number }> =>
-  [...text.replace(DATE, (date) => " ".repeat(date.length)).matchAll(NUMBER)]
+  [...withoutDates(text).matchAll(NUMBER)]
     .filter((m) => isFigure(m[0]))
     .map((m) => ({ token: m[0], index: m.index }));
 
@@ -144,8 +126,6 @@ export interface Marker {
   readonly passage: string;
 }
 
-const isYear = (token: string) => /^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099;
-
 /** What may stand between a number and the mark it's attached to: a unit or scale, `%`, closing marks, "(computed)". */
 const TAIL = /(?:\s+|[%*_)\]"'”’.,;:]+|\((?:computed|reported|estimated?|est\.?)\)|(?<=\d\s?)(?:k|m|bn|mn|x)\b)+$/iu;
 /** A number said loosely ("more than 50%") isn't a claim of equality. */
@@ -159,8 +139,8 @@ const ATTACHED = new RegExp(`(${NUMBER.source})$`, "u");
  * written `a–b`. None when the mark ends prose about something else, or the
  * number is said loosely.
  */
-const attachedValues = (own: string): Array<string> => {
-  const head = own.replace(DATE, (date) => " ".repeat(date.length)).replace(TAIL, "");
+const attachedValues = (stretch: string): Array<string> => {
+  const head = withoutDates(stretch).replace(TAIL, "");
   const range = ATTACHED_RANGE.exec(head);
   const single = ATTACHED.exec(head);
   const isRange = range !== null && !isYear(range[1]!) && !isYear(range[2]!);
@@ -171,7 +151,7 @@ const attachedValues = (own: string): Array<string> => {
 
 /** Every number in a text, however short, but not a date or a year. */
 const valuesIn = (text: string): Array<string> =>
-  [...text.replace(DATE, (date) => " ".repeat(date.length)).matchAll(NUMBER)]
+  [...withoutDates(text).matchAll(NUMBER)]
     .map((m) => m[0])
     .filter((token) => !isYear(token));
 
@@ -194,7 +174,8 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
     while (at >= 0) {
       const before = line.slice(0, at);
       let figures: Array<string>;
-      let own: string;
+      /** The mark's own stretch: since the previous mark, or the line (in a table, the cell) start. */
+      let stretch: string;
       let values: Array<string>;
       if (/^\s*\|/.test(line)) {
         const from = line.lastIndexOf("|", at);
@@ -202,16 +183,16 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
         const cell = numbersIn(withoutMarkers(line.slice(from + 1, end < 0 ? undefined : end)));
         // A "reported[^s1]" column: the row's figures, but not those another mark vouches for.
         figures = cell.length > 0 ? cell : numbersIn(line.split("|").filter((c) => !c.includes("[^")).join("|"));
-        own = before.slice(Math.max(from, before.lastIndexOf("]")) + 1);
-        values = valuesIn(own);
+        stretch = before.slice(Math.max(from, before.lastIndexOf("]")) + 1);
+        values = valuesIn(stretch);
       } else {
-        own = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);
-        figures = numbersIn(withoutMarkers(own));
+        stretch = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);
+        figures = numbersIn(withoutMarkers(stretch));
         // Compared only when a number is attached to the mark; then any number in its stretch may be the result.
-        const attached = attachedValues(own);
-        values = attached.length === 0 ? [] : [...valuesIn(own).filter((v) => !attached.includes(v)), ...attached];
+        const attached = attachedValues(stretch);
+        values = attached.length === 0 ? [] : [...valuesIn(stretch).filter((v) => !attached.includes(v)), ...attached];
       }
-      const passage = withoutMarkers(/^\s*\|/.test(line) ? line : own).replace(/\s+/g, " ").trim();
+      const passage = withoutMarkers(/^\s*\|/.test(line) ? line : stretch).replace(/\s+/g, " ").trim();
       found.push({ at: start + at, figures: unique(figures), values: unique(values), passage });
       at = line.indexOf(needle, at + needle.length);
     }
@@ -238,9 +219,9 @@ interface Reading {
 const readingsOf = (token: string): Array<Reading> => {
   const plain = token.replace(/[   '’]/g, "");
   const read = (thousands: string, decimal: string | undefined): Reading => {
-    const [whole = "", fraction = ""] = (decimal ? plain.split(decimal) : [plain]) as Array<string>;
+    const [integer = "", fraction = ""] = (decimal ? plain.split(decimal) : [plain]) as Array<string>;
     return {
-      value: Number(`${whole.split(thousands).join("")}.${fraction || "0"}`),
+      value: Number(`${integer.split(thousands).join("")}.${fraction || "0"}`),
       decimals: fraction.length,
     };
   };
@@ -387,8 +368,6 @@ export const passageAround = (text: string, from: number, to: number): { start: 
   return { start, end };
 };
 
-export { describeLocator, locatorOf };
-
 // ---- Calc files -----------------------------------------------------------------
 
 /**
@@ -400,6 +379,12 @@ export interface CalcRow {
   readonly kind: "input" | "calc";
   readonly cells: ReadonlyArray<string>;
 }
+
+/** What a calc row stands for, with its unit: a calculation's result (and its exact value), or an input's value. */
+export const rowValue = (row: CalcRow): { readonly value: string; readonly unit: string; readonly exact: string } =>
+  row.kind === "calc"
+    ? { value: row.cells[3] ?? "", unit: row.cells[4] ?? "", exact: row.cells[5] ?? "" }
+    : { value: row.cells[2] ?? "", unit: row.cells[3] ?? "", exact: "" };
 
 export const calcRowsOf = (file: string): Map<string, CalcRow> => {
   const rows = new Map<string, CalcRow>();
@@ -432,6 +417,9 @@ export const isDataset = (fields: Map<string, string>) => {
 };
 
 const ORDER: Record<CheckState, number> = { verified: 0, couldntCheck: 1, toCheck: 2, broken: 3 };
+
+const worstOf = (results: ReadonlyArray<CheckResult>): CheckResult =>
+  results.reduce((a, b) => (ORDER[b.state] > ORDER[a.state] ? b : a));
 
 export interface Checker {
   /** A provider citation's source block, with the figures it vouches for. */
@@ -486,12 +474,12 @@ export const makeChecker = (options: CheckOptions): Checker => {
     if (doc === undefined || isDataset(fields)) return result("couldntCheck", "No document to read: the source is a dataset.");
     const locator = locatorOf(fields);
     const where = describeLocator(locator);
-    const there = await read(provider, doc, locator);
-    if (!there.ok) return failed(provider, there);
+    const atLocator = await read(provider, doc, locator);
+    if (!atLocator.ok) return failed(provider, atLocator);
     const quote = fields.get("x_quote") ?? fields.get("quote");
 
     if (quote === undefined && figures.length === 0) {
-      return there.text.trim() === ""
+      return atLocator.text.trim() === ""
         ? result("broken", `Nothing at ${where} in this document.`)
         : result("verified", `The cited ${where === "the document" ? "document" : where} exists; no figure to match.`);
     }
@@ -501,7 +489,8 @@ export const makeChecker = (options: CheckOptions): Checker => {
       const token = figureTokens(text).find((t) => figures.some((f) => hasFigure(f, [t.token])));
       return token === undefined ? undefined : { from: token.index, to: token.index + token.token.length };
     };
-    const what = (text: string) =>
+    /** What was found in `text`: the quote, or the first figure it shows. */
+    const foundThere = (text: string) =>
       quote !== undefined ? "The quoted passage" : figures.find((f) => hasFigure(f, numbersIn(text)));
     const shown =
       quote !== undefined
@@ -514,21 +503,21 @@ export const makeChecker = (options: CheckOptions): Checker => {
       fields.has("concept")
         ? result("couldntCheck", `${shown} is a structured fact (${fields.get("concept")}); facts aren’t checked against the document’s text yet.`)
         : result("broken", `${shown} not found in the document.`);
-    if (find(there.text) !== undefined) return result("verified", `${what(there.text)} found on ${where}.`);
+    if (find(atLocator.text) !== undefined) return result("verified", `${foundThere(atLocator.text)} found on ${where}.`);
     if (locator === undefined) return missing();
 
-    const whole = await read(provider, doc, undefined);
-    if (!whole.ok) return failed(provider, whole);
+    const wholeDocument = await read(provider, doc, undefined);
+    if (!wholeDocument.ok) return failed(provider, wholeDocument);
     const cited = new Set<number>();
     if (typeof locator["page"] === "number") {
       for (let p = locator["page"]; p <= Number(locator["page_end"] ?? locator["page"]); p++) cited.add(p);
     }
-    for (const page of pagesOf(whole.text)) {
+    for (const page of pagesOf(wholeDocument.text)) {
       if (page.page !== undefined && cited.has(page.page)) continue;
       const spot = find(page.text);
       if (spot === undefined) continue;
       if (page.page !== undefined) return result("toCheck", `${shown} isn’t on ${where}; found on p. ${page.page}.`, { page: page.page });
-      const passage = passageAround(whole.text, page.start + spot.from, page.start + spot.to);
+      const passage = passageAround(wholeDocument.text, page.start + spot.from, page.start + spot.to);
       return result("toCheck", `${shown} isn’t at ${where}; found at characters ${passage.start}–${passage.end}.`, {
         charStart: passage.start,
         charEnd: passage.end,
@@ -573,7 +562,7 @@ export const makeChecker = (options: CheckOptions): Checker => {
           return { ...checked, source: { path, citationId: label } };
         }),
       );
-      return worst(checks, id);
+      return worst(checks);
     }
     const formula = row.cells[2] ?? "";
     const inputs = unique([...formula.matchAll(/\b([ic]\d+[a-z]?)\b/g)].map((m) => m[1]!));
@@ -585,32 +574,29 @@ export const makeChecker = (options: CheckOptions): Checker => {
     return { ...bad.check, detail: `${bad.input}: ${bad.check.detail}` };
   };
 
-  const worst = (checks: ReadonlyArray<CheckResult | undefined>, id: string): CheckResult | undefined => {
+  const worst = (checks: ReadonlyArray<CheckResult | undefined>): CheckResult | undefined => {
     const counted = checks.filter((c): c is CheckResult => c !== undefined);
-    if (counted.length === 0) return undefined;
-    const bad = counted.reduce((a, b) => (ORDER[b.state] > ORDER[a.state] ? b : a));
-    return bad;
+    return counted.length === 0 ? undefined : worstOf(counted);
   };
 
-  const compareWithCalc = (ref: string, figures: ReadonlyArray<string>): CheckResult | undefined => {
-    if (figures.length === 0) return undefined;
+  const compareWithCalc = (ref: string, values: ReadonlyArray<string>): CheckResult | undefined => {
+    if (values.length === 0) return undefined;
     const [path = "", id = ""] = ref.split("#");
     const row = rowsOf(path)?.get(id);
     if (row === undefined) return undefined;
-    // A calc row: | id | what | formula | result | unit | exact |; an input: | id | input | value | unit | … |.
-    const [written = "", unit = "", exact = ""] = row.kind === "calc" ? [row.cells[3], row.cells[4], row.cells[5]] : [row.cells[2], row.cells[3]];
+    const { value: written, unit, exact } = rowValue(row);
     // Each cell on its own: a space between them would read as a thousands separator.
-    const values = [written, exact].flatMap((cell) => [...cell.matchAll(NUMBER)].map((m) => m[0]));
-    if (values.length === 0) return undefined;
-    const matches = (figure: string, value: string) => {
-      const [low, high] = figure.split("–");
-      if (high === undefined) return sameValue(figure, value);
+    const calcNumbers = [written, exact].flatMap((cell) => [...cell.matchAll(NUMBER)].map((m) => m[0]));
+    if (calcNumbers.length === 0) return undefined;
+    const matches = (noted: string, calcNumber: string) => {
+      const [low, high] = noted.split("–");
+      if (high === undefined) return sameValue(noted, calcNumber);
       // A range: the result is within it, or at one end within rounding.
-      const [a, b, v] = [low!, high, value].map((t) => readingsOf(t)[0]!.value);
-      return sameValue(low!, value) || sameValue(high, value) || (Math.min(a!, b!) <= Math.abs(v!) && Math.abs(v!) <= Math.max(a!, b!));
+      const [a, b, v] = [low!, high, calcNumber].map((t) => readingsOf(t)[0]!.value);
+      return sameValue(low!, calcNumber) || sameValue(high, calcNumber) || (Math.min(a!, b!) <= Math.abs(v!) && Math.abs(v!) <= Math.max(a!, b!));
     };
-    if (figures.some((figure) => values.some((value) => matches(figure, value)))) return undefined;
-    const figure = figures.at(-1)!;
+    if (values.some((noted) => calcNumbers.some((calcNumber) => matches(noted, calcNumber)))) return undefined;
+    const figure = values.at(-1)!;
     const mismatch: CalcMismatch = { figure, result: written, ...(unit ? { unit } : {}) };
     return {
       ...result("broken", `Doesn’t match its calc: the note says ${figure}; ${id} is ${written}${unit ? ` ${unit}` : ""}.`),
@@ -621,14 +607,11 @@ export const makeChecker = (options: CheckOptions): Checker => {
   return { checkSource, checkCalc: (ref) => checkCalc(ref, new Set()), compareWithCalc };
 };
 
-/** A footnote's check: the worst of its markers, and each marker in the order they appear. */
+/** A footnote's check: the worst of its markers, and each marker's own. */
 export interface FootnoteCheck extends CheckResult {
-  /** Empty when nothing in the text references it: then the footnote is checked with no figure. */
+  /** Each marker's result, in the order they appear; empty when nothing in the text references it (then checked with no figure). */
   readonly markers: ReadonlyArray<CheckResult>;
 }
-
-const worstOf = (results: ReadonlyArray<CheckResult>): CheckResult =>
-  results.reduce((a, b) => (ORDER[b.state] > ORDER[a.state] ? b : a));
 
 export const checkNote = async (text: string, options: CheckOptions): Promise<Map<string, FootnoteCheck>> => {
   const checker = makeChecker(options);
@@ -663,8 +646,8 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
       };
       const marks = markersIn(text, id);
       const markers = await Promise.all(marks.map((m) => judge(m.figures, m.values)));
-      const whole = markers.length > 0 ? worstOf(markers) : await judge([], []);
-      return [id, { ...whole, markers }] as const;
+      const footnote = markers.length > 0 ? worstOf(markers) : await judge([], []);
+      return [id, { ...footnote, markers }] as const;
     }),
   );
   for (const entry of checked) if (entry !== undefined) out.set(entry[0], entry[1]);
