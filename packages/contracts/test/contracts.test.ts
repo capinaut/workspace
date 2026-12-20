@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as Schema from "effect/Schema";
 import {
   HostStatusEvent,
+  codeAt,
   RequestId,
   commandPayload,
   sessionProtocols,
@@ -53,4 +54,19 @@ test("a session answer is Allow, Deny with an optional reason, or answers keyed 
   assert.throws(() => decode({ ...base, answer: { _tag: "Maybe" } }));
   assert.equal(Schema.is(SessionId)("s_0123456789abcdef"), true);
   assert.equal(Schema.is(SessionId)("0123456789abcdef"), false);
+});
+
+test("a one-line ```code``` at a line start is an inline span, not a fence that hides the rest of the note", () => {
+  const text = "```code``` here\n\nLoans 33,784.[^s1]\n";
+  const inCode = codeAt(text);
+  assert.equal(inCode(text.indexOf("code")), true);
+  assert.equal(inCode(text.indexOf("[^s1]")), false);
+  // A ~~~ line can carry backticks after it, and is a fence.
+  const tilde = "~~~ `x`\n[^s1]\n~~~\n";
+  assert.equal(codeAt(tilde)(tilde.indexOf("[^s1]")), true);
+});
+
+test("a CRLF blank line ends a paragraph, so an inline code span doesn't run across it", () => {
+  const text = "Write `this\r\n\r\nLoans 33,784.[^s1] and `that`.\r\n";
+  assert.equal(codeAt(text)(text.indexOf("[^s1]")), false);
 });
