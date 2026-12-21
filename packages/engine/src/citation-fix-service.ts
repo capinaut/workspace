@@ -14,8 +14,8 @@ import {
 import { type FixPlan, inputMarkers, planFix, planPick, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
 import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
 import { type CitePicker, labelFor, ownCalcsOf, PREFIX } from "./cite-picker.ts";
-import { analystNoteTitle, isCalcFile } from "./analyst-notes.ts";
-import { describeNote } from "./notes.ts";
+import { isCalcFile } from "./analyst-notes.ts";
+import { noteTitle } from "./note-home.ts";
 import type { Store } from "./store.ts";
 
 // Fixing a flagged citation (docs/ui/slice-2.md#5-fix-a-flagged-citation), by
@@ -260,7 +260,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
                   notes: reach.notes.map(({ path: researchPath, marks }) => {
                     const at = placeOf(researchPath);
                     const noteText = store.fileText(at.dossierId, at.path) ?? "";
-                    return { path: at.path, marks, title: at.dossierId === ANALYST_NOTES ? analystNoteTitle(noteText) : describeNote(at.path, noteText).title };
+                    return { path: at.path, marks, title: noteTitle(at.dossierId, at.path, noteText) };
                   }),
                 },
               }

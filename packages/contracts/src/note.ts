@@ -182,11 +182,11 @@ export type NoteCompany = typeof NoteCompany.Type;
 export const NoteVersion = Schema.Array(Schema.String);
 export type NoteVersion = typeof NoteVersion.Type;
 
-/** A session's write would have deleted or changed the analyst's text, so the Host kept that text. */
+/** A session's write would have deleted or changed the analyst's text, so the Host kept that text; or it wrote in an Analyst note at all. */
 export const AnalystTextKept = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   at: Schema.String,
-  /** How many of the analyst's characters were kept. */
+  /** How many of the analyst's characters were kept; 0 when the session only added text, to an Analyst note. */
   characters: Schema.Number,
 });
 export type AnalystTextKept = typeof AnalystTextKept.Type;

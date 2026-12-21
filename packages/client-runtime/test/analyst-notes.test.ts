@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AnalystNoteSummary, Citation, HistoryVersion } from "@capinaut/contracts";
-import { analystNoteProblem, citedCalcFiles, findAnalystNotes, parseViewerQuery, removedHeading, versionLine, viewerQuery, writingCursorAt } from "../src/index.ts";
+import { analystNoteProblem, citedCalcFiles, findAnalystNotes, keptHeading, paletteNotes, parseViewerQuery, removedHeading, versionLine, viewerQuery, writingCursorAt } from "../src/index.ts";
 
 const none = { verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 };
 const note = (path: string, title: string, companies: Array<[string, string]> = []): AnalystNoteSummary => ({
@@ -21,6 +21,21 @@ test("⌘K finds Analyst notes by title or company, those there first, then dele
   // With nothing typed, the newest; deleted ones only when looked for.
   assert.deepEqual(found(" "), [["Funding costs", false], ["Sticky deposits", false]]);
   assert.deepEqual(findAnalystNotes(undefined, "x"), []);
+});
+
+test("⌘K shows the first notes found and says how many more there are; all of them when asked, a deleted one last", () => {
+  const same = Array.from({ length: 8 }, (_, i) => note(`notes/${i}.md`, "Valuation"));
+  const found = findAnalystNotes({ ...view, notes: same, deleted: [note("notes/gone.md", "Valuation")] }, "valuation");
+  const first = paletteNotes(found, false);
+  assert.deepEqual([first.shown.length, first.more], [6, 3]);
+  const all = paletteNotes(found, true);
+  assert.deepEqual([all.shown.at(-1), all.more], [{ note: note("notes/gone.md", "Valuation"), deleted: true }, 0]);
+  assert.equal(paletteNotes(found.slice(0, 6), false).more, 0);
+});
+
+test("the notice on a note says whether a session went for the analyst's text, or only wrote in their note", () => {
+  assert.equal(keptHeading({ at: "2026-12-21T09:30:00Z", characters: 12 }), "A session tried to change your text; it was kept.");
+  assert.equal(keptHeading({ at: "2026-12-21T09:30:00Z", characters: 0 }), "A session wrote in this note, which is yours alone to write.");
 });
 
 test("a deleted note says who deleted it, in the banner and in History", () => {

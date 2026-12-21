@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import {
+  ANALYST_NOTES,
   type Answer,
   DossierNotFound,
   type HarnessId,
@@ -14,6 +15,7 @@ import {
   type NeedsYou,
   type NoteAuthor,
   type PlaybookRef,
+  researchPathOf,
   type Resume,
   SessionNotFound,
   type SessionListView,
@@ -132,7 +134,7 @@ export interface Sessions {
   readonly list: () => SessionListView;
   readonly view: (sessionId: string) => SessionView | undefined;
   /**
-   * The running session that wrote `path` (relative to the Dossier's folder), changed at `at` to
+   * The running session that wrote `path` (relative to the Dossier's folder; under `ANALYST_NOTES`, any session's), changed at `at` to
    * `text` (as on disk, with markers) when known; none for any other change.
    */
   readonly authorOf: (dossierId: string, path: string, at: Date, text?: string) => NoteAuthor | undefined;
@@ -190,7 +192,7 @@ interface Live {
   readonly denied: Set<string>;
   /** Messages that came while the harness was ending; they start the next run. */
   readonly later: string[];
-  /** The run's file-writing tool calls: the file a Write or Edit names (none for `Bash`), and when it ran. */
+  /** The run's file-writing tool calls: the file a Write or Edit names (from the research folder; none for `Bash`), and when it ran. */
   // `wrote`: for a Write or Edit, what it leaves in the file.
   readonly writes: Array<{ readonly id: string; readonly path?: string; readonly wrote?: Wrote; readonly start: number; end?: number }>;
   /**
@@ -403,12 +405,12 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       return researchFolder;
     }
   })();
-  /** `path` relative to the Dossier's folder, with `/`; undefined when it's outside. Either spelling of a linked folder counts. */
-  const inDossierOf = (dossierId: string, path: string): string | undefined => {
+  /** `path` from the research folder, with `/`, when it's in the Dossier or the analyst's notes. Either spelling of a linked folder counts. */
+  const researchPathIn = (dossierId: string, path: string): string | undefined => {
     if (path === "") return undefined;
     for (const root of new Set([researchFolder, realResearchFolder])) {
-      const rel = relative(join(root, "dossiers", dossierId), resolve(researchFolder, path));
-      if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) return rel.split(sep).join("/");
+      const rel = relative(root, resolve(researchFolder, path)).split(sep).join("/");
+      if (rel.startsWith(`dossiers/${dossierId}/`) || rel.startsWith("notes/")) return rel;
     }
     return undefined;
   };
@@ -556,7 +558,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       case "tool-start": {
         if (event.name === "Bash") state.writes.push({ id: event.id, start: now().getTime() });
         else if (FILE_WRITES.has(event.name)) {
-          const path = inDossierOf(record.dossierId, str(event.input["file_path"] ?? event.input["notebook_path"] ?? event.input["path"]));
+          const path = researchPathIn(record.dossierId, str(event.input["file_path"] ?? event.input["notebook_path"] ?? event.input["path"]));
           if (path !== undefined) state.writes.push({ id: event.id, path, wrote: wroteBy(event.name, event.input), start: now().getTime() });
         }
         add(record, { _tag: "Tool", at: at(), id: event.id, name: event.name, summary: toolSummary(event.name, event.input), status: "running" });
@@ -965,7 +967,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       const until = now().getTime() - WRITE_WINDOW_MS;
       for (const [id, state] of live) {
         const record = records.get(id);
-        if (record?.dossierId !== dossierId) continue;
+        // Any session can reach the analyst's own notes.
+        if (record === undefined || (dossierId !== ANALYST_NOTES && record.dossierId !== dossierId)) continue;
         const wrote = state.writes.some((w) => {
           // Found while writing the analyst's edits before a call: older than the calls not let
           // through yet. One let through earlier may be writing (parallel calls, subagents).
@@ -976,7 +979,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           // A Write or Edit naming the file: it changed during the call, and has the text the call writes.
           if (w.path !== undefined) {
             const has = text === undefined || wroteIn(w.wrote, text);
-            return w.path === path && has && ended >= until && w.start - CLOCK_SKEW_MS <= time && time <= ended + CLOCK_SKEW_MS;
+            return w.path === researchPathOf(dossierId, path) && has && ended >= until && w.start - CLOCK_SKEW_MS <= time && time <= ended + CLOCK_SKEW_MS;
           }
           // A `Bash` call: the file changed while it ran, or just after.
           return w.start - CLOCK_SKEW_MS <= time && time <= ended + WRITE_WINDOW_MS;

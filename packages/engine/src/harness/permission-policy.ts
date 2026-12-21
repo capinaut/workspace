@@ -7,8 +7,9 @@ import { writesIn } from "./shell-writes.ts";
 // asking, including shell and web (the analyst's choice on 2026-12-08).
 // Two limits hold without asking anyone: files only the analyst writes are
 // refused, and private Field Notes are never read. The analyst's own notes
-// (the top-level `notes/`) are refused to the shell too, as far as its
-// command shows it would write there (shell-writes.ts).
+// (the top-level `notes/`) are refused to the shell too, where its command
+// plainly writes there (shell-writes.ts). What gets past that is put right
+// by the guard on what reaches the disk (research-files.ts).
 
 export interface PolicyContext {
   readonly researchFolder: string;
