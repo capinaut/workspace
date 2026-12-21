@@ -903,6 +903,9 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           changed(sessionId);
           return;
         }
+        // The reset time is only what the harness said when it stopped; the analyst may
+        // know better (a reset of their plan). Try it: a limit still on stops the run again.
+        limitUntil = undefined;
         yield* requireReady;
         add(record, { _tag: "Analyst", at: at(), text: "Resumed", deviceId: stamp.deviceId });
         queuePaused = false;
