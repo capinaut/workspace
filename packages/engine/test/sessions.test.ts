@@ -520,8 +520,7 @@ test("a usage limit stops the session with its reset time; nothing resumes until
 
   const options = await Effect.runPromise(sessions.options("MICB"));
   assert.equal(options.harness.state, "limit");
-  // Resume now can't work before the reset; a new session can't start either.
-  assert.equal(Exit.isFailure(await Effect.runPromiseExit(sessions.resume(a, "now", analyst))), true);
+  // A new session can't start before the reset.
   assert.equal(
     Exit.isFailure(await Effect.runPromiseExit(sessions.start({ dossierId: "MICB", methodPath: "methods/banks-short.md", harness: "claude-code" }, analyst))),
     true,
@@ -535,6 +534,31 @@ test("a usage limit stops the session with its reset time; nothing resumes until
   await waitFor(() => view(sessions, b).status !== "queued", "the queued session to start");
   const runs = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.argv.includes("-p"));
   assert.equal(runs.filter((r) => r.argv.includes("--resume")).length >= 1, true);
+});
+
+test("Resume now runs again before the reset time, for an analyst whose limit was lifted early", async (t) => {
+  const resetsAt = Math.ceil(Date.now() / 1000) + 3600;
+  const { sessions } = await setUp({ script: [{ limit: { resetsAt } }], resumeScript: [{ text: "Picking up where I stopped." }] });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await statusIs(sessions, id, "limit");
+  await Effect.runPromise(sessions.resume(id, "now", analyst));
+  await waitFor(() => view(sessions, id).transcript.some((e) => e._tag === "Text" && e.text === "Picking up where I stopped."), "the resumed run");
+  await statusIs(sessions, id, "finished");
+  assert.equal((await Effect.runPromise(sessions.options("MICB"))).harness.state, "ready");
+});
+
+test("Resume now while the limit is still on stops at the limit again", async (t) => {
+  const resetsAt = Math.ceil(Date.now() / 1000) + 3600;
+  const { sessions } = await setUp({ script: [{ limit: { resetsAt } }], resumeScript: [{ limit: { resetsAt } }] });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await statusIs(sessions, id, "limit");
+  await Effect.runPromise(sessions.resume(id, "now", analyst));
+  await waitFor(() => view(sessions, id).transcript.some((e) => e._tag === "Analyst" && e.text === "Resumed"), "the resume");
+  const again = await statusIs(sessions, id, "limit");
+  assert.equal(again.resetsAt, new Date(resetsAt * 1000).toISOString());
+  assert.equal((await Effect.runPromise(sessions.options("MICB"))).harness.state, "limit");
 });
 
 test("sessions survive a Host restart; one that was running shows as stopped, ready to resume", async () => {
