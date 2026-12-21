@@ -118,8 +118,9 @@ export interface Workspace {
   /** The cite picker's candidates for a note, ranked by the figure before the cursor or the one a fix fails on. */
   readonly citeCandidates: (input: CiteCandidatesPayload) => Effect.Effect<CiteCandidates, DossierNotFound | NoteNotFound | CitationNotFound>;
   /**
-   * Adds a picked source's footnote to a note as the analyst's change, by the naming rules; an
-   * identical source already there is reused, and nothing is written.
+   * Adds a footnote holding the picked source block (or naming the picked calc or note) to a note
+   * as the analyst's change, by the naming rules; an identical one already there is reused, and
+   * nothing is written.
    */
   readonly addCitation: (
     input: { readonly dossierId: string; readonly path: string; readonly pick: CitePick },

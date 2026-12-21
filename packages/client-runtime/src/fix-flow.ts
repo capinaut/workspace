@@ -7,20 +7,20 @@ import type { FixOffer } from "./note-display.ts";
 // citation. P opens the cite picker (§6), and a pick shows its change the same
 // way. Pure, so every Client steps the same.
 
-/** The fix being shown or applied: `pick` for another source from the picker, else Use this spot. */
-type How = { readonly pick?: CitePick };
+/** The fix being shown or applied: `pick` for another source from the picker, else Use this spot (the contract's `FixCitationHow`). */
+type WithPick = { readonly pick?: CitePick };
 
 export type FixState =
   | { readonly step: "idle"; readonly problem?: string }
   | { readonly step: "picking" }
-  | ({ readonly step: "previewing" } & How)
-  | ({ readonly step: "confirm"; readonly preview: CitationFixPreview } & How)
+  | ({ readonly step: "previewing" } & WithPick)
+  | ({ readonly step: "confirm"; readonly preview: CitationFixPreview } & WithPick)
   | ({
       readonly step: "applying";
       readonly preview: CitationFixPreview;
       /** The citation's health as last checked while the fix was on its way. */
       readonly checked?: { readonly checkedAt: string; readonly flagged: boolean };
-    } & How)
+    } & WithPick)
   | {
       readonly step: "done";
       readonly preview: CitationFixPreview;
@@ -53,7 +53,7 @@ export interface FixTransition {
 
 export const idleFix: FixState = { step: "idle" };
 
-const pickOf = (state: How): How => (state.pick !== undefined ? { pick: state.pick } : {});
+const pickOf = (state: WithPick): WithPick => (state.pick !== undefined ? { pick: state.pick } : {});
 
 /**
  * The banner's next step. `nextFlagged`: there's another flagged citation in

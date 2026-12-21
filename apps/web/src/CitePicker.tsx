@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { candidateNote, candidatesProblem, rankedBy, searchCandidates } from "@capinaut/client-runtime";
 import type { CiteCandidate, CiteCandidates, CiteCandidatesPayload, CitePick } from "@capinaut/contracts";
+import { health } from "@capinaut/tokens";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 
@@ -149,7 +150,17 @@ function Row({ candidate, active, onHover, onPick }: { candidate: CiteCandidate;
       <span className="min-w-0 flex-1">
         <span className="block truncate">
           {candidate.title}
-          {note !== "" && <span className={candidate.contains.length > 0 ? "text-verified" : "text-muted"}> · {note}</span>}
+          {/* Containing the figure isn't a health; verified is, in its fixed grey with its symbol (docs/ui/design-direction.md). */}
+          {candidate.contains.length > 0 ? (
+            <span className="text-accent"> · {note}</span>
+          ) : (
+            note !== "" && (
+              <span className="text-verified">
+                {" "}
+                · {health.verified.symbol} {note}
+              </span>
+            )
+          )}
         </span>
         <span className="block truncate text-[11.5px] text-muted">{candidate.detail}</span>
       </span>

@@ -198,7 +198,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       const noteText = readFileSync(join(researchFolder, p), "utf8");
       // A note has no citation health of its own: it ranks by the figures it states.
       const contains = figures.filter((f) => showsFigure(f, noteText));
-      ranked.push({ pick: { _tag: "Note", path: p }, group: "note", title: noteTitle(p, noteText), detail: p, contains, verified: false, elsewhere: false });
+      ranked.push({ pick: { _tag: "Note", researchPath: p }, group: "note", title: noteTitle(p, noteText), detail: p, contains, verified: false, elsewhere: false });
     }
 
     const order = new Map(ranked.map((c, i) => [c, i]));
@@ -239,15 +239,15 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         return { kind: "calc", body: formatFields([["calc", `${pick.path}#${pick.id}`]]), title: row.cells[1] ?? pick.id };
       }
       case "Note": {
-        const match = NOTE_PATH.exec(pick.path);
+        const match = NOTE_PATH.exec(pick.researchPath);
         if (match === null || (match[1] !== undefined && match[1] !== dossierId)) return undefined;
-        const full = join(researchFolder, pick.path);
+        const full = join(researchFolder, pick.researchPath);
         if (!existsSync(full)) return undefined;
         const noteText = readFileSync(full, "utf8");
         const fm = readFrontMatter(noteText);
-        const title = noteTitle(pick.path, noteText);
+        const title = noteTitle(pick.researchPath, noteText);
         const updated = stringField(fm, "updated") ?? stringField(fm, "date");
-        const fields: Array<[string, string]> = [["note", pick.path], ["title", title], ...(updated ? [["updated", updated] as [string, string]] : []), ["origin", "as_filed"]];
+        const fields: Array<[string, string]> = [["note", pick.researchPath], ["title", title], ...(updated ? [["updated", updated] as [string, string]] : []), ["origin", "as_filed"]];
         return { kind: "note", body: formatFields(fields), title };
       }
       case "OwnStatement":

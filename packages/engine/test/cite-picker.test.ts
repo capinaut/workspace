@@ -174,8 +174,8 @@ test("the picker ranks the Dossier's recorded sources and calcs by the figure be
       ["source", { _tag: "Source", path: notePath, citationId: "s2" }, [], false],
       ["source", { _tag: "Source", path: notePath, citationId: "s4" }, [], false],
       ["calc", { _tag: "Calc", path: ownCalcs, id: "c1" }, [], false],
-      ["note", { _tag: "Note", path: "dossiers/DUH/field-notes/2026-12-01-call.md" }, [], false],
-      ["note", { _tag: "Note", path: "notes/doverie-dividends.md" }, [], false],
+      ["note", { _tag: "Note", researchPath: "dossiers/DUH/field-notes/2026-12-01-call.md" }, [], false],
+      ["note", { _tag: "Note", researchPath: "notes/doverie-dividends.md" }, [], false],
     ],
   );
   const [top, calc] = found.candidates;
@@ -246,7 +246,7 @@ test("adding a picked source writes its footnote by the naming rules, reuses an 
     { _tag: "Calc", path: ownCalcs, id: "i7" },
     { _tag: "Calc", path: otherCalcs, id: "c2" },
     { _tag: "Calc", path: otherCalcs, id: "c3" },
-    { _tag: "Note", path: "notes/doverie-dividends.md" },
+    { _tag: "Note", researchPath: "notes/doverie-dividends.md" },
     { _tag: "OwnStatement" },
   ] as const) {
     labels.push(ok(await add(pick)).label);
@@ -278,7 +278,7 @@ test("a note with no footnotes gets its first after a blank line; a pick that na
   assert.equal(ok(await add({ _tag: "OwnStatement" })).label, "a1");
   assert.equal(store.fileText("DUH", notePath), note("Deposits 617,636.\n\n[^a1]: analyst=Niki; as_of=2026-12-21\n"));
   assert.match(refusal(await add({ _tag: "Source", path: notePath, citationId: "s9" })), /notRecorded/);
-  assert.match(refusal(await add({ _tag: "Note", path: "dossiers/DUH/field-notes/private/secret.md" })), /notRecorded/);
+  assert.match(refusal(await add({ _tag: "Note", researchPath: "dossiers/DUH/field-notes/private/secret.md" })), /notRecorded/);
   assert.match(refusal(await add({ _tag: "OwnStatement" }, ownCalcs)), /NoteNotFound|notEditable/);
   await store.close();
 });
