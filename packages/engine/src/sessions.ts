@@ -203,6 +203,8 @@ interface Live {
   readonly allowed: Set<string>;
   /** Tool calls the Host stopped before they ran (the analyst's edits couldn't be written first). */
   readonly notRun: Set<string>;
+  /** Where the harness's shell was as each tool call came. */
+  readonly cwds: Map<string, string>;
   killTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -530,10 +532,11 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         add(record, { _tag: "Text", at: at(), text: event.text });
         break;
       case "before-tool":
+        if (event.id !== undefined && event.cwd !== undefined) state.cwds.set(event.id, event.cwd);
         if (event.tool !== undefined) {
           const decision = decidePermission(
             { tool: event.tool, input: event.input ?? {} },
-            { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER },
+            { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: event.cwd },
           );
           if (decision.kind === "deny") {
             if (event.id !== undefined) {
@@ -561,6 +564,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       }
       case "tool-end": {
         state.allowed.delete(event.id);
+        state.cwds.delete(event.id);
         const writeAt = state.writes.findIndex((w) => w.id === event.id);
         const write = state.writes[writeAt];
         // A tool call that was denied, or a Write or Edit that failed, didn't change the file.
@@ -588,7 +592,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       case "permission": {
         const decision = decidePermission(
           { tool: event.tool, input: event.input },
-          { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER },
+          { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: state.cwds.get(event.toolUseId ?? "") },
         );
         if (decision.kind === "allow") {
           state.run.decide(event.requestId, { allow: true, updatedInput: event.input });
@@ -715,7 +719,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       ...(mcpConfigPath !== undefined ? { mcpConfigPath } : {}),
       onEvent: (event) => (state === undefined ? buffered.push(event) : onEvent(record, state, event)),
     });
-    state = { run, pendingTurns: 1, inTurn: false, background: 0, ending: false, stopping: false, needs: [], denied: new Set(), later: [], writes: [], flushing: false, allowed: new Set(), notRun: new Set() };
+    state = { run, pendingTurns: 1, inTurn: false, background: 0, ending: false, stopping: false, needs: [], denied: new Set(), later: [], writes: [], flushing: false, allowed: new Set(), notRun: new Set(), cwds: new Map() };
     live.set(record.id, state);
     for (const event of buffered) onEvent(record, state, event);
     changed(record.id);

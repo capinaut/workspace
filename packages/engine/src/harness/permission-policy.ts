@@ -1,16 +1,22 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { writesIn } from "./shell-writes.ts";
 
 // What a harness tool call needs from the analyst. The analyst is asked only
 // about the research (the harness's questions); tool calls run without
 // asking, including shell and web (the analyst's choice on 2026-12-08).
 // Two limits hold without asking anyone: files only the analyst writes are
-// refused, and private Field Notes are never read.
+// refused, and private Field Notes are never read. The analyst's own notes
+// (the top-level `notes/`) are refused to the shell too, as far as its
+// command shows it would write there (shell-writes.ts).
 
 export interface PolicyContext {
   readonly researchFolder: string;
   readonly dossierId: string;
   /** The MCP server name the Host gives its gateway, e.g. `capinaut`. */
   readonly dataProviderServer: string;
+  /** Where the harness's shell is, when it says; else the research folder, where sessions start. */
+  readonly cwd?: string | undefined;
 }
 
 export type PermissionDecision =
@@ -44,6 +50,47 @@ const inside = (root: string, path: string) => {
   return rel.split(sep).join("/");
 };
 
+/** Where a path really is, its links followed as far as it exists. */
+const real = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? path : join(real(parent), basename(path));
+  }
+};
+
+/** A shell pattern (`*`, `?`, `[a-z]`, `{a,b}`) as a regular expression. */
+const wildcard = (pattern: string): RegExp => {
+  const source = pattern
+    .replace(/[.+^$()|\\]/g, "\\$&")
+    .replace(/\*+/g, "[^/]*")
+    .replace(/\?/g, "[^/]")
+    .replace(/\{([^{}]*)\}/g, (_, options: string) => `(?:${options.split(",").join("|")})`);
+  try {
+    return new RegExp(`^${source}$`);
+  } catch {
+    // Not a pattern after all: the name as it is.
+    return new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  }
+};
+
+/** Whether a shell command would write in the analyst's own notes. */
+const writesAnalystNotes = (command: string, { researchFolder, cwd }: PolicyContext): boolean => {
+  const notes = [...new Set([join(researchFolder, "notes"), join(real(researchFolder), "notes"), real(join(researchFolder, "notes"))])];
+  const within = (folder: string, path: string) => inside(folder, path) !== undefined;
+  return writesIn(
+    {
+      holds: (path) => notes.some((folder) => within(folder, path) || within(folder, real(path))),
+      under: (path) => notes.some((folder) => within(path, folder)),
+      // As many of its parts as the folder has: `./*`, `not*/x.md`.
+      matches: (path) => notes.some((folder) => wildcard(path.split(sep).slice(0, folder.split(sep).length).join(sep)).test(folder)),
+    },
+    command,
+    cwd ?? researchFolder,
+  );
+};
+
 const allow: PermissionDecision = { kind: "allow" };
 
 export const decidePermission = (
@@ -70,7 +117,12 @@ export const decidePermission = (
 
   if (WRITES.has(tool)) {
     const path = pathOf(input);
-    const rel = path === undefined ? undefined : inside(context.researchFolder, path);
+    const { researchFolder } = context;
+    const lexical = path === undefined ? undefined : inside(researchFolder, path);
+    // A link there can lead to the analyst's files: where it really goes counts too.
+    const followed = path === undefined ? undefined : inside(real(researchFolder), real(resolve(researchFolder, path)));
+    const prefixed = (rel: string | undefined) => rel?.startsWith(`dossiers/${context.dossierId}/`);
+    const rel = followed !== undefined && (lexical === undefined || (prefixed(lexical) && !prefixed(followed))) ? followed : lexical;
     // Outside the research folder: the harness's own scratch files.
     if (rel === undefined) return allow;
     const prefix = `dossiers/${context.dossierId}/`;
@@ -82,6 +134,10 @@ export const decidePermission = (
       return { kind: "deny", message: `Only the analyst writes ${inDossier}. Write a proposal in proposals/ instead.` };
     }
     return allow;
+  }
+
+  if (tool === "Bash" && typeof input["command"] === "string" && writesAnalystNotes(input["command"], context)) {
+    return { kind: "deny", message: "Only the analyst writes notes/ at the top of the research folder. Read it with Read or Grep; write in this Dossier's folder instead." };
   }
 
   return allow;

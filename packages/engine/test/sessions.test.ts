@@ -462,6 +462,25 @@ test("analyst-only files are refused without asking anyone", async (t) => {
   assert.equal(done.transcript.some((e) => e._tag === "Tool" && e.status === "denied"), true);
 });
 
+test("a session reads the analyst's notes but never writes them, with a file tool or from the shell", async (t) => {
+  const mine = "notes/idea.md";
+  const { sessions, researchFolder } = await setUp({
+    script: [
+      { tool: "Read", input: { file_path: mine }, output: "Mine." },
+      { tool: "Write", input: { file_path: mine }, writeFile: { path: mine, content: "Not mine." } },
+      { tool: "Bash", input: { command: `echo "Not mine." > ${mine}` }, writeFile: { path: mine, content: "Not mine." } },
+      { tool: "Bash", input: { command: `rm ${mine}` }, writeFile: { path: mine, content: "" }, noAskPermission: true },
+    ],
+  });
+  t.after(() => sessions.close());
+  mkdirSync(join(researchFolder, "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, mine), "Mine.");
+  const id = await start(sessions);
+  const done = await statusIs(sessions, id, "finished");
+  assert.deepEqual(done.transcript.flatMap((e) => (e._tag === "Tool" ? [[e.name, e.status]] : [])), [["Read", "ok"], ["Write", "denied"], ["Bash", "denied"], ["Bash", "denied"]]);
+  assert.equal(readFileSync(join(researchFolder, mine), "utf8"), "Mine.");
+});
+
 test("a message to a finished session continues it in the same harness session", async (t) => {
   const { sessions, log } = await setUp({ script: [{ text: "All done." }] });
   t.after(() => sessions.close());
