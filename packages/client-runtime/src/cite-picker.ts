@@ -1,6 +1,5 @@
 import type { AddCitationRefused, CiteCandidate } from "@capinaut/contracts";
-import { TOO_LONG } from "./cite-passage.ts";
-import { type CitationsError, citationsProblem, FILE_DELETED, PICK_NOT_RECORDED } from "./note-display.ts";
+import { type CitationsError, citationsProblem, FILE_DELETED, NOT_EDITABLE, PICK_NOT_RECORDED, TOO_LONG } from "./note-display.ts";
 
 // The cite picker (docs/ui/slice-2.md#6-the-cite-picker), in the editor and in
 // the flagged banner: what each candidate says, and searching them. The Host
@@ -27,7 +26,7 @@ export const rankedBy = (figures: ReadonlyArray<string>): string | undefined => 
 /** Why the picker couldn't list the candidates. */
 export const candidatesProblem = (error: CitationsError): string => citationsProblem(error, "list the sources");
 
-/** Why a picked source's citation wasn't added in the editor. */
+/** Why a citation wasn't added: a picked source's in the editor, or a passage's from the Cite this passage card. */
 export const addCitationProblem = (error: Pick<AddCitationRefused, "_tag" | "reason"> | CitationsError): string => {
   if (error._tag !== "AddCitationRefused") return citationsProblem(error, "add the citation");
   switch (error.reason) {
@@ -36,7 +35,7 @@ export const addCitationProblem = (error: Pick<AddCitationRefused, "_tag" | "rea
     case "removed":
       return FILE_DELETED;
     case "notEditable":
-      return "Citations are added only to a note you edit.";
+      return NOT_EDITABLE;
     case "tooLong":
       return TOO_LONG;
     case "notInDocument":

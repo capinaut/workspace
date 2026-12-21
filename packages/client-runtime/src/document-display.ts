@@ -69,7 +69,8 @@ export interface MarkInText {
 }
 
 const markPattern = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]/g;
-const definitionLine = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
+/** A footnote definition line, `[^label]: …`. */
+export const definitionLine = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
 
 /**
  * The note's markers in reading order, each with its own health: what

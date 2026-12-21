@@ -11,8 +11,7 @@ import {
   type AddCitationResult,
   type CiteCandidates,
   type CiteCandidatesPayload,
-  type CitedPassage,
-  type CitePick,
+  type CitationPick,
   type DossierNotFound,
   type CitationNotFound,
   type CitationView,
@@ -124,7 +123,7 @@ export interface HostConnection {
   readonly addCitation: (input: {
     readonly dossierId: string;
     readonly path: string;
-    readonly pick: CitePick | CitedPassage;
+    readonly pick: CitationPick;
   }) => Promise<Result<AddCitationResult, DossierNotFound | NoteNotFound | AddCitationRefused | Disconnected>>;
   readonly createDossier: (input: {
     readonly issuerId: string;

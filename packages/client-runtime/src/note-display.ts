@@ -1,4 +1,4 @@
-import { describeLocator, locatorOf, quoteOf } from "@capinaut/contracts";
+import { describeLocator, locatorOf, QUOTE_LIMIT, quoteOf } from "@capinaut/contracts";
 import type {
   AuthorshipRange,
   Citation,
@@ -285,6 +285,10 @@ export const citationsProblem = (error: CitationsError, couldnt: string): string
 export const PICK_NOT_RECORDED = "That source isn’t recorded any more, or can’t go there. Pick another.";
 /** The file a fix or a citation goes into was deleted on disk. */
 export const FILE_DELETED = "The file was deleted on disk. Restore it first.";
+/** A passage over `QUOTE_LIMIT` characters: on the Cite this passage card, and when the Host refuses it. */
+export const TOO_LONG = `Too long to cite: ${QUOTE_LIMIT} characters at most. Select less.`;
+/** A citation can go only into a note the analyst edits: from the cite picker, and from the Cite this passage card. */
+export const NOT_EDITABLE = "Citations are added only to a note you edit.";
 
 /** Why a fix's preview or the fix didn't go through, from the error the Host (or the connection) gave. */
 export const fixProblem = (error: FixError): string => {

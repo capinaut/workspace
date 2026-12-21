@@ -11,6 +11,7 @@ import {
   healthLine,
   healthText,
   marginMark,
+  markerGoes,
   markerPlace,
   markerProblem,
   marksInOrder,
@@ -55,6 +56,8 @@ import { Viewer } from "./Viewer.tsx";
 
 const noop = () => {};
 const NoteEditor = lazy(() => import("./NoteEditor.tsx").then((m) => ({ default: m.NoteEditor })));
+/** Into this note while the note is edited: set by the editor (`NoteEditor`'s `citeAtCursor`). */
+type CiteAtCursor = (passage: CitedPassage) => Promise<string | undefined>;
 
 /**
  * The reading view (docs/ui/notes-and-citations.md#reading-a-note): the
@@ -85,14 +88,7 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
   }
   if (note === undefined) return <div className="px-6 py-5 text-muted">Opening the note…</div>;
   // A note deleted while it's being edited stays in the editor, paused, with its last text.
-  if (editing && path.startsWith("notes/")) {
-    return (
-      <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
-        <NoteEditor note={note} onDone={read} />
-      </Suspense>
-    );
-  }
-  return <Reading note={note} onEdit={editable ? edit : undefined} />;
+  return <Reading note={note} onEdit={editable ? edit : undefined} onDoneEditing={editing && path.startsWith("notes/") ? read : undefined} />;
 }
 
 /** Below this the note is too narrow to read beside the viewer: the viewer becomes the document page. */
@@ -109,7 +105,13 @@ const storedWidth = () => {
   }
 };
 
-function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | undefined }) {
+/**
+ * The note read, or edited in its place while `onDoneEditing` (the editor's
+ * Done) is given. The document viewer opens beside either: while the note is
+ * edited, Cite this passage puts its marker at the editor's cursor.
+ */
+function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() => void) | undefined; onDoneEditing: (() => void) | undefined }) {
+  const editing = onDoneEditing !== undefined;
   const citations = useMemo(() => new Map(note.citations.map((c) => [c.id.toLowerCase(), c])), [note.citations]);
   const body = note.text.slice(note.bodyStart);
 
@@ -164,9 +166,10 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   );
   const older = useCallback(() => stepVersion(1), [stepVersion]);
   const newer = useCallback(() => stepVersion(-1), [stepVersion]);
-  useKey("h", toggleHistory);
-  useKey("[", older, historyRoute.open);
-  useKey("]", newer, historyRoute.open);
+  // History is the reading view's margin: not beside the editor.
+  useKey("h", toggleHistory, !editing);
+  useKey("[", older, historyRoute.open && !editing);
+  useKey("]", newer, historyRoute.open && !editing);
   // A margin mark opens the version that wrote its passage.
   const openMark = useCallback(
     (event: React.MouseEvent) => {
@@ -210,11 +213,11 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   useKey("k", stepBack, !past);
   // Esc closes the viewer, or goes back to now from History.
   useKey("Escape", close, target !== undefined || historyRoute.open);
-  useKey("e", onEdit ?? noop, onEdit !== undefined && !past);
+  useKey("e", onEdit ?? noop, onEdit !== undefined && !past && !editing);
   // Mark reviewed (⇧R): on a past version, only on the one the analyst reviewed while the note
   // changed since. There it marks today's version, and goes back to it.
   const reviewedHere = past && note.review?.changedSince === true && versionId === note.review.version;
-  const review = useMarkReview(note, { active: !past || reviewedHere, onMarked: past ? close : undefined });
+  const review = useMarkReview(note, { active: !editing && (!past || reviewedHere), onMarked: past ? close : undefined });
 
   // Review flagged (⇧C): each press opens the next flagged marker.
   const flagged = useMemo(() => flaggedInOrder(order), [order]);
@@ -336,9 +339,11 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
     () => [marginMarks(note.authorship, note.bodyStart, note.devices)],
     [note.authorship, note.bodyStart, note.devices],
   );
-  // Cite this passage's Into this note (docs/ui/slice-2.md#7-cite-from-a-document): the note isn't being edited, so
-  // the marker goes at the end of the paragraph the analyst came from, in the note as they saw it.
+  // Cite this passage's Into this note (docs/ui/slice-2.md#7-cite-from-a-document). While the note is edited, the
+  // editor puts the marker at its cursor. Else the marker goes at the end of the paragraph the analyst came from,
+  // in the note as they saw it.
   const connection = useConnection();
+  const citeAtCursor = useRef<CiteAtCursor | undefined>(undefined);
   const citeFrom = currentMark?.at;
   const citePassage = useCallback(
     async (passage: CitedPassage): Promise<string | undefined> => {
@@ -354,6 +359,19 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
     },
     [connection, note, citeFrom],
   );
+  const citeIntoNote = useMemo(
+    () =>
+      editing
+        ? {
+            cite: (passage: CitedPassage) => citeAtCursor.current?.(passage) ?? Promise.resolve(addCitationProblem({ _tag: "Defect" })),
+            markerGoes: markerGoes(true),
+          }
+        : onEdit !== undefined && !past
+          ? { cite: citePassage, markerGoes: markerGoes(false) }
+          : undefined,
+    [editing, onEdit, past, citePassage],
+  );
+  const openFromEditor = useCallback((citationId: string) => open({ path: note.path, citationId }), [open, note.path]);
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
   const openSource = (id: string) => open({ path: note.path, citationId: id });
 
@@ -361,47 +379,53 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
     <div ref={container} className="relative flex h-full">
       {calcWatchers}
       <div className={`min-w-0 flex-1 overflow-auto ${target !== undefined && mode === "page" ? "hidden" : ""}`}>
-        <article className="mx-auto max-w-[40rem] px-10 pt-8 pb-24">
-          {past ? (
-            <PastVersion
-              note={note}
-              version={atVersion.state.value?.version.id === versionId ? atVersion.state.value : undefined}
-              missing={atVersion.error !== undefined}
-              history={history}
-              onOpenMark={openMark}
-              onBack={close}
-              onRestored={() => openVersion(undefined)}
-              onHistory={showDrawer}
-              review={reviewedHere && review.enabled ? review : undefined}
-            />
-          ) : (
-            <>
-              <RemovedBanner note={note} />
-              <MetaLine
+        {onDoneEditing !== undefined ? (
+          <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
+            <NoteEditor note={note} onDone={onDoneEditing} citeAtCursor={citeAtCursor} onOpenSource={openFromEditor} />
+          </Suspense>
+        ) : (
+          <article className="mx-auto max-w-[40rem] px-10 pt-8 pb-24">
+            {past ? (
+              <PastVersion
                 note={note}
-                onReview={reviewNext}
-                onEdit={onEdit}
-                onHistory={toggleHistory}
-                historyOpen={historyRoute.open}
-                review={review}
-                onOpenVersion={pickVersion}
+                version={atVersion.state.value?.version.id === versionId ? atVersion.state.value : undefined}
+                missing={atVersion.error !== undefined}
+                history={history}
+                onOpenMark={openMark}
+                onBack={close}
+                onRestored={() => openVersion(undefined)}
+                onHistory={showDrawer}
+                review={reviewedHere && review.enabled ? review : undefined}
               />
-              <KeptNotice note={note} />
-              {/* Clicks on margin marks open History; the marks themselves are drawn by the plugin. */}
-              <div className="note-body" onClick={openMark}>
-                <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
-                  {body}
-                </Markdown>
-              </div>
-            </>
-          )}
-          {sources.length > 0 && !past && (
-            <section className={`mt-12 border-t border-line pt-4 ${target === undefined ? "xl:hidden" : ""}`} aria-label="Sources">
-              <h2 className="mb-2 text-[11px] uppercase tracking-wide text-muted">Sources</h2>
-              <Sources sources={sources} active={current} idPrefix="below" onOpen={openSource} />
-            </section>
-          )}
-        </article>
+            ) : (
+              <>
+                <RemovedBanner note={note} />
+                <MetaLine
+                  note={note}
+                  onReview={reviewNext}
+                  onEdit={onEdit}
+                  onHistory={toggleHistory}
+                  historyOpen={historyRoute.open}
+                  review={review}
+                  onOpenVersion={pickVersion}
+                />
+                <KeptNotice note={note} />
+                {/* Clicks on margin marks open History; the marks themselves are drawn by the plugin. */}
+                <div className="note-body" onClick={openMark}>
+                  <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
+                    {body}
+                  </Markdown>
+                </div>
+              </>
+            )}
+            {sources.length > 0 && !past && (
+              <section className={`mt-12 border-t border-line pt-4 ${target === undefined ? "xl:hidden" : ""}`} aria-label="Sources">
+                <h2 className="mb-2 text-[11px] uppercase tracking-wide text-muted">Sources</h2>
+                <Sources sources={sources} active={current} idPrefix="below" onOpen={openSource} />
+              </section>
+            )}
+          </article>
+        )}
       </div>
       {target !== undefined ? (
         <>
@@ -429,12 +453,12 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               onClose={close}
               onNextFlagged={following !== undefined ? reviewNext : undefined}
               calcFiles={calcFiles}
-              onCitePassage={onEdit !== undefined && !past ? citePassage : undefined}
+              citePassage={citeIntoNote}
               passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
             />
           </div>
         </>
-      ) : (
+      ) : editing ? null : (
         // On a narrow screen only History shows here, over the note; the sources are below it.
         <aside
           className={`w-80 shrink-0 overflow-auto border-l border-line bg-bg px-5 py-6 ${

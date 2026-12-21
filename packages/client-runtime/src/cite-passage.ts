@@ -1,6 +1,6 @@
-import { codeAt, footnoteDefinitions, type NoteEditRefused, QUOTE_LIMIT, quoteLength, quoteOfSelection } from "@capinaut/contracts";
-import type { Disconnected } from "./connection.ts";
-import { FILE_DELETED } from "./note-display.ts";
+import { type CitedPassage, codeAt, footnoteDefinitions, type NoteEditRefused, QUOTE_LIMIT, quoteLength, quoteOfSelection, quotePlaces } from "@capinaut/contracts";
+import { definitionLine } from "./document-display.ts";
+import { type CitationsError, citationsProblem, FILE_DELETED, TOO_LONG } from "./note-display.ts";
 
 // Cite from a document (docs/ui/slice-2.md#7-cite-from-a-document): what the
 // Cite this passage card says about a selection in the document viewer, and
@@ -11,13 +11,23 @@ export interface ViewerSelection {
   readonly text: string;
   readonly columns: ReadonlyArray<"original" | "translation">;
   readonly pages: ReadonlyArray<number | undefined>;
+  /**
+   * In a document without pages, when the Host said where the shown text starts
+   * (`DocumentPage.start`): that, and the shown text before the selection.
+   */
+  readonly shown?: { readonly from: number; readonly before: string };
 }
 
+/** A passage to cite, as the card has it: the opened source and the note come from the viewer. */
+export type PassageToCite = Omit<CitedPassage, "_tag" | "path" | "citationId">;
+
 export type PassageCard =
-  | { readonly kind: "cite"; readonly quote: string; readonly page?: number; readonly count: string }
+  | { readonly kind: "cite"; readonly passage: PassageToCite; readonly count: string }
   | { readonly kind: "refused"; readonly count: string; readonly why: string };
 
-export const TOO_LONG = `Too long to cite: ${QUOTE_LIMIT} characters at most. Select less.`;
+/** Where Into this note puts the marker: at the editor's cursor while the note is edited, else at the end of the paragraph the analyst came from. */
+export const markerGoes = (editing: boolean): string =>
+  editing ? "The marker goes at your cursor in the note" : "The marker goes at the end of the paragraph you came from";
 
 /** The card for a selection: the passage to cite, or why it can't be; undefined when nothing is selected. */
 export const passageCard = (selection: ViewerSelection): PassageCard | undefined => {
@@ -29,16 +39,24 @@ export const passageCard = (selection: ViewerSelection): PassageCard | undefined
   if (selection.columns.includes("translation")) return refused("Select in the original column: a citation quotes the document as filed, not its translation.");
   if (length > QUOTE_LIMIT) return refused(TOO_LONG);
   const pages = [...new Set(selection.pages)];
-  if (pages.length > 1) return refused("Select within one page: a citation points to one page.");
-  const page = pages[0];
-  return { kind: "cite", quote, ...(page !== undefined ? { page } : {}), count };
+  const numbered = pages.filter((p): p is number => p !== undefined).sort((a, b) => a - b);
+  // One page, or pages next to each other: a range, `page` to `page_end`.
+  if (pages.length > 1 && (numbered.length < pages.length || numbered.at(-1)! - numbered[0]! !== numbered.length - 1))
+    return refused("Select within one page, or pages next to each other: a citation points to a page or a range of pages.");
+  if (numbered.length > 0) {
+    const [page, last] = [numbered[0]!, numbered.at(-1)!];
+    return { kind: "cite", passage: { quote, page, ...(last > page ? { pageEnd: last } : {}) }, count };
+  }
+  // No pages: which of the quote's repeats in the shown text was selected, so the Host cites that one.
+  const shown = selection.shown;
+  const at = shown === undefined ? {} : { shownFrom: shown.from, occurrence: quotePlaces(shown.before, quote).length };
+  return { kind: "cite", passage: { quote, ...at }, count };
 };
 
 const BLANK = /^\s*$/;
 const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
 const TABLE_ROW = /^\s*\|/;
 const HEADING = /^#{1,6}\s/;
-const DEFINITION = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
 
 /** `to`, back over the spaces before it. */
 const trimmedEnd = (text: string, from: number, to: number) => {
@@ -79,15 +97,14 @@ export const markerPlace = (text: string, at: number | undefined): number => {
   let last = index;
   while (true) {
     const next = lines[last + 1];
-    if (next === undefined || BLANK.test(next.text) || LIST_ITEM.test(next.text) || TABLE_ROW.test(next.text) || HEADING.test(next.text) || DEFINITION.test(next.text)) break;
+    if (next === undefined || BLANK.test(next.text) || LIST_ITEM.test(next.text) || TABLE_ROW.test(next.text) || HEADING.test(next.text) || definitionLine.test(next.text)) break;
     last++;
   }
   return trimmedEnd(text, line.from, lines[last]!.to);
 };
 
 /** Why the marker didn't go in, once the passage's source was added to the note. */
-export const markerProblem = (error: Pick<NoteEditRefused, "_tag" | "reason"> | Pick<Disconnected, "_tag"> | { readonly _tag: "DossierNotFound" | "NoteNotFound" | "Defect" }): string => {
-  if (error._tag === "Disconnected") return "The source is in the note, but the Host isn’t connected to put its marker in.";
-  if (error._tag === "NoteEditRefused" && error.reason === "removed") return FILE_DELETED;
-  return "The source is in the note, but the Host couldn’t put its marker in.";
+export const markerProblem = (error: Pick<NoteEditRefused, "_tag" | "reason"> | CitationsError): string => {
+  if (error._tag === "NoteEditRefused") return error.reason === "removed" ? FILE_DELETED : markerProblem({ _tag: "Defect" });
+  return `The source is in the note. ${citationsProblem(error, "put its marker in")}`;
 };

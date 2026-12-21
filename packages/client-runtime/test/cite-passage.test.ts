@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addCitationProblem } from "../src/cite-picker.ts";
-import { markerPlace, markerProblem, passageCard } from "../src/cite-passage.ts";
+import { markerGoes, markerPlace, markerProblem, passageCard } from "../src/cite-passage.ts";
 
 // Cite from a document (docs/ui/slice-2.md#7-cite-from-a-document): what the
 // Cite this passage card says about a selection, and where Into this note puts
@@ -10,21 +10,45 @@ import { markerPlace, markerProblem, passageCard } from "../src/cite-passage.ts"
 test("a selection in one page of the original column can be cited, with its character count", () => {
   assert.deepEqual(passageCard({ text: "  депозити от клиенти\n  в размер на 617 636 хил. лв. ", columns: ["original"], pages: [107] }), {
     kind: "cite",
-    quote: "депозити от клиенти в размер на 617 636 хил. лв.",
-    page: 107,
+    passage: { quote: "депозити от клиенти в размер на 617 636 хил. лв.", page: 107 },
     count: "48 of 500 characters",
   });
-  // A document without pages: the Host finds where it is.
+  // A document without pages, shown from where the Host doesn't know: the Host finds where it is.
   assert.deepEqual(passageCard({ text: "Дивидент 0,42 лв.", columns: ["original"], pages: [undefined] }), {
     kind: "cite",
-    quote: "Дивидент 0,42 лв.",
+    passage: { quote: "Дивидент 0,42 лв." },
     count: "17 of 500 characters",
   });
   // Nothing selected, or only spaces: no card.
   assert.equal(passageCard({ text: " \n ", columns: ["original"], pages: [107] }), undefined);
 });
 
-test("a selection in the translation, or over 500 characters, or across pages, says why it can't be cited", () => {
+test("a selection running onto the next page is cited at both pages", () => {
+  assert.deepEqual(passageCard({ text: "Кредитите нарастват\nс 12% през годината.", columns: ["original", "original"], pages: [107, 108] }), {
+    kind: "cite",
+    passage: { quote: "Кредитите нарастват с 12% през годината.", page: 107, pageEnd: 108 },
+    count: "40 of 500 characters",
+  });
+});
+
+test("in a document without pages, the card says which of the quote's repeats was selected, from where the shown text starts", () => {
+  // The shown text starts 120 characters in; the quote is in it once before the selection, written differently.
+  const card = passageCard({
+    text: "0,42 лв. на акция",
+    columns: ["original"],
+    pages: [undefined],
+    shown: { from: 120, before: "Дивидентът е 0,42 ЛВ. на  акция за 2024.\nЗа 2025 дивидентът е " },
+  });
+  assert.deepEqual(card, { kind: "cite", passage: { quote: "0,42 лв. на акция", shownFrom: 120, occurrence: 1 }, count: "17 of 500 characters" });
+  // Selected at the start of the shown text: the first one from there.
+  assert.deepEqual(passageCard({ text: "0,42 лв.", columns: ["original"], pages: [undefined], shown: { from: 0, before: "" } }), {
+    kind: "cite",
+    passage: { quote: "0,42 лв.", shownFrom: 0, occurrence: 0 },
+    count: "8 of 500 characters",
+  });
+});
+
+test("a selection in the translation, or over 500 characters, or across pages apart, says why it can't be cited", () => {
   assert.deepEqual(passageCard({ text: "Customer deposits", columns: ["translation"], pages: [107] }), {
     kind: "refused",
     count: "17 of 500 characters",
@@ -37,10 +61,11 @@ test("a selection in the translation, or over 500 characters, or across pages, s
     why: "Too long to cite: 500 characters at most. Select less.",
   });
   assert.equal(passageCard({ text: "д".repeat(500), columns: ["original"], pages: [107] })?.kind, "cite");
-  assert.deepEqual(passageCard({ text: "Край на стр. 4. Начало на стр. 5.", columns: ["original"], pages: [4, 5] }), {
+  // The cited page and the spot the check found aren't one range.
+  assert.deepEqual(passageCard({ text: "Край на стр. 4. Начало на стр. 9.", columns: ["original", "original"], pages: [4, 9] }), {
     kind: "refused",
     count: "33 of 500 characters",
-    why: "Select within one page: a citation points to one page.",
+    why: "Select within one page, or pages next to each other: a citation points to a page or a range of pages.",
   });
 });
 
@@ -77,6 +102,11 @@ const NOTE = [
   "",
 ].join("\n");
 
+test("Into this note says where the marker goes: at the cursor while editing, else at the end of the paragraph", () => {
+  assert.equal(markerGoes(true), "The marker goes at your cursor in the note");
+  assert.equal(markerGoes(false), "The marker goes at the end of the paragraph you came from");
+});
+
 test("Into this note puts the marker at the end of the paragraph the analyst came from", () => {
   const after = (text: string) => NOTE.indexOf(text) + text.length;
   // A paragraph runs to its blank line.
@@ -91,7 +121,8 @@ test("Into this note puts the marker at the end of the paragraph the analyst cam
 });
 
 test("why the marker didn't go in once the passage's source is in the note", () => {
-  assert.equal(markerProblem({ _tag: "Disconnected" }), "The source is in the note, but the Host isn’t connected to put its marker in.");
+  assert.equal(markerProblem({ _tag: "Disconnected" }), "The source is in the note. The Host isn’t connected.");
   assert.equal(markerProblem({ _tag: "NoteEditRefused", reason: "removed" }), "The file was deleted on disk. Restore it first.");
-  assert.equal(markerProblem({ _tag: "NoteEditRefused", reason: "unknownVersion" }), "The source is in the note, but the Host couldn’t put its marker in.");
+  assert.equal(markerProblem({ _tag: "NoteEditRefused", reason: "unknownVersion" }), "The source is in the note. The Host couldn’t put its marker in.");
+  assert.equal(markerProblem({ _tag: "Defect" }), "The source is in the note. The Host couldn’t put its marker in.");
 });

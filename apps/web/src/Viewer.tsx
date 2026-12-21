@@ -47,10 +47,11 @@ export interface ViewerProps {
   /** What the analyst fixed in the calc files the note cites, by path: a fixed input's source gets the purple dot. */
   readonly calcFiles: ReadonlyMap<string, CalcFixes>;
   /**
-   * Cite this passage's Into this note: a passage of the open document cited into the note. Undefined
-   * when the note takes no citation from here (a calc file).
+   * Cite this passage's Into this note: cites a passage of the open document into the note (undefined
+   * once it's in, else why not), and where its marker goes. Undefined when the note takes no citation
+   * from here: a calc file, a note the analyst can't edit, or a past version.
    */
-  readonly onCitePassage: ((passage: CitedPassage) => Promise<string | undefined>) | undefined;
+  readonly citePassage: { readonly cite: (passage: CitedPassage) => Promise<string | undefined>; readonly markerGoes: string } | undefined;
 }
 
 // Reads are kept for the page's life, so stepping back and forth is instant.
@@ -121,9 +122,11 @@ export function Viewer(props: ViewerProps) {
 
   const nested = !ownFootnote(target, props.notePath);
   // A passage of the open document, quoting the source the viewer opened.
-  const citeInto = props.onCitePassage;
-  const onCitePassage: CitePassage | undefined =
-    citeInto === undefined ? undefined : (passage) => citeInto({ _tag: "Passage", path: target.path, citationId: target.citationId, ...passage });
+  const intoNote = props.citePassage;
+  const citeFromOpened: CitePassage | undefined =
+    intoNote === undefined
+      ? undefined
+      : { cite: (passage) => intoNote.cite({ _tag: "Passage", path: target.path, citationId: target.citationId, ...passage }), markerGoes: intoNote.markerGoes };
   const content =
     error !== undefined ? (
       <p className="px-5 py-6 text-muted">{error}</p>
@@ -138,7 +141,7 @@ export function Viewer(props: ViewerProps) {
         onOpen={props.onOpen}
         dossierId={props.dossierId}
         calcFiles={props.calcFiles}
-        onCite={onCitePassage}
+        citing={citeFromOpened}
       />
     );
 
@@ -262,7 +265,7 @@ function ViewBody({
   onOpen,
   dossierId,
   calcFiles,
-  onCite,
+  citing,
 }: {
   view: CitationView;
   citation: Citation | undefined;
@@ -271,7 +274,7 @@ function ViewBody({
   onOpen: (target: ViewerTarget) => void;
   dossierId: string;
   calcFiles: ReadonlyMap<string, CalcFixes>;
-  onCite: CitePassage | undefined;
+  citing: CitePassage | undefined;
 }) {
   const health = citation?.health;
   // A banner for any health but verified or still checking: flagged, or couldn't be checked. A fixed
@@ -283,7 +286,7 @@ function ViewBody({
       return (
         <>
           {banner}
-          <DocumentText view={view} onCite={onCite} />
+          <DocumentText view={view} citing={citing} />
         </>
       );
     case "Calc":
@@ -335,16 +338,16 @@ function ViewBody({
   }
 }
 
-function DocumentText({ view, onCite }: { view: Extract<CitationView, { _tag: "Document" }>; onCite: CitePassage | undefined }) {
-  const text = useRef<HTMLDivElement>(null);
+function DocumentText({ view, citing }: { view: Extract<CitationView, { _tag: "Document" }>; citing: CitePassage | undefined }) {
+  const documentText = useRef<HTMLDivElement>(null);
   const translated = view.pages.some((p) => p.translation !== undefined) || view.found?.translation !== undefined;
   const [show, setShow] = useState<"both" | "original" | "translation">("both");
   const original = languageName(view.language) ?? "Original";
   const into = languageName(view.translationOrigin?.toLanguage) ?? "Translation";
   const columns = translated ? show : "original";
   return (
-    <div ref={text} className="relative px-6 pb-16">
-      <CitePassageCard container={text} onCite={onCite} />
+    <div ref={documentText} className="relative px-6 pb-16">
+      <CitePassageCard container={documentText} citing={citing} />
       {translated && (
         <div className="sticky top-0 z-10 -mx-6 mb-2 flex justify-end gap-1 bg-bg px-6 py-2 text-[11.5px]">
           {(
@@ -371,7 +374,7 @@ function DocumentText({ view, onCite }: { view: Extract<CitationView, { _tag: "D
       ))}
       {view.found && (
         <>
-          <p className="my-6 text-center font-mono text-[11px] text-to-check">··· {foundDivider(view.found)} ···</p>
+          <p className="my-6 select-none text-center font-mono text-[11px] text-to-check">··· {foundDivider(view.found)} ···</p>
           <PageBlock page={view.found} kind="found" columns={columns} labels={[`${original} · original, as filed`, translationLabel(view, into)]} />
         </>
       )}
@@ -394,30 +397,32 @@ function PageBlock({
   labels: [string, string];
 }) {
   const both = columns === "both" && page.translation !== undefined;
-  // Which column, and the provider's page, a selection is in: Cite this passage quotes only the original.
-  const at = { "data-page": page.page ?? "" };
+  // Which column, and the provider's page (or, without one, where the text starts in the document), a
+  // selection is in: Cite this passage quotes only the original.
+  const selectionAttributes = { "data-page": page.page ?? "", "data-start": page.start ?? "" };
   const original = (
-    <div data-column="original" {...at}>
+    <div data-column="original" {...selectionAttributes}>
       <Blocks text={page.text} highlights={page.highlights} />
     </div>
   );
   const translation =
     page.translation !== undefined ? (
-      <div data-column="translation" {...at}>
+      <div data-column="translation" {...selectionAttributes}>
         <Blocks text={page.translation} highlights={page.translationHighlights ?? []} />
       </div>
     ) : undefined;
   return (
     <div className="mt-5">
-      <p className="mb-2 border-b border-dashed border-line pb-1 font-mono text-[11px] text-muted">{passageLabel(page, kind)}</p>
+      {/* Labels aren't the document's text: a selection running onto the next page leaves them out. */}
+      <p className="mb-2 select-none border-b border-dashed border-line pb-1 font-mono text-[11px] text-muted">{passageLabel(page, kind)}</p>
       {both ? (
         <div className="grid grid-cols-2 gap-6">
           <div>
-            <p className="mb-2 text-[10.5px] uppercase tracking-wide text-muted">{labels[0]}</p>
+            <p className="mb-2 select-none text-[10.5px] uppercase tracking-wide text-muted">{labels[0]}</p>
             {original}
           </div>
           <div>
-            <p className="mb-2 text-[10.5px] uppercase tracking-wide text-muted">{labels[1]}</p>
+            <p className="mb-2 select-none text-[10.5px] uppercase tracking-wide text-muted">{labels[1]}</p>
             {translation}
           </div>
         </div>
