@@ -87,3 +87,11 @@ export const fixFlow = (state: FixState, event: FixEvent, offer: FixOffer, nextF
       return state.step === "previewing" || state.step === "applying" ? { state: { step: "idle", problem: event.problem }, handled: false } : stay(false);
   }
 };
+
+/**
+ * The step a citation is left at when the Host answers after the analyst opened
+ * another one: the fix landed or was refused, so coming back never finds it
+ * stuck on "Applying…". A change shown to no one isn't kept.
+ */
+export const fixFlowAway = (state: FixState, event: Extract<FixEvent, { _tag: "Previewed" | "Applied" | "Failed" }>): FixState =>
+  event._tag === "Previewed" ? (state.step === "previewing" ? idleFix : state) : fixFlow(state, event, "none").state;

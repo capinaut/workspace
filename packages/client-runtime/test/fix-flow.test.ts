@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CitationFixPreview } from "@capinaut/contracts";
-import { fixFlow, idleFix, type FixState } from "../src/fix-flow.ts";
+import { fixFlow, fixFlowAway, idleFix, type FixState } from "../src/fix-flow.ts";
 
 const preview: CitationFixPreview = {
   file: "notes/2026-12-08-business-model.md",
@@ -92,4 +92,18 @@ test("rechecked and still flagged while the fix was being applied, the banner sa
   assert.equal(fixFlow(verified.state, { _tag: "Applied", checkedAt: "2026-12-21T10:00:00Z" }, "useSpot").state.step, "done");
   const same = fixFlow(applying.state, { _tag: "Checked", checkedAt: "2026-12-21T10:00:00Z", flagged: true }, "useSpot");
   assert.equal(fixFlow(same.state, { _tag: "Applied", checkedAt: "2026-12-21T10:00:00Z" }, "useSpot").state.step, "done");
+});
+
+test("a result that comes after the analyst left the citation still settles it: coming back never finds it stuck on Applying", () => {
+  const previewing = run(idleFix, { _tag: "Enter" });
+  const applying = run(previewing.state, { _tag: "Previewed", preview }, { _tag: "Enter" });
+  assert.deepEqual(fixFlowAway(applying.state, { _tag: "Applied", checkedAt: "2026-12-21T10:00:00Z" }), {
+    step: "done",
+    preview,
+    checkedAt: "2026-12-21T10:00:00Z",
+  });
+  assert.deepEqual(fixFlowAway(applying.state, { _tag: "Failed", problem: "It changed since." }), { step: "idle", problem: "It changed since." });
+  // A change shown to no one isn't kept to apply on return.
+  assert.deepEqual(fixFlowAway(previewing.state, { _tag: "Previewed", preview }), idleFix);
+  assert.deepEqual(fixFlowAway(previewing.state, { _tag: "Failed", problem: "No spot." }), { step: "idle", problem: "No spot." });
 });

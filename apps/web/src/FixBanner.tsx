@@ -4,6 +4,7 @@ import {
   fixDiffLines,
   fixDone,
   fixFlow,
+  fixFlowAway,
   fixOffer,
   fixProblem,
   fixSummary,
@@ -83,8 +84,15 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
   const send = useCallback(
     (event: FixEvent, forKey: string = keyOf(latest.current.context.target)): boolean => {
       const { held, offer, context } = latest.current;
-      // A result for a citation no longer opened is dropped.
-      if (forKey !== keyOf(context.target)) return false;
+      // A result for a citation no longer opened isn't shown, but still settles that citation's step.
+      if (forKey !== keyOf(context.target)) {
+        if (held.key === forKey && (event._tag === "Previewed" || event._tag === "Applied" || event._tag === "Failed")) {
+          const settled = { key: forKey, state: fixFlowAway(held.state, event) };
+          latest.current = { ...latest.current, held: settled };
+          setHeld(settled);
+        }
+        return false;
+      }
       const now = held.key === forKey ? held.state : idleFix;
       const next = fixFlow(now, event, offer, context.onNextFlagged !== undefined);
       const kept = { key: forKey, state: next.state };
