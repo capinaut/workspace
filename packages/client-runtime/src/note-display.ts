@@ -1,5 +1,5 @@
 import { describeLocator, locatorOf, quoteOf } from "@capinaut/contracts";
-import type { AuthorshipRange, Citation, CitationHealth, DocumentPage, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
+import type { AuthorshipRange, Citation, CitationHealth, DocumentPage, FixReach, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
 import { health as healthTokens } from "@capinaut/tokens";
 
 // How a note reads: margin marks from the change record, and short labels
@@ -164,3 +164,36 @@ export const foundDivider = (found: Pick<DocumentPage, "page">): string =>
 /** The label over a passage the viewer shows: its page, or what the passage is, the cited text or where the figure was found. */
 export const passageLabel = (passage: Pick<DocumentPage, "page">, kind: "cited" | "found"): string =>
   passage.page !== undefined ? `p. ${passage.page}` : kind === "found" ? "the passage where it was found" : "the cited text";
+
+/**
+ * What the viewer's flagged banner offers (docs/ui/slice-2.md#5-fix-a-flagged-citation):
+ * `useSpot` when the check found the figure elsewhere; `pickOnly` (Pick
+ * another source) when it found no spot; `none` for a citation that isn't
+ * flagged, one that doesn't match its calc (a fix never changes a number), or
+ * one the check couldn't run on.
+ */
+export type FixOffer = "useSpot" | "pickOnly" | "none";
+
+export const fixOffer = (health: CitationHealth): FixOffer => {
+  if (health.mismatch !== undefined) return "none";
+  if (health.state === "toCheck") return health.found !== undefined ? "useSpot" : "pickOnly";
+  return health.state === "broken" ? "pickOnly" : "none";
+};
+
+/** How the check says the provider has no such document: `<provider> doesn’t know this document.` */
+const UNKNOWN_DOCUMENT = / doesn’t know this document\.$/;
+
+/** Why the banner offers only Pick another source: the check found no spot to use. */
+export const noSpotReason = (health: CitationHealth): string | undefined => {
+  if (fixOffer(health) !== "pickOnly") return undefined;
+  if (health.state === "toCheck") return "No spot to use: the check didn’t find where the figure is.";
+  if (health.detail !== undefined && UNKNOWN_DOCUMENT.test(health.detail)) return `No spot to use: ${health.detail}`;
+  return "No spot to use: the check didn’t find the figure anywhere in the document.";
+};
+
+/** A calc-file fix's reach line, before it's applied: "Fixing it changes 12 calcs in 1 note". It expands to list them. */
+export const reachText = (reach: FixReach): string => {
+  if (reach.calcs.length === 0) return "Fixing it changes no calc";
+  const where = reach.notes.length === 0 ? ", cited in no note" : ` in ${plural(reach.notes.length, "note")}`;
+  return `Fixing it changes ${plural(reach.calcs.length, "calc")}${where}`;
+};
