@@ -5,7 +5,14 @@ export { HOST_FILE, linkUrl, readHostFile, startHost, type HostOptions, type Run
 export { makeSubscriptionHub, type SubscriptionHub } from "./subscription-hub.ts";
 export { openStore, type Store } from "./store.ts";
 export { makeWorkspace, type Workspace } from "./workspace.ts";
-export { makeClaudeCode, type ClaudeCodeOptions } from "./harness/claude-code.ts";
+export {
+  CLAUDE_EFFORT_LEVELS,
+  DEFAULT_CLAUDE_EFFORT,
+  DEFAULT_CLAUDE_MODEL,
+  makeClaudeCode,
+  type ClaudeCodeOptions,
+  type ClaudeEffort,
+} from "./harness/claude-code.ts";
 export type { Harness, HarnessEvent, HarnessRun } from "./harness/harness.ts";
 export { listMethods } from "./methods.ts";
 export { makeSessions, type Sessions } from "./sessions.ts";

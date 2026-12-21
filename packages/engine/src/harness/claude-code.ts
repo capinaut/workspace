@@ -10,11 +10,20 @@ import type { Harness, HarnessEvent, HarnessRun, HarnessStartOptions, Permission
 // `claude` itself. Permission prompts come to the Host over stdio
 // (`--permission-prompt-tool stdio`) so the analyst answers them in Capinaut.
 
+export const DEFAULT_CLAUDE_MODEL = "opus";
+export const DEFAULT_CLAUDE_EFFORT = "medium";
+export const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type ClaudeEffort = (typeof CLAUDE_EFFORT_LEVELS)[number];
+
 export interface ClaudeCodeOptions {
   /** The command, with any leading arguments. Default `["claude"]`. */
   readonly command?: ReadonlyArray<string>;
   /** Tool rules passed as `--disallowedTools`, e.g. private Field Notes. */
   readonly disallowedTools?: ReadonlyArray<string>;
+  /** Model passed as `--model`. Default `"opus"`. */
+  readonly model?: string;
+  /** Effort level passed as `--effort`. Default `"medium"`. */
+  readonly effort?: ClaudeEffort;
   readonly env?: NodeJS.ProcessEnv;
 }
 
@@ -161,6 +170,7 @@ const BEFORE_TOOL = "capinaut-before-tool";
 export const claudeArgs = (
   options: Pick<HarnessStartOptions, "resume" | "mcpConfigPath">,
   disallowedTools: ReadonlyArray<string> = [],
+  settings: { readonly model?: string; readonly effort?: ClaudeEffort } = {},
 ): ReadonlyArray<string> => [
   "-p",
   "--input-format",
@@ -168,6 +178,10 @@ export const claudeArgs = (
   "--output-format",
   "stream-json",
   "--verbose",
+  "--model",
+  settings.model ?? DEFAULT_CLAUDE_MODEL,
+  "--effort",
+  settings.effort ?? DEFAULT_CLAUDE_EFFORT,
   "--permission-prompt-tool",
   "stdio",
   "--permission-mode",
@@ -219,7 +233,13 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
   const start = (run: HarnessStartOptions): HarnessRun => {
     const windows = process.platform === "win32";
     const [file, ...lead] = command;
-    const args = [...lead, ...claudeArgs(run, options.disallowedTools)];
+    const args = [
+      ...lead,
+      ...claudeArgs(run, options.disallowedTools, {
+        ...(options.model !== undefined ? { model: options.model } : {}),
+        ...(options.effort !== undefined ? { effort: options.effort } : {}),
+      }),
+    ];
     const child = spawn(windows ? quoteForCmd(file!) : file!, windows ? args.map(quoteForCmd) : args, {
       cwd: run.cwd,
       env,

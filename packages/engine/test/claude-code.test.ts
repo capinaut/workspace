@@ -103,7 +103,7 @@ test("a turn's result carries its usage; a permission request needs an answer", 
   );
 });
 
-test("claude runs in print mode with stream-json, prompts over stdio and only the Host's Data Providers", () => {
+test("claude runs in print mode with stream-json, defaults to opus/medium, prompts over stdio and only the Host's Data Providers", () => {
   assert.deepEqual(claudeArgs({ resume: "abc", mcpConfigPath: "/d/mcp.json" }, ["Read(./x/**)"]), [
     "-p",
     "--input-format",
@@ -111,6 +111,10 @@ test("claude runs in print mode with stream-json, prompts over stdio and only th
     "--output-format",
     "stream-json",
     "--verbose",
+    "--model",
+    "opus",
+    "--effort",
+    "medium",
     "--permission-prompt-tool",
     "stdio",
     "--permission-mode",
@@ -122,6 +126,22 @@ test("claude runs in print mode with stream-json, prompts over stdio and only th
     "Read(./x/**)",
     "--resume",
     "abc",
+  ]);
+  assert.deepEqual(claudeArgs({}, [], { model: "sonnet", effort: "high" }), [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--model",
+    "sonnet",
+    "--effort",
+    "high",
+    "--permission-prompt-tool",
+    "stdio",
+    "--permission-mode",
+    "default",
   ]);
 });
 
@@ -136,10 +156,19 @@ test("the harness state asks claude for its version and whether it is signed in"
   assert.equal((await makeClaudeCode({ command: ["/nonexistent/claude"] }).state()).state, "not-installed");
 });
 
-const collect = (script: unknown[], onEvent?: (event: HarnessEvent, run: HarnessRun) => void) => {
+const collect = (
+  script: unknown[],
+  onEvent?: (event: HarnessEvent, run: HarnessRun) => void,
+  options?: { readonly model?: string; readonly effort?: "low" | "medium" | "high" | "xhigh" | "max" },
+) => {
   const cwd = mkdtempSync(join(tmpdir(), "capinaut-claude-"));
   const log = join(cwd, "argv.jsonl");
-  const harness = makeClaudeCode({ command: fakeCommand, env: { ...process.env, FAKE_CLAUDE_SCRIPT: JSON.stringify(script), FAKE_CLAUDE_LOG: log } });
+  const harness = makeClaudeCode({
+    command: fakeCommand,
+    ...(options?.model !== undefined ? { model: options.model } : {}),
+    ...(options?.effort !== undefined ? { effort: options.effort } : {}),
+    env: { ...process.env, FAKE_CLAUDE_SCRIPT: JSON.stringify(script), FAKE_CLAUDE_LOG: log },
+  });
   const events: HarnessEvent[] = [];
   let run: HarnessRun;
   const exited = new Promise<void>((done) => {
@@ -156,6 +185,20 @@ const collect = (script: unknown[], onEvent?: (event: HarnessEvent, run: Harness
   });
   return { events, exited, cwd, log };
 };
+
+test("makeClaudeCode spawns claude with opus/medium by default and respects overrides", async () => {
+  const def = collect([{ text: "ok" }]);
+  await def.exited;
+  const defArgv = (JSON.parse(readFileSync(def.log, "utf8").trim()) as { argv: string[] }).argv;
+  assert.equal(defArgv[defArgv.indexOf("--model") + 1], "opus");
+  assert.equal(defArgv[defArgv.indexOf("--effort") + 1], "medium");
+
+  const custom = collect([{ text: "ok" }], undefined, { model: "sonnet", effort: "low" });
+  await custom.exited;
+  const customArgv = (JSON.parse(readFileSync(custom.log, "utf8").trim()) as { argv: string[] }).argv;
+  assert.equal(customArgv[customArgv.indexOf("--model") + 1], "sonnet");
+  assert.equal(customArgv[customArgv.indexOf("--effort") + 1], "low");
+});
 
 test("a run streams events, asks permission and exits when its input ends", async () => {
   const { events, exited, cwd } = collect(
