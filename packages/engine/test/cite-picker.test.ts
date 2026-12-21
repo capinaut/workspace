@@ -345,6 +345,23 @@ test("a pick is called what the picker called it: a dataset or a web page by its
   await store.close();
 });
 
+test("the footnote being fixed isn't offered, nor a copy of it recorded in another file", async () => {
+  const s1 = '[^s1]: provider=ceewire; doc=d3; title="Press release"; page=1; as_of=x';
+  const setup = await setUp({
+    body: `Income 617,636.[^s1]\n\n${s1}\n`,
+    calcs: { [ownCalcs]: calcFile(notePath, [], [], [`${s1}; x_quote="Nothing"`, '[^s2]: provider=ceewire; doc=d1; title="FY2025 report"; page=107; as_of=x']) },
+  });
+  const { store, health, candidates } = setup;
+  health.set(notePath, { s1: { state: "broken" } });
+  const key = markersIn(store.fileText("DUH", notePath)!, "s1")[0]!.key;
+  const offered = await candidates({ fixing: { citationId: "s1", marker: key } });
+  assert.deepEqual(
+    offered.candidates.filter((c) => c.group === "source").map((c) => c.title),
+    ["FY2025 report"],
+  );
+  await store.close();
+});
+
 test("My own statement for a footnote whose every marker fails: the footnote's line becomes the new one, under the next a label", async () => {
   const s1 = '[^s1]: provider=ceewire; doc=d3; title="Press release"; page=1; as_of=x';
   const setup = await setUp({ body: `Income 617,636.[^s1] Later.\n\n${s1}\n[^a1]: analyst=Niki; as_of=2026-12-08\n` });

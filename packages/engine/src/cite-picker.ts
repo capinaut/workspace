@@ -118,11 +118,11 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       const inputs = cited === undefined ? [] : inputsCiting(calcText, source.citationId);
       const fails = await Promise.all(inputs.map(async ({ figures }) => FLAGGED.has((await checker.checkSource(cited!, figures)).state)));
       const values = inputs.filter((_, i) => fails[i]).flatMap(({ figures }) => figures);
-      return { figures: unique(values), file: source.path, label: source.citationId };
+      return { figures: unique(values), file: source.path, label: source.citationId, key: cited === undefined ? undefined : sourceKey(cited) };
     }
     const flagged = markers.filter((m) => FLAGGED.has(markerResult(footnote, m.key)?.state ?? ""));
     const figures = (opened ? [opened] : flagged.length > 0 ? flagged : markers).flatMap((m) => m.figures);
-    return { figures: unique(figures), file: path, label: fixing.citationId };
+    return { figures: unique(figures), file: path, label: fixing.citationId, key: sourceKey(fields) };
   };
 
   const candidates: CitePicker["candidates"] = async ({ dossierId, path, before, fixing }) => {
@@ -145,9 +145,11 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       for (const citation of parseCitations(store.fileText(dossierId, p) ?? "")) {
         const verified = stored(dossierId, p, citation.id)?.state === "verified";
         if (citation.kind === "calc" && verified) calcVerified.add(citation.fields["calc"] ?? "");
-        if (citation.kind !== "provider" || (p === fix?.file && citation.id === fix.label)) continue;
+        if (citation.kind !== "provider") continue;
         const fields = new Map(Object.entries(citation.fields).filter(([key]) => !QUOTES.has(key)));
-        const key = JSON.stringify([...fields]);
+        const key = sourceKey(fields);
+        // The footnote being fixed, wherever it's recorded: picking it would change nothing.
+        if (key === fix?.key || (p === fix?.file && citation.id === fix.label)) continue;
         const seen = sources.get(key);
         if (seen === undefined) sources.set(key, { path: p, citationId: citation.id, fields, verified });
         else if (verified) seen.verified = true;
@@ -256,6 +258,9 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
 };
 
 const unique = <A>(values: ReadonlyArray<A>) => [...new Set(values)];
+
+/** A provider source, its quote aside: the same key is the same source. */
+const sourceKey = (fields: ReadonlyMap<string, string>) => JSON.stringify([...fields].filter(([key]) => !QUOTES.has(key)));
 
 // ---- Naming and writing a picked source --------------------------------------------
 
