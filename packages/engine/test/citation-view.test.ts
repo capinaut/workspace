@@ -106,6 +106,65 @@ test("in a document without pages, the found spot is a character range, and the 
   const at = whole.indexOf("Cloud revenue");
   assert.deepEqual(view.citation.health?.found, { charStart: at, charEnd: at + "Cloud revenue was 58,705.".length });
   assert.deepEqual({ text: view.found?.text, highlights: view.found?.highlights }, { text: "Cloud revenue was 58,705.", highlights: ["58,705"] });
+  // Where each shown stretch starts in the whole document, for citing a passage in it: unknown for a chunk.
+  assert.equal(view.found?.start, at);
+  assert.equal(view.pages[0]!.start, undefined);
+  await store.close();
+});
+
+test("in a document without pages, each shown stretch says where it starts in the whole document", async () => {
+  const whole = "Press release.\n\nDividend 0.42 per share.\n\nEnd.";
+  const unpaged: DocumentReader = {
+    read: async (_provider, _doc, locator) =>
+      locator === undefined ? { ok: true, text: whole } : { ok: true, text: whole.slice(Number(locator["char_start"]), Number(locator["char_end"])) },
+  };
+  const { store, viewer } = await setUp(unpaged);
+  const at = whole.indexOf("Dividend");
+  store.writeFile(
+    "MICB",
+    "notes/dividend.md",
+    `Dividend 0.42.[^s1] Again.[^s2]\n\n[^s1]: provider=ceewire; doc=d4; char_start=${at}; char_end=${at + 24}; as_of=x\n[^s2]: provider=ceewire; doc=d4; as_of=x\n`,
+    agent,
+  );
+  assert.equal(as(await viewer.read("MICB", "notes/dividend.md", "s1"), "Document").pages[0]!.start, at);
+  assert.equal(as(await viewer.read("MICB", "notes/dividend.md", "s2"), "Document").pages[0]!.start, 0);
+  await store.close();
+});
+
+test("a read without page marks is the page or pages it was read at; a chunk says where it was read, the whole document unread", async () => {
+  const whole = "Press release.\n\nDividend 0.42 per share.\n\nDividend 0.42 per share.\n\nEnd.";
+  const chunk = "Dividend 0.42 per share.\n\nEnd.";
+  const located: Array<Record<string, string | number> | undefined> = [];
+  const unmarked: DocumentReader = {
+    read: async (_provider, _doc, locator) => {
+      located.push(locator);
+      return locator === undefined ? { ok: true, text: whole } : locator["page"] !== undefined ? { ok: true, text: "Dividend 0.42 per share." } : { ok: true, text: chunk };
+    },
+  };
+  const { store, viewer } = await setUp(unmarked);
+  store.writeFile(
+    "MICB",
+    "notes/dividend.md",
+    [
+      "Dividend 0.42.[^s1] Again.[^s2] Over two pages.[^s3]",
+      "",
+      "[^s1]: provider=ceewire; doc=d4; page=9; as_of=x",
+      "[^s2]: provider=ceewire; doc=d4; chunk_id=c2; as_of=x",
+      "[^s3]: provider=ceewire; doc=d4; page=9; page_end=10; as_of=x",
+      "",
+    ].join("\n"),
+    agent,
+  );
+  const shown = async (id: string) => {
+    const { page, pageEnd, start, at } = as(await viewer.read("MICB", "notes/dividend.md", id), "Document").pages[0]!;
+    return { page, pageEnd, start, at };
+  };
+  assert.deepEqual(await shown("s1"), { page: 9, pageEnd: undefined, start: undefined, at: undefined });
+  assert.deepEqual(await shown("s3"), { page: 9, pageEnd: 10, start: undefined, at: undefined });
+  // Where a chunk is in the document is found when a passage of it is cited, not before it shows.
+  located.length = 0;
+  assert.deepEqual(await shown("s2"), { page: undefined, pageEnd: undefined, start: undefined, at: { chunk_id: "c2" } });
+  assert.ok(!located.includes(undefined));
   await store.close();
 });
 

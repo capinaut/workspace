@@ -6,7 +6,7 @@ import {
   type AddCitationResult,
   type CiteCandidates,
   type CiteCandidatesPayload,
-  type CitePick,
+  type CitationPick,
   DataProvidersNotSetUp,
   DossierNotFound,
   type DossierView,
@@ -123,7 +123,7 @@ export interface Workspace {
    * nothing is written.
    */
   readonly addCitation: (
-    input: { readonly dossierId: string; readonly path: string; readonly pick: CitePick },
+    input: { readonly dossierId: string; readonly path: string; readonly pick: CitationPick },
     stamp: Stamp,
   ) => Effect.Effect<AddCitationResult, DossierNotFound | NoteNotFound | AddCitationRefused>;
   readonly editNote: (
@@ -838,11 +838,14 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           // from the note as it is now, and the label is numbered from that same text; the editor's unsent
           // typing rebases over it like any other change from the Host. A base would only refuse the pick
           // whenever the analyst had typed since the last save.
+          if (store.fileText(dossierId, path) === undefined) return yield* refuse("removed");
+          // A passage is found in its document first: the note is read as it is once that's done.
+          const picked = yield* Effect.promise(() => picker.toAdd(dossierId, pick, path));
+          if (!picked.ok) return yield* refuse(picked.reason);
+          const { source } = picked;
           const text = store.fileText(dossierId, path);
           const heads = store.fileHeads(dossierId, path);
           if (text === undefined || heads === undefined) return yield* refuse("removed");
-          const source = picker.source(dossierId, pick, path);
-          if (source === undefined) return yield* refuse("notRecorded");
           // A retry finds its footnote in, identical, and reuses it.
           const { label, reused } = labelFor(text, source, ownCalcsOf(store, dossierId, path));
           if (reused) return { label, version: [...heads] };

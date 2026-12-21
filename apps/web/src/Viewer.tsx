@@ -8,11 +8,14 @@ import {
   originLabel,
   ownFootnote,
   passageLabel,
+  reachedFrom,
   sourceLabel,
   type CalcFixes,
+  viewStamp,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
-import type { CalcView, Citation, CitationHealth, CitationView, DocumentPage } from "@capinaut/contracts";
+import type { CalcView, Citation, CitationHealth, CitationView, CitedPassage, DocumentPage } from "@capinaut/contracts";
+import { CitePassageCard, type CitePassage } from "./CitePassage.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { Banner, useCitationFix, type CitationFix } from "./FixBanner.tsx";
 import { useConnection } from "./connection.tsx";
@@ -45,6 +48,12 @@ export interface ViewerProps {
   readonly passage: string | undefined;
   /** What the analyst fixed in the calc files the note cites, by path: a fixed input's source gets the purple dot. */
   readonly calcFiles: ReadonlyMap<string, CalcFixes>;
+  /**
+   * Cite this passage's Into this note: cites a passage of the open document into the note (undefined
+   * once it's in, else why not), and where its marker goes. Undefined when the note takes no citation
+   * from here: a calc file, a note the analyst can't edit, or a past version.
+   */
+  readonly citePassage: { readonly cite: (passage: CitedPassage) => Promise<string | undefined>; readonly markerGoes: string } | undefined;
 }
 
 // Reads are kept for the page's life, so stepping back and forth is instant.
@@ -67,7 +76,8 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
       .then((result) => {
         if (!current) return;
         if (result.ok) {
-          reads.set(key, result.value);
+          // A provider that couldn't be reached may be back by the next look: don't keep that.
+          if (!(result.value._tag === "Unavailable" && result.value.reason === "unreachable")) reads.set(key, result.value);
           setState({ key, view: result.value });
         } else {
           setState({
@@ -92,7 +102,8 @@ export function Viewer(props: ViewerProps) {
   const { target, noteCitation, mode } = props;
   // A note's citation is read again when the health it shows changes: the opened mark's own
   // (`openedHealth`), so a mark whose passage was edited is read again as checking, not kept from before.
-  const stamp = noteCitation?.health ? `${noteCitation.health.state}/${noteCitation.health.checkedAt ?? ""}` : "";
+  // Not when it's only checked again (each autosave): reading again would reset the analyst's place.
+  const stamp = viewStamp(noteCitation);
   const { view, error } = useCitationView(props.dossierId, target, stamp);
   // The note's live health wins over the one read with the text.
   const citation = view === undefined ? noteCitation : { ...view.citation, ...(noteCitation?.health ? { health: noteCitation.health } : {}) };
@@ -112,15 +123,36 @@ export function Viewer(props: ViewerProps) {
   useEffect(() => {
     body.current?.querySelector(".doc-hit")?.scrollIntoView({ block: "center" });
   }, [view]);
+  // Another citation opened: a selection in the last one's text isn't one in this one's.
+  const opened = targetKey(target);
+  useEffect(() => {
+    const selection = window.getSelection();
+    if (selection !== null && selection.rangeCount > 0 && body.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) selection.removeAllRanges();
+  }, [opened]);
 
   const nested = !ownFootnote(target, props.notePath);
+  // A passage of the open document, quoting the source the viewer opened.
+  const intoNote = props.citePassage;
+  const citeFromOpened: CitePassage | undefined =
+    intoNote === undefined
+      ? undefined
+      : { cite: (passage) => intoNote.cite({ _tag: "Passage", path: target.path, citationId: target.citationId, ...passage }), markerGoes: intoNote.markerGoes };
   const content =
     error !== undefined ? (
       <p className="px-5 py-6 text-muted">{error}</p>
     ) : view === undefined ? (
       <p className="px-5 py-6 text-muted">Reading the cited page…</p>
     ) : (
-      <ViewBody view={view} citation={citation} fix={fix} target={target} onOpen={props.onOpen} dossierId={props.dossierId} calcFiles={props.calcFiles} />
+      <ViewBody
+        view={view}
+        citation={citation}
+        fix={fix}
+        target={target}
+        onOpen={props.onOpen}
+        dossierId={props.dossierId}
+        calcFiles={props.calcFiles}
+        citing={citeFromOpened}
+      />
     );
 
   return (
@@ -195,6 +227,9 @@ export function Viewer(props: ViewerProps) {
   );
 }
 
+/** Which citation the viewer has open: a mark of it, with its figure. */
+const targetKey = (target: ViewerTarget) => [target.path, target.citationId, target.marker ?? "", target.figure ?? ""].join("\u0000");
+
 const headerTitle = (view: CitationView | undefined, citation: Citation | undefined) => {
   if (view?._tag === "Document") return view.title;
   if (view?._tag === "Calc") return `Calculation ${view.calc.id}`;
@@ -243,6 +278,7 @@ function ViewBody({
   onOpen,
   dossierId,
   calcFiles,
+  citing,
 }: {
   view: CitationView;
   citation: Citation | undefined;
@@ -251,6 +287,7 @@ function ViewBody({
   onOpen: (target: ViewerTarget) => void;
   dossierId: string;
   calcFiles: ReadonlyMap<string, CalcFixes>;
+  citing: CitePassage | undefined;
 }) {
   const health = citation?.health;
   // A banner for any health but verified or still checking: flagged, or couldn't be checked. A fixed
@@ -262,14 +299,15 @@ function ViewBody({
       return (
         <>
           {banner}
-          <DocumentText view={view} />
+          {/* Its own for each citation opened: a read kept from before mustn't keep the last one's card. */}
+          <DocumentText key={targetKey(target)} view={view} citing={citing} />
         </>
       );
     case "Calc":
       return (
         <>
           {banner}
-          <CalcBody calc={view.calc} fixes={calcFiles.get(view.calc.path)} from={target.from ?? target.citationId} onOpen={onOpen} dossierId={dossierId} />
+          <CalcBody calc={view.calc} fixes={calcFiles.get(view.calc.path)} from={reachedFrom(target)} onOpen={onOpen} dossierId={dossierId} />
         </>
       );
     case "Unavailable":
@@ -314,14 +352,16 @@ function ViewBody({
   }
 }
 
-function DocumentText({ view }: { view: Extract<CitationView, { _tag: "Document" }> }) {
+function DocumentText({ view, citing }: { view: Extract<CitationView, { _tag: "Document" }>; citing: CitePassage | undefined }) {
+  const documentText = useRef<HTMLDivElement>(null);
   const translated = view.pages.some((p) => p.translation !== undefined) || view.found?.translation !== undefined;
   const [show, setShow] = useState<"both" | "original" | "translation">("both");
   const original = languageName(view.language) ?? "Original";
   const into = languageName(view.translationOrigin?.toLanguage) ?? "Translation";
   const columns = translated ? show : "original";
   return (
-    <div className="px-6 pb-16">
+    <div ref={documentText} className="relative px-6 pb-16">
+      <CitePassageCard container={documentText} citing={citing} />
       {translated && (
         <div className="sticky top-0 z-10 -mx-6 mb-2 flex justify-end gap-1 bg-bg px-6 py-2 text-[11.5px]">
           {(
@@ -348,7 +388,7 @@ function DocumentText({ view }: { view: Extract<CitationView, { _tag: "Document"
       ))}
       {view.found && (
         <>
-          <p className="my-6 text-center font-mono text-[11px] text-to-check">··· {foundDivider(view.found)} ···</p>
+          <p className="my-6 select-none text-center font-mono text-[11px] text-to-check">··· {foundDivider(view.found)} ···</p>
           <PageBlock page={view.found} kind="found" columns={columns} labels={[`${original} · original, as filed`, translationLabel(view, into)]} />
         </>
       )}
@@ -371,19 +411,37 @@ function PageBlock({
   labels: [string, string];
 }) {
   const both = columns === "both" && page.translation !== undefined;
-  const original = <Blocks text={page.text} highlights={page.highlights} />;
-  const translation = page.translation !== undefined ? <Blocks text={page.translation} highlights={page.translationHighlights ?? []} /> : undefined;
+  // Which column, and the provider's page or pages (or, without one, where the text starts in the document, or
+  // where it was read), a selection is in: Cite this passage quotes only the original.
+  const selectionAttributes = {
+    "data-page": page.page ?? "",
+    "data-page-end": page.pageEnd ?? "",
+    "data-start": page.start ?? "",
+    "data-at": page.at !== undefined ? JSON.stringify(page.at) : "",
+  };
+  const original = (
+    <div data-column="original" {...selectionAttributes}>
+      <Blocks text={page.text} highlights={page.highlights} />
+    </div>
+  );
+  const translation =
+    page.translation !== undefined ? (
+      <div data-column="translation" {...selectionAttributes}>
+        <Blocks text={page.translation} highlights={page.translationHighlights ?? []} />
+      </div>
+    ) : undefined;
   return (
     <div className="mt-5">
-      <p className="mb-2 border-b border-dashed border-line pb-1 font-mono text-[11px] text-muted">{passageLabel(page, kind)}</p>
+      {/* Labels aren't the document's text: a selection running onto the next page leaves them out. */}
+      <p className="mb-2 select-none border-b border-dashed border-line pb-1 font-mono text-[11px] text-muted">{passageLabel(page, kind)}</p>
       {both ? (
         <div className="grid grid-cols-2 gap-6">
           <div>
-            <p className="mb-2 text-[10.5px] uppercase tracking-wide text-muted">{labels[0]}</p>
+            <p className="mb-2 select-none text-[10.5px] uppercase tracking-wide text-muted">{labels[0]}</p>
             {original}
           </div>
           <div>
-            <p className="mb-2 text-[10.5px] uppercase tracking-wide text-muted">{labels[1]}</p>
+            <p className="mb-2 select-none text-[10.5px] uppercase tracking-wide text-muted">{labels[1]}</p>
             {translation}
           </div>
         </div>
@@ -461,7 +519,8 @@ function CalcBody({
   calc: CalcView;
   /** What the analyst fixed in its calc file. */
   fixes: CalcFixes | undefined;
-  from: string;
+  /** The note's mark its citations are reached from. */
+  from: Pick<ViewerTarget, "from" | "fromMarker">;
   onOpen: (target: ViewerTarget) => void;
   dossierId: string;
 }) {
@@ -490,7 +549,7 @@ function CalcBody({
               </td>
               <td className="py-2">
                 {input.kind === "calc" ? (
-                  <button type="button" className="viewer-link" onClick={() => onOpen({ path: calc.path, citationId: `#${input.id}`, from })}>
+                  <button type="button" className="viewer-link" onClick={() => onOpen({ path: calc.path, citationId: `#${input.id}`, ...from })}>
                     Open {input.id}
                   </button>
                 ) : input.assumption ? (
@@ -505,7 +564,7 @@ function CalcBody({
                       className="viewer-link block text-left"
                       data-fixed={fixes?.sources.get(input.id)?.has(source.id) || undefined}
                       title={fixes?.sources.get(input.id)?.has(source.id) ? "Its source is your change" : undefined}
-                      onClick={() => onOpen({ path: calc.path, citationId: source.id, figure: input.value, from })}
+                      onClick={() => onOpen({ path: calc.path, citationId: source.id, figure: input.value, ...from })}
                     >
                       {source.title}
                     </button>

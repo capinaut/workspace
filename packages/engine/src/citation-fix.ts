@@ -117,11 +117,32 @@ const SPOT_KEYS = new Set(["page", "page_end", "char_start", "char_end", "chunk_
 /** A `section` that only names a page ("Page 11") is a locator too; a printed page or a heading stays. */
 const replaced = (field: SourceField) => SPOT_KEYS.has(field.key) || (field.key === "section" && /^page\s+\d+$/i.test(field.value));
 
-const spotText = (spot: FoundSpot) => {
-  if (spot.page !== undefined) return { key: "page", text: `page=${Math.trunc(spot.page)}` };
+/** Where a passage is: a page (through `pageEnd` when it runs onto the next ones), else a character range. */
+export type Spot = FoundSpot & { readonly pageEnd?: number };
+
+/** A spot's locator fields: `page` (and `page_end`), else `char_start` and `char_end`. */
+export const spotFields = (spot: Spot): Array<[string, string]> => {
+  if (spot.page !== undefined) {
+    const page = Math.trunc(spot.page);
+    const end = spot.pageEnd === undefined ? page : Math.trunc(spot.pageEnd);
+    return end > page ? [["page", String(page)], ["page_end", String(end)]] : [["page", String(page)]];
+  }
   if (spot.charStart !== undefined && spot.charEnd !== undefined)
-    return { key: "char_start", text: `char_start=${Math.trunc(spot.charStart)}; char_end=${Math.trunc(spot.charEnd)}` };
+    return [["char_start", String(Math.trunc(spot.charStart))], ["char_end", String(Math.trunc(spot.charEnd))]];
   throw new Error("A spot has a page or a character range");
+};
+
+/** Where a key goes in a provider source block (FORMAT.md §4.3): by the key order, unknown keys after those, `x_` extensions last. */
+export const keyRank = (key: string): number => {
+  const order = KEY_ORDER["provider"]!;
+  if (key.startsWith("x_")) return order.length + 1;
+  const at = order.indexOf(key);
+  return at < 0 ? order.length : at;
+};
+
+const spotText = (spot: FoundSpot) => {
+  const fields = spotFields(spot);
+  return { key: fields[0]![0], text: fields.map(([key, value]) => `${key}=${value}`).join("; ") };
 };
 
 /**
@@ -134,9 +155,7 @@ export const relocateChanges = (block: SourceBlock, spot: FoundSpot): Array<Text
   const fields = block.fields;
   const first = fields.findIndex(replaced);
   if (first < 0) {
-    const order = KEY_ORDER["provider"]!;
-    const at = order.indexOf(fresh.key);
-    const after = fields.findIndex((f) => f.key.startsWith("x_") || order.indexOf(f.key) > at);
+    const after = fields.findIndex((f) => keyRank(f.key) > keyRank(fresh.key));
     return after < 0
       ? [{ from: fields.at(-1)?.to ?? block.to, to: fields.at(-1)?.to ?? block.to, insert: `; ${fresh.text}` }]
       : [{ from: fields[after]!.from, to: fields[after]!.from, insert: `${fresh.text}; ` }];
