@@ -80,7 +80,10 @@ export function Palette({ onClose }: { onClose: () => void }) {
   const busy = creating !== undefined || creatingNote;
   // Moved to with the arrow keys, past what shows of the list.
   const list = useRef<HTMLDivElement>(null);
-  useEffect(() => list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }), [selected]);
+  useEffect(() => {
+    // In braces: scrollIntoView returns a Promise in newer browsers, which React would call as the effect's cleanup.
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
 
   const choose = async (match: CompanyMatch) => {
     if (match.dossierId !== undefined) {
