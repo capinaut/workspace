@@ -381,7 +381,13 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
       <div className={`min-w-0 flex-1 overflow-auto ${target !== undefined && mode === "page" ? "hidden" : ""}`}>
         {onDoneEditing !== undefined ? (
           <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
-            <NoteEditor note={note} onDone={onDoneEditing} citeAtCursor={citeAtCursor} onOpenSource={openFromEditor} />
+            <NoteEditor
+              note={note}
+              onDone={onDoneEditing}
+              citeAtCursor={citeAtCursor}
+              onOpenSource={openFromEditor}
+              cursorFrom={target !== undefined ? { mark: citeFrom } : undefined}
+            />
           </Suspense>
         ) : (
           <article className="mx-auto max-w-[40rem] px-10 pt-8 pb-24">

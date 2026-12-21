@@ -1,5 +1,5 @@
-import { type RefObject, useEffect, useState } from "react";
-import { addCitationProblem, NOT_EDITABLE, passageCard, type PassageCard, type PassageToCite } from "@capinaut/client-runtime";
+import { type RefObject, useEffect, useRef, useState } from "react";
+import { addCitationProblem, NOT_EDITABLE, passageCard, type PassageCard, type PassageToCite, type SelectedColumn } from "@capinaut/client-runtime";
 
 // Cite from a document (docs/ui/slice-2.md#7-cite-from-a-document): selecting
 // a passage in the viewer's original column shows a small Cite this passage
@@ -23,10 +23,27 @@ interface Selected {
   readonly left: number;
 }
 
+/** `range`, cut to what of it is inside `node`. */
+const clipped = (range: Range, node: Node): Range => {
+  const whole = document.createRange();
+  whole.selectNodeContents(node);
+  const clip = range.cloneRange();
+  if (range.compareBoundaryPoints(Range.START_TO_START, whole) < 0) clip.setStart(whole.startContainer, whole.startOffset);
+  if (range.compareBoundaryPoints(Range.END_TO_END, whole) > 0) clip.setEnd(whole.endContainer, whole.endOffset);
+  return clip;
+};
+
+/** A column's paragraphs and table cells. */
+const blocksOf = (column: HTMLElement) => column.querySelectorAll<HTMLElement>("p, td");
+
+/** The text of `range` in `column`, a line for each of its paragraphs and table cells, as a selection's text reads. */
+const selectedText = (column: HTMLElement, range: Range): string =>
+  [...blocksOf(column)].filter((block) => range.intersectsNode(block)).map((block) => clipped(range, block).toString()).join("\n");
+
 /** The text of `column` before where `range` starts, a line for each of its paragraphs and table cells, as a selection's text reads. */
 const textBefore = (column: HTMLElement, range: Range): string => {
   const parts: Array<string> = [];
-  for (const block of column.querySelectorAll<HTMLElement>("p, td")) {
+  for (const block of blocksOf(column)) {
     if (block.contains(range.startContainer)) {
       const head = document.createRange();
       head.setStart(block, 0);
@@ -41,12 +58,24 @@ const textBefore = (column: HTMLElement, range: Range): string => {
   return parts.join("\n");
 };
 
+/** What a selection holds of a column (`data-column`, with `data-page`, or `data-start` for a page without a number). */
+const selectedColumn = (column: HTMLElement, range: Range): SelectedColumn => {
+  const inColumn = clipped(range, column);
+  const start = column.dataset["start"];
+  return {
+    column: column.dataset["column"] === "translation" ? "translation" : "original",
+    page: column.dataset["page"] ? Number(column.dataset["page"]) : undefined,
+    text: selectedText(column, inColumn),
+    ...(start ? { shown: { from: Number(start), before: textBefore(column, inColumn) } } : {}),
+  };
+};
+
 /**
- * The selection in `container`'s columns (`data-column` on each page's
- * original and translation, with `data-page`, or `data-start` for a page
- * without a number), as a card next to it. Cleared when the selection goes.
+ * The selection in `container`'s columns, as a card next to it. Cleared when
+ * the selection goes. A pointer or key let go inside the card (`card`) isn't
+ * a new selection.
  */
-const useViewerSelection = (container: RefObject<HTMLElement | null>): [Selected | undefined, () => void] => {
+const useViewerSelection = (container: RefObject<HTMLElement | null>, card: RefObject<HTMLElement | null>): [Selected | undefined, () => void] => {
   const [selected, setSelected] = useState<Selected | undefined>(undefined);
   useEffect(() => {
     const read = () => {
@@ -55,24 +84,23 @@ const useViewerSelection = (container: RefObject<HTMLElement | null>): [Selected
       if (element === null || selection === null || selection.isCollapsed || selection.rangeCount === 0) return setSelected(undefined);
       const range = selection.getRangeAt(0);
       if (!element.contains(range.commonAncestorContainer)) return setSelected(undefined);
-      const columns = [...element.querySelectorAll<HTMLElement>("[data-column]")].filter((c) => range.intersectsNode(c));
-      if (columns.length === 0) return setSelected(undefined);
-      // In a document without pages, where the shown text starts says which repeat of the quote this is.
-      const only = columns.length === 1 ? columns[0]! : undefined;
-      const start = only?.dataset["start"];
-      const card = passageCard({
-        text: selection.toString(),
-        columns: columns.map((c) => (c.dataset["column"] === "translation" ? "translation" : "original")),
-        pages: columns.map((c) => (c.dataset["page"] ? Number(c.dataset["page"]) : undefined)),
-        ...(only !== undefined && start ? { shown: { from: Number(start), before: textBefore(only, range) } } : {}),
-      });
-      if (card === undefined) return setSelected(undefined);
+      const columns = [...element.querySelectorAll<HTMLElement>("[data-column]")].filter((c) => range.intersectsNode(c)).map((c) => selectedColumn(c, range));
+      const passage = passageCard({ columns });
+      if (passage === undefined) return setSelected(undefined);
       const box = range.getBoundingClientRect();
       const frame = element.getBoundingClientRect();
-      setSelected({ card, top: box.bottom - frame.top + 6, left: Math.max(0, Math.min(box.left - frame.left, frame.width - CARD_WIDTH)) });
+      setSelected({ card: passage, top: box.bottom - frame.top + 6, left: Math.max(0, Math.min(box.left - frame.left, frame.width - CARD_WIDTH)) });
     };
     // A selection is read once the pointer or keys let go of it; one that goes away clears the card.
-    const settled = () => window.setTimeout(read, 0);
+    const timers = new Set<number>();
+    const settled = (event: Event) => {
+      if (event.target instanceof Node && card.current?.contains(event.target)) return;
+      const timer = window.setTimeout(() => {
+        timers.delete(timer);
+        read();
+      }, 0);
+      timers.add(timer);
+    };
     const changed = () => {
       if (window.getSelection()?.isCollapsed !== false) setSelected(undefined);
     };
@@ -83,8 +111,9 @@ const useViewerSelection = (container: RefObject<HTMLElement | null>): [Selected
       document.removeEventListener("mouseup", settled);
       document.removeEventListener("keyup", settled);
       document.removeEventListener("selectionchange", changed);
+      for (const timer of timers) window.clearTimeout(timer);
     };
-  }, [container]);
+  }, [container, card]);
   return [selected, () => setSelected(undefined)];
 };
 
@@ -96,28 +125,38 @@ type Sent = { readonly kind: "idle" } | { readonly kind: "busy" } | { readonly k
  * analyst can't edit, or a past version of the note.
  */
 export function CitePassageCard({ container, citing }: { container: RefObject<HTMLElement | null>; citing: CitePassage | undefined }) {
-  const [selected, clear] = useViewerSelection(container);
+  const cardElement = useRef<HTMLDivElement>(null);
+  const [selected, clear] = useViewerSelection(container, cardElement);
   const [sent, setSent] = useState<Sent>({ kind: "idle" });
   const card = selected?.card;
-  useEffect(() => setSent((s) => (s.kind === "busy" ? s : { kind: "idle" })), [card]);
+  // The selection's content, not its object: reading the same selection again leaves the card as it was.
+  const cardKey = card === undefined ? undefined : JSON.stringify(card);
+  const latestKey = useRef(cardKey);
+  latestKey.current = cardKey;
+  const request = useRef(0);
+  useEffect(() => setSent((s) => (s.kind === "busy" ? s : { kind: "idle" })), [cardKey]);
   if (selected === undefined || card === undefined) return null;
 
   const cite = () => {
     if (card.kind !== "cite" || citing === undefined || sent.kind === "busy") return;
     setSent({ kind: "busy" });
-    void citing.cite(card.passage).then(
-      (problem) => {
-        if (problem !== undefined) return setSent({ kind: "failed", problem });
-        setSent({ kind: "idle" });
-        window.getSelection()?.removeAllRanges();
-        clear();
-      },
-      () => setSent({ kind: "failed", problem: addCitationProblem({ _tag: "Defect" }) }),
-    );
+    const mine = ++request.current;
+    const forKey = cardKey;
+    const settle = (problem: string | undefined) => {
+      if (mine !== request.current) return;
+      // The analyst selected something else meanwhile: that selection's card stays as it is.
+      if (forKey !== latestKey.current) return setSent({ kind: "idle" });
+      if (problem !== undefined) return setSent({ kind: "failed", problem });
+      setSent({ kind: "idle" });
+      window.getSelection()?.removeAllRanges();
+      clear();
+    };
+    void citing.cite(card.passage).then(settle, () => settle(addCitationProblem({ _tag: "Defect" })));
   };
 
   return (
     <div
+      ref={cardElement}
       role="dialog"
       aria-label="Cite this passage"
       className="absolute z-20 rounded border border-line bg-bg px-3 py-2 text-[12.5px] shadow-lg"

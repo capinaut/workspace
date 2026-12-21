@@ -8,7 +8,7 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import {
-  addCitationProblem, type BodyBuffer, citeOpenerBefore, sentenceBefore, makeBodyBuffer, makeNoteSync, marginMark, markerProblem, type NoteSaveState,
+  addCitationProblem, type BodyBuffer, citeOpenerBefore, editorCursorAt, sentenceBefore, makeBodyBuffer, makeNoteSync, marginMark, markerProblem, type NoteSaveState,
   type NoteSync,
 } from "@capinaut/client-runtime";
 import type { AuthorshipRange, Citation, CitedPassage, CitePick, NoteView } from "@capinaut/contracts";
@@ -23,17 +23,21 @@ import { KeptNotice, RemovedBanner, useSessionWorking } from "./NoteBanners.tsx"
  * CodeMirror 6 live-preview editor over the note's body (front matter stays hidden and read-only).
  * `citeAtCursor` is set to Cite this passage's Into this note while it's open: the marker goes at the
  * cursor. `onOpenSource` opens a clicked citation mark's source in the viewer, as in the reading view.
+ * `cursorFrom` is set while the viewer is open beside the editor as it opens: the cursor starts where
+ * Into this note would put the marker from that mark (its offset in the note), not at the top.
  */
 export function NoteEditor({
   note,
   onDone,
   citeAtCursor,
   onOpenSource,
+  cursorFrom,
 }: {
   note: NoteView;
   onDone: () => void;
   citeAtCursor?: MutableRefObject<((passage: CitedPassage) => Promise<string | undefined>) | undefined>;
   onOpenSource?: (citationId: string) => void;
+  cursorFrom?: { readonly mark: number | undefined };
 }) {
   const connection = useConnection();
   const connected = useSyncExternalStore(connection.subscribe, connection.getSnapshot).status === "connected";
@@ -50,6 +54,8 @@ export function NoteEditor({
   latest.current = note;
   const openSource = useRef(onOpenSource);
   openSource.current = onOpenSource;
+  const startFrom = useRef(cursorFrom);
+  startFrom.current = cursorFrom;
   // The cite picker (docs/ui/slice-2.md#6-the-cite-picker), opened by a typed `[^` or the toolbar:
   // where the marker goes (the typed `[^` it replaces, kept in step with edits while it's open).
   const [cite, setCite] = useState<{ readonly before: string; readonly problem?: string; readonly busy?: boolean } | undefined>(undefined);
@@ -66,10 +72,13 @@ export function NoteEditor({
     const note = latest.current;
     setSaveState({ _tag: "Saved" });
     const buf = makeBodyBuffer(note.text);
+    const doc = buf.editorBody();
+    const from = startFrom.current;
     const view = new EditorView({
       parent: parent.current,
       state: EditorState.create({
-        doc: buf.editorBody(),
+        doc,
+        ...(from !== undefined ? { selection: EditorSelection.cursor(Math.min(doc.length, editorCursorAt(note.text, from.mark))) } : {}),
         extensions: [
           history(), drawSelection(), EditorView.lineWrapping, editable.of(editableWhen(open)),
           EditorState.changeFilter.of((tr) => !tr.startState.readOnly),
@@ -179,7 +188,9 @@ export function NoteEditor({
       const added = await connection.addCitation({ dossierId: note.dossierId, path: note.path, pick: passage });
       if (!added.ok) return addCitationProblem(added.error);
       const view = editor.current?.view;
-      if (view === undefined || view.state.readOnly) return markerProblem(latest.current.removed ? { _tag: "NoteEditRefused", reason: "removed" } : { _tag: "Disconnected" });
+      // Done pressed while the Host added it: no editor to put the marker in.
+      if (view === undefined) return markerProblem({ _tag: "Defect" });
+      if (view.state.readOnly) return markerProblem(latest.current.removed ? { _tag: "NoteEditRefused", reason: "removed" } : { _tag: "Disconnected" });
       const at = view.state.selection.main.head;
       const insert = `[^${added.value.label}]`;
       view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: "input.cite" });
