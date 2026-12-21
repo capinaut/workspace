@@ -1,3 +1,4 @@
+import { lineBreakOf } from "@capinaut/contracts";
 // A small front matter reader. Methods, Playbooks and notes only need
 // top-level keys and simple block lists, so no YAML dependency.
 
@@ -83,7 +84,7 @@ export const fieldValueRange = (text: string, key: string): { readonly from: num
  */
 export const fieldChange = (text: string, key: string, value: string): { readonly from: number; readonly to: number; readonly insert: string } => {
   const bom = text.startsWith("\uFEFF") ? 1 : 0;
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = lineBreakOf(text);
   const end = frontMatterEnd(text);
   if (end === 0) return { from: bom, to: bom, insert: `---${eol}${key}: ${value}${eol}---${eol}` };
   const line = `${key}: ${value}`;

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CiteCandidate, type CiteCandidates, type CiteCandidatesPayload, type CitePick, describeLocator, locatorOf, type TextChange } from "@capinaut/contracts";
+import { type CiteCandidate, type CiteCandidates, type CiteCandidatesPayload, type CitePick, describeLocator, lineBreakOf, locatorOf, type TextChange } from "@capinaut/contracts";
 import { formatFields } from "@capinaut/gateway";
 import { analystNameOf } from "./analyst-name.ts";
 import {
@@ -17,7 +17,7 @@ import {
   rowValue,
   showsFigure,
 } from "./citation-check.ts";
-import { nextLabel, relocate, sourceBlocks, type SourceField } from "./citation-fix.ts";
+import { nextLabel, type PickedLabel, relocate, sameFields, sourceBlocks, type SourceField } from "./citation-fix.ts";
 import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
 import { readFrontMatter, stringField } from "./front-matter.ts";
 import { describeNote, parseCitations } from "./notes.ts";
@@ -55,8 +55,10 @@ export interface CitePicker {
   readonly source: (dossierId: string, pick: CitePick, file: string) => PickedSource | undefined;
 }
 
-/** Keys a copied source leaves behind: the quote is of another passage. */
+/** Keys a copied source leaves behind: the quote is of another passage, and two copies quoting differently are the same source. */
 const QUOTES = new Set(["x_quote", "quote"]);
+const unquoted = <F extends { readonly key: string }>(fields: ReadonlyArray<F>): Array<F> => fields.filter((f) => !QUOTES.has(f.key));
+const unquotedMap = (fields: Iterable<readonly [string, string]>): Map<string, string> => new Map([...fields].filter(([key]) => !QUOTES.has(key)));
 const GROUPS = ["source", "calc", "note"] as const;
 
 /** `calcs/2026-12-08-business-model.md` → `2026-12-08-business-model`. */
@@ -145,7 +147,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         const verified = stored(dossierId, p, citation.id)?.state === "verified";
         if (citation.kind === "calc" && verified) calcVerified.add(citation.fields["calc"] ?? "");
         if (citation.kind !== "provider") continue;
-        const fields = new Map(Object.entries(citation.fields).filter(([key]) => !QUOTES.has(key)));
+        const fields = unquotedMap(Object.entries(citation.fields));
         const key = sourceKey(fields);
         // The footnote being fixed, wherever it's recorded: picking it would change nothing.
         if (key === fix?.key || (p === fix?.file && citation.id === fix.label)) continue;
@@ -222,7 +224,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         const text = store.fileText(dossierId, pick.path);
         const block = text === undefined ? undefined : sourceBlocks(text).find((b) => b.label === pick.citationId);
         if (text === undefined || block === undefined || block.fields[0]?.key !== "provider") return undefined;
-        const kept = block.fields.filter((f) => !QUOTES.has(f.key));
+        const kept = unquoted(block.fields);
         const body = bodyOf(text, kept);
         const title = titleOf(new Map(kept.map((f) => [f.key, f.value])), pick.citationId);
         if (pick.spot === undefined) return { kind: "provider", body, title };
@@ -259,7 +261,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
 const unique = <A>(values: ReadonlyArray<A>) => [...new Set(values)];
 
 /** A provider source, its quote aside: the same key is the same source. */
-const sourceKey = (fields: ReadonlyMap<string, string>) => JSON.stringify([...fields].filter(([key]) => !QUOTES.has(key)));
+const sourceKey = (fields: ReadonlyMap<string, string>) => JSON.stringify([...unquotedMap(fields)]);
 
 // ---- Naming and writing a picked source --------------------------------------------
 
@@ -268,10 +270,10 @@ export const PREFIX = { provider: "s", note: "n", analyst: "a" } as const;
 
 /** The same source: the same fields, quotes aside; a calc row or a note by the row or note it names. */
 export const sameSource = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<SourceField>): boolean => {
-  const [x, y] = [a.filter((f) => !QUOTES.has(f.key)), b.filter((f) => !QUOTES.has(f.key))];
+  const [x, y] = [unquoted(a), unquoted(b)];
   if (x[0] === undefined || y[0] === undefined || x[0].key !== y[0].key) return false;
   if (x[0].key === "calc" || x[0].key === "note") return x[0].value === y[0].value;
-  return x.length === y.length && x.every((f, i) => f.key === y[i]!.key && f.value === y[i]!.value);
+  return sameFields(x, y);
 };
 
 /**
@@ -280,7 +282,7 @@ export const sameSource = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<Sourc
  * `n` or `a`; a calc row of the file's own calc file (`ownCalcs`) its row id,
  * of another calc file the next `cf<N>`.
  */
-export const labelFor = (text: string, source: PickedSource, ownCalcs: ReadonlyArray<string>): { readonly label: string; readonly reused: boolean } => {
+export const labelFor = (text: string, source: PickedSource, ownCalcs: ReadonlyArray<string>): PickedLabel => {
   const fields = sourceBlocks(`[^x]: ${source.body}`)[0]!.fields;
   const same = sourceBlocks(text).find((b) => sameSource(b.fields, fields));
   if (same !== undefined) return { label: same.label, reused: true };
@@ -299,7 +301,7 @@ export const ownCalcsOf = (store: Store, dossierId: string, notePath: string): A
 /** Puts a footnote definition in: after the last one, else at the end after a blank line. */
 export const addDefinition = (text: string, label: string, body: string): TextChange => {
   const line = `[^${label}]: ${body}`;
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = lineBreakOf(text);
   const last = sourceBlocks(text).at(-1);
   if (last !== undefined) return { from: last.to, to: last.to, insert: `${eol}${line}` };
   // Nothing the analyst wrote changes: the blank line before it is added only when it's missing.

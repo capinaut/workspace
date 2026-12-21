@@ -34,6 +34,7 @@ import {
   type NoteSummary,
   type NoteView,
   type FindCompanyResult,
+  lineBreakOf,
   type Price,
   ProvidersFailed,
   type Resume,
@@ -925,7 +926,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const head = current.slice(0, describeNote(path, current).bodyStart);
           const body = diff.text.slice(describeNote(path, diff.text).bodyStart);
           // Front matter ending at the end of the file has no line break after it yet.
-          const text = head + (head !== "" && body !== "" && !head.endsWith("\n") ? (current.includes("\r\n") ? "\r\n" : "\n") : "") + body;
+          const text = head + (head !== "" && body !== "" && !head.endsWith("\n") ? lineBreakOf(current) : "") + body;
           if (text === current) return;
           store.writeFileAt(
             dossierId, path, store.fileHeads(dossierId, path)!, text,

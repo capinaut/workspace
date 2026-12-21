@@ -9,7 +9,7 @@ import {
   noProviders,
   sourceFields,
 } from "./citation-check.ts";
-import { inputMarkers, planFix, planPick, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
+import { inputMarkers, type PickedLabel, planFix, planPick, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
 import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
 import { type CitePicker, labelFor, ownCalcsOf, PREFIX, type PickedSource } from "./cite-picker.ts";
 import { describeNote } from "./notes.ts";
@@ -110,7 +110,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     const how = target.how;
     // What the moving markers will cite: the footnote at the spot, or the picked source.
     let after: Map<string, string>;
-    let picked: (PickedSource & { readonly to: { readonly label: string; readonly reused: boolean } }) | undefined;
+    let picked: (PickedSource & { readonly to: PickedLabel }) | undefined;
     if (how._tag === "UseSpot") {
       const relocated = relocate(footnote, spot!);
       // Already at the spot: the recheck hasn't caught up with an applied fix, or an edit. A split would add a copy of it.
