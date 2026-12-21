@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import {
   documentBlocks,
+  foundDivider,
+  healthHeading,
+  healthLabel,
   highlightRuns,
   languageName,
   originLabel,
+  passageLabel,
   sourceLabel,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
 import type { CalcView, Citation, CitationHealth, CitationView, DocumentPage } from "@capinaut/contracts";
-import { health as healthTokens } from "@capinaut/tokens";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay, formatTime } from "./format.ts";
@@ -43,7 +46,7 @@ const reads = new Map<string, CitationView>();
 
 const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string) => {
   const connection = useConnection();
-  const key = [dossierId, target.path, target.citationId, target.figure ?? "", stamp].join("\u0000");
+  const key = [dossierId, target.path, target.citationId, target.figure ?? "", target.marker ?? "", stamp].join("\u0000");
   const [state, setState] = useState<{ key: string; view?: CitationView; error?: string }>({ key });
   useEffect(() => {
     let current = true;
@@ -54,7 +57,7 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
     }
     setState({ key });
     void connection
-      .readCitation({ dossierId, path: target.path, citationId: target.citationId, figure: target.figure })
+      .readCitation({ dossierId, path: target.path, citationId: target.citationId, figure: target.figure, marker: target.marker })
       .then((result) => {
         if (!current) return;
         if (result.ok) {
@@ -75,13 +78,14 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
     return () => {
       current = false;
     };
-  }, [connection, key, dossierId, target.path, target.citationId, target.figure]);
+  }, [connection, key, dossierId, target.path, target.citationId, target.figure, target.marker]);
   return state.key === key ? state : { key };
 };
 
 export function Viewer(props: ViewerProps) {
   const { target, noteCitation, mode } = props;
-  // A note's citation is read again when its check changes.
+  // A note's citation is read again when the health it shows changes: the opened mark's own
+  // (`openedHealth`), so a mark whose passage was edited is read again as checking, not kept from before.
   const stamp = noteCitation?.health ? `${noteCitation.health.state}/${noteCitation.health.checkedAt ?? ""}` : "";
   const { view, error } = useCitationView(props.dossierId, target, stamp);
   // The note's live health wins over the one read with the text.
@@ -180,18 +184,10 @@ const headerTitle = (view: CitationView | undefined, citation: Citation | undefi
   return citation ? sourceLabel(citation).title : "…";
 };
 
-const stateText: Record<CitationHealth["state"], string> = {
-  checking: "checking…",
-  verified: `${healthTokens.verified.symbol} verified`,
-  toCheck: `${healthTokens.toCheck.symbol} not at this locator`,
-  broken: `${healthTokens.broken.symbol} not found`,
-  couldntCheck: "couldn’t check",
-};
-
 function StatePill({ health }: { health: CitationHealth }) {
   return (
     <span className="shrink-0 rounded-full border px-2 py-px text-[11.5px]" data-state={health.state} data-pill>
-      {stateText[health.state]}
+      {healthLabel(health)}
     </span>
   );
 }
@@ -296,15 +292,9 @@ function ViewBody({
 
 function Banner({ health }: { health: CitationHealth }) {
   const tone = health.state === "toCheck" ? "to-check" : health.state === "broken" ? "broken" : "muted";
-  const heading =
-    health.state === "toCheck"
-      ? `${healthTokens.toCheck.symbol} Not at the cited spot.${health.suggestedPage !== undefined ? ` Found on p. ${health.suggestedPage}.` : ""}`
-      : health.state === "broken"
-        ? `${healthTokens.broken.symbol} Not found in the document.`
-        : "Couldn’t check.";
   return (
     <div className={`viewer-banner mx-4 mt-4 rounded border px-3 py-2 text-[12.5px]`} data-tone={tone}>
-      <p className="font-semibold">{heading}</p>
+      <p className="font-semibold">{healthHeading(health)}</p>
       {health.detail && <p className="mt-0.5 text-muted">{health.detail}</p>}
     </div>
   );
@@ -334,12 +324,18 @@ function DocumentText({ view }: { view: Extract<CitationView, { _tag: "Document"
         </div>
       )}
       {view.pages.map((page, i) => (
-        <PageBlock key={`p${page.page ?? i}`} page={page} columns={columns} labels={[`${original} · original, as filed`, translationLabel(view, into)]} />
+        <PageBlock
+          key={`p${page.page ?? i}`}
+          page={page}
+          kind="cited"
+          columns={columns}
+          labels={[`${original} · original, as filed`, translationLabel(view, into)]}
+        />
       ))}
       {view.found && (
         <>
-          <p className="my-6 text-center font-mono text-[11px] text-to-check">··· found on p. {view.found.page} ···</p>
-          <PageBlock page={view.found} columns={columns} labels={[`${original} · original, as filed`, translationLabel(view, into)]} />
+          <p className="my-6 text-center font-mono text-[11px] text-to-check">··· {foundDivider(view.found)} ···</p>
+          <PageBlock page={view.found} kind="found" columns={columns} labels={[`${original} · original, as filed`, translationLabel(view, into)]} />
         </>
       )}
     </div>
@@ -349,13 +345,23 @@ function DocumentText({ view }: { view: Extract<CitationView, { _tag: "Document"
 const translationLabel = (view: Extract<CitationView, { _tag: "Document" }>, into: string) =>
   `${into} · ${view.translationOrigin?.method ? `translation, ${view.translationOrigin.method}` : "translation"}`;
 
-function PageBlock({ page, columns, labels }: { page: DocumentPage; columns: "both" | "original" | "translation"; labels: [string, string] }) {
+function PageBlock({
+  page,
+  kind,
+  columns,
+  labels,
+}: {
+  page: DocumentPage;
+  kind: "cited" | "found";
+  columns: "both" | "original" | "translation";
+  labels: [string, string];
+}) {
   const both = columns === "both" && page.translation !== undefined;
   const original = <Blocks text={page.text} highlights={page.highlights} />;
   const translation = page.translation !== undefined ? <Blocks text={page.translation} highlights={page.translationHighlights ?? []} /> : undefined;
   return (
     <div className="mt-5">
-      <p className="mb-2 border-b border-dashed border-line pb-1 font-mono text-[11px] text-muted">{page.page !== undefined ? `p. ${page.page}` : "the cited text"}</p>
+      <p className="mb-2 border-b border-dashed border-line pb-1 font-mono text-[11px] text-muted">{passageLabel(page, kind)}</p>
       {both ? (
         <div className="grid grid-cols-2 gap-6">
           <div>

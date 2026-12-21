@@ -124,3 +124,23 @@ test("without Data Providers every citation says why it couldn't be checked", as
   health.close();
   await store.close();
 });
+
+test("an unreachable provider says each marker's own last check, by the marker, after a marker is added above", async () => {
+  const { store } = await setUp();
+  const provider = counting();
+  const health = makeCitationHealth({ store, reader: provider.reader, dataDir: temp() });
+  const text = (above: string) =>
+    `# Debt\n\n${above}Bank loans 33,784.[^s1] Bonds 99,999.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed\n`;
+  store.writeFile("MICB", "notes/debt.md", text(""), agent);
+  await health.idle();
+  provider.state.down = true;
+  store.writeFile("MICB", "notes/debt.md", text("Leases 21,612.[^s1]\n\n"), agent);
+  await health.idle();
+  const markers = health.results("MICB", "notes/debt.md")?.byId.get("s1")?.markers ?? [];
+  assert.deepEqual(
+    markers.map((m) => [m.state, /Last check .*: (\w+)\.$/.exec(m.detail)?.[1]]),
+    [["couldntCheck", undefined], ["couldntCheck", "verified"], ["couldntCheck", "broken"]],
+  );
+  health.close();
+  await store.close();
+});

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkNote, figuresIn, type DocumentReader } from "../src/citation-check.ts";
+import { checkNote, figuresIn, highlightsIn, markersIn, type DocumentReader } from "../src/citation-check.ts";
 
 // A provider with one document of three pages, the way CEEWire marks pages.
 const pages: Record<number, string> = {
@@ -38,6 +38,8 @@ test("the figures next to a mark are what's checked; dates, years and small numb
   // In a table, the figure is in the same cell, or else in the same row.
   assert.deepEqual(figuresIn("| Bank loans | 33,784[^s1] | 42,604 |", "s1"), ["33,784"]);
   assert.deepEqual(figuresIn("| Bank loans | 33,784 | 42,604 | reported[^s1] |", "s1"), ["33,784", "42,604"]);
+  // A row's figures that another mark vouches for aren't this one's.
+  assert.deepEqual(figuresIn("| Commercial paper | 2,300[^s26] | 1,450 | 0[^r1] |", "r1"), ["1,450"]);
 });
 
 test("a citation is verified when its figure is at the cited page, wherever the separators differ", async () => {
@@ -59,7 +61,7 @@ test("a figure found elsewhere in the document is 'not at this locator', with th
   const body = "Floating-rate loans were 33,142.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed";
   const results = await checkNote(body, { reader: reader(), calcFile: () => undefined, now });
   assert.deepEqual(
-    { state: results.get("s1")?.state, page: results.get("s1")?.suggestedPage },
+    { state: results.get("s1")?.state, page: results.get("s1")?.found?.page },
     { state: "toCheck", page: 152 },
   );
 });
@@ -75,7 +77,7 @@ test("a figure nowhere in the document, or a document the provider doesn't know,
   assert.equal(results.get("s1")?.state, "broken");
   assert.match(results.get("s1")!.detail, /not found in the document/);
 
-  const row = "| Loans | 111,111[^s1] | 222,222[^s1] | 333,333[^s1] | 444,444[^s1] | 555,555[^s1] |\n\n[^s1]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown";
+  const row = "| Loans | 111,111 | 222,222 | 333,333 | 444,444 | 555,555 | reported[^s1] |\n\n[^s1]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown";
   const many = await checkNote(row, { reader: reader(), calcFile: () => undefined, now });
   assert.equal(many.get("s1")?.detail, "111,111, 222,222, 333,333 and 2 more not found in the document.");
   assert.equal(results.get("s2")?.state, "broken");
@@ -226,4 +228,249 @@ test("the same document page is read once for many citations", async () => {
   const results = await checkNote(body, { reader: reader(), calcFile: () => undefined, now });
   assert.deepEqual([...results.values()].map((r) => r.state), ["verified", "verified", "verified"]);
   assert.equal(reads.length, 1);
+});
+
+// ---- Slice 2: each marker on its own (docs/ui/slice-2.md#5-fix-a-flagged-citation) ----
+
+test("each marker is judged by its own figure: one failing figure flags only its own marker", async () => {
+  const body = [
+    "| Loans | 33,784[^s1] | 42,604[^s1] |",
+    "| Deposits | 1,856,434[^s1] | 26,136[^s1] |",
+    "",
+    "Not referenced at all, the source is still checked.",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed",
+  ].join("\n");
+  const results = await checkNote(body, { reader: reader(), calcFile: () => undefined, now });
+  const s1 = results.get("s1")!;
+  assert.deepEqual(s1.markers.map((m) => m.state), ["verified", "verified", "broken", "verified"]);
+  assert.match(s1.markers[2]!.detail, /1,856,434 not found/);
+  // The footnote as a whole is the worst of its markers.
+  assert.equal(s1.state, "broken");
+  assert.match(s1.detail, /1,856,434/);
+});
+
+test("the check records the spot where it found the figure: a page when there is one, else a character range", async () => {
+  const paged = "Floating-rate loans were 33,142.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed";
+  assert.deepEqual((await checkNote(paged, { reader: reader(), calcFile: () => undefined, now })).get("s1")!.found, { page: 152 });
+
+  // A document with no pages, cited by a chunk: the paragraph with the figure, counted from the start of the whole document.
+  const filler = "Lorem ipsum dolor sit amet.\n\n".repeat(40);
+  const whole = `${filler}Note 2. Revenues\nGoogle Cloud revenue was 58,705 in 2025.\n\n${filler}`;
+  const unpaged: DocumentReader = {
+    read: async (_provider, _doc, locator) =>
+      locator === undefined ? { ok: true, text: whole } : { ok: true, text: "Chunk text without the figure." },
+  };
+  const chunked = "Cloud 58,705.[^s1]\n\n[^s1]: provider=capinaut-sec; doc=d2; chunk_id=1b961de0-7331-443d-b16e-6cccf5e015b1; as_of=x";
+  const s1 = (await checkNote(chunked, { reader: unpaged, calcFile: () => undefined, now })).get("s1")!;
+  assert.equal(s1.state, "toCheck");
+  const { charStart, charEnd } = s1.found!;
+  assert.ok(charStart !== undefined && charEnd !== undefined);
+  const passage = whole.slice(charStart, charEnd);
+  assert.equal(passage, "Note 2. Revenues\nGoogle Cloud revenue was 58,705 in 2025.");
+
+  // In a long paragraph, the lines around the figure, at most about a thousand characters.
+  const long = `${"x".repeat(60)}\n`.repeat(100);
+  const dense = `${long}Cloud revenue 58,705.\n${long}`;
+  const one: DocumentReader = { read: async (_p, _d, locator) => ({ ok: true, text: locator === undefined ? dense : "" }) };
+  const spot = (await checkNote(chunked, { reader: one, calcFile: () => undefined, now })).get("s1")!.found!;
+  const lines = dense.slice(spot.charStart, spot.charEnd);
+  assert.ok(lines.includes("Cloud revenue 58,705.") && lines.length <= 1_100, `${lines.length} characters`);
+  assert.ok(dense[spot.charStart! - 1] === "\n" && dense[spot.charEnd!] === "\n");
+});
+
+test("a figure that differs from the result of the calc it cites, beyond rounding, doesn't match its calc", async () => {
+  const body = [
+    "Debt was 33,786.5,[^c1] about 33,787,[^c1] or EUR 33.8m.[^c1] Debt was 34,786.5.[^c1] Debt rose.[^c1]",
+    "Bank loans 33,784.[^c4] Bank loans 33,794.[^c4]",
+    "",
+    "[^c1]: calc=calcs/x.md#c1",
+    "[^c4]: calc=calcs/x.md#i1",
+  ].join("\n");
+  const results = await checkNote(body, { reader: reader(), calcFile: (path) => (path === "calcs/x.md" ? calcs : undefined), now });
+  const c1 = results.get("c1")!;
+  assert.deepEqual(c1.markers.map((m) => m.state), ["verified", "verified", "verified", "broken", "verified"]);
+  assert.deepEqual(c1.markers[3]!.mismatch, { figure: "34,786.5", result: "33,786.5", unit: "EUR k" });
+  assert.match(c1.markers[3]!.detail, /34,786\.5.*33,786\.5/);
+  assert.equal(c1.markers[0]!.mismatch, undefined);
+  // An input row's value is its result.
+  assert.deepEqual(results.get("c4")!.markers.map((m) => m.mismatch?.result), [undefined, "33,784"]);
+});
+
+test("a calc mark is compared with the numbers in its own stretch of text or cell, small ones too, never its row's", async () => {
+  const shares = [
+    "## Calculations",
+    "",
+    "| id | what | formula | result | unit | exact |",
+    "|---|---|---|---|---|---|",
+    "| c10 | Network share FY2023 | 1 | 10.2 | % | 10.18 |",
+    "| c11 | Network share FY2024 | 1 | 8.7 | % | 8.6740 |",
+    "| c12 | EBITDA | 1 | 119.176 | EUR m | 119.1763156764495347172512526843236 |",
+  ].join("\n");
+  const body = [
+    "| Google Network | 31,312[^s1] | 30,359[^s1] | 10.2%[^c10] / 8.7%[^c11] |",
+    "",
+    "The share fell from 10.2% in 2023 to 8.7%[^c11]. EBITDA was EUR 119.18m.[^c12] It was 9.1%.[^c11]",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=4; as_of=x",
+    "[^c10]: calc=calcs/s.md#c10",
+    "[^c11]: calc=calcs/s.md#c11",
+    "[^c12]: calc=calcs/s.md#c12",
+  ].join("\n");
+  const results = await checkNote(body, { reader: reader(), calcFile: () => shares, now });
+  assert.deepEqual(results.get("c10")!.markers.map((m) => m.state), ["verified"]);
+  assert.deepEqual(results.get("c11")!.markers.map((m) => m.mismatch?.figure ?? m.state), ["verified", "verified", "9.1"]);
+  assert.deepEqual(results.get("c12")!.markers.map((m) => m.state), ["verified"]);
+});
+
+test("a calc flagged through an input says which calc file footnote it comes from, with its found spot", async () => {
+  const file = [
+    "## Inputs",
+    "",
+    "| id | input | value | unit | period | source |",
+    "|---|---|---|---|---|---|",
+    "| i1 | Floating loans | 33,142 | EUR k | 2026 | [^s7] |",
+    "",
+    "## Calculations",
+    "",
+    "| id | what | formula | result | unit |",
+    "|---|---|---|---|---|",
+    "| c1 | Floating | i1 | 33,142 | EUR k |",
+    "",
+    "[^s7]: provider=ceewire; doc=d1; page=107; as_of=x",
+  ].join("\n");
+  const body = "Floating 33,142.[^c1]\n\n[^c1]: calc=calcs/f.md#c1";
+  const c1 = (await checkNote(body, { reader: reader(), calcFile: () => file, now })).get("c1")!;
+  assert.equal(c1.state, "toCheck");
+  assert.deepEqual(c1.found, { page: 152 });
+  assert.deepEqual(c1.source, { path: "calcs/f.md", citationId: "s7" });
+});
+
+test("in running text a calc mark is compared only when a number is attached to it: prose about a calc isn't a mismatch", async () => {
+  const file = [
+    "## Calculations",
+    "",
+    "| id | what | formula | result | unit |",
+    "|---|---|---|---|---|",
+    "| c1 | Growth | 1 | 52.14 | % |",
+    "| c2 | Cost of funds | 1 | 2.01 | % |",
+    "| c3 | Gross margin | 1 | 37.1 | % |",
+    "| c4 | EV | 1 | 1,642,621 | USD m |",
+    "| c5 | EBITDA | 1 | 119.176 | EUR m |",
+  ].join("\n");
+  const lines = [
+    "Construction and real estate: each up more than 50% in nine months.[^c1]", // not attached
+    "Up more than 50%[^c1] in nine months.", // qualified
+    "The 9M 2026 increase came mainly from non-loan assets.[^c1]", // a label, not a value
+    "The cost of funds rose 19bp (2.01% to 2.20%)[^c2]", // from A to B: the result is within
+    "A stable gross margin of 37.0–38.1%[^c3] over three years.", // a range
+    "The later-filed USD 13,000m was used in the 2023 EV[^c4]", // an input, not attached
+    "EBITDA was EUR 119.18m (computed).[^c5]", // attached, matches
+    "EBITDA was EUR 129.18m.[^c5]", // attached, differs
+    "Margin 39.1%[^c3]", // attached, differs
+    "MDL 119.2m in H1 2026 vs MDL 98.4m in H1 2025, +21.1%[^c5]", // a clause the mark covers: one of its numbers is the result
+    "EBITDA rose 6.6% (EUR 119.18m vs EUR 111.80m)[^c5]",
+  ];
+  const body = [...lines, "", ...["c1", "c2", "c3", "c4", "c5"].map((id) => `[^${id}]: calc=calcs/x.md#${id}`)].join("\n");
+  const results = await checkNote(body, { reader: reader(), calcFile: () => file, now });
+  const mismatches = ["c1", "c2", "c3", "c4", "c5"].flatMap((id) => results.get(id)!.markers.flatMap((m) => (m.mismatch ? [`${id} ${m.mismatch.figure}`] : [])));
+  assert.deepEqual(mismatches, ["c3 39.1", "c5 129.18"]);
+});
+
+test("a quote matched loosely is always placed, even where lower-casing changes its length (İ → i̇)", async () => {
+  const whole = `${"Lorem ipsum.\n\n".repeat(5)}Listed on BORSA İSTANBUL since 1990.\n\n${"Dolor sit.\n\n".repeat(5)}`;
+  const unpaged: DocumentReader = {
+    read: async (_provider, _doc, locator) => ({ ok: true, text: locator === undefined ? whole : "A chunk without it." }),
+  };
+  // A harness lower-cased the quote: JavaScript writes İ as i + a combining dot.
+  const quote = "borsa İstanbul".toLowerCase();
+  const body = `Listed in Istanbul.[^s1]\n\n[^s1]: provider=capinaut-sec; doc=d3; chunk_id=c1; as_of=x; x_quote="${quote}"\n`;
+  const s1 = (await checkNote(body, { reader: unpaged, calcFile: () => undefined, now })).get("s1")!;
+  assert.equal(s1.state, "toCheck");
+  const at = whole.indexOf("Listed on");
+  assert.deepEqual(s1.found, { charStart: at, charEnd: at + "Listed on BORSA İSTANBUL since 1990.".length });
+});
+
+const calcFileOf = (rows: ReadonlyArray<string>) =>
+  ["## Calculations", "", "| id | what | formula | result | unit |", "|---|---|---|---|---|", ...rows].join("\n");
+const calcMismatches = async (lines: ReadonlyArray<string>, file: string, ids: ReadonlyArray<string>) => {
+  const body = [...lines, "", ...ids.map((id) => `[^${id}]: calc=calcs/x.md#${id}`)].join("\n");
+  const results = await checkNote(body, { reader: reader(), calcFile: () => file, now });
+  return ids.flatMap((id) => results.get(id)!.markers.map((m) => `${id} ${m.mismatch ? `≠ ${m.mismatch.figure}` : m.state}`));
+};
+
+test("a zero matches only a zero: a calc of 0 isn't any figure, and a figure of 0 isn't a result scaled down to round to it", async () => {
+  const file = calcFileOf(["| c1 | Write-offs | 1 | 0 | EUR m |", "| c2 | EBITDA | 1 | 119.176 | EUR m |", "| c3 | Fees | 1 | 0.00 | % |"]);
+  const lines = ["Write-offs were EUR 129.18m.[^c1]", "EBITDA margin moved 0.00%.[^c2]", "Fees were 0%.[^c3]"];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c3"]), ["c1 ≠ 129.18", "c2 ≠ 0.00", "c3 verified"]);
+});
+
+test("a zero figure in the note isn't found in a document by any number scaled down to it", async () => {
+  const body = "Impairment 0.00.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=x\n";
+  const s1 = (await checkNote(body, { reader: reader(), calcFile: () => undefined, now })).get("s1")!;
+  assert.equal(s1.state, "broken");
+});
+
+test("a word that ends like a qualifier (turnover, cover) doesn't make a number loose", async () => {
+  const file = calcFileOf(["| c1 | Turnover | 1 | 119.176 | EUR m |", "| c2 | Interest cover | 1 | 3.9 | x |"]);
+  const lines = ["Turnover 129.18m.[^c1]", "Interest cover 4.5x[^c2]", "Turnover over 129.18m.[^c1]"];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2"]), ["c1 ≠ 129.18", "c1 verified", "c2 ≠ 4.5"]);
+});
+
+test("a range is matched in the usual reporting scales too", async () => {
+  const file = calcFileOf(["| c1 | Bank loans | 1 | 33,784 | EUR k |", "| c2 | Bank loans | 1 | 35,784 | EUR k |"]);
+  const lines = ["Bank loans were EUR 33.0–34.0m.[^c1]", "Bank loans were EUR 33.0–34.0m.[^c2]"];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2"]), ["c1 verified", "c2 ≠ 33.0–34.0"]);
+});
+
+test("a range's two ends are read the same way: not one end with a comma as decimal mark and the other as thousands", async () => {
+  const file = calcFileOf(["| c1 | Revenue | 1 | 50 | EUR m |", "| c2 | Revenue | 1 | 1,250 | EUR m |", "| c3 | Rate | 1 | 1.25 | % |"]);
+  const lines = ["Revenue was EUR 1,200–1,300m.[^c1]", "Revenue was EUR 1,200–1,300m.[^c2]", "Rate was 1,200–1,300.[^c3]"];
+  // Both ends with `,` as a decimal mark (1.2–1.3) holds 1.25; both as thousands (1200–1300) holds 1,250; neither holds 50.
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c3"]), ["c1 ≠ 1,200–1,300", "c2 verified", "c3 verified"]);
+});
+
+test("a range whose low end would read above its high end isn't a range: 900–1,200 isn't 1.2 to 900", async () => {
+  const file = calcFileOf(["| c1 | Revenue | 1 | 50 | EUR m |", "| c2 | Revenue | 1 | 1,000 | EUR m |"]);
+  const lines = ["Revenue was EUR 900–1,200m.[^c1]", "Revenue was EUR 900–1,200m.[^c2]"];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2"]), ["c1 ≠ 900–1,200", "c2 verified"]);
+});
+
+test("in running text, the other numbers a calc mark covers are those of its own clause, or of the stretch it shares with marks stacked after it", async () => {
+  const file = calcFileOf(["| c1 | Before | 1 | 100 | EUR m |", "| c2 | Total | 1 | 65,608 | EUR k |", "| c3 | Net | 1 | 57,548 | EUR k |", "| c4 | PPNR | 1 | 880.7 | MDL m |"]);
+  const lines = [
+    "It was 100; now 120.[^c1]",
+    "It was 100. Now 120.[^c1]",
+    "Total: **EUR 65,608k**; net of non-bank cash of EUR 8,060k, EUR 57,548k (computed).[^c2][^c3]",
+    "MICB PPNR was MDL 880.7m in H1 2026 vs MDL 816.2m, +7.9%[^c4]",
+  ];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c3", "c4"]), ["c1 ≠ 120", "c1 ≠ 120", "c2 verified", "c3 verified", "c4 verified"]);
+});
+
+test("every mark of a stack shares the leader's stretch for its values and passage; in running text only the leader has figures", async () => {
+  const file = calcFileOf(["| c1 | Total | 1 | 65,608 | EUR k |", "| c2 | Net | 1 | 50,000 | EUR k |", "| c3 | Net | 1 | 57,548 | EUR k |"]);
+  const lines = ["Net was EUR 57,548k (computed).[^c1][^c2]", "Net was EUR 57,548k (computed).[^c3] [^c2]"];
+  assert.deepEqual(await calcMismatches(lines, file, ["c1", "c2", "c3"]), ["c1 ≠ 57,548", "c2 ≠ 57,548", "c2 ≠ 57,548", "c3 verified"]);
+  const text = "Debt was EUR 65,608k.[^s1][^s2] Then 7,648.[^s1] [^s2]";
+  const [s1, s2] = [markersIn(text, "s1"), markersIn(text, "s2")];
+  // Which figure a stacked source vouches for can't be told: the leader is checked against them all.
+  assert.deepEqual(s1.map((m) => m.figures), [["65,608"], ["7,648"]]);
+  assert.deepEqual(s2.map((m) => m.figures), [[], []]);
+  assert.deepEqual(s2.map((m) => m.passage), s1.map((m) => m.passage));
+  assert.deepEqual(s2.map((m) => m.passage), ["Debt was EUR 65,608k.", "Then 7,648."]);
+  // In a table cell too.
+  assert.deepEqual(markersIn("| Net | 57,548[^c1][^c2] |", "c2").map((m) => m.values), [["57,548"]]);
+});
+
+test("a quote is matched without combining marks, and placed right after a character outside the BMP", () => {
+  assert.deepEqual(highlightsIn("Listed on BORSA İSTANBUL since 1990.", [], "borsa istanbul"), ["BORSA İSTANBUL"]);
+  assert.deepEqual(highlightsIn("Listed on BORSA ISTANBUL since 1990.", [], "borsa i̇stanbul"), ["BORSA ISTANBUL"]);
+  assert.deepEqual(highlightsIn("𝐌𝐈𝐂𝐁 is listed on BORSA ISTANBUL since 1990.", [], "borsa istanbul"), ["BORSA ISTANBUL"]);
+  // Decomposed: the mark after the quote's last letter is part of the highlight.
+  assert.deepEqual(highlightsIn("Sold to Royal Cafe\u0301.", [], "royal cafe"), ["Royal Cafe\u0301"]);
+});
+
+test("a [^id] in a code span or block isn't a marker", () => {
+  const text = ["Write `[^s1]` after 1,234.", "", "~~~", "Loans 5,678.[^s1]", "~~~", "", "Loans were 33,784.[^s1]", "", "[^s1]: provider=ceewire; doc=d1"].join("\n");
+  assert.deepEqual(markersIn(text, "s1").map((m) => [m.at, m.figures]), [[text.indexOf("33,784.[^s1]") + "33,784.".length, ["33,784"]]]);
 });

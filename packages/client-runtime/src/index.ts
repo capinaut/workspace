@@ -15,19 +15,24 @@ export { checkSession, memorySessionStore, signIn, tokenFromHash, type SessionSt
 export { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } from "./subscription-state.ts";
 export { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "./answer-draft.ts";
 export {
-  flaggedInOrder, healthLine, marginMark, nextReviewStatus, reviewLine, sourceLabel,
+  foundDivider, healthHeading, healthLabel, healthLine, healthText, marginMark, nextReviewStatus, passageLabel, reviewLine, sourceLabel,
   type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
 } from "./note-display.ts";
 export {
-  citationsInOrder,
   documentBlocks,
+  flaggedInOrder,
   highlightRuns,
   languageName,
+  marksInOrder,
+  openedHealth,
+  openedIndex,
   originLabel,
   parseViewerQuery,
   passageOf,
+  stepFrom,
   viewerQuery,
   type DocumentBlock,
+  type MarkInText,
   type ViewerTarget,
 } from "./document-display.ts";
 export {

@@ -1,19 +1,28 @@
-import type { CalcInput, CalcView, Citation, CitationHealth, CitationView, DocumentPage } from "@capinaut/contracts";
+import {
+  type CalcInput,
+  type CalcView,
+  type Citation,
+  type CitationHealth,
+  type CitationView,
+  type DocumentPage,
+  describeLocator,
+  locatorOf,
+  quoteOf,
+} from "@capinaut/contracts";
 import {
   type CheckResult,
   type DocumentReader,
   calcRowsOf,
-  describeLocator,
   figuresIn,
   footnotes,
+  markersIn,
   highlightsIn,
   isDataset,
-  locatorOf,
   makeChecker,
   marksIn,
   pagesOf,
 } from "./citation-check.ts";
-import type { CitationHealthService } from "./citation-health.ts";
+import { type CitationHealthService, healthOf, markerResult } from "./citation-health.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
@@ -29,12 +38,23 @@ export interface CitationViewerOptions {
   readonly now?: () => Date;
 }
 
+/** What in a citation was opened, beyond its footnote. */
+export interface OpenedAt {
+  /** The figure to highlight: a calc input's value, for a calc file's footnote. */
+  readonly figure?: string | undefined;
+  /**
+   * The marker opened, by its key (`Marker.key`, `MarkerHealth.key`). Its own
+   * health, figures and found spot are shown.
+   */
+  readonly marker?: string | undefined;
+}
+
 export interface CitationViewer {
   /**
    * A footnote of a note or calc file, or a row of a calc file (`#c3`).
    * Undefined when the file has no such citation.
    */
-  readonly read: (dossierId: string, path: string, citationId: string, figure?: string) => Promise<CitationView | undefined>;
+  readonly read: (dossierId: string, path: string, citationId: string, opened?: OpenedAt) => Promise<CitationView | undefined>;
 }
 
 /** Shown when no provider citation in the cited document can be found by figure: the opening of the text. */
@@ -43,13 +63,6 @@ const OPENING_CHARS = 20_000;
 const noProviders: DocumentReader = {
   read: async () => ({ ok: false, reason: "unreachable", message: "No Data Providers are set up on this Host." }),
 };
-
-const healthOf = (result: CheckResult): CitationHealth => ({
-  state: result.state,
-  detail: result.detail,
-  ...(result.suggestedPage !== undefined ? { suggestedPage: result.suggestedPage } : {}),
-  checkedAt: result.checkedAt,
-});
 
 const titleOf = (fields: Map<string, string> | undefined, fallback: string) =>
   fields?.get("title") ?? fields?.get("dataset") ?? fields?.get("doc") ?? fields?.get("url") ?? fallback;
@@ -62,7 +75,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
   const now = options.now ?? (() => new Date());
 
   return {
-    read: async (dossierId, path, citationId, figure) => {
+    read: async (dossierId, path, citationId, opened = {}) => {
       const text = store.fileText(dossierId, path);
       if (text === undefined) return undefined;
       const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
@@ -86,10 +99,24 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       const described = describeNote(path, text).citations.find((c) => c.id === citationId);
       const fields = footnotes(text).get(citationId);
       if (described === undefined || fields === undefined) return undefined;
-      // The note's own check, when there is one; otherwise checked now (a calc file's footnote).
-      const stored = options.health?.results(dossierId, path)?.byId.get(citationId);
-      const withHealth = (result: CheckResult | undefined): Citation =>
-        result === undefined ? described : { ...described, health: healthOf(result) };
+      // The opened marker, judged on its own; without one, the footnote as a whole.
+      const marker = opened.marker === undefined ? undefined : markersIn(text, citationId).find((m) => m.key === opened.marker);
+      // A key that names no marker now (its passage changed since it was opened) is checking, with no figures:
+      // the footnote's other markers aren't its own.
+      const gone = opened.marker !== undefined && marker === undefined;
+      // The note's own check, when there is one; otherwise checked now (a calc file's footnote). A marker
+      // that check didn't judge (added, or its passage changed, since) is checking until the recheck.
+      const noteHealth = options.health?.results(dossierId, path);
+      const footnote = noteHealth?.byId.get(citationId);
+      const own = marker === undefined ? footnote : markerResult(footnote, marker.key);
+      const stored: CitationHealth | undefined = gone
+        ? { state: "checking" }
+        : own !== undefined
+          ? healthOf(own)
+          : marker !== undefined && noteHealth !== undefined
+            ? { state: "checking" }
+            : undefined;
+      const withHealth = (health: CitationHealth): Citation => ({ ...described, health });
 
       if (described.kind === "note" || described.kind === "analyst") {
         const note = fields.get("note");
@@ -100,11 +127,14 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       if (calcRef !== undefined) {
         const [calcPath = "", rowId = ""] = calcRef.split("#");
         const calc = calcView(store, dossierId, calcPath, rowId);
-        const result = stored ?? (await checker.checkCalc(calcRef));
+        const live = async (): Promise<CheckResult | undefined> =>
+          (marker && checker.compareWithCalc(calcRef, marker.values)) ?? (await checker.checkCalc(calcRef));
+        const result = stored ?? (await live().then((r) => r && healthOf(r)));
+        const citation = result === undefined ? described : withHealth(result);
         if (calc === undefined) {
-          return { _tag: "Unavailable", citation: withHealth(result), reason: "notFound", message: `${calcRef} isn’t in the Dossier.` };
+          return { _tag: "Unavailable", citation, reason: "notFound", message: `${calcRef} isn’t in the Dossier.` };
         }
-        return { _tag: "Calc", citation: withHealth(result), calc };
+        return { _tag: "Calc", citation, calc };
       }
 
       const provider = fields.get("provider");
@@ -121,8 +151,8 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
           ...(url ? { url } : {}),
         };
       }
-      const figures = figure !== undefined ? [figure] : figuresIn(text, citationId);
-      const citation = withHealth(stored ?? (await checker.checkSource(fields, figures)));
+      const figures = opened.figure !== undefined ? [opened.figure] : gone ? [] : (marker?.figures ?? figuresIn(text, citationId));
+      const citation = withHealth(stored ?? healthOf(await checker.checkSource(fields, figures)));
       if (isDataset(fields)) {
         return {
           _tag: "Unavailable",
@@ -134,18 +164,18 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       }
 
       const doc = fields.get("doc")!;
-      const quote = fields.get("x_quote") ?? fields.get("quote");
+      const quote = quoteOf(fields);
       const locator = locatorOf(fields);
-      const there = await reader.read(provider, doc, locator);
-      if (!there.ok) {
+      const atLocator = await reader.read(provider, doc, locator);
+      if (!atLocator.ok) {
         return {
           _tag: "Unavailable",
           citation,
-          reason: there.reason === "not-found" ? "notFound" : "unreachable",
+          reason: atLocator.reason === "not-found" ? "notFound" : "unreachable",
           message:
-            there.reason === "not-found"
+            atLocator.reason === "not-found"
               ? `${provider} doesn’t know this document.`
-              : `Couldn’t reach ${provider}, and the Host keeps no copy of document text: ${there.message}`,
+              : `Couldn’t reach ${provider}, and the Host keeps no copy of document text: ${atLocator.message}`,
         };
       }
 
@@ -176,21 +206,28 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       };
 
       // With no locator the reader returns the whole document: show the page with the figure, or the opening.
-      let pages = paired(there.text, there.translation?.text);
+      let pages = paired(atLocator.text, atLocator.translation?.text);
       if (locator === undefined) {
         const hit = pages.find((p) => p.highlights.length > 0);
         pages = hit !== undefined ? [hit] : [{ ...pages[0]!, text: pages[0]!.text.slice(0, OPENING_CHARS), highlights: [] }];
       }
 
+      // Where the check found the figure: the passage Use this spot would cite.
       let found: DocumentPage | undefined;
-      const suggested = citation.health?.suggestedPage;
-      if (citation.health?.state === "toCheck" && suggested !== undefined) {
-        const elsewhere = await reader.read(provider, doc, { page: suggested });
+      const spot = citation.health?.state === "toCheck" ? citation.health.found : undefined;
+      const spotLocator: Record<string, number> | undefined =
+        spot?.page !== undefined
+          ? { page: spot.page }
+          : spot?.charStart !== undefined && spot.charEnd !== undefined
+            ? { char_start: spot.charStart, char_end: spot.charEnd }
+            : undefined;
+      if (spotLocator !== undefined) {
+        const elsewhere = await reader.read(provider, doc, spotLocator);
         if (elsewhere.ok) found = paired(elsewhere.text, elsewhere.translation?.text)[0];
-        if (found !== undefined && found.page === undefined) found = { ...found, page: suggested };
+        if (found !== undefined && found.page === undefined && spot?.page !== undefined) found = { ...found, page: spot.page };
       }
 
-      const meta = there.document;
+      const meta = atLocator.document;
       return {
         _tag: "Document",
         citation,
@@ -200,9 +237,9 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
         where: describeLocator(locator),
         ...(meta?.url ?? url ? { url: meta?.url ?? url } : {}),
         ...(meta?.language ? { language: meta.language } : {}),
-        ...(there.origin ? { origin: there.origin } : {}),
-        ...(there.translation?.origin ? { translationOrigin: there.translation.origin } : {}),
-        ...(there.asOf ?? fields.get("as_of") ? { asOf: there.asOf ?? fields.get("as_of") } : {}),
+        ...(atLocator.origin ? { origin: atLocator.origin } : {}),
+        ...(atLocator.translation?.origin ? { translationOrigin: atLocator.translation.origin } : {}),
+        ...(atLocator.asOf ?? fields.get("as_of") ? { asOf: atLocator.asOf ?? fields.get("as_of") } : {}),
         pages,
         ...(found ? { found } : {}),
       };
@@ -225,8 +262,8 @@ const calcView = (store: Store, dossierId: string, path: string, rowId: string):
     if (input === undefined) return undefined;
     const [, label = id, value = "", unit, period, source = ""] = input.cells;
     if (input.kind === "calc") {
-      const [, what = id, formula = "", result = "", calcUnit] = input.cells;
-      return { id, kind: "calc", label: what, value: result, ...optional("unit", calcUnit), formula, sources: [], assumption: false };
+      const [, calcLabel = id, formula = "", result = "", calcUnit] = input.cells;
+      return { id, kind: "calc", label: calcLabel, value: result, ...optional("unit", calcUnit), formula, sources: [], assumption: false };
     }
     return {
       id,

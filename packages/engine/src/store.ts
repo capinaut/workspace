@@ -71,8 +71,10 @@ export interface FileReview {
   readonly version: string;
   readonly author: NoteAuthor;
   readonly at: string;
-  /** The citations that were flagged when it was marked reviewed. */
+  /** What was flagged when it was marked reviewed: markers by key (`Marker.key`) when `byMarker`, else footnotes. */
   readonly flagged: ReadonlyArray<string>;
+  /** False for a mark from before markers were judged one by one, whose `flagged` lists footnotes. */
+  readonly byMarker: boolean;
   /** The file's heads the analyst saw when marking. */
   readonly seen: ReadonlyArray<string>;
   /** A change by someone other than the analyst that the version they saw doesn't have: a session's, or one on disk. */
@@ -132,7 +134,14 @@ export interface Store {
    */
   readonly markReview: (
     dossierId: string, path: string, seen: ReadonlyArray<string>, change: TextChange, author: NoteAuthor,
-    options: { readonly review: NoteStatus; readonly flagged?: ReadonlyArray<string>; readonly at?: Date; readonly requestId?: string },
+    options: {
+      readonly review: NoteStatus;
+      readonly flagged?: ReadonlyArray<string>;
+      /** `flagged` lists markers by key, not footnotes. */
+      readonly byMarker?: boolean;
+      readonly at?: Date;
+      readonly requestId?: string;
+    },
   ) => ReadonlyArray<string>;
   /** The analyst's last review mark; undefined when the file has none. */
   readonly fileReview: (dossierId: string, path: string) => FileReview | undefined;
@@ -469,7 +478,7 @@ export const openStore = async (dataDir: string): Promise<Store> => {
         d.removed = false;
         Automerge.updateText(d, ["text"], text);
       }, author, at, { restored, requestId }),
-    markReview: (dossierId, path, seen, change, author, { review, flagged, at, requestId }) => {
+    markReview: (dossierId, path, seen, change, author, { review, flagged, byMarker, at, requestId }) => {
       const handle = fileHandles.get(fileKey(dossierId, path));
       if (!handle) throw new Error(`No file ${dossierId}/${path}`);
       if (requestId) {
@@ -491,7 +500,7 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       handle.change((d) => {
         Automerge.splice(d, ["text"], change.from, change.to - change.from, change.insert);
         d.reviewMarks = (d.reviewMarks ?? 0) + 1;
-      }, changeOptions(author, at, { review, flagged, seen, requestId }));
+      }, changeOptions(author, at, { review, flagged, byMarker, seen, requestId }));
       return Automerge.getHeads(handle.doc());
     },
     fileReview: (dossierId, path) => {
@@ -515,6 +524,7 @@ export const openStore = async (dataDir: string): Promise<Store> => {
           author: message.author,
           at: new Date(change.time * 1000).toISOString(),
           flagged: message.flagged ?? [],
+          byMarker: message.byMarker === true,
           seen,
           changedSince: later.some((c) => c.message !== null && readChangeMessage(c.message).author._tag !== "Analyst"),
         };

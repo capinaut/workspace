@@ -2,18 +2,24 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
-  citationsInOrder,
   flaggedInOrder,
+  healthLabel,
   healthLine,
+  healthText,
   marginMark,
+  marksInOrder,
+  openedHealth,
+  openedIndex,
   parseViewerQuery,
   passageChange,
   passageOf,
   plainWords,
   removalsBetween,
   sourceLabel,
+  stepFrom,
   viewerQuery,
   visibleChanges,
+  type MarkInText,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
 import type {
@@ -168,16 +174,23 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
     [pickVersion, openVersion, note.latestVersion],
   );
 
-  const order = useMemo(() => citationsInOrder(note.citations), [note.citations]);
+  // Each marker is opened, stepped through and flagged on its own.
+  const order = useMemo(() => marksInOrder(note.text, note.citations), [note.text, note.citations]);
   const current = target === undefined ? undefined : (target.from ?? (target.path === note.path ? target.citationId : undefined));
-  const index = current === undefined ? -1 : order.findIndex((c) => c.id === current);
+  // The opened marker by its key, which edits elsewhere in the note (⇧R's status line, a session's write) don't change.
+  const currentKey = target !== undefined && target.from === undefined && target.path === note.path ? target.marker : undefined;
+  const index = current === undefined ? -1 : openedIndex(order, current, currentKey);
+  const currentMark = order[index];
+  const openMarker = useCallback(
+    (mark: MarkInText) => open({ path: note.path, citationId: mark.citation.id, ...(mark.key !== undefined ? { marker: mark.key } : {}) }),
+    [open, note.path],
+  );
   const step = useCallback(
     (delta: 1 | -1) => {
       if (order.length === 0) return;
-      const next = index < 0 ? (delta > 0 ? 0 : order.length - 1) : (index + delta + order.length) % order.length;
-      open({ path: note.path, citationId: order[next]!.id });
+      openMarker(order[stepFrom(order.length, index, delta)]!);
     },
-    [order, index, open, note.path],
+    [order, index, openMarker],
   );
   const stepNext = useCallback(() => step(1), [step]);
   const stepBack = useCallback(() => step(-1), [step]);
@@ -191,21 +204,21 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   const reviewedHere = past && note.review?.changedSince === true && versionId === note.review.version;
   const review = useMarkReview(note, { active: !past || reviewedHere, onMarked: past ? close : undefined });
 
-  // Review flagged (⇧C): each press opens the next flagged citation.
-  const flagged = useMemo(() => flaggedInOrder(note.citations), [note.citations]);
+  // Review flagged (⇧C): each press opens the next flagged marker.
+  const flagged = useMemo(() => flaggedInOrder(order), [order]);
   const reviewNext = useCallback(() => {
     if (flagged.length === 0 || past) return;
-    const at = flagged.findIndex((c) => c.id === current);
-    open({ path: note.path, citationId: flagged[(at + 1) % flagged.length]!.id });
-  }, [flagged, current, open, note.path, past]);
+    openMarker(flagged.find((m) => currentMark !== undefined && m.at > currentMark.at) ?? flagged[0]!);
+  }, [flagged, currentMark, openMarker, past]);
   useShiftKey("c", reviewNext);
 
   // The paragraph the open citation is in stays tinted; it flashes when the viewer closes.
-  const previous = useRef<string | undefined>(undefined);
+  const previous = useRef<{ id: string; ordinal: number } | undefined>(undefined);
   useEffect(() => {
     for (const element of document.querySelectorAll(".note-block-active")) element.classList.remove("note-block-active");
-    const id = current ?? previous.current;
-    const mark = id === undefined ? null : document.querySelector<HTMLElement>(`.note-body [data-cite="${CSS.escape(id)}"]`);
+    const opened = current === undefined ? previous.current : { id: current, ordinal: currentMark?.ordinal ?? 0 };
+    const mark =
+      opened === undefined ? undefined : document.querySelectorAll<HTMLElement>(`.note-body [data-cite="${CSS.escape(opened.id)}"]`)[opened.ordinal];
     const block = mark?.closest<HTMLElement>(".note-body li, .note-body tr, .note-body > *");
     if (current !== undefined) {
       block?.classList.add("note-block-active");
@@ -216,8 +229,8 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
       void block.offsetWidth;
       block.classList.add("note-block-flash");
     }
-    previous.current = current;
-  }, [current, note]);
+    previous.current = opened;
+  }, [current, currentMark, note]);
 
   // The divider: the viewer's width, and the document page when the note would get too narrow.
   const container = useRef<HTMLDivElement>(null);
@@ -280,12 +293,14 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
         if (record["data-footnote-ref"] !== undefined || record["dataFootnoteRef"] !== undefined) {
           const id = decodeURIComponent((href ?? "").replace(/^#user-content-fn-/, "")).toLowerCase();
           const citation = citations.get(id);
+          const ordinal = referenceOrdinal(String(record["id"] ?? ""), id);
+          const mark = order.find((m) => m.citation === citation && m.ordinal === ordinal);
           return (
             <CitationMark
-              citation={citation}
+              citation={citation && mark?.health ? { ...citation, health: mark.health } : citation}
               label={String(children)}
-              active={citation !== undefined && current === citation.id}
-              onShow={() => citation && open({ path: note.path, citationId: citation.id })}
+              active={mark !== undefined && mark === currentMark}
+              onShow={() => (mark ? openMarker(mark) : citation && open({ path: note.path, citationId: citation.id }))}
             />
           );
         }
@@ -300,7 +315,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
       section: ({ node: _node, children, ...props }) =>
         (props as Record<string, unknown>)["data-footnotes"] !== undefined ? null : <section>{children}</section>,
     }),
-    [citations, current, open, note.path],
+    [citations, order, currentMark, open, openMarker, note.path],
   );
 
   const rehypePlugins = useMemo(
@@ -371,7 +386,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               dossierId={note.dossierId}
               notePath={note.path}
               target={target}
-              noteCitation={target.path === note.path ? note.citations.find((c) => c.id === target.citationId) : undefined}
+              noteCitation={target.path === note.path ? openedCitation(note.citations, order, target) : undefined}
               position={index >= 0 ? { index, total: order.length } : undefined}
               mode={mode}
               onBeside={tooNarrow ? undefined : beside}
@@ -379,7 +394,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               onOpen={open}
               onStep={step}
               onClose={close}
-              passage={current === undefined ? undefined : passageOf(body, current)}
+              passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
             />
           </div>
         </>
@@ -615,6 +630,21 @@ function HealthStrip({ counts, text, onReview }: { counts: HealthCounts; text: s
   );
 }
 
+/** Which reference to footnote `id` a rendered mark is, from 0: the n-th is `user-content-fnref-<id>-<n>`, the first unsuffixed. */
+const referenceOrdinal = (elementId: string, id: string) => {
+  const suffix = /-(\d+)$/.exec(elementId.slice(`user-content-fnref-${id}`.length));
+  return suffix ? Number(suffix[1]) - 1 : 0;
+};
+
+/** The note's citation the viewer opened, with the health it shows (`openedHealth`). */
+const openedCitation = (citations: ReadonlyArray<Citation>, order: ReadonlyArray<MarkInText>, target: ViewerTarget): Citation | undefined => {
+  const citation = citations.find((c) => c.id === target.citationId);
+  if (citation === undefined) return undefined;
+  const { health: _health, ...rest } = citation;
+  const health = openedHealth(order, citation, target.marker);
+  return health === undefined ? rest : { ...rest, health };
+};
+
 function CitationMark({
   citation,
   label,
@@ -682,24 +712,14 @@ function Sources({
   );
 }
 
-const stateLabel: Record<CitationHealth["state"], string> = {
-  checking: "checking…",
-  verified: `${healthTokens.verified.symbol} verified`,
-  toCheck: `${healthTokens.toCheck.symbol} not at this locator`,
-  broken: `${healthTokens.broken.symbol} not found`,
-  couldntCheck: "couldn’t check",
-};
-
-const healthText = (health: CitationHealth) => [stateLabel[health.state], health.detail].filter(Boolean).join(": ");
-
 function HealthNote({ health }: { health: CitationHealth }) {
   const color =
     health.state === "toCheck" ? "text-to-check" : health.state === "broken" ? "text-broken" : "text-muted";
   return (
     <span className={`mt-0.5 block text-[11.5px] ${color}`}>
-      {stateLabel[health.state]}
+      {healthLabel(health)}
       {health.detail && health.state !== "verified" && <span className="text-muted"> · {health.detail}</span>}
-      {health.suggestedPage !== undefined && <span className="text-to-check"> → p. {health.suggestedPage}</span>}
+      {health.found?.page !== undefined && <span className="text-to-check"> → p. {health.found.page}</span>}
     </span>
   );
 }

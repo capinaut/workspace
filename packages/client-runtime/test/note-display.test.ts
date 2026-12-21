@@ -1,7 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
-import { flaggedInOrder, healthLine, marginMark, nextReviewStatus, reviewLine, sourceLabel } from "../src/note-display.ts";
+import {
+  foundDivider,
+  healthHeading,
+  healthLabel,
+  healthLine,
+  healthText,
+  marginMark,
+  nextReviewStatus,
+  passageLabel,
+  reviewLine,
+  sourceLabel,
+} from "../src/note-display.ts";
 
 const agent = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" } as const;
 const analyst = { _tag: "Analyst", device: "laptop" } as const;
@@ -44,6 +55,27 @@ test("a source block reads as a short label", () => {
   assert.deepEqual(sourceLabel({ ...citation("x", {}, "other"), text: "see the AGM minutes" }), { title: "see the AGM minutes" });
 });
 
+test("a source's label shows its v0 quote, x_quote, and still reads a legacy quote", () => {
+  assert.deepEqual(
+    sourceLabel(citation("s1", { provider: "ceewire", doc: "d1", title: "Annual report 2025", page: "12", x_quote: "Net revenue rose 8%" })),
+    { title: "Annual report 2025", detail: "p. 12 · “Net revenue rose 8%”" },
+  );
+  assert.equal(sourceLabel(citation("s2", { provider: "ceewire", doc: "d1", x_quote: "new", quote: "old" })).detail, "“new”");
+});
+
+test("a source's label reads where it points from the v0 locator keys", () => {
+  const detail = (fields: Record<string, string>) => sourceLabel(citation("s1", { provider: "ceewire", doc: "d1", ...fields })).detail;
+  assert.equal(detail({ page: "4", page_end: "5" }), "pp. 4–5");
+  // As real notes write it: free text after the page, and a range in it.
+  assert.equal(detail({ page: "4-5 (consolidated statement of financial position)" }), "pp. 4–5");
+  assert.equal(detail({ section: "Risk factors", period: "FY2025" }), "section “Risk factors” · FY2025");
+  assert.equal(detail({ table: "Segment revenue" }), "table “Segment revenue”");
+  // No page, or only a chunk id, says nothing about where; `locator` isn't a v0 key.
+  assert.equal(detail({ page: "n/a" }), undefined);
+  assert.equal(detail({ page: "n/a (chunk 1b96c0de-0000-4000-8000-000000000000)" }), undefined);
+  assert.equal(detail({ locator: "p. 3" }), undefined);
+});
+
 const counts = (c: Partial<Record<"verified" | "toCheck" | "broken" | "couldntCheck" | "checking", number>>) => ({
   verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0, ...c,
 });
@@ -55,18 +87,6 @@ test("the health line is quiet when nothing is flagged, and says what is when so
   assert.deepEqual(healthLine(counts({ verified: 4, checking: 3 })), { flagged: false, text: "4 of 7 citations verified · checking 3" });
   assert.deepEqual(healthLine(counts({ verified: 4, toCheck: 1, broken: 2 })), { flagged: true, text: "1 to check · 2 broken" });
   assert.deepEqual(healthLine(counts({})), { flagged: false, text: "No citations to check" });
-});
-
-test("Review flagged steps through flagged citations in reading order", () => {
-  const c = (id: string, number: number, state?: "verified" | "toCheck" | "broken") => ({
-    ...citation(id, { provider: "x" }),
-    number,
-    ...(state ? { health: { state } } : {}),
-  });
-  assert.deepEqual(
-    flaggedInOrder([c("s1", 3, "broken"), c("s2", 1, "toCheck"), c("s3", 2, "verified"), c("n1", 4)]).map((x) => x.id),
-    ["s2", "s1"],
-  );
 });
 
 test("the review line: draft, reviewed by someone else, reviewed by you and changed since", () => {
@@ -87,4 +107,24 @@ test("⇧R marks a draft or a note that changed since reviewed, and sets any oth
   assert.equal(nextReviewStatus({ status: "reviewed", review: { ...review, changedSince: true } }), "reviewed");
   assert.equal(nextReviewStatus({ status: "reviewed", review }), "draft");
   assert.equal(nextReviewStatus({ status: "reviewed" }), "draft");
+});
+
+test("a citation's state is worded once for every Client: the mark, the sources, the viewer's pill and banner", () => {
+  const mismatch = { state: "broken", detail: "Doesn’t match", mismatch: { figure: "36,000", result: "34,784", unit: "EUR k" } } as const;
+  assert.equal(healthLabel({ state: "toCheck" }), "? not at this locator");
+  assert.equal(healthLabel(mismatch), "✗ doesn’t match its calc");
+  assert.equal(healthText({ state: "broken", detail: "33,784 not found in the document." }), "✗ not found: 33,784 not found in the document.");
+  assert.equal(healthHeading(mismatch), "✗ Doesn’t match its calc: the note says 36,000, the calc 34,784 EUR k.");
+  assert.equal(healthHeading({ state: "toCheck", found: { page: 152 } }), "? Not at the cited spot. Found on p. 152.");
+  assert.equal(healthHeading({ state: "toCheck", found: { charStart: 1, charEnd: 9 } }), "? Not at the cited spot. Found elsewhere in the document.");
+  assert.equal(healthHeading({ state: "couldntCheck" }), "Couldn’t check.");
+});
+
+test("the viewer says where it found a figure: on a page, or for a character range, elsewhere in the document, with that passage", () => {
+  assert.equal(foundDivider({ page: 152 }), "found on p. 152");
+  assert.equal(foundDivider({}), "found elsewhere in the document");
+  assert.equal(passageLabel({ page: 107 }, "cited"), "p. 107");
+  assert.equal(passageLabel({}, "cited"), "the cited text");
+  assert.equal(passageLabel({ page: 152 }, "found"), "p. 152");
+  assert.equal(passageLabel({}, "found"), "the passage where it was found");
 });

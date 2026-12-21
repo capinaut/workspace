@@ -74,7 +74,11 @@ export const CitationView = Schema.Union([
     asOf: Schema.optional(Schema.String),
     /** The text at the cited spot. */
     pages: Schema.Array(DocumentPage),
-    /** For a citation not at its locator: the page the figure was found on. */
+    /**
+     * For a citation not at its locator: the found spot (`CitationHealth.found`,
+     * a page or a character range) read from the provider, with the figure or
+     * quote to highlight.
+     */
     found: Schema.optional(DocumentPage),
   }),
   Schema.TaggedStruct("Calc", { citation: Citation, calc: CalcView }),
@@ -110,4 +114,10 @@ export const ReadCitationPayload = Schema.Struct({
    * so a calc input passes its value; otherwise the figures next to the mark.
    */
   figure: Schema.optional(Schema.String),
+  /**
+   * The marker opened, by its key (`MarkerHealth.key`), which edits elsewhere
+   * in the file don't change. The view then carries that marker's own health,
+   * figures and found spot; without it, the footnote's as a whole.
+   */
+  marker: Schema.optional(Schema.String),
 });

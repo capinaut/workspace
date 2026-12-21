@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation } from "@capinaut/contracts";
-import { citationsInOrder, documentBlocks, highlightRuns, originLabel, parseViewerQuery, passageOf, viewerQuery } from "../src/document-display.ts";
+import { documentBlocks, flaggedInOrder, highlightRuns, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
 
 const note = "notes/2026-12-08-debt.md";
 
 test("each opened citation has its own URL, and a URL opens it again", () => {
   const cases = [
     { path: note, citationId: "s3" },
+    { path: note, citationId: "s3", marker: "s3#9f2c4e1a7b3d5c60.1" },
     { path: "calcs/2026-12-08-debt.md", citationId: "s1", figure: "33,784", from: "c1" },
     { path: "calcs/2026-12-08-debt.md", citationId: "#c2", from: "c1" },
   ];
@@ -17,9 +18,48 @@ test("each opened citation has its own URL, and a URL opens it again", () => {
   assert.equal(parseViewerQuery("", note), undefined);
 });
 
-test("J/K and n of N step through the note's marks in reading order", () => {
-  const c = (id: string, number: number): Citation => ({ id, number, kind: "provider", fields: {}, text: "" });
-  assert.deepEqual(citationsInOrder([c("s2", 2), c("s9", 0), c("s1", 1)]).map((x) => x.id), ["s1", "s2"]);
+const text = [
+  "---",
+  "title: Debt",
+  "---",
+  "Loans were 33,784.[^s1] Floating 33,142.[^s2] Leases 1,000.[^s1] My view.[^a1]",
+  "",
+  "[^s1]: provider=ceewire; doc=d1; page=107",
+  "[^s2]: provider=ceewire; doc=d1; page=107",
+  "[^a1]: analyst=Niki",
+  "",
+].join("\n");
+const at = (mark: string, n = 0) => {
+  let i = text.indexOf(mark);
+  for (let k = 0; k < n; k++) i = text.indexOf(mark, i + 1);
+  return i;
+};
+const health = (state: "verified" | "toCheck" | "broken") => ({ state });
+const citations: Array<Citation> = [
+  { id: "s1", number: 1, kind: "provider", fields: {}, text: "", health: health("toCheck"),
+    markers: [{ at: at("[^s1]"), key: "s1#a", health: health("verified") }, { at: at("[^s1]", 1), key: "s1#b", health: health("toCheck") }] },
+  { id: "s2", number: 2, kind: "provider", fields: {}, text: "", health: health("broken"), markers: [{ at: at("[^s2]"), key: "s2#a", health: health("broken") }] },
+  { id: "a1", number: 3, kind: "analyst", fields: {}, text: "" },
+  { id: "s9", number: 0, kind: "provider", fields: {}, text: "" },
+];
+
+test("J/K and n of N step through the note's markers in reading order, each with its own health", () => {
+  assert.deepEqual(
+    marksInOrder(text, citations).map((m) => [m.citation.id, m.at, m.ordinal, m.key, m.health?.state]),
+    [
+      ["s1", at("[^s1]"), 0, "s1#a", "verified"],
+      ["s2", at("[^s2]"), 0, "s2#a", "broken"],
+      ["s1", at("[^s1]", 1), 1, "s1#b", "toCheck"],
+      ["a1", at("[^a1]"), 0, undefined, undefined],
+    ],
+  );
+});
+
+test("Review flagged steps through flagged markers in reading order, not whole footnotes", () => {
+  assert.deepEqual(
+    flaggedInOrder(marksInOrder(text, citations)).map((m) => [m.citation.id, m.ordinal]),
+    [["s2", 0], ["s1", 1]],
+  );
 });
 
 test("provider text becomes lines and tables; blank lines and the provider's page headings go", () => {
@@ -72,4 +112,93 @@ test("what the note says is the paragraph, item or row with the mark, as plain t
   assert.equal(passageOf(body, "s3"), "Loans were 33,784.");
   assert.equal(passageOf(body, "s4"), "Bank loans · 33,784 · 42,604");
   assert.equal(passageOf(body, "s9"), undefined);
+  assert.equal(passageOf("Loans 33,784.[^s1]\n\nLeases 1,000.[^s1]\n", "s1", 1), "Leases 1,000.", "the n-th marker's passage");
+});
+
+test("a [^id] in a code span or block isn't a marker, as the note's renderer doesn't make it a reference", () => {
+  const code = [
+    "Write `[^s1]` after the figure.",
+    "",
+    "```",
+    "Loans 1.[^s1]",
+    "```",
+    "",
+    "Loans were 33,784.[^s1] Leases 1,000.[^s1]",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=107",
+  ].join("\n");
+  const s1: Citation = { id: "s1", number: 1, kind: "provider", fields: {}, text: "" };
+  const first = code.indexOf("[^s1] Leases");
+  const second = code.indexOf("[^s1]", first + 1);
+  assert.deepEqual(marksInOrder(code, [s1]).map((m) => [m.at, m.ordinal]), [[first, 0], [second, 1]]);
+  assert.equal(passageOf(code, "s1", 1), "Loans were 33,784. Leases 1,000.");
+});
+
+test("J steps through every mark, a repeated citation of the analyst's note too, and each opens itself", () => {
+  const text = "A.[^n1] B 100.[^s1] C.[^n1] D 20.[^s2]\n\n[^n1]: note=notes/other.md\n[^s1]: provider=ceewire; doc=d1\n[^s2]: provider=ceewire; doc=d1\n";
+  const nth = (mark: string, n = 0) => {
+    let i = text.indexOf(mark);
+    for (let k = 0; k < n; k++) i = text.indexOf(mark, i + 1);
+    return i;
+  };
+  // As the Host sends them: every mark keyed, only counted ones with health.
+  const citations: Array<Citation> = [
+    { id: "n1", number: 1, kind: "note", fields: {}, text: "", markers: [{ at: nth("[^n1]"), key: "n1#a" }, { at: nth("[^n1]", 1), key: "n1#b" }] },
+    { id: "s1", number: 2, kind: "provider", fields: {}, text: "", health: health("verified"), markers: [{ at: nth("[^s1]"), key: "s1#a", health: health("verified") }] },
+    { id: "s2", number: 3, kind: "provider", fields: {}, text: "", health: health("verified"), markers: [{ at: nth("[^s2]"), key: "s2#a", health: health("verified") }] },
+  ];
+  const order = marksInOrder(text, citations);
+  const visited: Array<string> = [];
+  let index = -1;
+  for (let press = 0; press < 5; press++) {
+    const mark = order[stepFrom(order.length, index, 1)]!;
+    // The viewer opens the mark by its footnote and key; the note finds it in its order again.
+    index = openedIndex(order, mark.citation.id, mark.key);
+    visited.push(`${mark.citation.id}@${order[index]!.at}`);
+  }
+  assert.deepEqual(visited, [`n1@${nth("[^n1]")}`, `s1@${nth("[^s1]")}`, `n1@${nth("[^n1]", 1)}`, `s2@${nth("[^s2]")}`, `n1@${nth("[^n1]")}`]);
+  // K goes back, wrapping.
+  assert.equal(stepFrom(order.length, 0, -1), 3);
+  assert.equal(stepFrom(order.length, -1, -1), 3);
+});
+
+test("the viewer shows the opened mark's own health; a key no mark has now is checking; no key, the footnote's own", () => {
+  // [^s1]: its first mark broken, its second verified, which is open. Then the second's passage is edited:
+  // its key changes and, until the recheck, it is checking. The footnote keeps its worst from before.
+  const before = "Loans 1.[^s1] Leases 2.[^s1]\n\n[^s1]: provider=ceewire; doc=d1\n";
+  const after = "Loans 1.[^s1] Leases 3.[^s1]\n\n[^s1]: provider=ceewire; doc=d1\n";
+  type Own = { readonly state: "verified" | "toCheck" | "broken" | "checking" };
+  const s1 = (second: { key: string; health: Own }, first: Own = health("broken")): Citation => ({
+    id: "s1",
+    number: 1,
+    kind: "provider",
+    fields: {},
+    text: "",
+    health: health("broken"),
+    markers: [{ at: before.indexOf("[^s1]"), key: "s1#a", health: first }, { at: before.indexOf("[^s1]\n"), ...second }],
+  });
+  const opened = s1({ key: "s1#b", health: health("verified") });
+  assert.deepEqual(openedHealth(marksInOrder(before, [opened]), opened, "s1#b"), health("verified"));
+  const edited = s1({ key: "s1#c", health: { state: "checking" } });
+  assert.deepEqual(openedHealth(marksInOrder(after, [edited]), edited, "s1#b"), { state: "checking" });
+  // Opened from Sources, with no mark: the footnote's own, not its first mark's.
+  const sources = s1({ key: "s1#b", health: health("verified") }, health("toCheck"));
+  assert.deepEqual(openedHealth(marksInOrder(before, [sources]), sources, undefined), health("broken"));
+  // The analyst's note has no health, a stale key included.
+  const n1: Citation = { id: "n1", number: 1, kind: "note", fields: {}, text: "", markers: [{ at: 2, key: "n1#a" }] };
+  assert.equal(openedHealth(marksInOrder("A.[^n1]\n\n[^n1]: note=notes/o.md\n", [n1]), n1, "n1#gone"), undefined);
+});
+
+test("a single-marker footnote opened by its mark reads its view again once its passage is edited", () => {
+  // The viewer keeps reads by the opened health (Viewer.tsx's stamp): before the recheck, the footnote's
+  // health is still its verified one from before the edit, so a stale key showing it would serve the old view.
+  const text = "Loans 1.[^s1]\n\n[^s1]: provider=ceewire; doc=d1\n";
+  const checked = { state: "verified" as const, checkedAt: "2026-12-20T10:00:00Z" };
+  const s1 = (key: string, own: { state: "verified" | "checking"; checkedAt?: string }): Citation => ({
+    id: "s1", number: 1, kind: "provider", fields: {}, text: "", health: checked, markers: [{ at: text.indexOf("[^s1]"), key, health: own }],
+  });
+  const before = s1("s1#a", checked);
+  const during = s1("s1#b", { state: "checking" });
+  assert.deepEqual(openedHealth(marksInOrder(text, [before]), before, "s1#a"), checked);
+  assert.deepEqual(openedHealth(marksInOrder(text, [during]), during, "s1#a"), { state: "checking" });
 });

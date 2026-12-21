@@ -47,7 +47,8 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
         if (wait > 0) await sleep(wait);
         return await task();
       } catch (error) {
-        if (!(error instanceof ProvidersError) || error.code !== "rate_limited" || attempt >= maxRetries) throw error;
+        // A per-minute limit is waited out; a longer one (a month's budget used up) is "unreachable" now.
+        if (!(error instanceof ProvidersError) || error.code !== "rate_limited" || attempt >= maxRetries || (error.retryAfterSeconds ?? 20) > 300) throw error;
         pausedUntil = Math.max(pausedUntil, now() + (error.retryAfterSeconds ?? 20) * 1000);
       } finally {
         running--;
@@ -77,7 +78,8 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
           urgent,
         );
         if (call === 0) first = { ...(page.document ? { document: page.document } : {}), ...(page.origin ? { origin: page.origin } : {}), ...(page.asOf ? { asOf: page.asOf } : {}) };
-        text += `${page.text}\n`;
+        // Parts join as they are: offsets in the text are the document's (a found spot's char_start).
+        text += page.text;
         cursor = page.nextCursor;
         if (cursor === undefined) break;
       }

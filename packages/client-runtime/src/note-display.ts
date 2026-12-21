@@ -1,4 +1,6 @@
-import type { AuthorshipRange, Citation, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
+import { describeLocator, locatorOf, quoteOf } from "@capinaut/contracts";
+import type { AuthorshipRange, Citation, CitationHealth, DocumentPage, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
+import { health as healthTokens } from "@capinaut/tokens";
 
 // How a note reads: margin marks from the change record, and short labels
 // for its source blocks. Pure, so every Client shows the same.
@@ -42,12 +44,17 @@ export interface SourceLabel {
   readonly detail?: string;
 }
 
-/** `Q3 2026 interim report` / `p. 4 · “Revenue”`, from a footnote's source block. */
+/** `Q3 2026 interim report` / `p. 4 · “Revenue”`, from a footnote's source block, read as the check and the viewer read it. */
 export const sourceLabel = (citation: Citation): SourceLabel => {
   const f = citation.fields;
   switch (citation.kind) {
     case "provider": {
-      const parts = [f["page"] && f["page"] !== "n/a" ? `p. ${f["page"]}` : f["locator"], f["period"], f["quote"] ? `“${f["quote"]}”` : undefined];
+      const fields = new Map(Object.entries(f));
+      const locator = locatorOf(fields);
+      // Only a page, table or section says where in a margin; a chunk id doesn't.
+      const where = locator?.["page"] ?? locator?.["table"] ?? locator?.["section"];
+      const quote = quoteOf(fields);
+      const parts = [where !== undefined ? describeLocator(locator) : undefined, f["period"], quote ? `“${quote}”` : undefined];
       const detail = parts.filter((p): p is string => p !== undefined && p !== "").join(" · ");
       return { title: f["title"] ?? f["doc"] ?? f["provider"]!, ...(detail ? { detail } : {}) };
     }
@@ -121,8 +128,39 @@ export const reviewLine = (note: Pick<NoteSummary, "status" | "review">, locale?
 export const nextReviewStatus = (note: Pick<NoteSummary, "status" | "review">): NoteStatus =>
   note.status === "draft" || note.review?.changedSince === true ? "reviewed" : "draft";
 
-/** The flagged citations in reading order, for Review flagged. */
-export const flaggedInOrder = (citations: ReadonlyArray<Citation>): ReadonlyArray<Citation> =>
-  citations
-    .filter((c) => c.health?.state === "toCheck" || c.health?.state === "broken")
-    .sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
+const stateLabels: Record<CitationHealth["state"], string> = {
+  checking: "checking…",
+  verified: `${healthTokens.verified.symbol} verified`,
+  toCheck: `${healthTokens.toCheck.symbol} not at this locator`,
+  broken: `${healthTokens.broken.symbol} not found`,
+  couldntCheck: "couldn’t check",
+};
+
+/** A citation's state as its mark, its source and the viewer's pill say it: "? not at this locator", "✗ doesn't match its calc". */
+export const healthLabel = (health: CitationHealth): string =>
+  health.mismatch !== undefined ? `${healthTokens.broken.symbol} doesn’t match its calc` : stateLabels[health.state];
+
+/** The state and what the check found: a mark's tooltip. */
+export const healthText = (health: CitationHealth): string => [healthLabel(health), health.detail].filter(Boolean).join(": ");
+
+/** The heading of the viewer's banner for a citation that isn't verified. */
+export const healthHeading = (health: CitationHealth): string => {
+  if (health.state === "toCheck") {
+    const found =
+      health.found?.page !== undefined ? ` Found on p. ${health.found.page}.` : health.found !== undefined ? " Found elsewhere in the document." : "";
+    return `${healthTokens.toCheck.symbol} Not at the cited spot.${found}`;
+  }
+  if (health.mismatch !== undefined) {
+    const { figure, result, unit } = health.mismatch;
+    return `${healthTokens.broken.symbol} Doesn’t match its calc: the note says ${figure}, the calc ${result}${unit ? ` ${unit}` : ""}.`;
+  }
+  return health.state === "broken" ? `${healthTokens.broken.symbol} Not found in the document.` : "Couldn’t check.";
+};
+
+/** The viewer's divider before the found spot (`CitationView.found`): its page, or, for a character range, no page to name. */
+export const foundDivider = (found: Pick<DocumentPage, "page">): string =>
+  found.page !== undefined ? `found on p. ${found.page}` : "found elsewhere in the document";
+
+/** The label over a passage the viewer shows: its page, or what the passage is, the cited text or where the figure was found. */
+export const passageLabel = (passage: Pick<DocumentPage, "page">, kind: "cited" | "found"): string =>
+  passage.page !== undefined ? `p. ${passage.page}` : kind === "found" ? "the passage where it was found" : "the cited text";
