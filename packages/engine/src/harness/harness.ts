@@ -36,6 +36,10 @@ export type HarnessEvent =
       readonly inputTokens: number;
       readonly outputTokens: number;
       readonly costUsd?: number;
+      /** True when inputTokens/outputTokens are cumulative across the whole harness session (including subagents and resumes). */
+      readonly cumulativeTokens?: boolean;
+      /** True when costUsd is cumulative across the whole harness session (including subagents and resumes). */
+      readonly cumulativeCost?: boolean;
     }
   | { readonly type: "exit"; readonly code: number | null; readonly stderr: string };
 
