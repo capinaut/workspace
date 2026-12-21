@@ -1,4 +1,4 @@
-import { calcRows, codeAt, footnoteDefinitions, restingOn, type AuthorshipRange, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
+import { calcRefOf, calcRows, codeAt, footnoteDefinitions, restingOn, type AuthorshipRange, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
 
 // What the document viewer needs that isn't drawing: the URL of an opened
 // citation, provider text as blocks, highlights, and labels.
@@ -38,7 +38,7 @@ export const parseViewerQuery = (search: string, notePath: string): ViewerTarget
   const params = new URLSearchParams(search);
   const c = params.get("c");
   if (c === null || c === "") return undefined;
-  const split = /^((?:notes|calcs)\/[^:]+\.md):(.+)$/.exec(c);
+  const split = /^((?:dossiers\/[^/:]+\/)?(?:notes|calcs)\/[^:]+\.md):(.+)$/.exec(c);
   const figure = params.get("f");
   const from = params.get("from");
   const marker = params.get("m");
@@ -175,7 +175,7 @@ const definitionSpans = (text: string) => new Map(footnoteDefinitions(text).map(
 
 /** A `calc=calcs/x.md#c5` source: the calc file and the row. */
 const calcSource = (citation: Citation) => {
-  const ref = /^(.+)#([^#]+)$/.exec(citation.kind === "calc" ? (citation.fields["calc"] ?? "") : "");
+  const ref = /^(.+)#([^#]+)$/.exec(citation.kind === "calc" ? (calcRefOf((key) => citation.fields[key]) ?? "") : "");
   return ref ? { path: ref[1]!, id: ref[2]! } : undefined;
 };
 

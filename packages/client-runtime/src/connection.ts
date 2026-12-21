@@ -9,6 +9,9 @@ import { Socket } from "effect/socket";
 import {
   type AddCitationRefused,
   type AddCitationResult,
+  type AnalystNotesView,
+  type CreateAnalystNotePayload,
+  type CreateAnalystNoteResult,
   type CiteCandidates,
   type CiteCandidatesPayload,
   type CitationPick,
@@ -132,6 +135,19 @@ export interface HostConnection {
   readonly setPinned: (dossierId: string, pinned: boolean) => Promise<Result<void, DossierNotFound | Disconnected>>;
   readonly watchSidebar: () => Watch<SidebarView, never>;
   readonly watchDossier: (dossierId: string) => Watch<DossierView, DossierNotFound>;
+  /** The Library's Notes: every Analyst note, newest first, and those deleted. */
+  readonly watchAnalystNotes: () => Watch<AnalystNotesView, never>;
+  /** A new Analyst note about these companies (Dossier ids); with a passage, quoting and citing it. The Host names its file. */
+  readonly createAnalystNote: (
+    input: Omit<CreateAnalystNotePayload, "requestId">,
+  ) => Promise<Result<CreateAnalystNoteResult, DossierNotFound | AddCitationRefused | Disconnected>>;
+  /** Replaces the companies an Analyst note names. */
+  readonly setNoteCompanies: (
+    path: string,
+    companies: ReadonlyArray<string>,
+  ) => Promise<Result<void, DossierNotFound | NoteNotFound | NoteEditRefused | Disconnected>>;
+  /** Deletes an Analyst note; `restoreNote` puts it back. */
+  readonly deleteAnalystNote: (path: string) => Promise<Result<void, NoteNotFound | Disconnected>>;
   readonly sessionOptions: (dossierId: string) => Promise<Result<SessionOptions, DossierNotFound | Disconnected>>;
   readonly startSession: (input: {
     readonly dossierId: string;
@@ -162,7 +178,7 @@ export interface HostConnection {
   readonly setReview: (input: {
     readonly dossierId: string; readonly path: string; readonly base: NoteVersion; readonly status: NoteStatus;
   }) => Promise<Result<void, DossierNotFound | NoteNotFound | NoteEditRefused | Disconnected>>;
-  /** Puts a note deleted on disk back, with its last text. */
+  /** Puts a deleted note back, with its last text. */
   readonly restoreNote: (dossierId: string, path: string) => Promise<Result<void, DossierNotFound | NoteNotFound | Disconnected>>;
   /** A note or calc file in a Dossier, by its path in the Dossier's folder. */
   readonly watchNote: (dossierId: string, path: string) => Watch<NoteView, DossierNotFound | NoteNotFound>;
@@ -436,6 +452,12 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     watchSidebar: () => watch<SidebarView, never>("sidebar", (client, resume) => client["sidebar.watch"]({ resume })),
     watchDossier: (dossierId) =>
       watch<DossierView, DossierNotFound>(`dossier/${dossierId}`, (client, resume) => client["dossier.watch"]({ dossierId, resume })),
+    watchAnalystNotes: () => watch<AnalystNotesView, never>("analyst-notes", (client, resume) => client["analystNote.list"]({ resume })),
+    createAnalystNote: ({ companies, passage }) =>
+      command((client, payload) => client["analystNote.create"](payload), { companies: [...companies], ...(passage !== undefined ? { passage } : {}) }),
+    setNoteCompanies: (path, companies) =>
+      command((client, payload) => client["analystNote.setCompanies"](payload), { path, companies: [...companies] }),
+    deleteAnalystNote: (path) => command((client, payload) => client["analystNote.delete"](payload), { path }),
     sessionOptions: (dossierId) => read((client) => client["session.options"]({ dossierId })),
     startSession: (input) => command((client, payload) => client["session.start"](payload), { ...input }),
     answer: (sessionId, needId, answer) =>
