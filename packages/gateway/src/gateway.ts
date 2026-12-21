@@ -446,7 +446,11 @@ export class Gateway {
     return p.id;
   }
 
-  /** Applies configured response-size bounds (`limit` or `max_chars`) to routed upstream args. */
+  /**
+   * Applies configured response-size bounds (`limit` or `max_chars`) to routed upstream args.
+   * `get_prices` and `resolve` are intentionally excluded from `max_page_size`: multi-year price
+   * series should not fragment into 25-day pages, and `resolve` returns compact candidate matches.
+   */
   #boundedArgs(name: string, args: Json): Json {
     const limits = this.config.limits;
     if (!limits) return args;

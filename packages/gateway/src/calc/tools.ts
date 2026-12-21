@@ -198,10 +198,18 @@ export function calcTools(ledger: Ledger): WorkspaceTool[] {
       async handle(args: Json) {
         try {
           const out = await ledger.calcBatch(args as CalcBatchArgs);
-          const calcIds = (out.calcs as Array<{ id: string }>).map((c) => c.id);
+          const calcs = out.calcs as Array<{ id: string; result: { value: string; unit: string } }>;
+          const calcIds = calcs.map((c) => c.id);
           return {
             result: okResult(out),
-            extra: { dossier: out.dossier, file: out.file, count: calcIds.length, calc_ids: calcIds, recomputed: out.recomputed.length },
+            extra: {
+              dossier: out.dossier,
+              file: out.file,
+              count: calcIds.length,
+              calc_ids: calcIds,
+              calcs: calcs.map((c) => ({ id: c.id, exact: c.result.value, unit: c.result.unit })),
+              recomputed: out.recomputed.length,
+            },
             written: [...calcIds.map((id) => `${out.file}#${id}`), ...out.recomputed.map((c: { file: string; id: string }) => `${c.file}#${c.id}`)],
           };
         } catch (e) {

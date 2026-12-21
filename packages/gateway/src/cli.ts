@@ -42,7 +42,7 @@ async function main(): Promise<number> {
   }
   for (const flag of ["max-read-chars", "max-page-size"] as const) {
     const raw = values[flag];
-    if (raw !== undefined && !(/^\d+$/.test(raw) && Number(raw) >= 1)) {
+    if (raw !== undefined && !(/^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) && Number(raw) >= 1)) {
       console.error(`capinaut-gateway: --${flag} must be a positive integer`);
       return 2;
     }

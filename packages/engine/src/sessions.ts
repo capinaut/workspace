@@ -530,6 +530,20 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         add(record, { _tag: "Text", at: at(), text: event.text });
         break;
       case "before-tool":
+        if (event.tool !== undefined) {
+          const decision = decidePermission(
+            { tool: event.tool, input: event.input ?? {} },
+            { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER },
+          );
+          if (decision.kind === "deny") {
+            if (event.id !== undefined) {
+              state.denied.add(event.id);
+              state.notRun.add(event.id);
+            }
+            event.block(decision.message);
+            return;
+          }
+        }
         if (!flushBeforeTool(state, record.dossierId, event.id)) {
           // Not run, so it changed no file.
           if (event.id !== undefined) state.notRun.add(event.id);

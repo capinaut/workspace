@@ -10,8 +10,8 @@ import { createInterface } from "node:readline";
 
 type Step =
   | { text: string }
-  /** `hold`: ms the call still runs after writing its file. */
-  | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string }; hold?: number }
+  /** `hold`: ms the call still runs after writing its file. `noAskPermission`: skip can_use_tool (like Claude's built-in Agent). */
+  | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string }; hold?: number; noAskPermission?: boolean }
   | { question: { question: string; header?: string; options: Array<{ label: string }> } }
   | { questions: Array<{ question: string; header?: string; options: Array<{ label: string }>; multiSelect?: boolean }> }
   | { usage: number; resetsAt?: number }
@@ -148,16 +148,18 @@ const runSteps = async (steps: Step[]) => {
         toolResult(id, hookDenied, true);
         continue;
       }
-      const response = await askPermission(tool, input, id);
-      if (response["behavior"] !== "allow") {
-        toolResult(id, String(response["message"] ?? "denied"), true);
-        continue;
-      }
-      if (asks) {
-        const answers = (response["updatedInput"] as { answers?: Record<string, string> }).answers ?? {};
-        toolResult(id, JSON.stringify(answers), false);
-        assistant([{ type: "text", text: `Answer: ${Object.values(answers).join(", ")}` }]);
-        continue;
+      if (!(!asks && step.noAskPermission)) {
+        const response = await askPermission(tool, input, id);
+        if (response["behavior"] !== "allow") {
+          toolResult(id, String(response["message"] ?? "denied"), true);
+          continue;
+        }
+        if (asks) {
+          const answers = (response["updatedInput"] as { answers?: Record<string, string> }).answers ?? {};
+          toolResult(id, JSON.stringify(answers), false);
+          assistant([{ type: "text", text: `Answer: ${Object.values(answers).join(", ")}` }]);
+          continue;
+        }
       }
       if (step.writeFile) {
         const path = resolve(process.cwd(), step.writeFile.path);

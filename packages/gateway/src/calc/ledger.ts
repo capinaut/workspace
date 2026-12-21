@@ -514,16 +514,41 @@ export class Ledger {
           if (!src || typeof src !== "object" || Array.isArray(src)) {
             throw new LedgerError(`sources.${keyName} must be an object`);
           }
-          if (typeof (src as Json).ref === "string") {
+          if (Object.hasOwn(src, "ref") && (src as Json).ref !== undefined) {
             throw new LedgerError(`sources.${keyName} cannot itself use ref`);
           }
+        }
+      }
+
+      // Pre-validate item shapes and find which shared inputs are actually referenced
+      // so unused shared inputs never leave orphan rows in the Inputs table.
+      const usedShared = new Set<string>();
+      for (let i = 0; i < args.calcs.length; i++) {
+        const item = args.calcs[i];
+        if (!item || typeof item !== "object" || Array.isArray(item) || typeof item.formula !== "string" || item.formula.trim() === "") {
+          throw new LedgerError(`calc #${i + 1}: must be an object with a non-empty formula string`);
+        }
+        try {
+          const itemInputs = item.inputs ?? {};
+          for (const refName of references(parse(item.formula))) {
+            if (!Object.hasOwn(itemInputs, refName)) usedShared.add(refName);
+          }
+        } catch (e) {
+          throw prefixBatchError(i, item.name ?? item.id ?? item.what ?? item.formula, e);
         }
       }
 
       const before = this.evaluateAll(files);
       const sharedAlias = new Map<string, string>();
       const sharedInputsOut: Json[] = [];
-      this.#resolveInputs(files, file, fileName, args.inputs, before, sharedAlias, sharedInputsOut, { sources: args.sources });
+      const activeSharedInputs: Record<string, InputArg> = {};
+      for (const [name, raw] of Object.entries(args.inputs ?? {})) {
+        if (!NAME.test(name) || ROW_ID.test(name) || (FUNCTIONS as readonly string[]).includes(name)) {
+          throw new LedgerError(`input name "${name}" must be a plain name (not a row id like i3/c1, not a function name)`);
+        }
+        if (usedShared.has(name)) activeSharedInputs[name] = raw;
+      }
+      this.#resolveInputs(files, file, fileName, activeSharedInputs, before, sharedAlias, sharedInputsOut, { sources: args.sources });
 
       const batchCalcAliases = new Map<string, string>();
       const batchIds = new Set<string>();
@@ -542,7 +567,7 @@ export class Ledger {
               throw new LedgerError(`calc name "${item.name}" must be a plain name (not a row id like i3/c1, not a function name)`);
             }
             if (batchCalcAliases.has(item.name)) throw new LedgerError(`duplicate calc name "${item.name}" in batch`);
-            if (sharedAlias.has(item.name)) throw new LedgerError(`calc name "${item.name}" conflicts with a shared input name`);
+            if (args.inputs && Object.hasOwn(args.inputs, item.name)) throw new LedgerError(`calc name "${item.name}" conflicts with a shared input name`);
           }
           const existing = item.id ? file.row(item.id) : null;
           if (existing?.table === "inputs") throw new LedgerError(`${item.id} is an input row`);
@@ -550,6 +575,11 @@ export class Ledger {
           if (batchIds.has(id)) throw new LedgerError(`duplicate calc id "${id}" in batch`);
           const decimals = item.decimals ?? 2;
 
+          for (const localName of Object.keys(item.inputs ?? {})) {
+            if (batchCalcAliases.has(localName)) {
+              throw new LedgerError(`input "${localName}" conflicts with an earlier calc name in this batch`);
+            }
+          }
           const localAlias = new Map<string, string>([...sharedAlias, ...batchCalcAliases]);
           const inputsOut: Json[] = [];
           this.#resolveInputs(files, file, fileName, item.inputs, before, localAlias, inputsOut, {
@@ -586,7 +616,10 @@ export class Ledger {
           if (unit === undefined) {
             const probed = this.evaluateAll(files);
             const probe = probed.get(key(fileName, id));
-            if (probe && !probe.ok) throw new CalcError(probe.code as CalcError["code"], probe.error);
+            if (probe && !probe.ok) {
+              const code = (["invalid_formula", "unit_mismatch", "math", "unknown_name"].includes(probe.code) ? probe.code : "math") as CalcError["code"];
+              throw new CalcError(code, probe.error);
+            }
             if (probe?.ok) row.set("unit", defaultUnit(file, formula, probe.q, probed));
           }
 
@@ -640,17 +673,32 @@ export class Ledger {
 
   #resolveSource(name: string, input: InputArg, sources?: Record<string, Json>): InputArg {
     const src = input?.source;
-    if (!src || typeof src !== "object" || Array.isArray(src) || typeof (src as Json).ref !== "string") return input;
-    const { ref, ...overrides } = src as Record<string, unknown> & { ref: string };
-    const base = sources?.[ref];
-    if (!base || typeof base !== "object" || Array.isArray(base)) {
-      throw new LedgerError(`input ${name}: source.ref "${ref}" is not defined in sources`);
+    if (!src || typeof src !== "object" || Array.isArray(src) || !Object.hasOwn(src, "ref") || (src as Json).ref === undefined) return input;
+    const rawRef = (src as Record<string, unknown>).ref;
+    if (typeof rawRef !== "string" || rawRef === "") {
+      throw new LedgerError(`input ${name}: source.ref must be a non-empty string`);
     }
-    const merged: Record<string, unknown> = { ...base };
-    for (const [k, v] of Object.entries(overrides)) {
-      const prev = merged[k];
+    if (!sources || !Object.hasOwn(sources, rawRef)) {
+      throw new LedgerError(`input ${name}: source.ref "${rawRef}" is not defined in sources`);
+    }
+    const base = sources[rawRef];
+    if (!base || typeof base !== "object" || Array.isArray(base)) {
+      throw new LedgerError(`input ${name}: source.ref "${rawRef}" is not defined in sources`);
+    }
+    const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+    const copySafe = (obj: Record<string, unknown>): Record<string, unknown> => {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (!UNSAFE_KEYS.has(k)) out[k] = v;
+      }
+      return out;
+    };
+    const merged = copySafe(base as Record<string, unknown>);
+    for (const [k, v] of Object.entries(src as Record<string, unknown>)) {
+      if (k === "ref" || UNSAFE_KEYS.has(k)) continue;
+      const prev = Object.hasOwn(merged, k) ? merged[k] : undefined;
       if (v && typeof v === "object" && !Array.isArray(v) && prev && typeof prev === "object" && !Array.isArray(prev)) {
-        merged[k] = { ...prev, ...v };
+        merged[k] = { ...copySafe(prev as Record<string, unknown>), ...copySafe(v as Record<string, unknown>) };
       } else {
         merged[k] = v;
       }

@@ -79,7 +79,11 @@ if (values.help === true) {
     console.error(`Not an effort level: ${effort}. Choose one of: ${CLAUDE_EFFORT_LEVELS.join(", ")}`);
     process.exit(2);
   }
-  const claudeModel = values.model ?? DEFAULT_CLAUDE_MODEL;
+  if (values.model !== undefined && values.model.trim() === "") {
+    console.error("Not a model: --model cannot be empty");
+    process.exit(2);
+  }
+  const claudeModel = values.model?.trim() ?? DEFAULT_CLAUDE_MODEL;
   const claudeEffort = (effort as ClaudeEffort | undefined) ?? DEFAULT_CLAUDE_EFFORT;
   const gatewayConfigPath = values["gateway-config"];
   let gateway: ReturnType<typeof readGatewaySetUp>;

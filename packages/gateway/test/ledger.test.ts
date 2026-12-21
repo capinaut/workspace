@@ -548,11 +548,17 @@ describe("calc_batch", () => {
     assert.ok(text.includes('page=41; table="Income statement"; row="Total assets"'));
     assert.ok(text.includes("| c4 | TCE per share | c1 / i4 | 11.50 | EUR per share (estimate) | 11.5 |"));
 
-    // Provenance log records one calc_batch entry covering all written ids.
+    // Provenance log records one calc_batch entry covering all written ids with exact & unit.
     const batchLogs = h.log().filter((l) => l.tool === "calc_batch" && l.outcome === "ok");
     assert.equal(batchLogs.length, 1);
     assert.equal(batchLogs[0]!.extra.count, 4);
     assert.deepEqual(batchLogs[0]!.extra.calc_ids, ["c1", "c2", "c3", "c4"]);
+    assert.deepEqual(batchLogs[0]!.extra.calcs, [
+      { id: "c1", exact: "1150", unit: "EUR m" },
+      { id: "c2", exact: "10.95238095238095238095238095238095", unit: "%" },
+      { id: "c3", exact: "21.9047619047619047619047619047619", unit: "%" },
+      { id: "c4", exact: "11.5", unit: "EUR per share (estimate)" },
+    ]);
 
     // Subsequent recalc sees zero errors and zero mismatches.
     const check = await h.call("recalc", { dossier: "EXB" });
@@ -624,9 +630,14 @@ describe("calc_batch", () => {
     const before = readFileSync(calcs(file), "utf8");
     const cases: [any, RegExp][] = [
       [{ dossier: "EXB", file, inputs: { x: { value: "1", unit: "EUR m", source: { ref: "missing" } } }, calcs: [{ formula: "x" }] }, /source\.ref "missing" is not defined/],
+      [{ dossier: "EXB", file, sources: { ok: fact.source }, inputs: { x: { value: "1", unit: "EUR m", source: { ref: "__proto__" } } }, calcs: [{ formula: "x" }] }, /source\.ref "__proto__" is not defined/],
+      [{ dossier: "EXB", file, sources: { ok: fact.source }, inputs: { x: { value: "1", unit: "EUR m", source: { ref: "constructor" } } }, calcs: [{ formula: "x" }] }, /source\.ref "constructor" is not defined/],
+      [{ dossier: "EXB", file, sources: { ok: fact.source }, inputs: { x: { value: "1", unit: "EUR m", source: { ref: 123 } } }, calcs: [{ formula: "x" }] }, /source\.ref must be a non-empty string/],
       [{ dossier: "EXB", file, sources: { a: { ref: "b" } }, calcs: [{ formula: "1" }] }, /cannot itself use ref/],
+      [{ dossier: "EXB", file, sources: { a: { ref: 123 } }, calcs: [{ formula: "1" }] }, /cannot itself use ref/],
       [{ dossier: "EXB", file, calcs: [{ name: "dup", formula: "1" }, { name: "dup", formula: "2" }] }, /duplicate calc name "dup"/],
       [{ dossier: "EXB", file, inputs: { dup: { value: "1", source: { assumption: "a" } } }, calcs: [{ name: "dup", formula: "dup * 2" }] }, /conflicts with a shared input name/],
+      [{ dossier: "EXB", file, calcs: [{ name: "base", formula: "i1" }, { formula: "base + 1", inputs: { base: { value: "2", unit: "EUR m", source: { assumption: "a" } } } }] }, /conflicts with an earlier calc name/],
       [{ dossier: "EXB", file, calcs: [{ id: "c1", formula: "i1" }, { id: "c1", formula: "i2" }] }, /duplicate calc id "c1"/],
       // Replacing c1 with a dimensionless ratio breaks c2 (c1 / i3 -> dimensionless / EUR) and c4 (EUR per share).
       [{ dossier: "EXB", file, calcs: [{ id: "c1", formula: "i1 / i1", unit: "x" }] }, /would break.*nothing was written/],
@@ -637,5 +648,43 @@ describe("calc_batch", () => {
       assert.match(r.error?.error.message, pattern, JSON.stringify(args));
     }
     assert.equal(readFileSync(calcs(file), "utf8"), before);
+  });
+
+  test("prunes unused shared inputs, supports local overrides and source.calc by batch name, and rejects malformed items", async () => {
+    const file = "2026-11-23-batch-edge";
+    const r = await h.call("calc_batch", {
+      dossier: "EXB",
+      file,
+      inputs: {
+        a: { value: "100", unit: "EUR m", source: { assumption: "shared a" } },
+        unused: { value: "999", unit: "EUR m", source: { assumption: "never referenced" } },
+      },
+      calcs: [
+        { name: "first", what: "Shared a", formula: "a * 2", unit: "EUR m", decimals: 0 },
+        {
+          what: "Local a override plus named calc via source.calc",
+          formula: "a + prev",
+          inputs: {
+            a: { value: "50", unit: "EUR m", source: { assumption: "local override" } },
+            prev: { source: { calc: "first" } },
+          },
+          unit: "EUR m",
+          decimals: 0,
+        },
+      ],
+    });
+    assert.ok(r.ok, JSON.stringify(r.error));
+    assert.equal(r.data.inputs.length, 1, "unused shared input is pruned");
+    assert.equal(r.data.calcs[0].result.display, "200");
+    assert.equal(r.data.calcs[1].result.display, "250");
+    const text = readFileSync(calcs(file), "utf8");
+    assert.ok(!text.includes("never referenced"), "no orphan input row on disk");
+
+    // Direct Ledger call with a malformed item throws LedgerError (not TypeError).
+    const ledger = new Ledger(root, { now: NOW });
+    await assert.rejects(
+      () => ledger.calcBatch({ dossier: "EXB", file, calcs: [null as any] }),
+      /calc #1: must be an object with a non-empty formula string/,
+    );
   });
 });

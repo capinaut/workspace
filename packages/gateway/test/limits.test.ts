@@ -116,6 +116,7 @@ describe("gateway payload limits", () => {
       list_concepts: () => ({ concepts: [], next_cursor: null }),
       get_facts: () => ({ facts: [], next_cursor: null }),
       get_estimates: () => ({ estimates: [], next_cursor: null }),
+      list_events: () => ({ events: [], next_cursor: null }),
       search_documents: () => ({ passages: [], next_cursor: null }),
     });
     const config = parseConfig({
@@ -140,8 +141,21 @@ describe("gateway payload limits", () => {
     assert.equal((await gateway.callTool("get_facts", { issuer_id: "alpha:iss-1", concepts: ["us-gaap:Revenues"], limit: 10 })).isError, undefined);
     assert.equal(rec.seen.at(-1)!.args.limit, 10);
 
+    assert.equal((await gateway.callTool("get_estimates", { issuer_id: "alpha:iss-1", limit: 50 })).isError, undefined);
+    assert.equal(rec.seen.at(-1)!.args.limit, 25);
+
     assert.equal((await gateway.callTool("search_documents", { query: "revenue", limit: 80 })).isError, undefined);
     assert.equal(rec.seen.at(-1)!.args.limit, 25);
+
+    assert.equal((await gateway.callTool("search_documents", { query: "revenue" })).isError, undefined);
+    assert.equal(rec.seen.at(-1)!.args.limit, 25);
+
+    // ignoreLimits leaves the gateway unclamped even when config.limits is set (used by in-process Host citation checks).
+    const { gateway: unbounded } = createGateway(config, { upstreams: [rec.upstream], ignoreLimits: true });
+    const unboundedDesc = (await unbounded.callTool("describe_provider", {})).structuredContent as Json;
+    assert.deepEqual(unboundedDesc.limits, { max_page_size: 100, max_read_chars: 50_000 });
+    assert.equal((await unbounded.callTool("list_filings", { issuer_id: "alpha:iss-1", limit: 60 })).isError, undefined);
+    assert.equal(rec.seen.at(-1)!.args.limit, 60);
   });
 
   test("in-process gateway without configured limits does not clamp caller max_chars", async () => {
@@ -155,12 +169,14 @@ describe("gateway payload limits", () => {
     }
   });
 
-  test("CLI rejects invalid --max-read-chars and --max-page-size", () => {
+  test("CLI rejects invalid or unsafe --max-read-chars and --max-page-size", () => {
     for (const flag of ["--max-read-chars", "--max-page-size"]) {
-      assert.throws(
-        () => execFileSync(process.execPath, [cli, "serve", "--config", "/nonexistent.json", "--stdio", flag, "0"], { encoding: "utf8", stdio: "pipe" }),
-        (err: { status: number; stderr: string }) => err.status === 2 && err.stderr.includes(`${flag} must be a positive integer`),
-      );
+      for (const bad of ["0", "999999999999999999999"]) {
+        assert.throws(
+          () => execFileSync(process.execPath, [cli, "serve", "--config", "/nonexistent.json", "--stdio", flag, bad], { encoding: "utf8", stdio: "pipe" }),
+          (err: { status: number; stderr: string }) => err.status === 2 && err.stderr.includes(`${flag} must be a positive integer`),
+        );
+      }
     }
   });
 });

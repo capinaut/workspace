@@ -53,7 +53,7 @@ export const decidePermission = (
   const { tool, input } = call;
   if (QUESTIONS.has(tool)) return { kind: "ask" };
 
-  if (SUBAGENTS.has(tool) && input["subagent_type"] === "fork") {
+  if (SUBAGENTS.has(tool) && typeof input["subagent_type"] === "string" && input["subagent_type"].trim().toLowerCase() === "fork") {
     return {
       kind: "deny",
       message: `Do not fork the parent transcript for subagents; launch a fresh general-purpose subagent that reads dossiers/${context.dossierId}/.scratch/ instead.`,

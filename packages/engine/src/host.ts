@@ -102,7 +102,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       ? undefined
       : (options.dataProviders ??
         (existsSync(options.gatewayConfigPath)
-          ? gatewayDataProviders(createGatewayFromFile(options.gatewayConfigPath).gateway)
+          ? gatewayDataProviders(createGatewayFromFile(options.gatewayConfigPath, { ignoreLimits: true }).gateway)
           : undefined));
   const store = await openStore(options.dataDir);
   const commands = makeCommandLog();

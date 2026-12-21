@@ -38,9 +38,11 @@ test("forked subagents are refused so Playbooks run in fresh contexts; general-p
   assert.equal(decide("Agent", { description: "Valuation", subagent_type: "general-purpose", prompt: "run" }), "allow");
   assert.equal(decide("Agent", { description: "Valuation", prompt: "run" }), "allow");
   for (const tool of ["Agent", "Task"]) {
-    const decision = decidePermission({ tool, input: { description: "Valuation", subagent_type: "fork", prompt: "run" } }, where);
-    assert.equal(decision.kind, "deny", tool);
-    assert.match(decision.message, /dossiers\/MICB\/\.scratch\//);
+    for (const subagentType of ["fork", "Fork", " FORK "]) {
+      const decision = decidePermission({ tool, input: { description: "Valuation", subagent_type: subagentType, prompt: "run" } }, where);
+      assert.equal(decision.kind, "deny", `${tool}:${subagentType}`);
+      assert.match(decision.message, /dossiers\/MICB\/\.scratch\//);
+    }
   }
 });
 

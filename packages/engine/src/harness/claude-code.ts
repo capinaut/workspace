@@ -90,7 +90,9 @@ const num = (value: unknown) => (typeof value === "number" && Number.isFinite(va
 /**
  * Sums Claude Code's session-cumulative `modelUsage` map (covering the main
  * session, all subagents, auxiliary calls, and prior `--resume` runs).
- * Returns undefined when `modelUsage` is absent or empty.
+ * Verified on `claude 2.1.353`: `-p --resume <id>` restores per-session
+ * `modelUsage` and `total_cost_usd` even when other sessions run concurrently
+ * in the same working directory. Returns undefined when absent or empty.
  */
 const sumModelUsage = (raw: unknown): { readonly inputTokens: number; readonly outputTokens: number; readonly costUsd?: number } | undefined => {
   const entries = Object.values(record(raw));
@@ -164,7 +166,11 @@ export const translateClaudeMessage = (message: unknown): ReadonlyArray<HarnessE
         ? modelUsage.inputTokens
         : num(usage["input_tokens"]) + num(usage["cache_creation_input_tokens"]) + num(usage["cache_read_input_tokens"]);
       const outputTokens = modelUsage ? modelUsage.outputTokens : num(usage["output_tokens"]);
-      const costUsd = typeof m["total_cost_usd"] === "number" && Number.isFinite(m["total_cost_usd"]) ? m["total_cost_usd"] : modelUsage?.costUsd;
+      const topCost = typeof m["total_cost_usd"] === "number" && Number.isFinite(m["total_cost_usd"]) ? m["total_cost_usd"] : undefined;
+      const costUsd =
+        topCost !== undefined && modelUsage?.costUsd !== undefined
+          ? Math.max(topCost, modelUsage.costUsd)
+          : (topCost ?? modelUsage?.costUsd);
       return [
         {
           type: "turn-end",
@@ -311,8 +317,17 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
         try {
           const request = record(m["request"]);
           if (request["callback_id"] === BEFORE_TOOL) {
-            const id = request["tool_use_id"] ?? record(request["input"])["tool_use_id"];
-            run.onEvent({ type: "before-tool", ...(typeof id === "string" ? { id } : {}), block: (reason) => (blocked = reason) });
+            const hookInput = record(request["input"]);
+            const id = request["tool_use_id"] ?? hookInput["tool_use_id"];
+            const tool = typeof hookInput["tool_name"] === "string" ? hookInput["tool_name"] : undefined;
+            const input = hookInput["tool_input"] !== undefined ? record(hookInput["tool_input"]) : undefined;
+            run.onEvent({
+              type: "before-tool",
+              ...(typeof id === "string" ? { id } : {}),
+              ...(tool !== undefined ? { tool } : {}),
+              ...(input !== undefined ? { input } : {}),
+              block: (reason) => (blocked = reason),
+            });
           }
         } catch (error) {
           // Refused, not rethrown: an error here mustn't stop the Host. The transcript shows why.

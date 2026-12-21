@@ -31,6 +31,7 @@ test("multi-playbook deepDivePrompt instructs a shared data pack pre-fetch and f
   });
   assert.match(prompt, /dossiers\/UBER\/\.scratch\/2026-12-21-data-pack\.md/);
   assert.match(prompt, /Pre-fetch shared company data ONCE/);
+  assert.match(prompt, /Run the Playbooks in order — in parallel where Playbooks don't depend on each other's notes/);
   assert.match(prompt, /fresh, non-forked subagent per Playbook/);
   assert.match(prompt, /subagent_type "general-purpose", never "fork"/);
   assert.match(prompt, /instead of re-calling resolve\/get_issuer\/list_filings\/get_facts/);

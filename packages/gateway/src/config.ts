@@ -170,13 +170,13 @@ export function parseConfig(raw: unknown, base = process.cwd()): GatewayConfig {
     const l = r.limits as Record<string, unknown>;
     const parsed: GatewayLimits = {};
     if (l.max_read_chars !== undefined) {
-      if (!(typeof l.max_read_chars === "number" && Number.isInteger(l.max_read_chars) && l.max_read_chars >= 1)) {
+      if (!(typeof l.max_read_chars === "number" && Number.isSafeInteger(l.max_read_chars) && l.max_read_chars >= 1)) {
         throw new ConfigError("limits.max_read_chars must be a positive integer");
       }
       parsed.max_read_chars = l.max_read_chars;
     }
     if (l.max_page_size !== undefined) {
-      if (!(typeof l.max_page_size === "number" && Number.isInteger(l.max_page_size) && l.max_page_size >= 1)) {
+      if (!(typeof l.max_page_size === "number" && Number.isSafeInteger(l.max_page_size) && l.max_page_size >= 1)) {
         throw new ConfigError("limits.max_page_size must be a positive integer");
       }
       parsed.max_page_size = l.max_page_size;

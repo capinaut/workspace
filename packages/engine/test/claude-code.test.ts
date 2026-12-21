@@ -105,6 +105,27 @@ test("a turn's result carries its usage (preferring cumulative modelUsage across
     }),
     [{ type: "turn-end", ok: true, inputTokens: 531_520, outputTokens: 30_500, cumulativeTokens: true, costUsd: 12.5, cumulativeCost: true }],
   );
+  // total_cost_usd: 0 must not mask non-zero modelUsage.*.costUSD; empty modelUsage falls back to usage.
+  assert.deepEqual(
+    translateClaudeMessage({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      total_cost_usd: 0,
+      modelUsage: { "claude-opus-5-5": { inputTokens: 10, outputTokens: 5, costUSD: 0.42 } },
+    }),
+    [{ type: "turn-end", ok: true, inputTokens: 10, outputTokens: 5, cumulativeTokens: true, costUsd: 0.42, cumulativeCost: true }],
+  );
+  assert.deepEqual(
+    translateClaudeMessage({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      usage: { input_tokens: 7, output_tokens: 3 },
+      modelUsage: {},
+    }),
+    [{ type: "turn-end", ok: true, inputTokens: 7, outputTokens: 3 }],
+  );
   assert.deepEqual(translateClaudeMessage({ type: "result", subtype: "error_max_turns", is_error: true, usage: {} }), [
     { type: "turn-end", ok: false, error: "error_max_turns", inputTokens: 0, outputTokens: 0 },
   ]);

@@ -149,4 +149,8 @@ test("model and effort flags override the Claude Code defaults and reject invali
   const bad = refusal(["--data-dir", dataDir, "--gateway-config", join(dataDir, "none.json"), "--temporary", "--effort", "turbo"]);
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /Not an effort level: turbo/);
+
+  const emptyModel = refusal(["--data-dir", dataDir, "--gateway-config", join(dataDir, "none.json"), "--temporary", "--model", "   "]);
+  assert.equal(emptyModel.status, 2);
+  assert.match(emptyModel.stderr, /--model cannot be empty/);
 });

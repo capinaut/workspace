@@ -719,3 +719,53 @@ test("session usage includes subagent modelUsage and never double-counts across 
     costUsd: 9.25,
   });
 });
+
+test("forked subagents are blocked in PreToolUse even when claude never sends can_use_tool", async (t) => {
+  const { sessions } = await setUp({
+    script: [
+      { tool: "Agent", input: { description: "Valuation", subagent_type: "fork", prompt: "run" }, noAskPermission: true },
+      { tool: "Agent", input: { description: "Indebtedness", subagent_type: " Fork ", prompt: "run" }, noAskPermission: true },
+      { tool: "Agent", input: { description: "Business Model", subagent_type: "general-purpose", prompt: "run" }, noAskPermission: true },
+    ],
+  });
+  t.after(() => sessions.close());
+  const done = await statusIs(sessions, await start(sessions), "finished");
+  const agents = done.transcript.filter((e) => e._tag === "Tool" && e.name === "Agent");
+  assert.equal(agents.length, 3);
+  assert.equal(agents[0]!._tag === "Tool" && agents[0]!.status, "denied");
+  assert.equal(agents[1]!._tag === "Tool" && agents[1]!.status, "denied");
+  assert.equal(agents[2]!._tag === "Tool" && agents[2]!.status, "ok");
+});
+
+test("a zero-cost or empty-usage error turn never regresses recorded session usage", async (t) => {
+  const { sessions } = await setUp({
+    script: [
+      {
+        report: {
+          totalCostUsd: 4.5,
+          modelUsage: {
+            "claude-opus-5-5": { inputTokens: 100, cacheCreationInputTokens: 10_000, cacheReadInputTokens: 50_000, outputTokens: 2_000, costUSD: 4.5 },
+          },
+        },
+      },
+      { text: "First turn." },
+    ],
+    resumeScript: [{ report: { totalCostUsd: 0, modelUsage: {} } }, { text: "Empty report." }],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  const first = await statusIs(sessions, id, "finished");
+  assert.deepEqual(first.usage, { inputTokens: 60_100, outputTokens: 2_000, costUsd: 4.5 });
+
+  await Effect.runPromise(sessions.message(id, "Follow up", analyst));
+  const second = await waitFor(
+    () => {
+      const v = sessions.view(id);
+      return v?.status === "finished" && v.transcript.some((e) => e._tag === "Text" && e.text === "Empty report.") ? v : undefined;
+    },
+    "second turn finished",
+  );
+  assert.equal(second.usage.costUsd, 4.5);
+  assert.ok(second.usage.inputTokens >= 60_100);
+  assert.ok(second.usage.outputTokens >= 2_000);
+});
