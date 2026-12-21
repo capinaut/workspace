@@ -252,6 +252,66 @@ export const planFix = (input: {
   return { changes, removed: [], added: wrapped(linesIn(line), date), inPlace: false, newLabel };
 };
 
+/**
+ * What a pick from the cite picker writes into a file (a note, or a calc
+ * file), by workspace#54 rules 3 and 13: the moving markers (the failing ones
+ * the picked source shows) go to its label, an identical source's when the
+ * file has one. When every marker moves, the old footnote goes: changed in
+ * place when the picked source keeps its label's kind, else replaced by the
+ * new footnote's line (or by none, onto an identical source).
+ */
+export const planPick = (input: {
+  readonly text: string;
+  readonly label: string;
+  /** As `planFix`: where every marker of the footnote starts, when not every `[^label]` is one. */
+  readonly markers?: ReadonlyArray<number>;
+  /** Where each marker that moves to the picked source starts. */
+  readonly moving: ReadonlyArray<number>;
+  /** The picked source's body, `key=value; …`. */
+  readonly body: string;
+  /** Its label in the file (`labelFor`): `reused` when an identical source is already there. */
+  readonly to: { readonly label: string; readonly reused: boolean };
+  /** Whether the old label names the picked source's kind (`s` for a provider…): it may be changed in place. */
+  readonly keepsLabel: boolean;
+  readonly date: string;
+}): FixPlan => {
+  const { text, label, body, to, date } = input;
+  const blocks = sourceBlocks(text);
+  const block = blocks.find((b) => b.label === label);
+  if (!block) throw new Error(`No footnote [^${label}] in the file`);
+  if (to.label === label) throw new Error(`[^${label}] is already that source`);
+  const mark = `[^${label}]`;
+  const markers = input.markers ?? markersOf(text, mark, blocks);
+  for (const at of input.moving) if (!markers.includes(at)) throw new Error(`No marker ${mark} at ${at}`);
+  if (input.moving.length === 0 && markers.length > 0) throw new Error(`No marker ${mark} moves`);
+  const before = text.slice(block.from, block.to);
+  const all = markers.every((at) => input.moving.includes(at));
+  if (all && !to.reused && input.keepsLabel) {
+    const line = `${mark}: ${body}`;
+    return { changes: [{ from: block.from, to: block.to, insert: line }], removed: linesIn(before), added: wrapped(linesIn(line), date), inPlace: true };
+  }
+  const swaps = [...new Set(input.moving)].map((at) => ({ from: at, to: at + mark.length, insert: `[^${to.label}]` }));
+  const line = `[^${to.label}]: ${body}`;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const next = text.indexOf("\n", block.to);
+  let put: TextChange | undefined;
+  if (all) {
+    // No marker is left on the old footnote: its line goes, for the new one or, onto an identical source, for nothing.
+    put = to.reused ? { from: block.from, to: next < 0 ? text.length : next + 1, insert: "" } : { from: block.from, to: block.to, insert: line };
+  } else if (!to.reused) {
+    // On the line after the old footnote, as Use this spot puts its new line.
+    put = next < 0 ? { from: text.length, to: text.length, insert: `${eol}${line}` } : { from: next + 1, to: next + 1, insert: `${line}${eol}` };
+  }
+  const changes = [...swaps, ...(put ? [put] : [])].sort((a, b) => a.from - b.from);
+  return {
+    changes,
+    removed: all ? linesIn(before) : [],
+    added: to.reused ? [] : wrapped(linesIn(line), date),
+    inPlace: false,
+    newLabel: to.label,
+  };
+};
+
 /** The same source: the same keys with the same values, in the same order. */
 const sameFields = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<SourceField>) =>
   a.length === b.length && a.every((f, i) => f.key === b[i]!.key && f.value === b[i]!.value);

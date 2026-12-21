@@ -625,3 +625,64 @@ test("Use this spot over the connection: the preview, then the fix, which the re
   const again = await connection.previewFix(target);
   assert.equal(!again.ok && again.error._tag === "CitationFixRefused" && again.error.reason, "notFlagged");
 });
+
+test("the cite picker over the connection: candidates ranked by the figure, a citation added, and a pick fixing a flagged one", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const providers = fakeGateway([{ id: "ceewire" }]).dataProviders;
+  // d1 shows 33,784 on p. 85; d2 doesn't know it.
+  const docs: Record<string, Record<number, string>> = { d1: { 8: "Contents.", 85: "Loans 33,784." }, d2: { 1: "Nothing." } };
+  const { connection } = await signedIn(await start({
+    researchFolder,
+    analystName: "Niki",
+    dataProviders: {
+      ...providers,
+      readDocument: async (id, options = {}) => {
+        const pages = docs[id.replace(/^.*:/, "")] ?? {};
+        const chosen = options.locator === undefined ? Object.keys(pages).map(Number) : [Number(options.locator["page"])];
+        return { text: chosen.map((p) => `<!-- PAGE:${p} -->\n${pages[p] ?? ""}`).join("\n") };
+      },
+    },
+  }));
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const path = "notes/2026-12-08-valuation.md";
+  const file = join(researchFolder, "dossiers", "EXB", path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(
+    file,
+    "# Valuation\n\nLoans 33,784.[^s1] Again 33,784.[^s2]\n\n[^s1]: provider=ceewire; doc=d1; page=85; as_of=2026-12-03\n[^s2]: provider=ceewire; doc=d2; page=1; as_of=2026-12-03\n",
+  );
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "evidence");
+  const opened = keep(connection.watchNote("EXB", path));
+  await until(() => opened().state.value?.citations.find((c) => c.id === "s2")?.markers?.[0]?.health?.state === "broken", "the check", 10_000);
+
+  const offered = await connection.citeCandidates({ dossierId: "EXB", path, before: "Loans were 33,784" });
+  assert.ok(offered.ok);
+  assert.deepEqual(offered.value.candidates[0], {
+    pick: { _tag: "Source", path, citationId: "s1" },
+    group: "source",
+    title: "d1",
+    detail: "p. 85 · [^s1] in 2026-12-08-valuation",
+    contains: ["33,784"],
+    verified: true,
+  });
+  assert.equal(offered.value.ownStatement.analyst, "Niki");
+
+  const added = await connection.addCitation({ dossierId: "EXB", path, pick: { _tag: "OwnStatement" } });
+  assert.ok(added.ok);
+  assert.equal(added.value.label, "a1");
+
+  const marker = opened().state.value!.citations.find((c) => c.id === "s2")!.markers![0]!.key;
+  const fixing = await connection.citeCandidates({ dossierId: "EXB", path, fixing: { citationId: "s2", marker } });
+  assert.ok(fixing.ok);
+  const target = { dossierId: "EXB", path, citationId: "s2", marker, how: { _tag: "Pick", pick: fixing.value.candidates[0]!.pick } } as const;
+  const preview = await connection.previewFix(target);
+  assert.ok(preview.ok);
+  assert.deepEqual([preview.value.moves, preview.value.removed], [{ from: "s2", to: "s1", count: 1 }, ["[^s2]: provider=ceewire; doc=d2; page=1; as_of=2026-12-03"]]);
+  const fixed = await connection.fixCitation({ ...target, base: preview.value.base, fingerprint: preview.value.fingerprint });
+  assert.ok(fixed.ok);
+  await until(() => readFileSync(file, "utf8").includes("Again 33,784.[^s1]"), "the fix on disk");
+  assert.doesNotMatch(readFileSync(file, "utf8"), /\[\^s2\]/);
+});

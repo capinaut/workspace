@@ -16,6 +16,7 @@ import {
 import { HostInfo, HostStatusEvent } from "./host.ts";
 import { CitationFixPreview, CitationFixRefused, FixCitationPayload, FixCitationResult, PreviewFixPayload } from "./citation-fix.ts";
 import { CitationNotFound, CitationView, ReadCitationPayload } from "./citation-view.ts";
+import { AddCitationPayload, AddCitationRefused, AddCitationResult, CiteCandidates, CiteCandidatesPayload } from "./cite-picker.ts";
 import {
   EditNotePayload,
   EditNoteResult,
@@ -69,6 +70,13 @@ export const PreviewFixRpc = Rpc.make("citation.previewFix", {
   payload: PreviewFixPayload,
   success: CitationFixPreview,
   error: Schema.Union([DossierNotFound, NoteNotFound, CitationNotFound, CitationFixRefused]),
+});
+
+/** The cite picker's candidates, ranked by a figure. */
+export const CiteCandidatesRpc = Rpc.make("citation.candidates", {
+  payload: CiteCandidatesPayload,
+  success: CiteCandidates,
+  error: Schema.Union([DossierNotFound, NoteNotFound, CitationNotFound]),
 });
 
 // Subscriptions: a snapshot, then numbered updates
@@ -150,6 +158,12 @@ export const FixCitationRpc = Rpc.make("citation.fix", {
   error: Schema.Union([DossierNotFound, NoteNotFound, CitationNotFound, CitationFixRefused]),
 });
 
+export const AddCitationRpc = Rpc.make("citation.add", {
+  payload: AddCitationPayload,
+  success: AddCitationResult,
+  error: Schema.Union([DossierNotFound, NoteNotFound, AddCitationRefused]),
+});
+
 // Harness sessions
 export const SessionOptionsRpc = Rpc.make("session.options", {
   payload: SessionOptionsPayload,
@@ -199,6 +213,7 @@ export class HostRpcs extends RpcGroup.make(
   FindCompanyRpc,
   ReadCitationRpc,
   PreviewFixRpc,
+  CiteCandidatesRpc,
   HostStatusRpc,
   SidebarRpc,
   DossierRpc,
@@ -212,6 +227,7 @@ export class HostRpcs extends RpcGroup.make(
   RestoreVersionRpc,
   SetReviewRpc,
   FixCitationRpc,
+  AddCitationRpc,
   SessionOptionsRpc,
   SessionListRpc,
   SessionRpc,

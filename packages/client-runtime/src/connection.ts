@@ -7,6 +7,11 @@ import * as Stream from "effect/Stream";
 import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import {
+  type AddCitationRefused,
+  type AddCitationResult,
+  type CiteCandidates,
+  type CiteCandidatesPayload,
+  type CitePick,
   type DossierNotFound,
   type CitationNotFound,
   type CitationView,
@@ -112,6 +117,14 @@ export interface HostConnection {
       readonly fingerprint: string;
     },
   ) => Promise<Result<FixCitationResult, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
+  /** The cite picker's candidates for a note, ranked by the figure before the cursor (`before`) or the one a fix fails on (`fixing`). */
+  readonly citeCandidates: (input: CiteCandidatesPayload) => Promise<Result<CiteCandidates, DossierNotFound | NoteNotFound | CitationNotFound | Disconnected>>;
+  /** Adds a picked source's footnote to a note; the label to mark with comes back. */
+  readonly addCitation: (input: {
+    readonly dossierId: string;
+    readonly path: string;
+    readonly pick: CitePick;
+  }) => Promise<Result<AddCitationResult, DossierNotFound | NoteNotFound | AddCitationRefused | Disconnected>>;
   readonly createDossier: (input: {
     readonly issuerId: string;
     readonly listingId?: string | undefined;
@@ -403,6 +416,16 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
         fingerprint,
         ...(marker !== undefined ? { marker } : {}),
       }),
+    citeCandidates: ({ dossierId, path, before, fixing }) =>
+      read((client) =>
+        client["citation.candidates"]({
+          dossierId,
+          path,
+          ...(before !== undefined ? { before } : {}),
+          ...(fixing !== undefined ? { fixing: { citationId: fixing.citationId, ...(fixing.marker !== undefined ? { marker: fixing.marker } : {}) } } : {}),
+        }),
+      ),
+    addCitation: ({ dossierId, path, pick }) => command((client, payload) => client["citation.add"](payload), { dossierId, path, pick }),
     createDossier: (input) =>
       command((client, payload) => client["dossier.create"](payload), {
         issuerId: input.issuerId,

@@ -201,11 +201,11 @@ test("the change a fix shows: lines taken out, lines put in, and the analyst mar
 test("what a fix does, in a line: where it re-anchors, and which marks or inputs move", () => {
   assert.equal(fixSummary(fixPreview), "Re-anchors the source to p. 85. None of its marks still verify where it points, so the footnote itself changes.");
   assert.equal(
-    fixSummary({ ...fixPreview, inPlace: false, spot: { charStart: 1200, charEnd: 1480 }, moves: { from: "s2", to: "s11", count: 1 } }),
+    fixSummary({ ...fixPreview, removed: [], inPlace: false, spot: { charStart: 1200, charEnd: 1480 }, moves: { from: "s2", to: "s11", count: 1 } }),
     "Re-anchors the source to characters 1,200–1,480. 1 mark moves from [^s2] to the new [^s11]; the others stay on [^s2].",
   );
   assert.equal(
-    fixSummary({ ...fixPreview, file: "calcs/2026-12-08-business-model.md", inPlace: false, moves: { from: "s2", to: "s11", count: 7 } }),
+    fixSummary({ ...fixPreview, removed: [], file: "calcs/2026-12-08-business-model.md", inPlace: false, moves: { from: "s2", to: "s11", count: 7 } }),
     "Re-anchors the source to p. 85. 7 inputs move from [^s2] to the new [^s11]; the others stay on [^s2].",
   );
   assert.equal(
@@ -218,6 +218,21 @@ test("a fix that moves marks to an identical footnote already in the note names 
   const reused = { ...fixPreview, removed: [], added: [], inPlace: false, moves: { from: "s2", to: "s7", count: 1 } };
   assert.equal(fixSummary(reused), "Re-anchors the source to p. 85. 1 mark moves from [^s2] to [^s7], the same source already in the note; the others stay on [^s2].");
   assert.deepEqual(fixDiffLines(reused), []);
+});
+
+test("a pick's fix names the source it cites instead, and says when the old footnote goes", () => {
+  const picked = { ...fixPreview, spot: undefined, picked: "FY2025 annual report" };
+  assert.equal(fixSummary(picked), "Cites FY2025 annual report instead. None of its marks still verify where it points, so the footnote itself changes.");
+  assert.equal(
+    fixSummary({ ...picked, removed: [], inPlace: false, moves: { from: "s2", to: "s3", count: 1 } }),
+    "Cites FY2025 annual report instead. 1 mark moves from [^s2] to the new [^s3]; the others stay on [^s2].",
+  );
+  // Every mark moved: the old footnote's line gave way.
+  assert.equal(
+    fixSummary({ ...picked, picked: "your own statement", inPlace: false, moves: { from: "s2", to: "a2", count: 2 } }),
+    "Cites your own statement instead. 2 marks move from [^s2] to the new [^a2]; nothing cites [^s2] any more, so it goes.",
+  );
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "notRecorded" }), "That source isn’t recorded any more, or can’t go there. Pick another.");
 });
 
 test("a fix applied says so in the analyst's purple, and that the check runs again", () => {
