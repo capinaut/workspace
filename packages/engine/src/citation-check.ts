@@ -359,8 +359,12 @@ const PAGE_MARK = /<!--\s*PAGE:(\d+)\s*-->/g;
 /** Where a quote is in a text, matched loosely (case, spacing and punctuation ignored), across a page break too. */
 export const placeQuote = (text: string, quote: string): { from: number; to: number } | undefined => quotePlaces(withoutPageMarks(text), quote)[0];
 
-/** The text with its page markers blanked, every offset kept. */
-export const withoutPageMarks = (text: string): string => text.replace(PAGE_MARK, (mark) => " ".repeat(mark.length));
+/** A provider's own `## Page n` heading line: the viewer doesn't show it (`documentBlocks`), so a passage runs past it. */
+const PAGE_HEADING = /^[ \t]*#{1,6}[ \t]*Page[ \t]+\d+[ \t]*(?=\r?$)/gim;
+
+/** The text with its page markers and `## Page n` headings blanked, every offset kept. */
+export const withoutPageMarks = (text: string): string =>
+  text.replace(PAGE_MARK, (mark) => " ".repeat(mark.length)).replace(PAGE_HEADING, (heading) => " ".repeat(heading.length));
 
 /**
  * The strings in a text a viewer should mark for a citation: the numbers that

@@ -51,7 +51,8 @@ const reader: DocumentReader = {
     if (pages === undefined) return { ok: false, reason: "not-found", message: "unknown" };
     const from = Number(locator?.["page"]);
     const chosen = locator === undefined ? Object.keys(pages).map(Number) : Object.keys(pages).map(Number).filter((p) => from <= p && p <= Number(locator["page_end"] ?? from));
-    const original = chosen.map((p) => `<!-- PAGE:${p} -->\n${pages[p] ?? ""}`).join("\n");
+    // As CEEWire returns a page: its mark, then its own `## Page n` heading, which the viewer doesn't show.
+    const original = chosen.map((p) => `<!-- PAGE:${p} -->\n## Page ${p}\n\n${pages[p] ?? ""}`).join("\n");
     if (noOrigin.has(doc)) return { ok: true, text: original };
     return { ok: true, text: original, origin: { kind: "as_filed" }, translation: { text: "Customer deposits of BGN 617,636 thousand.", origin: { kind: "translated", method: "machine" } } };
   },
