@@ -833,6 +833,11 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
           const refuse = (reason: AddCitationRefused["reason"]) => new AddCitationRefused({ dossierId, path, reason });
           if (!path.startsWith("notes/")) return yield* refuse("notEditable");
+          // No base version from the Client, unlike citation.fix and note.edit (ADRs 0009, 0010): this change
+          // rests on nothing the analyst saw. It only puts a line in after the last footnote, worked out here
+          // from the note as it is now, and the label is numbered from that same text; the editor's unsent
+          // typing rebases over it like any other change from the Host. A base would only refuse the pick
+          // whenever the analyst had typed since the last save.
           const text = store.fileText(dossierId, path);
           const heads = store.fileHeads(dossierId, path);
           if (text === undefined || heads === undefined) return yield* refuse("removed");
