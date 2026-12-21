@@ -131,6 +131,25 @@ test("in a document without pages, each shown stretch says where it starts in th
   await store.close();
 });
 
+test("a page read whose text has no page mark is still that page, and a chunk says where it starts when the document holds it once", async () => {
+  const whole = "Press release.\n\nDividend 0.42 per share.\n\nDividend 0.42 per share.\n\nEnd.";
+  const chunk = "Dividend 0.42 per share.\n\nEnd.";
+  const unmarked: DocumentReader = {
+    read: async (_provider, _doc, locator) =>
+      locator === undefined ? { ok: true, text: whole } : locator["page"] !== undefined ? { ok: true, text: "Dividend 0.42 per share." } : { ok: true, text: chunk },
+  };
+  const { store, viewer } = await setUp(unmarked);
+  store.writeFile(
+    "MICB",
+    "notes/dividend.md",
+    "Dividend 0.42.[^s1] Again.[^s2]\n\n[^s1]: provider=ceewire; doc=d4; page=9; as_of=x\n[^s2]: provider=ceewire; doc=d4; chunk_id=c2; as_of=x\n",
+    agent,
+  );
+  assert.equal(as(await viewer.read("MICB", "notes/dividend.md", "s1"), "Document").pages[0]!.page, 9);
+  assert.equal(as(await viewer.read("MICB", "notes/dividend.md", "s2"), "Document").pages[0]!.start, whole.indexOf(chunk));
+  await store.close();
+});
+
 test("a translation comes side by side, highlighted too", async () => {
   const { store, viewer } = await setUp(
     reader({ translation: { text: "<!-- PAGE:107 -->\nLoans from banks 33,784.", origin: { kind: "translated", method: "machine", fromLanguage: "bg", toLanguage: "en" } } }),

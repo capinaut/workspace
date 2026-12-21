@@ -208,9 +208,24 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       /** Where a read at a locator starts in the whole document: known for none, or for a character range alone. */
       const startOf = (at: Record<string, string | number> | undefined) =>
         at === undefined ? 0 : Object.keys(at).every((key) => key === "char_start" || key === "char_end") ? Number(at["char_start"] ?? 0) : undefined;
+      /**
+       * Where the text read at the source's locator starts: known (`startOf`), or, for a chunk or a section
+       * without pages, where the whole document holds that text, when it holds it once.
+       */
+      const shownStart = async (): Promise<number | undefined> => {
+        const known = startOf(locator);
+        if (known !== undefined || locator?.["page"] !== undefined || pagesOf(atLocator.text).some((p) => p.page !== undefined)) return known;
+        const whole = await reader.read(provider, doc, undefined);
+        if (!whole.ok) return undefined;
+        const first = whole.text.indexOf(atLocator.text);
+        return first >= 0 && whole.text.indexOf(atLocator.text, first + 1) < 0 ? first : undefined;
+      };
 
       // With no locator the reader returns the whole document: show the page with the figure, or the opening.
-      let pages = paired(atLocator.text, atLocator.translation?.text, startOf(locator));
+      let pages = paired(atLocator.text, atLocator.translation?.text, await shownStart());
+      // A page read whose text has no page mark is still the page it was read at.
+      const readAt = locator?.["page"];
+      if (typeof readAt === "number" && pages.length === 1 && pages[0]!.page === undefined) pages = [{ ...pages[0]!, page: readAt }];
       if (locator === undefined) {
         const hit = pages.find((p) => p.highlights.length > 0);
         pages = hit !== undefined ? [hit] : [{ ...pages[0]!, text: pages[0]!.text.slice(0, OPENING_CHARS), highlights: [] }];
