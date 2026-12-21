@@ -3,13 +3,14 @@ import { join } from "node:path";
 import type { CiteCandidate, CiteCandidates, CiteCandidatesPayload, CitePick, TextChange } from "@capinaut/contracts";
 import { formatFields } from "@capinaut/gateway";
 import {
+  type Checker,
   type DocumentReader,
   calcRowsOf,
   footnotes,
+  inputsCiting,
   isDataset,
   makeChecker,
   markersIn,
-  marksIn,
   noProviders,
   numbersIn,
   rowValue,
@@ -103,7 +104,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
   const noteTitle = (path: string, text: string) => stringField(readFrontMatter(text), "title") ?? describeNote(path, text).title;
 
   /** The figures a flagged citation fails on, and the file its fix goes to. */
-  const fixingOf = (dossierId: string, text: string, fixing: NonNullable<CiteCandidatesPayload["fixing"]>, path: string) => {
+  const fixingOf = async (dossierId: string, text: string, fixing: NonNullable<CiteCandidatesPayload["fixing"]>, path: string, checker: Checker) => {
     const fields = footnotes(text).get(fixing.citationId);
     if (fields === undefined) return undefined;
     const markers = markersIn(text, fixing.citationId);
@@ -111,12 +112,12 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     const footnote = stored(dossierId, path, fixing.citationId);
     const source = (opened === undefined ? footnote : markerResult(footnote, opened.key))?.source;
     if (fields.has("calc") && source !== undefined) {
-      // A calc mark: its fix goes to the calc file's footnote, whose inputs' values fail.
+      // A calc mark: its fix goes to the calc file's footnote, whose inputs fail, checked now (a calc file has no stored health).
       const calcText = store.fileText(dossierId, source.path) ?? "";
-      const values = [...calcRowsOf(calcText).values()]
-        .filter((row) => row.kind === "input" && marksIn(row.cells[5] ?? "").includes(source.citationId))
-        .map((row) => row.cells[2] ?? "")
-        .filter((value) => numbersIn(value).length > 0);
+      const cited = footnotes(calcText).get(source.citationId);
+      const inputs = cited === undefined ? [] : inputsCiting(calcText, source.citationId);
+      const fails = await Promise.all(inputs.map(async ({ figures }) => FLAGGED.has((await checker.checkSource(cited!, figures)).state)));
+      const values = inputs.filter((_, i) => fails[i]).flatMap(({ figures }) => figures);
       return { figures: unique(values), file: source.path, label: source.citationId };
     }
     const flagged = markers.filter((m) => FLAGGED.has(markerResult(footnote, m.key)?.state ?? ""));
@@ -127,14 +128,14 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
   const candidates: CitePicker["candidates"] = async ({ dossierId, path, before, fixing }) => {
     const text = store.fileText(dossierId, path);
     if (text === undefined) return undefined;
-    const fix = fixing === undefined ? undefined : fixingOf(dossierId, text, fixing, path);
+    const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
+    const fix = fixing === undefined ? undefined : await fixingOf(dossierId, text, fixing, path, checker);
     if (fixing !== undefined && fix === undefined) return undefined;
     const last = before === undefined ? undefined : numbersIn(before).at(-1);
     const figures = fix?.figures ?? (last === undefined ? [] : [last]);
     const files = store.files(dossierId);
     const notes = files.filter((p) => p.startsWith("notes/")).sort();
     const calcFiles = files.filter((p) => p.startsWith("calcs/")).sort();
-    const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
 
     // Each recorded provider source once (its quote aside), a note's first; verified where any copy of it is.
     type Source = { path: string; citationId: string; fields: Map<string, string>; verified: boolean };

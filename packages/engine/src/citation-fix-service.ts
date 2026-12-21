@@ -2,13 +2,11 @@ import type { CitationFixPreview, CitationFixRefused, FoundSpot, PreviewFixPaylo
 import {
   type CheckResult,
   type DocumentReader,
-  calcRowsOf,
   footnotes,
+  inputsCiting,
   makeChecker,
   markersIn,
-  marksIn,
   noProviders,
-  numbersIn,
   sourceFields,
 } from "./citation-check.ts";
 import { inputMarkers, planFix, planPick, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
@@ -158,22 +156,20 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
       if (markers.length > 0 && moving.length === 0) return refused("noSpot");
     } else {
       // A calc file's inputs on that footnote, checked now: failing where it points, and shown at the new spot.
-      const rows = [...calcRowsOf(text)].filter(([, row]) => row.kind === "input" && marksIn(row.cells[5] ?? "").includes(label));
+      const rows = inputsCiting(text, label);
       const checked = await Promise.all(
-        rows.map(async ([, row]) => {
-          const value = row.cells[2] ?? "";
-          const figures = numbersIn(value).length > 0 ? [value] : [];
+        rows.map(async ({ figures }) => {
           const fails = flagged(await checker.checkSource(before, figures));
           return { fails, moves: fails && (await verifiesThere(figures)) };
         }),
       );
-      failingInputs = rows.filter((_, i) => checked[i]!.fails).map(([id]) => id);
-      movingInputs = rows.filter((_, i) => checked[i]!.moves).map(([id]) => id);
+      failingInputs = rows.filter((_, i) => checked[i]!.fails).map(({ id }) => id);
+      movingInputs = rows.filter((_, i) => checked[i]!.moves).map(({ id }) => id);
       // A picked source that shows none of them is still the analyst's choice for all of them.
       if (picked !== undefined && movingInputs.length === 0) movingInputs = failingInputs;
       if (movingInputs.length === 0) return refused(picked === undefined ? "noSpot" : "notFlagged");
       // Its markers are the inputs' source cells: a [^label] in a name or the file's prose isn't one.
-      markers = inputMarkers(text, label, rows.map(([id]) => id));
+      markers = inputMarkers(text, label, rows.map(({ id }) => id));
       failing = inputMarkers(text, label, failingInputs);
       moving = inputMarkers(text, label, movingInputs);
       movingKeys = movingInputs;

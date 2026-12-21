@@ -404,6 +404,27 @@ test("DUH's business-model s2: one pick changes the calc file's footnote itself,
   await store.close();
 });
 
+test("fixing a calc mark ranks by the calc file's inputs that fail, not those still verifying", async () => {
+  const s2 = '[^s2]: provider=ceewire; doc=d2; title="H1 report"; page=2; as_of=x';
+  const setup = await setUp({
+    body: `Loans to income 0.05.[^c5]\n\n[^c5]: calc=${ownCalcs}#c5\n`,
+    calcs: {
+      [ownCalcs]: calcFile(
+        notePath,
+        ["| i6 | Loans | 33,784 | BGN k | FY2025 | [^s2] |", "| i7 | Deposits | 617,636 | BGN k | FY2025 | [^s2] |"],
+        ["| c5 | Loans to deposits | i6 / i7 | 0.05 | x |"],
+        [s2],
+      ),
+    },
+  });
+  const { store, health, candidates } = setup;
+  health.set(notePath, { c5: { state: "broken", source: { path: ownCalcs, citationId: "s2" } } });
+  const c5 = markersIn(store.fileText("DUH", notePath)!, "c5")[0]!.key;
+  const offered = await candidates({ fixing: { citationId: "c5", marker: c5 } });
+  assert.deepEqual(offered.figures, ["33,784"]);
+  await store.close();
+});
+
 test("My own statement names the analyst by the Host's setting, else the OS account's name", () => {
   assert.equal(analystNameOf(" Niki Vasilev "), "Niki Vasilev");
   assert.equal(analystNameOf(undefined), userInfo().username || "analyst");
