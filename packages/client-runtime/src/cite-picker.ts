@@ -1,4 +1,5 @@
 import type { AddCitationRefused, CiteCandidate } from "@capinaut/contracts";
+import { TOO_LONG } from "./cite-passage.ts";
 import { type CitationsError, citationsProblem, FILE_DELETED, PICK_NOT_RECORDED } from "./note-display.ts";
 
 // The cite picker (docs/ui/slice-2.md#6-the-cite-picker), in the editor and in
@@ -36,6 +37,12 @@ export const addCitationProblem = (error: Pick<AddCitationRefused, "_tag" | "rea
       return FILE_DELETED;
     case "notEditable":
       return "Citations are added only to a note you edit.";
+    case "tooLong":
+      return TOO_LONG;
+    case "notInDocument":
+      return "The passage isn’t in the document where it was selected. Select it again in the original column.";
+    case "unreachable":
+      return "Couldn’t reach the provider to find the passage. Try again.";
   }
 };
 

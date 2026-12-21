@@ -79,12 +79,44 @@ export const CiteCandidates = Schema.Struct({
 export type CiteCandidates = typeof CiteCandidates.Type;
 
 /**
- * Adds a footnote to a note holding the picked source block (or naming the
- * picked calc or note), by the naming rules: the next label of its kind, a
- * calc row's id, an identical one reused. The Client puts the citation
- * `[^label]` at its cursor.
+ * Cite from a document (docs/ui/slice-2.md#7-cite-from-a-document): how many
+ * characters a quoted passage holds at most. A starting value, to change if
+ * it proves wrong (workspace#54 rule 15).
  */
-export const AddCitationPayload = commandPayload({ dossierId: Schema.String, path: Schema.String, pick: CitePick });
+export const QUOTE_LIMIT = 500;
+
+/** A passage as it's quoted: the selection with its spacing and line breaks made one space. */
+export const quoteOfSelection = (selection: string): string => selection.replace(/\s+/g, " ").trim();
+
+/** How many characters a quote holds, as the analyst counts them (a letter with its accent is one). */
+export const quoteLength = (quote: string): number => [...quote.normalize("NFC")].length;
+
+/**
+ * A passage selected in the document viewer's original column, in the
+ * document a recorded source points to (`path`, `citationId`: the footnote the
+ * viewer opened). The Host writes that source with its locator replaced by
+ * where the passage is (`page`, the provider's page it was selected on; else
+ * the character offsets the Host finds it at, from the start of the whole
+ * document) and the passage as `x_quote`.
+ */
+export const CitedPassage = Schema.TaggedStruct("Passage", {
+  /** The note or calc file the opened source is recorded in, from the Dossier's folder. */
+  path: Schema.String,
+  citationId: Schema.String,
+  /** In the document's original language, at most `QUOTE_LIMIT` characters. */
+  quote: Schema.String,
+  /** Absent when the document has no pages. */
+  page: Schema.optional(Schema.Number),
+});
+export type CitedPassage = typeof CitedPassage.Type;
+
+/**
+ * Adds a footnote to a note holding the picked source block (or naming the
+ * picked calc or note, or quoting a passage of a document), by the naming
+ * rules: the next label of its kind, a calc row's id, an identical one
+ * reused. The Client puts the citation `[^label]` at its cursor.
+ */
+export const AddCitationPayload = commandPayload({ dossierId: Schema.String, path: Schema.String, pick: Schema.Union([CitePick, CitedPassage]) });
 export type AddCitationPayload = typeof AddCitationPayload.Type;
 
 /** The label to cite it by, and the note's version once its footnote is in (unchanged when an identical one was reused). */
@@ -94,10 +126,13 @@ export type AddCitationResult = typeof AddCitationResult.Type;
 /**
  * - `notRecorded`: the pick names nothing recorded (any more);
  * - `notEditable`: the file isn't a note the analyst edits;
- * - `removed`: the note was deleted on disk.
+ * - `removed`: the note was deleted on disk;
+ * - `tooLong`: a passage over `QUOTE_LIMIT` characters;
+ * - `notInDocument`: the passage isn't in the document where it was selected;
+ * - `unreachable`: the Host couldn't read the document to find the passage.
  */
 export class AddCitationRefused extends Schema.TaggedError<AddCitationRefused>()("AddCitationRefused", {
   dossierId: Schema.String,
   path: Schema.String,
-  reason: Schema.Literals(["notRecorded", "notEditable", "removed"]),
+  reason: Schema.Literals(["notRecorded", "notEditable", "removed", "tooLong", "notInDocument", "unreachable"]),
 }) {}

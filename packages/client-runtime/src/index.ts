@@ -20,6 +20,7 @@ export {
   type FixDiffLine, type FixError, type FixOffer, type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
 } from "./note-display.ts";
 export { addCitationProblem, candidateNote, candidatesProblem, citeOpenerBefore, rankedBy, searchCandidates, sentenceBefore } from "./cite-picker.ts";
+export { markerPlace, markerProblem, passageCard, type PassageCard, type ViewerSelection } from "./cite-passage.ts";
 export { fixFlow, fixFlowAway, idleFix, type FixEvent, type FixState, type FixTransition } from "./fix-flow.ts";
 export {
   analystMarks,

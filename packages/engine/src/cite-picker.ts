@@ -1,7 +1,22 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CiteCandidate, type CiteCandidates, type CiteCandidatesPayload, type CitePick, describeLocator, lineBreakOf, locatorOf, type TextChange } from "@capinaut/contracts";
-import { formatFields } from "@capinaut/gateway";
+import {
+  type AddCitationRefused,
+  type CiteCandidate,
+  type CiteCandidates,
+  type CiteCandidatesPayload,
+  type CitedPassage,
+  type CitePick,
+  describeLocator,
+  type FoundSpot,
+  lineBreakOf,
+  locatorOf,
+  QUOTE_LIMIT,
+  quoteLength,
+  quoteOfSelection,
+  type TextChange,
+} from "@capinaut/contracts";
+import { formatFields, KEY_ORDER } from "@capinaut/gateway";
 import { analystNameOf } from "./analyst-name.ts";
 import {
   type Checker,
@@ -14,6 +29,8 @@ import {
   markersIn,
   noProviders,
   numbersIn,
+  pagesOf,
+  placeQuote,
   rowValue,
   showsFigure,
 } from "./citation-check.ts";
@@ -53,7 +70,20 @@ export interface CitePicker {
   readonly candidates: (payload: CiteCandidatesPayload) => Promise<CiteCandidates | undefined>;
   /** The source block a pick names, as it would go into `file`; undefined when it names nothing recorded, or can't go there. */
   readonly source: (dossierId: string, pick: CitePick, file: string) => PickedSource | undefined;
+  /**
+   * The source block quoting a passage of a recorded source's document, found
+   * in the document where it was selected; else why it can't be cited.
+   */
+  readonly passage: (dossierId: string, passage: CitedPassage) => Promise<PickedSource | PassageRefused>;
 }
+
+/** Why a passage can't be cited (`AddCitationRefused.reason`). */
+export type PassageRefused = Extract<AddCitationRefused["reason"], "notRecorded" | "tooLong" | "notInDocument" | "unreachable">;
+
+/** Where in its document a source points: a passage's own spot replaces them all. */
+const LOCATION = new Set(["page", "page_end", "section", "table", "row", "column", "cell", "char_start", "char_end", "chunk_id"]);
+/** How a translation was made: the quote is of the original. */
+const TRANSLATION = new Set(["from_lang", "to_lang"]);
 
 /** Keys a copied source leaves behind: the quote is of another passage, and two copies quoting differently are the same source. */
 const QUOTES = new Set(["x_quote", "quote"]);
@@ -255,7 +285,47 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     }
   };
 
-  return { candidates, source };
+  const passage: CitePicker["passage"] = async (dossierId, { path, citationId, quote: selected, page }) => {
+    const quote = quoteOfSelection(selected);
+    if (quoteLength(quote) > QUOTE_LIMIT) return "tooLong";
+    if (!/^(notes|calcs)\//.test(path)) return "notRecorded";
+    const text = store.fileText(dossierId, path);
+    const block = text === undefined ? undefined : sourceBlocks(text).find((b) => b.label === citationId);
+    if (block === undefined || block.fields[0]?.key !== "provider") return "notRecorded";
+    const fields = new Map(block.fields.map((f) => [f.key, f.value]));
+    const provider = fields.get("provider")!;
+    const doc = fields.get("doc");
+    if (provider === "web" || doc === undefined || isDataset(fields)) return "notRecorded";
+    if (quote === "") return "notInDocument";
+
+    // Read where it was selected: its page, else the whole document.
+    const read = await reader.read(provider, doc, page === undefined ? undefined : { page }, { urgent: true });
+    if (!read.ok) return read.reason === "unreachable" ? "unreachable" : "notInDocument";
+    const at = placeQuote(read.text, quote);
+    if (at === undefined) return "notInDocument";
+    const onPage = page ?? pagesOf(read.text).find((p) => p.page !== undefined && p.start <= at.from && at.from < p.start + p.text.length)?.page;
+    const spot: FoundSpot = onPage !== undefined ? { page: onPage } : { charStart: at.from, charEnd: at.to };
+
+    // The document's identity is the source's; where in it, the quote and its origin are the passage's.
+    const kept = new Map([...fields].filter(([key]) => !LOCATION.has(key) && !QUOTES.has(key)));
+    const origin = read.origin;
+    if (origin !== undefined || kept.get("origin") === "translated") {
+      for (const key of ["origin", "method", ...TRANSLATION]) kept.delete(key);
+      kept.set("origin", origin?.kind ?? "as_filed");
+      if (origin?.method !== undefined) kept.set("method", origin.method);
+    }
+    if (spot.page !== undefined) kept.set("page", String(spot.page));
+    else {
+      kept.set("char_start", String(spot.charStart));
+      kept.set("char_end", String(spot.charEnd));
+    }
+    const order = KEY_ORDER["provider"]!;
+    const rank = (key: string) => (key.startsWith("x_") ? order.length + 1 : order.includes(key) ? order.indexOf(key) : order.length);
+    const written: Array<[string, string]> = [...kept].sort(([a], [b]) => rank(a) - rank(b));
+    return { kind: "provider", body: formatFields([...written, ["x_quote", quote]]), title: titleOf(fields, citationId) };
+  };
+
+  return { candidates, source, passage };
 };
 
 const unique = <A>(values: ReadonlyArray<A>) => [...new Set(values)];
@@ -284,7 +354,9 @@ export const sameSource = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<Sourc
  */
 export const labelFor = (text: string, source: PickedSource, ownCalcs: ReadonlyArray<string>): PickedLabel => {
   const fields = sourceBlocks(`[^x]: ${source.body}`)[0]!.fields;
-  const same = sourceBlocks(text).find((b) => sameSource(b.fields, fields));
+  // A quoted passage is the same only with the same quote; a pick carries none.
+  const quoted = fields.some((f) => QUOTES.has(f.key));
+  const same = sourceBlocks(text).find((b) => (quoted ? sameFields(b.fields, fields) : sameSource(b.fields, fields)));
   if (same !== undefined) return { label: same.label, reused: true };
   if (source.kind !== "calc") return { label: nextLabel(text, PREFIX[source.kind]), reused: false };
   const [path = "", id = ""] = (fields[0]?.value ?? "").split("#");
