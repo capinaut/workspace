@@ -107,3 +107,31 @@ test("a result that comes after the analyst left the citation still settles it: 
   assert.deepEqual(fixFlowAway(previewing.state, { _tag: "Previewed", preview }), idleFix);
   assert.deepEqual(fixFlowAway(previewing.state, { _tag: "Failed", problem: "No spot." }), { step: "idle", problem: "No spot." });
 });
+
+const pick = { _tag: "Source", path: "notes/2026-12-08-business-model.md", citationId: "s1" } as const;
+
+test("P opens the cite picker; a pick previews the change for it, ⏎ applies it; Esc goes back a step", () => {
+  for (const offer of ["useSpot", "pickOnly"] as const) {
+    assert.deepEqual(fixFlow(idleFix, { _tag: "Pick" }, offer), { state: { step: "picking" }, handled: true });
+  }
+  assert.deepEqual(fixFlow(idleFix, { _tag: "Pick" }, "none"), { state: idleFix, handled: false });
+  const picking = fixFlow(idleFix, { _tag: "Pick" }, "pickOnly").state;
+  // Esc closes the picker, back to the banner.
+  assert.deepEqual(fixFlow(picking, { _tag: "Escape" }, "pickOnly"), { state: idleFix, handled: true });
+  // ⏎ in the picker is the picker's own.
+  assert.deepEqual(fixFlow(picking, { _tag: "Enter" }, "pickOnly"), { state: picking, handled: false });
+
+  const asked = fixFlow(picking, { _tag: "Picked", pick }, "pickOnly");
+  assert.deepEqual(asked, { state: { step: "previewing", pick }, run: "preview", handled: false });
+  const shown = fixFlow(asked.state, { _tag: "Previewed", preview }, "pickOnly");
+  assert.deepEqual(shown.state, { step: "confirm", preview, pick });
+  // Esc on a pick's change goes back to the picker, to pick another.
+  assert.deepEqual(fixFlow(shown.state, { _tag: "Escape" }, "pickOnly"), { state: { step: "picking" }, handled: true });
+  const applying = fixFlow(shown.state, { _tag: "Enter" }, "pickOnly");
+  assert.deepEqual(applying, { state: { step: "applying", preview, pick }, run: "apply", handled: true });
+  assert.deepEqual(fixFlow(applying.state, { _tag: "Applied", checkedAt: undefined }, "pickOnly").state, { step: "done", preview, checkedAt: undefined });
+});
+
+test("a pick is only taken while the picker is open", () => {
+  assert.deepEqual(fixFlow(idleFix, { _tag: "Picked", pick }, "pickOnly"), { state: idleFix, handled: false });
+});

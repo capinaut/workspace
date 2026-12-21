@@ -239,19 +239,23 @@ const spotLabel = (spot: FoundSpot) =>
     ? `p. ${spot.page}`
     : `characters ${(spot.charStart ?? 0).toLocaleString("en-US")}–${(spot.charEnd ?? 0).toLocaleString("en-US")}`;
 
-/** What a fix does, over its change: where it re-anchors, and which marks (a calc file's inputs) move. */
-export const fixSummary = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot" | "added">): string => {
+type FixShown = Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot" | "picked" | "added" | "removed">;
+
+/** What a fix does, over its change: where it re-anchors (or what it cites instead), and which marks (a calc file's inputs) move. */
+export const fixSummary = (preview: FixShown): string => {
   const what = preview.file.startsWith("calcs/") ? "input" : "mark";
-  const where = `Re-anchors the source to ${spotLabel(preview.spot)}.`;
+  const where = preview.spot !== undefined ? `Re-anchors the source to ${spotLabel(preview.spot)}.` : `Cites ${preview.picked ?? "another source"} instead.`;
   if (preview.moves === undefined || preview.inPlace) return `${where} None of its ${what}s still verify where it points, so the footnote itself changes.`;
   const { from, to, count } = preview.moves;
   // No line put in: they move to an identical source already in the file.
   const onto = preview.added.length > 0 ? `the new [^${to}]` : `[^${to}], the same source already in the ${preview.file.startsWith("calcs/") ? "calc file" : "note"}`;
-  return `${where} ${plural(count, what)} ${count === 1 ? "moves" : "move"} from [^${from}] to ${onto}; the others stay on [^${from}].`;
+  // Every mark moved: the old footnote's line is taken out.
+  const rest = preview.removed.length > 0 ? `nothing cites [^${from}] any more, so it goes` : `the others stay on [^${from}]`;
+  return `${where} ${plural(count, what)} ${count === 1 ? "moves" : "move"} from [^${from}] to ${onto}; ${rest}.`;
 };
 
 /** The banner once a fix is applied, in the analyst's purple: what it did, while it's checked again. */
-export const fixDone = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot" | "added">): { readonly heading: string; readonly detail: string } => ({
+export const fixDone = (preview: FixShown): { readonly heading: string; readonly detail: string } => ({
   heading: "● Fixed as your change.",
   detail: `${fixSummary(preview)} The check runs again.`,
 });
@@ -284,6 +288,8 @@ export const fixProblem = (error: FixError): string => {
           return "It isn’t flagged any more.";
         case "noSpot":
           return "The check has no spot to use any more.";
+        case "notRecorded":
+          return "That source isn’t recorded any more, or can’t go there. Pick another.";
         case "mismatch":
           return "It doesn’t match its calc: a fix never changes a number, only your own edit does.";
         case "removed":
