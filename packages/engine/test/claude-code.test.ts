@@ -79,7 +79,7 @@ test("the harness's usage signal names its fullest window and when a refusal res
   assert.equal(refused?.type === "usage" && refused.resetsAt, "2026-12-14T01:00:00.000Z");
 });
 
-test("a turn's result carries its usage; a permission request needs an answer", () => {
+test("a turn's result carries its usage (preferring cumulative modelUsage across subagents); a permission request needs an answer", () => {
   assert.deepEqual(
     translateClaudeMessage({
       type: "result",
@@ -88,7 +88,22 @@ test("a turn's result carries its usage; a permission request needs an answer", 
       total_cost_usd: 0.25,
       usage: { input_tokens: 4, cache_creation_input_tokens: 10, cache_read_input_tokens: 100, output_tokens: 92 },
     }),
-    [{ type: "turn-end", ok: true, inputTokens: 114, outputTokens: 92, costUsd: 0.25 }],
+    [{ type: "turn-end", ok: true, inputTokens: 114, outputTokens: 92, costUsd: 0.25, cumulativeCost: true }],
+  );
+  // When modelUsage is present, totals include every model and subagent as session-cumulative counts.
+  assert.deepEqual(
+    translateClaudeMessage({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      total_cost_usd: 12.5,
+      usage: { input_tokens: 2, cache_creation_input_tokens: 50, cache_read_input_tokens: 1000, output_tokens: 40 },
+      modelUsage: {
+        "claude-opus-5-5": { inputTokens: 500, cacheCreationInputTokens: 20_000, cacheReadInputTokens: 500_000, outputTokens: 30_000, costUSD: 12.4 },
+        "claude-haiku-5-5": { inputTokens: 20, cacheCreationInputTokens: 1_000, cacheReadInputTokens: 10_000, outputTokens: 500, costUSD: 0.1 },
+      },
+    }),
+    [{ type: "turn-end", ok: true, inputTokens: 531_520, outputTokens: 30_500, cumulativeTokens: true, costUsd: 12.5, cumulativeCost: true }],
   );
   assert.deepEqual(translateClaudeMessage({ type: "result", subtype: "error_max_turns", is_error: true, usage: {} }), [
     { type: "turn-end", ok: false, error: "error_max_turns", inputTokens: 0, outputTokens: 0 },

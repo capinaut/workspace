@@ -621,12 +621,22 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         }
         break;
       case "turn-end": {
+        const inputTokens = event.cumulativeTokens
+          ? Math.max(record.usage.inputTokens, event.inputTokens)
+          : record.usage.inputTokens + event.inputTokens;
+        const outputTokens = event.cumulativeTokens
+          ? Math.max(record.usage.outputTokens, event.outputTokens)
+          : record.usage.outputTokens + event.outputTokens;
+        const costUsd =
+          event.costUsd === undefined
+            ? record.usage.costUsd
+            : event.cumulativeCost
+              ? Math.max(record.usage.costUsd ?? 0, event.costUsd)
+              : (record.usage.costUsd ?? 0) + event.costUsd;
         record.usage = {
-          inputTokens: record.usage.inputTokens + event.inputTokens,
-          outputTokens: record.usage.outputTokens + event.outputTokens,
-          ...(event.costUsd !== undefined || record.usage.costUsd !== undefined
-            ? { costUsd: (record.usage.costUsd ?? 0) + (event.costUsd ?? 0) }
-            : {}),
+          inputTokens,
+          outputTokens,
+          ...(costUsd !== undefined ? { costUsd } : {}),
         };
         // Turns the harness starts by itself also end with a result.
         state.pendingTurns = Math.max(0, state.pendingTurns - 1);

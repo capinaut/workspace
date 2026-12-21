@@ -654,3 +654,68 @@ test("a session's write still running when another call writes the analyst's edi
   assert.match(store.fileText("MICB", path)!, /None found\. Checked the call notes\./);
   assert.match(store.fileText("MICB", path)!, /Mine\.\n$/);
 });
+
+test("session usage includes subagent modelUsage and never double-counts across background wakeups or resumes", async (t) => {
+  const { sessions } = await setUp({
+    script: [
+      {
+        report: {
+          totalCostUsd: 1.5,
+          modelUsage: {
+            "claude-opus-5-5": { inputTokens: 100, cacheCreationInputTokens: 20_000, cacheReadInputTokens: 100_000, outputTokens: 5_000, costUSD: 1.5 },
+          },
+        },
+      },
+      {
+        background: {
+          after: 50,
+          tool: "Read",
+          input: { file_path: "dossiers/MICB/dossier.md" },
+          report: {
+            totalCostUsd: 8.75,
+            modelUsage: {
+              "claude-opus-5-5": { inputTokens: 250, cacheCreationInputTokens: 80_000, cacheReadInputTokens: 2_000_000, outputTokens: 45_000, costUSD: 8.5 },
+              "claude-haiku-5-5": { inputTokens: 50, cacheCreationInputTokens: 5_000, cacheReadInputTokens: 50_000, outputTokens: 1_200, costUSD: 0.25 },
+            },
+          },
+        },
+      },
+    ],
+    resumeScript: [
+      {
+        report: {
+          totalCostUsd: 9.25,
+          modelUsage: {
+            "claude-opus-5-5": { inputTokens: 300, cacheCreationInputTokens: 85_000, cacheReadInputTokens: 2_200_000, outputTokens: 48_000, costUSD: 9.0 },
+            "claude-haiku-5-5": { inputTokens: 50, cacheCreationInputTokens: 5_000, cacheReadInputTokens: 50_000, outputTokens: 1_200, costUSD: 0.25 },
+          },
+        },
+      },
+      { text: "Continued." },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  const first = await statusIs(sessions, id, "finished");
+  // Exact cumulative totals after main + background subagent wakeup (not 1.5 + 8.75).
+  assert.deepEqual(first.usage, {
+    inputTokens: 2_135_300,
+    outputTokens: 46_200,
+    costUsd: 8.75,
+  });
+
+  // Resuming the same session in a new process carries cumulative totals without double-counting.
+  await Effect.runPromise(sessions.message(id, "Double check the table.", analyst));
+  const second = await waitFor(
+    () => {
+      const v = sessions.view(id);
+      return v?.status === "finished" && v.transcript.some((e) => e._tag === "Text" && e.text === "Continued.") ? v : undefined;
+    },
+    "resumed turn finished",
+  );
+  assert.deepEqual(second.usage, {
+    inputTokens: 2_340_350,
+    outputTokens: 49_200,
+    costUsd: 9.25,
+  });
+});

@@ -78,6 +78,30 @@ const usageEvent = (info: Record<string, unknown>): HarnessEvent => {
 
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
+/**
+ * Sums Claude Code's session-cumulative `modelUsage` map (covering the main
+ * session, all subagents, auxiliary calls, and prior `--resume` runs).
+ * Returns undefined when `modelUsage` is absent or empty.
+ */
+const sumModelUsage = (raw: unknown): { readonly inputTokens: number; readonly outputTokens: number; readonly costUsd?: number } | undefined => {
+  const entries = Object.values(record(raw));
+  if (entries.length === 0) return undefined;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let costUsd = 0;
+  let hasCost = false;
+  for (const entry of entries) {
+    const u = record(entry);
+    inputTokens += num(u["inputTokens"]) + num(u["cacheCreationInputTokens"]) + num(u["cacheReadInputTokens"]);
+    outputTokens += num(u["outputTokens"]);
+    if (typeof u["costUSD"] === "number" && Number.isFinite(u["costUSD"])) {
+      costUsd += u["costUSD"];
+      hasCost = true;
+    }
+  }
+  return { inputTokens, outputTokens, ...(hasCost ? { costUsd } : {}) };
+};
+
 /** Translates one stream-json message from `claude` into Host events. */
 export const translateClaudeMessage = (message: unknown): ReadonlyArray<HarnessEvent> => {
   const m = record(message);
@@ -120,20 +144,27 @@ export const translateClaudeMessage = (message: unknown): ReadonlyArray<HarnessE
       return [usageEvent(record(m["rate_limit_info"]))];
     case "result": {
       const usage = record(m["usage"]);
+      const modelUsage = sumModelUsage(m["modelUsage"]);
       const ok = m["is_error"] !== true && m["subtype"] === "success";
       const error = ok
         ? undefined
         : typeof m["result"] === "string" && m["result"] !== ""
           ? m["result"]
           : String(m["subtype"] ?? "error");
+      const inputTokens = modelUsage
+        ? modelUsage.inputTokens
+        : num(usage["input_tokens"]) + num(usage["cache_creation_input_tokens"]) + num(usage["cache_read_input_tokens"]);
+      const outputTokens = modelUsage ? modelUsage.outputTokens : num(usage["output_tokens"]);
+      const costUsd = typeof m["total_cost_usd"] === "number" && Number.isFinite(m["total_cost_usd"]) ? m["total_cost_usd"] : modelUsage?.costUsd;
       return [
         {
           type: "turn-end",
           ok,
           ...(error !== undefined ? { error } : {}),
-          inputTokens: num(usage["input_tokens"]) + num(usage["cache_creation_input_tokens"]) + num(usage["cache_read_input_tokens"]),
-          outputTokens: num(usage["output_tokens"]),
-          ...(typeof m["total_cost_usd"] === "number" ? { costUsd: m["total_cost_usd"] } : {}),
+          inputTokens,
+          outputTokens,
+          ...(modelUsage ? { cumulativeTokens: true } : {}),
+          ...(costUsd !== undefined ? { costUsd, cumulativeCost: true } : {}),
         },
       ];
     }
