@@ -1,0 +1,46 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { AnalystNoteSummary, Citation, HistoryVersion } from "@capinaut/contracts";
+import { analystNoteProblem, citedCalcFiles, findAnalystNotes, parseViewerQuery, removedHeading, versionLine, viewerQuery } from "../src/index.ts";
+
+const none = { verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 };
+const note = (path: string, title: string, companies: Array<[string, string]> = []): AnalystNoteSummary => ({
+  path, title, companies: companies.map(([dossierId, name]) => ({ dossierId, name })), writtenAt: "2026-12-21T09:30:00Z", updatedAt: "2026-12-21T09:30:00Z", citationCount: 0, health: none,
+});
+const view = {
+  notes: [note("notes/b.md", "Funding costs", [["DUH", "Duh AD"]]), note("notes/a.md", "Sticky deposits")],
+  deleted: [note("notes/c.md", "Old funding idea")],
+};
+
+test("⌘K finds Analyst notes by title or company, those there first, then deleted ones marked so", () => {
+  const found = (query: string) => findAnalystNotes(view, query).map((f) => [f.note.title, f.deleted]);
+  assert.deepEqual(found("funding"), [["Funding costs", false], ["Old funding idea", true]]);
+  assert.deepEqual(found("duh cost"), [["Funding costs", false]]);
+  assert.deepEqual(found("nothing"), []);
+  // With nothing typed, the newest; deleted ones only when looked for.
+  assert.deepEqual(found(" "), [["Funding costs", false], ["Sticky deposits", false]]);
+  assert.deepEqual(findAnalystNotes(undefined, "x"), []);
+});
+
+test("a deleted note says who deleted it, in the banner and in History", () => {
+  assert.equal(removedHeading({ removedBy: { _tag: "Analyst" } }), "You deleted this note");
+  assert.equal(removedHeading({ removedBy: { _tag: "Disk" } }), "This note was deleted on disk, outside Capinaut");
+  assert.equal(removedHeading({}), "This note was deleted on disk, outside Capinaut");
+  const version: HistoryVersion = {
+    id: "v", author: { _tag: "Analyst" }, startedAt: "2026-12-21T09:30:00Z", at: "2026-12-21T09:30:00Z", kind: "deleted", passages: { changed: 0, added: 0, removed: 0 },
+  };
+  assert.deepEqual(versionLine(version), { who: "You", what: "deleted this note", kind: "analyst" });
+});
+
+test("a calc cited from an Analyst note is its Dossier's file, in the viewer's URL too", () => {
+  const cited: Citation = { id: "cf1", number: 1, kind: "calc", fields: { calc: "calcs/x.md#c1", x_dossier: "DUH" }, text: "" };
+  assert.deepEqual(citedCalcFiles([cited]), ["dossiers/DUH/calcs/x.md"]);
+  const target = { path: "dossiers/DUH/calcs/x.md", citationId: "s1", from: "cf1" };
+  assert.deepEqual(parseViewerQuery(viewerQuery(target, "notes/mine.md"), "notes/mine.md"), target);
+});
+
+test("why an Analyst note wasn't made, changed or deleted, in plain words", () => {
+  assert.equal(analystNoteProblem({ _tag: "Disconnected" }), "The Host isn’t connected.");
+  assert.equal(analystNoteProblem({ _tag: "NoteEditRefused", reason: "removed" }), "The note was deleted. Restore the file first.");
+  assert.match(analystNoteProblem({ _tag: "AddCitationRefused", reason: "tooLong" }), /500/);
+});

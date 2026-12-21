@@ -1,3 +1,4 @@
+export { analystNoteProblem, findAnalystNotes, removedHeading, type FoundAnalystNote } from "./analyst-notes.ts";
 export { newRequestId, sendCommand } from "./command.ts";
 export {
   connectToHost,

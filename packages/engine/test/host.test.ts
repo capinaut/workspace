@@ -6,7 +6,7 @@ import * as Net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connectToHost, signIn, tokenFromHash, type HostConnection } from "@capinaut/client-runtime";
-import { sessionProtocols } from "@capinaut/contracts";
+import { ANALYST_NOTES, sessionProtocols } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { startHost, type HostOptions, type RunningHost } from "../src/host.ts";
 import { openStore } from "../src/store.ts";
@@ -188,6 +188,8 @@ test("the Host serves the web build, with unknown paths falling back to the app"
   const note = await fetch(`${host.origin}/dossiers/DUH/notes/2026-12-08-valuation.md`, { headers: { accept: "text/html" } });
   assert.equal(note.status, 200);
   assert.match(await note.text(), /Capinaut/);
+  const mine = await fetch(`${host.origin}/notes/2026-12-21-duh.md`, { headers: { accept: "text/html" } });
+  assert.equal(mine.status, 200);
 });
 
 const signedIn = async (host: RunningHost) => {
@@ -736,4 +738,44 @@ test("cite from a document over the connection: a passage of a Bulgarian filing 
   await until(() => readFileSync(file, "utf8").includes("base.[^s1][^s2]"), "the marker on disk");
   assert.match(readFileSync(file, "utf8"), new RegExp(`\\[\\^s2\\]: provider=ceewire; doc=duh-ar-2025; title="Годишен доклад 2025"; page=107; as_of=2026-03-31; redistribution=allowed; origin=as_filed; x_quote="${quote}"`));
   await until(() => opened().state.value?.citations.find((c) => c.id === "s2")?.markers?.[0]?.health?.state === "verified", "s2 verified", 10_000);
+});
+
+test("an Analyst note over the connection: written about a company, listed, given companies, deleted and restored", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const host = await start({ researchFolder });
+  const { connection, grant } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const dossier = keep(connection.watchDossier("EXB"));
+  const list = keep(connection.watchAnalystNotes());
+  await until(() => list().state.value !== undefined, "the list");
+
+  const made = await connection.createAnalystNote({ companies: ["EXB"] });
+  assert.ok(made.ok);
+  const { path } = made.value;
+  await until(() => dossier().state.value?.yourNotes[0]?.path === path, "Your notes");
+  const opened = keep(connection.watchNote(ANALYST_NOTES, path));
+  await until(() => opened().state.value !== undefined, "the note");
+  const view = opened().state.value!;
+  // The Host says who wrote it: the device signed in.
+  assert.deepEqual(view.writtenBy, { _tag: "Analyst", device: grant.deviceId });
+  const typed = await connection.editNote({ dossierId: ANALYST_NOTES, path, base: view.version, changes: [{ from: view.text.length, to: view.text.length, insert: "# Capital\n" }] });
+  assert.ok(typed.ok);
+  await until(() => readFileSync(join(researchFolder, path), "utf8").endsWith("# Capital\n"), "the file");
+  await until(() => list().state.value!.notes[0]?.title === "Capital", "the title in the list");
+
+  assert.ok((await connection.setNoteCompanies(path, [])).ok);
+  await until(() => dossier().state.value!.yourNotes.length === 0, "no company");
+  assert.ok((await connection.deleteAnalystNote(path)).ok);
+  await until(() => list().state.value!.deleted[0]?.path === path && opened().state.value!.removed, "deleted");
+  assert.equal(existsSync(join(researchFolder, path)), false);
+  assert.ok((await connection.restoreNote(ANALYST_NOTES, path)).ok);
+  await until(() => list().state.value!.notes[0]?.path === path, "restored");
+
+  // One written in another editor comes in as it's saved.
+  writeFileSync(join(researchFolder, "notes", "idea.md"), "An idea.\n");
+  await until(() => list().state.value!.notes.some((n) => n.title === "An idea."), "the note from disk");
+  const outside = await connection.deleteAnalystNote("../secrets.md");
+  assert.equal(!outside.ok && outside.error._tag, "NoteNotFound");
 });
