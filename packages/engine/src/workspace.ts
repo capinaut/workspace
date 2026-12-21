@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import {
+  type AddCitationPayload,
   AddCitationRefused,
   type AddCitationResult,
   type CiteCandidates,
@@ -123,7 +124,7 @@ export interface Workspace {
    * nothing is written.
    */
   readonly addCitation: (
-    input: { readonly dossierId: string; readonly path: string; readonly pick: CitePick },
+    input: { readonly dossierId: string; readonly path: string; readonly pick: AddCitationPayload["pick"] },
     stamp: Stamp,
   ) => Effect.Effect<AddCitationResult, DossierNotFound | NoteNotFound | AddCitationRefused>;
   readonly editNote: (
@@ -838,11 +839,14 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           // from the note as it is now, and the label is numbered from that same text; the editor's unsent
           // typing rebases over it like any other change from the Host. A base would only refuse the pick
           // whenever the analyst had typed since the last save.
+          if (store.fileText(dossierId, path) === undefined) return yield* refuse("removed");
+          // A passage is found in its document first: the note is read as it is once that's done.
+          const source = pick._tag === "Passage" ? yield* Effect.promise(() => picker.passage(dossierId, pick)) : picker.source(dossierId, pick, path);
+          if (source === undefined) return yield* refuse("notRecorded");
+          if (typeof source === "string") return yield* refuse(source);
           const text = store.fileText(dossierId, path);
           const heads = store.fileHeads(dossierId, path);
           if (text === undefined || heads === undefined) return yield* refuse("removed");
-          const source = picker.source(dossierId, pick, path);
-          if (source === undefined) return yield* refuse("notRecorded");
           // A retry finds its footnote in, identical, and reuses it.
           const { label, reused } = labelFor(text, source, ownCalcsOf(store, dossierId, path));
           if (reused) return { label, version: [...heads] };

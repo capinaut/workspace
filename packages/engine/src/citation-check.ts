@@ -385,7 +385,7 @@ const looseWithOffsets = (text: string): { readonly loose: string; readonly from
 };
 
 /** Where a quote is in a text, matched loosely (case, spacing and punctuation ignored). */
-const placeQuote = (text: string, quote: string): { from: number; to: number } | undefined => {
+export const placeQuote = (text: string, quote: string): { from: number; to: number } | undefined => {
   const needle = looseWithOffsets(quote).loose;
   if (needle === "") return undefined;
   const haystack = looseWithOffsets(text);
