@@ -3,6 +3,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   analystMarks,
+  citedCalcFiles,
   flaggedInOrder,
   healthLabel,
   healthLine,
@@ -35,6 +36,7 @@ import type {
   VersionChange,
 } from "@capinaut/contracts";
 import { health as healthTokens } from "@capinaut/tokens";
+import { useCalcFixes } from "./CalcFixes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useWatch, useWatchIf } from "./connection.tsx";
 import { formatDay, formatTime, harnessName } from "./format.ts";
@@ -182,8 +184,10 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   const currentKey = target !== undefined && target.from === undefined && target.path === note.path ? target.marker : undefined;
   const index = current === undefined ? -1 : openedIndex(order, current, currentKey);
   const currentMark = order[index];
-  // The purple dot: marks whose source the analyst fixed.
-  const fixedMarks = useMemo(() => analystMarks(note.text, note.authorship, order), [note.text, note.authorship, order]);
+  // The purple dot: marks whose source the analyst fixed, in the note or in a calc file it cites.
+  const calcPaths = useMemo(() => citedCalcFiles(note.citations), [note.citations]);
+  const { calcFiles, watchers: calcWatchers } = useCalcFixes(note.dossierId, calcPaths);
+  const fixedMarks = useMemo(() => analystMarks(note.text, note.authorship, order, calcFiles), [note.text, note.authorship, order, calcFiles]);
   const openMarker = useCallback(
     (mark: MarkInText) => open({ path: note.path, citationId: mark.citation.id, ...(mark.key !== undefined ? { marker: mark.key } : {}) }),
     [open, note.path],
@@ -331,6 +335,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
 
   return (
     <div ref={container} className="relative flex h-full">
+      {calcWatchers}
       <div className={`min-w-0 flex-1 overflow-auto ${target !== undefined && mode === "page" ? "hidden" : ""}`}>
         <article className="mx-auto max-w-[40rem] px-10 pt-8 pb-24">
           {past ? (
@@ -399,6 +404,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               onStep={step}
               onClose={close}
               onNextFlagged={flagged.length > 0 ? reviewNext : undefined}
+              calcFiles={calcFiles}
               passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
             />
           </div>

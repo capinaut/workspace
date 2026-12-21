@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
 import {
+  calcFileName,
   fixDiffLines,
+  fixDone,
   fixOffer,
   fixProblem,
   fixSummary,
@@ -15,6 +17,7 @@ import {
   marginMark,
   nextReviewStatus,
   passageLabel,
+  reachNoteLine,
   reachText,
   reviewLine,
   sourceLabel,
@@ -171,6 +174,10 @@ test("a fix in a calc file says its reach: how many calcs it changes, in how man
   // Calcs no note cites, and inputs no calc rests on.
   assert.equal(reachText({ calcs: [calc("c1"), calc("c2")], notes: [] }), "Fixing it changes 2 calcs, cited in no note");
   assert.equal(reachText({ calcs: [], notes: [] }), "Fixing it changes no calc");
+  // Expanded: each note, with how many of its marks.
+  assert.equal(reachNoteLine(note("Business model", 1)), "Business model: 1 mark");
+  assert.equal(reachNoteLine(note("Valuation", 14)), "Valuation: 14 marks");
+  assert.equal(calcFileName("calcs/2026-12-08-business-model.md"), "2026-12-08-business-model");
 });
 
 const fixPreview = {
@@ -192,22 +199,31 @@ test("the change a fix shows: lines taken out, lines put in, and the analyst mar
 });
 
 test("what a fix does, in a line: where it re-anchors, and which marks or inputs move", () => {
-  assert.equal(fixSummary(fixPreview), "Re-anchors the source to p. 85. None of its marks still verify there, so the footnote itself changes.");
+  assert.equal(fixSummary(fixPreview), "Re-anchors the source to p. 85. None of its marks still verify where it points, so the footnote itself changes.");
   assert.equal(
     fixSummary({ ...fixPreview, inPlace: false, spot: { charStart: 1200, charEnd: 1480 }, moves: { from: "s2", to: "s11", count: 1 } }),
-    "Re-anchors the source to characters 1,200–1,480. 1 mark moves from [^s2] to the new [^s11]; the others still verify and stay.",
+    "Re-anchors the source to characters 1,200–1,480. 1 mark moves from [^s2] to the new [^s11]; the others stay on [^s2].",
   );
   assert.equal(
     fixSummary({ ...fixPreview, file: "calcs/2026-12-08-business-model.md", inPlace: false, moves: { from: "s2", to: "s11", count: 7 } }),
-    "Re-anchors the source to p. 85. 7 inputs move from [^s2] to the new [^s11]; the others still verify and stay.",
+    "Re-anchors the source to p. 85. 7 inputs move from [^s2] to the new [^s11]; the others stay on [^s2].",
   );
   assert.equal(
     fixSummary({ ...fixPreview, file: "calcs/2026-12-08-business-model.md" }),
-    "Re-anchors the source to p. 85. None of its inputs still verify there, so the footnote itself changes.",
+    "Re-anchors the source to p. 85. None of its inputs still verify where it points, so the footnote itself changes.",
   );
 });
 
+test("a fix applied says so in the analyst's purple, and that the check runs again", () => {
+  assert.deepEqual(fixDone(fixPreview), {
+    heading: "● Fixed as your change.",
+    detail: "Re-anchors the source to p. 85. None of its marks still verify where it points, so the footnote itself changes. The check runs again.",
+  });
+});
+
 test("why a fix didn't go through", () => {
+  assert.equal(fixProblem({ _tag: "Defect" }), "The Host couldn’t fix it.");
+  assert.equal(fixProblem({ _tag: "DossierNotFound" }), "This note isn’t on the Host any more.");
   assert.equal(fixProblem({ _tag: "Disconnected" }), "The Host isn’t connected.");
   assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "stale" }), "It changed since the change was shown. Press ⏎ to see it again.");
   assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "unknownVersion" }), "It changed since the change was shown. Press ⏎ to see it again.");

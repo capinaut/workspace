@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import * as Schema from "effect/Schema";
 import {
   HostStatusEvent,
+  calcRows,
   codeAt,
+  footnoteDefinitions,
+  restingOn,
   RequestId,
   commandPayload,
   sessionProtocols,
@@ -69,6 +72,41 @@ test("a one-line ```code``` at a line start is an inline span, not a fence that 
 test("a CRLF blank line ends a paragraph, so an inline code span doesn't run across it", () => {
   const text = "Write `this\r\n\r\nLoans 33,784.[^s1] and `that`.\r\n";
   assert.equal(codeAt(text)(text.indexOf("[^s1]")), false);
+});
+
+test("footnote definitions run over their four-space continuation lines, CRLF or not", () => {
+  const text = "Loans 33,784.[^s1]\r\n\r\n[^s1]: provider=sec; doc=d1;\r\n    page=4\r\n[^c2]:calc=calcs/x.md#c2\r\n\r\n    not a continuation\r\n";
+  assert.deepEqual(footnoteDefinitions(text), [
+    { label: "s1", from: text.indexOf("[^s1]:"), bodyFrom: text.indexOf("provider"), to: text.indexOf("page=4") + 6 },
+    { label: "c2", from: text.indexOf("[^c2]:"), bodyFrom: text.indexOf("calc="), to: text.indexOf("#c2") + 3 },
+  ]);
+  assert.deepEqual(footnoteDefinitions("no footnotes [^s1] here"), []);
+});
+
+test("a calc file's rows: inputs and calculations with each cell's span, and the calcs resting on some rows", () => {
+  const text = [
+    "# Business model",
+    "## Inputs",
+    "| id | input | value | unit | period | source |",
+    "|---|---|---:|---|---|---|",
+    "| i1 | Banking | 334,954 | BGN k | FY2024 | [^s2] |",
+    "| i2 | Total | 617,636 | BGN k | FY2024 | [^s1] |",
+    "## Calculations",
+    "| id | what | formula | result | unit | exact |",
+    "|---|---|---|---:|---|---|",
+    "| c1 | Banking share | i1 / i2 | 54.2 | % | 0.5423 |",
+    "| c2 | Other share | 1 - c1 | 45.8 | % | 0.4577 |",
+    "| c3 | Total twice | i2 * 2 | 1,235,272 | BGN k | 1235272 |",
+    "## Notes",
+    "| i9 | not a row | 1 | x | y | [^s9] |",
+    "",
+  ].join("\r\n");
+  const rows = calcRows(text);
+  assert.deepEqual(rows.map((r) => [r.id, r.kind]), [["i1", "input"], ["i2", "input"], ["c1", "calc"], ["c2", "calc"], ["c3", "calc"]]);
+  assert.deepEqual(rows[0]!.cells, ["i1", "Banking", "334,954", "BGN k", "FY2024", "[^s2]"]);
+  const [from, to] = rows[0]!.spans[5]!;
+  assert.equal(text.slice(from, to), "[^s2]");
+  assert.deepEqual([...restingOn(rows, ["i1"])].sort(), ["c1", "c2", "i1"]);
 });
 
 test("a fix-citation command names the opened marker, how to fix it and the version of the file the preview showed", async () => {

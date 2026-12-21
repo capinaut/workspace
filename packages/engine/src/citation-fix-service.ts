@@ -1,4 +1,4 @@
-import type { CitationFixPreview, CitationFixRefused, FoundSpot, TextChange } from "@capinaut/contracts";
+import type { CitationFixPreview, CitationFixRefused, FoundSpot, PreviewFixPayload, TextChange } from "@capinaut/contracts";
 import {
   type CheckResult,
   type DocumentReader,
@@ -7,10 +7,11 @@ import {
   makeChecker,
   markersIn,
   marksIn,
+  noProviders,
   numbersIn,
 } from "./citation-check.ts";
 import { applyChanges, inputMarkers, planFix, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
-import { type CitationHealthService, markerResult } from "./citation-health.ts";
+import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
@@ -46,18 +47,10 @@ export interface CitationFixer {
    * What Use this spot writes for a footnote of a note (its opened marker, by
    * key), in the file it changes as that file is at `heads` (now, without).
    */
-  readonly plan: (
-    target: { readonly dossierId: string; readonly path: string; readonly citationId: string; readonly marker?: string | undefined },
-    heads?: ReadonlyArray<string>,
-  ) => Promise<FixPlanned>;
+  readonly plan: (target: PreviewFixPayload, heads?: ReadonlyArray<string>) => Promise<FixPlanned>;
 }
 
-const FLAGGED = new Set(["toCheck", "broken"]);
 const flagged = (r: CheckResult | undefined) => r !== undefined && FLAGGED.has(r.state) && r.mismatch === undefined;
-
-const noProviders: DocumentReader = {
-  read: async () => ({ ok: false, reason: "unreachable", message: "No Data Providers are set up on this Host." }),
-};
 
 const sameSpot = (a: FoundSpot | undefined, b: FoundSpot | undefined) =>
   a !== undefined && b !== undefined && a.page === b.page && a.charStart === b.charStart && a.charEnd === b.charEnd;
@@ -69,10 +62,8 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
   const now = options.now ?? (() => new Date());
   const reader = options.reader ?? noProviders;
 
-  type Target = Parameters<CitationFixer["plan"]>[0];
-
   /** The opened citation, its health, and where a fix of it goes. */
-  const subjectOf = (target: Target) => {
+  const subjectOf = (target: PreviewFixPayload) => {
     const text = store.fileText(target.dossierId, target.path);
     if (text === undefined) return refused("removed");
     const fields = footnotes(text).get(target.citationId);
@@ -109,39 +100,46 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
     const verifiesThere = async (figures: ReadonlyArray<string>) => (await checker.checkSource(after, figures)).state === "verified";
 
+    // workspace#54 rule 3: markers that still verify where the footnote points stay on it; failing ones the
+    // spot shows move. When none still verifies, the footnote itself changes (planFix).
+    let failing: Array<number>;
     let moving: Array<number>;
-    let inputs: Array<string> | undefined;
+    let failingInputs: Array<string> | undefined;
+    let movingInputs: Array<string> | undefined;
     if (subject.kind === "note") {
-      // The markers that fail where the footnote points and that the new spot shows move; the opened one always.
+      // A marker fails by its stored health; one still checking, or that couldn't be checked, may still verify.
       const markers = markersIn(text, label);
       if (subject.marker !== undefined && !markers.some((m) => m.key === subject.marker!.key)) return refused("stale");
       // Opened from Sources, with no marker: the one the footnote's spot was found for.
       const opened = subject.marker ?? markers.find((m) => sameSpot(markerResult(subject.footnote, m.key)?.found, spot));
-      const moves = await Promise.all(
-        markers.map(async (m) =>
-          m.key === opened?.key || (flagged(markerResult(subject.footnote, m.key)) && (await verifiesThere(m.figures))),
-        ),
-      );
+      const fails = markers.map((m) => m.key === opened?.key || flagged(markerResult(subject.footnote, m.key)));
+      const moves = await Promise.all(markers.map(async (m, i) => fails[i]! && (m.key === opened?.key || (await verifiesThere(m.figures)))));
+      failing = markers.filter((_, i) => fails[i]).map((m) => m.at);
       moving = markers.filter((_, i) => moves[i]).map((m) => m.at);
       if (markers.length > 0 && moving.length === 0) return refused("noSpot");
     } else {
-      // A calc file's inputs on that footnote: those failing where it points and shown at the new spot move.
+      // A calc file's inputs on that footnote, checked now: failing where it points, and shown at the new spot.
       const rows = [...calcRowsOf(text)].filter(([, row]) => row.kind === "input" && marksIn(row.cells[5] ?? "").includes(label));
-      const moves = await Promise.all(
+      const checked = await Promise.all(
         rows.map(async ([, row]) => {
           const value = row.cells[2] ?? "";
           const figures = numbersIn(value).length > 0 ? [value] : [];
-          return flagged(await checker.checkSource(before, figures)) && (await verifiesThere(figures));
+          const fails = flagged(await checker.checkSource(before, figures));
+          return { fails, moves: fails && (await verifiesThere(figures)) };
         }),
       );
-      inputs = rows.filter((_, i) => moves[i]).map(([id]) => id);
-      if (inputs.length === 0) return refused("noSpot");
-      moving = inputMarkers(text, label, inputs);
+      failingInputs = rows.filter((_, i) => checked[i]!.fails).map(([id]) => id);
+      movingInputs = rows.filter((_, i) => checked[i]!.moves).map(([id]) => id);
+      if (movingInputs.length === 0) return refused("noSpot");
+      failing = inputMarkers(text, label, failingInputs);
+      moving = inputMarkers(text, label, movingInputs);
     }
 
-    const planned = planFix({ text, label, moving, spot, date: now().toISOString().slice(0, 10) });
+    const planned = planFix({ text, label, failing, moving, spot, date: now().toISOString().slice(0, 10) });
     // Already at the spot: the recheck hasn't caught up with an applied fix.
     if (planned.inPlace && applyChanges(text, planned.changes) === text) return refused("notFlagged");
+    // The inputs whose source changes: every failing one when the footnote changes itself.
+    const inputs = planned.inPlace ? failingInputs : movingInputs;
     const reach =
       inputs === undefined
         ? undefined

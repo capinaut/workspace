@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation } from "@capinaut/contracts";
-import { analystMarks, documentBlocks, flaggedInOrder, highlightRuns, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
+import { analystMarks, calcFixes, citedCalcFiles, documentBlocks, ownFootnote, flaggedInOrder, highlightRuns, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
 
 const note = "notes/2026-12-08-debt.md";
 
@@ -16,6 +16,13 @@ test("each opened citation has its own URL, and a URL opens it again", () => {
   assert.equal(viewerQuery({ path: note, citationId: "s3" }, note), "?c=s3");
   assert.equal(viewerQuery(undefined, note), "");
   assert.equal(parseViewerQuery("", note), undefined);
+});
+
+test("an opened target is the note's own footnote, or one reached through it: a calc file's footnote, a calc row", () => {
+  assert.equal(ownFootnote({ path: note, citationId: "s3" }, note), true);
+  assert.equal(ownFootnote({ path: "calcs/2026-12-08-debt.md", citationId: "s1", from: "c1" }, note), false);
+  assert.equal(ownFootnote({ path: "calcs/2026-12-08-debt.md", citationId: "#c2", from: "c1" }, note), false);
+  assert.equal(ownFootnote({ path: note, citationId: "#c2" }, note), false);
 });
 
 const text = [
@@ -232,4 +239,55 @@ test("a mark the analyst fixed has the purple dot: its marker swapped, or its fo
   assert.deepEqual(dotted([range(0, fixed.length, agent)]), []);
   // A whole new footnote line the analyst wrote dots every mark citing it.
   assert.deepEqual(dotted([range(s1line, s1line + 40, analyst)]), ["[^s1]"]);
+});
+
+test("after a calc file's fix the dot goes on the note's calc marks resting on a fixed input, and on that input's source", () => {
+  const calcPath = "calcs/2026-12-08-business-model.md";
+  const calc = [
+    "# Business model",
+    "## Inputs",
+    "| id | input | value | unit | period | source |",
+    "|---|---|---:|---|---|---|",
+    "| i1 | Banking FY2023 | 350,601 | BGN k | FY2023 | [^s1] |",
+    "| i2 | Total FY2023 | 595,176 | BGN k | FY2023 | [^s1] |",
+    "| i6 | Banking FY2024 | 334,954 | BGN k | FY2024 | [^s3] |",
+    "| i7 | Total FY2024 | 617,636 | BGN k | FY2024 | [^s2] |",
+    "## Calculations",
+    "| id | what | formula | result | unit | exact |",
+    "|---|---|---|---:|---|---|",
+    "| c1 | Banking share FY2023 | i1 / i2 | 58.9 | % | 0.589 |",
+    "| c5 | Banking share FY2024 | i6 / i7 | 54.2 | % | 0.542 |",
+    "| c40 | Share change | c5 - c1 | -4.7 | pp | -4.7 |",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=4",
+    "[^s2]: provider=ceewire; doc=d1; page=8",
+    "[^s3]: provider=ceewire; doc=d1; page=85",
+    "",
+  ].join("\n");
+  const agent = { _tag: "Agent", harness: "claude-code" } as const;
+  const analyst = { _tag: "Analyst", device: "laptop" } as const;
+  const range = (from: number, to: number, author: typeof agent | typeof analyst) => ({ from, to, author, at: "2026-12-21T10:00:00.000Z", version: "v" });
+  const swap = calc.indexOf("[^s3] |");
+  const s3line = calc.indexOf("[^s3]:");
+  // i6 moved from s2 to a new s3: its marker swapped and the new footnote line are the analyst's.
+  const split = calcFixes(calc, [range(0, calc.length, agent), range(swap + 3, swap + 4, analyst), range(s3line, s3line + 41, analyst)]);
+  assert.deepEqual([...split.sources].map(([id, labels]) => [id, [...labels]]), [["i6", ["s3"]]]);
+  assert.deepEqual([...split.rows].sort(), ["c40", "c5", "i6"]);
+  // s1 changed in place: both its inputs, and what rests on them.
+  const page4 = calc.indexOf("page=4");
+  const inPlace = calcFixes(calc, [range(page4 + 5, page4 + 6, analyst)]);
+  assert.deepEqual([...inPlace.sources.keys()], ["i1", "i2"]);
+  assert.deepEqual([...inPlace.rows].sort(), ["c1", "c40", "i1", "i2"]);
+  assert.equal(calcFixes(calc, [range(0, calc.length, agent)]).rows.size, 0);
+
+  const text = `Share 54.2%[^c5], before 58.9%[^c1].[^s9]\n\n[^c5]: calc=${calcPath}#c5\n[^c1]: calc=${calcPath}#c1\n[^s9]: provider=sec; doc=d2\n`;
+  const cites: Array<Citation> = [
+    { id: "c5", number: 1, kind: "calc", fields: { calc: `${calcPath}#c5` }, text: "" },
+    { id: "c1", number: 2, kind: "calc", fields: { calc: `${calcPath}#c1` }, text: "" },
+    { id: "s9", number: 3, kind: "provider", fields: { provider: "sec" }, text: "" },
+  ];
+  assert.deepEqual(citedCalcFiles(cites), [calcPath]);
+  const order = marksInOrder(text, cites);
+  const dotted = [...analystMarks(text, [range(0, text.length, agent)], order, new Map([[calcPath, split]]))];
+  assert.deepEqual(dotted, [text.indexOf("[^c5]")]);
 });

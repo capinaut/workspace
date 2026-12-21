@@ -245,6 +245,14 @@ const message = (stamp: Stamp) =>
   JSON.stringify({ who: "analyst", device: stamp.deviceId, ...(stamp.requestId ? { request: stamp.requestId } : {}) });
 
 /** Automerge can't hold `undefined`; leave such fields out. */
+/** The head of the change a request made to a file since `base`, if it made one: a retry finds it. */
+const madeSince = <T>(doc: Automerge.Doc<T>, base: ReadonlyArray<string>, requestId: string): Array<string> | undefined => {
+  const made = Automerge.getChangesMetaSince(doc, [...base]).find(
+    (c) => c.message && (JSON.parse(c.message) as { request?: string }).request === requestId,
+  );
+  return made && [made.hash];
+};
+
 const plain = <A>(value: A): A => JSON.parse(JSON.stringify(value)) as A;
 
 export const openStore = async (dataDir: string): Promise<Store> => {
@@ -458,10 +466,7 @@ export const openStore = async (dataDir: string): Promise<Store> => {
     madeFor: (dossierId, path, base, requestId) => {
       const doc = fileDoc(dossierId, path);
       if (!doc || !base.every((h) => /^[0-9a-f]{64}$/.test(h)) || !Automerge.hasHeads(doc, [...base])) return undefined;
-      const made = Automerge.getChangesMetaSince(doc, [...base]).find(
-        (c) => c.message && (JSON.parse(c.message) as { request?: string }).request === requestId,
-      );
-      return made && [made.hash];
+      return madeSince(doc, base, requestId);
     },
     editFile: (dossierId, path, base, changes, author, { at, requestId, sitting } = {}) => {
       const doc = fileDoc(dossierId, path);
@@ -470,10 +475,8 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       if (!changes.length && !doc.removed) return base;
       if (requestId) {
         // Retry idempotency: if already applied at `base`, return that change's head.
-        const made = Automerge.getChangesMetaSince(doc, [...base]).find(
-          (c) => c.message && (JSON.parse(c.message) as { request?: string }).request === requestId,
-        );
-        if (made) return [made.hash];
+        const made = madeSince(doc, base, requestId);
+        if (made) return made;
       }
       // Apply from the end so earlier offsets remain valid at `base`. Changes at the same offset
       // go longest first, then last first, so each lands before the ones listed after it.
@@ -493,10 +496,8 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       if (!handle) throw new Error(`No file ${dossierId}/${path}`);
       if (requestId) {
         // Retry idempotency, as for edits.
-        const made = Automerge.getChangesMetaSince(handle.doc(), [...seen]).find(
-          (c) => c.message && (JSON.parse(c.message) as { request?: string }).request === requestId,
-        );
-        if (made) return [made.hash];
+        const made = madeSince(handle.doc(), seen, requestId);
+        if (made) return made;
       }
       // Made on the file as it is, not at `seen`: a status line changed since then would merge
       // into a garble. What the analyst saw is in the message, and "changed since" starts there.

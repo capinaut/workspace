@@ -244,8 +244,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "company.find": ({ query }) => workspace.findCompany(query),
             "citation.read": ({ dossierId, path, citationId, figure, marker }) =>
               workspace.readCitation({ dossierId, path, citationId, figure, marker }),
-            "citation.previewFix": ({ dossierId, path, citationId, marker, how }) =>
-              workspace.previewFix({ dossierId, path, citationId, marker, how }),
+            "citation.previewFix": (payload) => workspace.previewFix(payload),
             "sidebar.watch": ({ resume }) => workspace.watchSidebar(resume),
             "dossier.watch": ({ dossierId, resume }) => workspace.watchDossier(dossierId, resume),
             "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume, device.id),
@@ -263,8 +262,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               once(requestId, workspace.restoreVersion({ dossierId, path, version }, stamp(requestId))),
             "note.setReview": ({ requestId, dossierId, path, base, status }) =>
               once(requestId, workspace.setReview({ dossierId, path, base, status }, stamp(requestId))),
-            "citation.fix": ({ requestId, dossierId, path, citationId, marker, how, base }) =>
-              once(requestId, workspace.fixCitation({ dossierId, path, citationId, marker, how, base }, stamp(requestId))),
+            "citation.fix": ({ requestId, ...fix }) => once(requestId, workspace.fixCitation(fix, stamp(requestId))),
             "session.options": ({ dossierId }) => sessions.options(dossierId),
             "session.list": ({ resume }) => sessions.watchList(resume),
             "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),

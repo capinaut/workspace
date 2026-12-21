@@ -20,6 +20,7 @@ import {
   isDataset,
   makeChecker,
   marksIn,
+  noProviders,
   pagesOf,
 } from "./citation-check.ts";
 import { type CitationHealthService, healthOf, markerResult } from "./citation-health.ts";
@@ -59,10 +60,6 @@ export interface CitationViewer {
 
 /** Shown when no provider citation in the cited document can be found by figure: the opening of the text. */
 const OPENING_CHARS = 20_000;
-
-const noProviders: DocumentReader = {
-  read: async () => ({ ok: false, reason: "unreachable", message: "No Data Providers are set up on this Host." }),
-};
 
 const titleOf = (fields: Map<string, string> | undefined, fallback: string) =>
   fields?.get("title") ?? fields?.get("dataset") ?? fields?.get("doc") ?? fields?.get("url") ?? fallback;

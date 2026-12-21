@@ -10,7 +10,7 @@ import {
   type CitationView,
   type CitationFixPreview,
   CitationFixRefused,
-  type FixCitationHow,
+  type PreviewFixPayload,
   type FixCitationResult,
   type CitationHealth,
   type EvidenceGroup,
@@ -39,7 +39,7 @@ import {
 import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
 import { type Marker, markersIn } from "./citation-check.ts";
-import { type CitationHealthService, healthOf, markerResult } from "./citation-health.ts";
+import { type CitationHealthService, FLAGGED, healthOf, markerResult } from "./citation-health.ts";
 import { type CitationFixer, type FixPlanned, makeCitationFixer } from "./citation-fix-service.ts";
 import type { CitationViewer } from "./citation-view.ts";
 import type { NoteNotices } from "./note-notices.ts";
@@ -98,11 +98,11 @@ export interface Workspace {
   }) => Effect.Effect<CitationView, DossierNotFound | NoteNotFound | CitationNotFound>;
   /** What fixing a flagged citation would change, before it's applied. */
   readonly previewFix: (
-    input: FixTarget,
+    input: PreviewFixPayload,
   ) => Effect.Effect<CitationFixPreview, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused>;
   /** Fixes a flagged citation as the preview at `base` showed it, as the analyst's change: a version of its own. */
   readonly fixCitation: (
-    input: FixTarget & { readonly base: ReadonlyArray<string> },
+    input: PreviewFixPayload & { readonly base: ReadonlyArray<string> },
     stamp: Stamp,
   ) => Effect.Effect<FixCitationResult, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused>;
   readonly editNote: (
@@ -119,15 +119,6 @@ export interface Workspace {
     input: { readonly dossierId: string; readonly path: string },
     stamp: Stamp,
   ) => Effect.Effect<void, DossierNotFound | NoteNotFound>;
-}
-
-/** A flagged citation as the viewer opened it: a footnote of a note, and the marker by its key. */
-export interface FixTarget {
-  readonly dossierId: string;
-  readonly path: string;
-  readonly citationId: string;
-  readonly marker?: string | undefined;
-  readonly how: FixCitationHow;
 }
 
 /** What a Client may open: a note or calc file directly in the Dossier's folder. */
@@ -173,7 +164,6 @@ const SITTING_PAUSE_MS = 10 * 60 * 1000;
 const RECONNECT_MS = 30 * 1000;
 
 const COUNTED = new Set(["provider", "calc"]);
-const FLAGGED = new Set(["toCheck", "broken"]);
 /** Evidence notes are reviewed; calc files (and, later, the analyst's own notes) aren't. */
 const REVIEWABLE = /^notes\//;
 const noHealth = (): { -readonly [K in keyof HealthCounts]: number } => ({ verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 });
@@ -649,14 +639,14 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     };
 
     /** The note a citation to fix is in: there, and not deleted on disk. */
-    const fixable = ({ dossierId, path, citationId }: FixTarget) =>
+    const fixable = ({ dossierId, path, citationId }: PreviewFixPayload) =>
       Effect.gen(function* () {
         if (!store.dossier(dossierId)) return yield* new DossierNotFound({ dossierId });
         if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
         if (store.fileText(dossierId, path) === undefined) return yield* new CitationFixRefused({ dossierId, path, citationId, reason: "removed" });
       });
 
-    const planned = (target: FixTarget, heads?: ReadonlyArray<string>) =>
+    const planned = (target: PreviewFixPayload, heads?: ReadonlyArray<string>) =>
       Effect.gen(function* () {
         const result: FixPlanned = yield* Effect.promise(() => fixer.plan(target, heads));
         if (result.ok) return result.fix;
