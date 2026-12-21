@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { nextReviewStatus, reviewLine } from "@capinaut/client-runtime";
-import type { NoteSummary, NoteView } from "@capinaut/contracts";
+import { ANALYST_NOTES, type NoteSummary, type NoteView } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { historyQuery } from "./History.tsx";
@@ -11,8 +11,8 @@ import { navigate, notePath } from "./router.ts";
 // evidence notes only. The Host decides who and which version; the Client
 // sends what ⇧R asks for against the version it shows.
 
-/** Only evidence notes are reviewed, and not while deleted on disk. */
-export const reviewable = (note: NoteView) => note.path.startsWith("notes/") && !note.removed;
+/** Only evidence notes are reviewed (not the analyst's own), and not while deleted on disk. */
+export const reviewable = (note: NoteView) => note.dossierId !== ANALYST_NOTES && note.path.startsWith("notes/") && !note.removed;
 
 /**
  * ⇧R on the note: marks it reviewed, marks the new version reviewed, or sets

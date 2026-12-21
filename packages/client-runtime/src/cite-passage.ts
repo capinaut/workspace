@@ -184,6 +184,19 @@ export const editorCursorAt = (text: string, at: number | undefined): number => 
   return editorRanges(text.slice(start), [{ from: place, to: place }])[0]!.from;
 };
 
+/**
+ * Where the cursor starts in a note opened to go on writing it, in the
+ * editor's text: after its text and before its sources, on the empty line left
+ * there for it if there is one (after a quoted passage).
+ */
+export const writingCursorAt = (text: string): number => {
+  const body = text.slice(bodyStartOf(text)).replace(/\r\n/g, "\n");
+  const end = editorCursorAt(text, undefined);
+  const gap = /^\n*/.exec(body.slice(end))![0].length;
+  if (body.slice(0, end).trim() === "") return Math.min(end + gap, body.length);
+  return gap >= 4 ? end + 2 : end;
+};
+
 /** Why the marker didn't go in, once the passage's source was added to the note. */
 export const markerProblem = (error: Pick<NoteEditRefused, "_tag" | "reason"> | CitationsError): string => {
   if (error._tag === "NoteEditRefused") return error.reason === "removed" ? FILE_DELETED : markerProblem({ _tag: "Defect" });

@@ -159,6 +159,8 @@ test("it shows under Your notes on every company it names, and in the Library's 
     ["Banks in Moldova and Bulgaria", ["Duh AD", "MICB SA"]],
   ]);
   for (const id of ["DUH", "MICB"]) assert.deepEqual((await env.dossier(id)).yourNotes.map((n) => n.path), [first]);
+  // What a note can name: every company with a Dossier here.
+  assert.deepEqual((await env.list()).companies, [{ dossierId: "DUH", name: "Duh AD" }, { dossierId: "MICB", name: "MICB SA" }]);
   // The evidence notes are the Dossier's own.
   assert.deepEqual((await env.dossier("DUH")).evidence.map((g) => g.latest.path), [evidence]);
 });
@@ -392,7 +394,7 @@ test("Cite this passage's New Analyst note: a note about the company, quoting th
   const view = await env.note(path);
   assert.match(
     view.text,
-    /---\n\n> Customer deposits of 617,636 thousand\[\^s1\]\n\n\[\^s1\]: provider=ceewire; doc=d1; title="Annual report 2025"; page=107; origin=as_filed; x_quote="Customer deposits of 617,636 thousand"\n$/,
+    /---\n\n> Customer deposits of 617,636 thousand\[\^s1\]\n\n\n\n\[\^s1\]: provider=ceewire; doc=d1; title="Annual report 2025"; page=107; origin=as_filed; x_quote="Customer deposits of 617,636 thousand"\n$/,
   );
   await env.health.idle();
   assert.equal((await env.note(path)).citations[0]!.health?.state, "verified");

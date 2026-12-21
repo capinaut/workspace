@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import type { DossierView, EvidenceGroup, NoteSummary } from "@capinaut/contracts";
 import { health } from "@capinaut/tokens";
+import { YourNotes } from "./AnalystNotes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection, useWatch } from "./connection.tsx";
 import { useKey } from "./keys.ts";
@@ -45,13 +46,16 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence"
       </nav>
       <div className="flex-1 overflow-auto px-6 py-6">
         {tab === "evidence" ? (
-          dossier.evidence.length === 0 ? (
-            <Empty title="No evidence notes yet">
-              Run a Method on {dossier.name} (<Kbd>R</Kbd>) and each Playbook’s evidence note shows up here, with its citation health.
-            </Empty>
-          ) : (
-            <Evidence dossierId={dossier.id} groups={dossier.evidence} />
-          )
+          <>
+            {dossier.evidence.length === 0 ? (
+              <Empty title="No evidence notes yet">
+                Run a Method on {dossier.name} (<Kbd>R</Kbd>) and each Playbook’s evidence note shows up here, with its citation health.
+              </Empty>
+            ) : (
+              <Evidence dossierId={dossier.id} groups={dossier.evidence} />
+            )}
+            <YourNotes dossierId={dossier.id} name={dossier.name} notes={dossier.yourNotes} />
+          </>
         ) : (
           <DossierSessions dossierId={dossier.id} name={dossier.name} />
         )}

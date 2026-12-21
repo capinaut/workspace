@@ -429,7 +429,15 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           return [{ path, title, companies: companiesOf(text), writtenAt, updatedAt, citationCount, health }];
         })
         .sort((a, b) => b.writtenAt.localeCompare(a.writtenAt) || b.path.localeCompare(a.path));
-    const analystNotesView = (): AnalystNotesView => ({ notes: analystNotesWhere(false), deleted: analystNotesWhere(true) });
+    const analystNotesView = (): AnalystNotesView => ({
+      notes: analystNotesWhere(false),
+      deleted: analystNotesWhere(true),
+      companies: store
+        .dossierIds()
+        .flatMap((id) => store.dossier(id) ?? [])
+        .map(({ id, name }) => ({ dossierId: id, name }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    });
 
     const noteView = (record: Folder, path: string): NoteView | undefined => {
       const entry = describe(record.id, path);
@@ -989,7 +997,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
             const picked = yield* Effect.promise(() => picker.toAdd(dossierId, pick, pick.path));
             if (!picked.ok) return yield* new AddCitationRefused({ dossierId, path: pick.path, reason: picked.reason });
             const { label } = labelFor("", picked.source, []);
-            const quoted = `> ${quoteOfSelection(pick.quote)}[^${label}]\n\n`;
+            // An empty line between the quote and its source, for what the analyst writes about it.
+            const quoted = `> ${quoteOfSelection(pick.quote)}[^${label}]\n\n\n\n`;
             const added = addDefinition(quoted, label, picked.source.body);
             body = quoted.slice(0, added.from) + added.insert + quoted.slice(added.to);
           }

@@ -59,6 +59,8 @@ export const AnalystNotesView = Schema.Struct({
   notes: Schema.Array(AnalystNoteSummary),
   /** Those deleted, newest first: ⌘K still finds them, to restore. */
   deleted: Schema.Array(AnalystNoteSummary),
+  /** Every company with a Dossier, by name: what a note can name. */
+  companies: Schema.Array(NoteCompany),
 });
 export type AnalystNotesView = typeof AnalystNotesView.Type;
 
