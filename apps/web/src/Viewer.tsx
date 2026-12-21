@@ -8,8 +8,10 @@ import {
   originLabel,
   ownFootnote,
   passageLabel,
+  reachedFrom,
   sourceLabel,
   type CalcFixes,
+  viewStamp,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
 import type { CalcView, Citation, CitationHealth, CitationView, CitedPassage, DocumentPage } from "@capinaut/contracts";
@@ -99,7 +101,8 @@ export function Viewer(props: ViewerProps) {
   const { target, noteCitation, mode } = props;
   // A note's citation is read again when the health it shows changes: the opened mark's own
   // (`openedHealth`), so a mark whose passage was edited is read again as checking, not kept from before.
-  const stamp = noteCitation?.health ? `${noteCitation.health.state}/${noteCitation.health.checkedAt ?? ""}` : "";
+  // Not when it's only checked again (each autosave): reading again would reset the analyst's place.
+  const stamp = viewStamp(noteCitation);
   const { view, error } = useCitationView(props.dossierId, target, stamp);
   // The note's live health wins over the one read with the text.
   const citation = view === undefined ? noteCitation : { ...view.citation, ...(noteCitation?.health ? { health: noteCitation.health } : {}) };
@@ -119,6 +122,12 @@ export function Viewer(props: ViewerProps) {
   useEffect(() => {
     body.current?.querySelector(".doc-hit")?.scrollIntoView({ block: "center" });
   }, [view]);
+  // Another citation opened: a selection in the last one's text isn't one in this one's.
+  const opened = targetKey(target);
+  useEffect(() => {
+    const selection = window.getSelection();
+    if (selection !== null && selection.rangeCount > 0 && body.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) selection.removeAllRanges();
+  }, [opened]);
 
   const nested = !ownFootnote(target, props.notePath);
   // A passage of the open document, quoting the source the viewer opened.
@@ -217,6 +226,9 @@ export function Viewer(props: ViewerProps) {
   );
 }
 
+/** Which citation the viewer has open: a mark of it, with its figure. */
+const targetKey = (target: ViewerTarget) => [target.path, target.citationId, target.marker ?? "", target.figure ?? ""].join("\u0000");
+
 const headerTitle = (view: CitationView | undefined, citation: Citation | undefined) => {
   if (view?._tag === "Document") return view.title;
   if (view?._tag === "Calc") return `Calculation ${view.calc.id}`;
@@ -286,14 +298,15 @@ function ViewBody({
       return (
         <>
           {banner}
-          <DocumentText view={view} citing={citing} />
+          {/* Its own for each citation opened: a read kept from before mustn't keep the last one's card. */}
+          <DocumentText key={targetKey(target)} view={view} citing={citing} />
         </>
       );
     case "Calc":
       return (
         <>
           {banner}
-          <CalcBody calc={view.calc} fixes={calcFiles.get(view.calc.path)} from={target.from ?? target.citationId} onOpen={onOpen} dossierId={dossierId} />
+          <CalcBody calc={view.calc} fixes={calcFiles.get(view.calc.path)} from={reachedFrom(target)} onOpen={onOpen} dossierId={dossierId} />
         </>
       );
     case "Unavailable":
@@ -500,7 +513,8 @@ function CalcBody({
   calc: CalcView;
   /** What the analyst fixed in its calc file. */
   fixes: CalcFixes | undefined;
-  from: string;
+  /** The note's mark its citations are reached from. */
+  from: Pick<ViewerTarget, "from" | "fromMarker">;
   onOpen: (target: ViewerTarget) => void;
   dossierId: string;
 }) {
@@ -529,7 +543,7 @@ function CalcBody({
               </td>
               <td className="py-2">
                 {input.kind === "calc" ? (
-                  <button type="button" className="viewer-link" onClick={() => onOpen({ path: calc.path, citationId: `#${input.id}`, from })}>
+                  <button type="button" className="viewer-link" onClick={() => onOpen({ path: calc.path, citationId: `#${input.id}`, ...from })}>
                     Open {input.id}
                   </button>
                 ) : input.assumption ? (
@@ -544,7 +558,7 @@ function CalcBody({
                       className="viewer-link block text-left"
                       data-fixed={fixes?.sources.get(input.id)?.has(source.id) || undefined}
                       title={fixes?.sources.get(input.id)?.has(source.id) ? "Its source is your change" : undefined}
-                      onClick={() => onOpen({ path: calc.path, citationId: source.id, figure: input.value, from })}
+                      onClick={() => onOpen({ path: calc.path, citationId: source.id, figure: input.value, ...from })}
                     >
                       {source.title}
                     </button>

@@ -12,10 +12,12 @@ import {
   healthText,
   marginMark,
   markerGoes,
+  markCitedFrom,
   markerPlace,
   markerProblem,
   marksInOrder,
   openedHealth,
+  openedFrom,
   openedIndex,
   parseViewerQuery,
   passageChange,
@@ -187,9 +189,11 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
 
   // Each marker is opened, stepped through and flagged on its own.
   const order = useMemo(() => marksInOrder(note.text, note.citations), [note.text, note.citations]);
-  const current = target === undefined ? undefined : (target.from ?? (target.path === note.path ? target.citationId : undefined));
-  // The opened marker by its key, which edits elsewhere in the note (⇧R's status line, a session's write) don't change.
-  const currentKey = target !== undefined && target.from === undefined && target.path === note.path ? target.marker : undefined;
+  // The opened marker (or the one a calc's citation was reached from) by its key, which edits elsewhere in the
+  // note (⇧R's status line, a session's write) don't change.
+  const opened = target === undefined ? undefined : openedFrom(target, note.path);
+  const current = opened?.citationId;
+  const currentKey = opened?.key;
   const index = current === undefined ? -1 : openedIndex(order, current, currentKey);
   const currentMark = order[index];
   // The purple dot: marks whose source the analyst fixed, in the note or in a calc file it cites.
@@ -344,7 +348,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   // in the note as they saw it.
   const connection = useConnection();
   const citeAtCursor = useRef<CiteAtCursor | undefined>(undefined);
-  const citeFrom = currentMark?.at;
+  const citeFrom = current === undefined ? undefined : markCitedFrom(order, current, currentKey)?.at;
   const citePassage = useCallback(
     async (passage: CitedPassage): Promise<string | undefined> => {
       const seen = note;
@@ -367,9 +371,9 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
             markerGoes: markerGoes(true),
           }
         : onEdit !== undefined && !past
-          ? { cite: citePassage, markerGoes: markerGoes(false) }
+          ? { cite: citePassage, markerGoes: markerGoes(false, citeFrom !== undefined) }
           : undefined,
-    [editing, onEdit, past, citePassage],
+    [editing, onEdit, past, citePassage, citeFrom],
   );
   const openFromEditor = useCallback((citationId: string) => open({ path: note.path, citationId }), [open, note.path]);
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));

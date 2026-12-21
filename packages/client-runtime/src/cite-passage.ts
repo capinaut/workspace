@@ -1,5 +1,5 @@
 import { type CitedPassage, codeAt, footnoteDefinitions, type NoteEditRefused, QUOTE_LIMIT, quoteLength, quoteOfSelection, quotePlaces } from "@capinaut/contracts";
-import { definitionLine } from "./document-display.ts";
+import { definitionLine, type MarkInText, openedIndex } from "./document-display.ts";
 import { bodyStartOf, editorRanges } from "./note-editing.ts";
 import { type CitationsError, citationsProblem, FILE_DELETED, TOO_LONG } from "./note-display.ts";
 
@@ -33,9 +33,29 @@ export type PassageCard =
   | { readonly kind: "cite"; readonly passage: PassageToCite; readonly count: string }
   | { readonly kind: "refused"; readonly count: string; readonly why: string };
 
-/** Where Into this note puts the marker: at the editor's cursor while the note is edited, else at the end of the paragraph the analyst came from. */
-export const markerGoes = (editing: boolean): string =>
-  editing ? "The marker goes at your cursor in the note" : "The marker goes at the end of the paragraph you came from";
+/**
+ * Where Into this note puts the marker: at the editor's cursor while the note
+ * is edited, else at the end of the paragraph the analyst came from; with no
+ * mark to go by (`fromMark` false), at the end of the note.
+ */
+export const markerGoes = (editing: boolean, fromMark = true): string =>
+  editing
+    ? "The marker goes at your cursor in the note"
+    : fromMark
+      ? "The marker goes at the end of the paragraph you came from"
+      : "The marker goes at the end of the note, before its sources";
+
+/**
+ * The mark Into this note goes by: the opened one, by its key (none: the
+ * footnote's first). A key no mark has now (its sentence was reworded since)
+ * is the footnote's only mark, if it has one; else none.
+ */
+export const markCitedFrom = (order: ReadonlyArray<MarkInText>, citationId: string, key: string | undefined): MarkInText | undefined => {
+  const opened = order[openedIndex(order, citationId, key)];
+  if (opened !== undefined) return opened;
+  const own = order.filter((m) => m.citation.id === citationId);
+  return own.length === 1 ? own[0] : undefined;
+};
 
 /**
  * The card for a selection: the passage to cite, or why it can't be;
@@ -81,6 +101,28 @@ const trimmedEnd = (text: string, from: number, to: number) => {
   return end;
 };
 
+type Line = { readonly from: number; readonly to: number; readonly text: string };
+const PIPE = /(?<!\\)\|/g;
+const DELIMITER_ROW = /^\s*\|?(\s*:?-+:?\s*\|)*\s*:?-+:?\s*\|?\s*$/;
+
+/**
+ * The end of the table cell at `at` in the row `lines[index]`. Past the row's
+ * closing pipe (the one after as many cells as the table has columns, by its
+ * delimiter row; without one, a pipe the line ends with), its last cell.
+ */
+const cellEnd = (text: string, lines: ReadonlyArray<Line>, index: number, at: number): number => {
+  const line = lines[index]!;
+  const pipes = [...line.text.matchAll(PIPE)].map((m) => line.from + m.index);
+  const next = pipes.find((p) => p >= at);
+  if (next !== undefined) return trimmedEnd(text, line.from, next);
+  let top = index;
+  while (top > 0 && TABLE_ROW.test(lines[top - 1]!.text)) top--;
+  const delimiter = lines.slice(top, index + 1).find((l) => DELIMITER_ROW.test(l.text) && l.text.includes("-"));
+  const columns = delimiter === undefined ? undefined : delimiter.text.split(PIPE).filter((cell) => cell.includes("-")).length;
+  const closing = columns !== undefined ? pipes[columns] : /(?<!\\)\|\s*$/.test(line.text) ? pipes.at(-1) : undefined;
+  return closing !== undefined && BLANK.test(text.slice(closing + 1, at)) ? trimmedEnd(text, line.from, closing) : trimmedEnd(text, line.from, line.to);
+};
+
 /**
  * Where Into this note puts the marker when the note isn't being edited: at
  * the end of the paragraph (list item, heading, or table cell) of the mark at
@@ -88,7 +130,7 @@ const trimmedEnd = (text: string, from: number, to: number) => {
  * the note's last paragraph before its sources, never in its front matter.
  */
 export const markerPlace = (text: string, at: number | undefined): number => {
-  const lines: Array<{ from: number; to: number; text: string }> = [];
+  const lines: Array<Line> = [];
   for (let from = 0; from <= text.length; ) {
     const end = text.indexOf("\n", from);
     const to = end < 0 ? text.length : end;
@@ -101,19 +143,15 @@ export const markerPlace = (text: string, at: number | undefined): number => {
     const body = bodyStartOf(text);
     const inCode = codeAt(text);
     const firstSource = footnoteDefinitions(text).find((d) => !inCode(d.from) && d.from >= body)?.from ?? text.length;
-    return trimmedEnd(text, body, Math.max(body, firstSource));
+    const end = trimmedEnd(text, body, Math.max(body, firstSource));
+    // A note ending with a table row: inside its last cell.
+    const last = lines.findIndex((l) => l.from <= end && end <= l.to);
+    return last >= 0 && TABLE_ROW.test(lines[last]!.text) ? cellEnd(text, lines, last, end) : end;
   }
 
   const index = Math.max(0, lines.findIndex((l) => l.from <= at && at <= l.to));
   const line = lines[index]!;
-  if (TABLE_ROW.test(line.text)) {
-    const pipes = [...line.text.matchAll(/(?<!\\)\|/g)].map((m) => line.from + m.index);
-    const next = pipes.find((p) => p >= at);
-    if (next !== undefined) return trimmedEnd(text, line.from, next);
-    // A mark right after the row's closing pipe: inside the last cell.
-    const closing = pipes.at(-1);
-    return closing !== undefined && BLANK.test(text.slice(closing + 1, at)) ? trimmedEnd(text, line.from, closing) : trimmedEnd(text, line.from, line.to);
-  }
+  if (TABLE_ROW.test(line.text)) return cellEnd(text, lines, index, at);
   // A heading is its own paragraph; a list item runs on over its wrapped lines, as a paragraph does.
   if (HEADING.test(line.text)) return trimmedEnd(text, line.from, line.to);
   let last = index;

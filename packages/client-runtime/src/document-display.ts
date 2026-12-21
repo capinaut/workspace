@@ -14,12 +14,14 @@ export interface ViewerTarget {
   readonly marker?: string;
   /** The note's citation this one was reached from, for ‹ n of N ›. */
   readonly from?: string;
+  /** The key of the note's mark it was reached from (`from`'s `marker`): a footnote cited more than once. */
+  readonly fromMarker?: string;
 }
 
 /**
  * The query string for a target on a note's URL, so each opened citation has
  * its own URL: `?c=s3&m=s3%239f2c…` (one marker of s3, by its key), or
- * `?c=calcs/x.md:s1&f=33,784&from=c1` for a footnote of a calc file.
+ * `?c=calcs/x.md:s1&f=33,784&from=c1&fm=c1%235d1e…` for a footnote of a calc file.
  */
 export const viewerQuery = (target: ViewerTarget | undefined, notePath: string): string => {
   if (target === undefined) return "";
@@ -28,6 +30,7 @@ export const viewerQuery = (target: ViewerTarget | undefined, notePath: string):
   if (target.marker !== undefined) params.set("m", target.marker);
   if (target.figure !== undefined) params.set("f", target.figure);
   if (target.from !== undefined) params.set("from", target.from);
+  if (target.fromMarker !== undefined) params.set("fm", target.fromMarker);
   return `?${params.toString()}`;
 };
 
@@ -39,14 +42,33 @@ export const parseViewerQuery = (search: string, notePath: string): ViewerTarget
   const figure = params.get("f");
   const from = params.get("from");
   const marker = params.get("m");
+  const fromMarker = params.get("fm");
   return {
     path: split ? split[1]! : notePath,
     citationId: split ? split[2]! : c,
     ...(marker !== null ? { marker } : {}),
     ...(figure !== null ? { figure } : {}),
     ...(from !== null ? { from } : {}),
+    ...(fromMarker !== null ? { fromMarker } : {}),
   };
 };
+
+/**
+ * The note's mark a target is, or was reached from through a calc file: its
+ * footnote, and its key when it was opened by one. Undefined for a target
+ * that isn't the note's and wasn't reached from it.
+ */
+export const openedFrom = (target: ViewerTarget, notePath: string): { readonly citationId: string; readonly key?: string } | undefined => {
+  if (target.from !== undefined) return { citationId: target.from, ...(target.fromMarker !== undefined ? { key: target.fromMarker } : {}) };
+  if (target.path !== notePath) return undefined;
+  return { citationId: target.citationId, ...(target.marker !== undefined ? { key: target.marker } : {}) };
+};
+
+/** What a citation opened from `target`'s view (a calc's input or row) was reached from: `target`'s own, else `target`. */
+export const reachedFrom = (target: ViewerTarget): Pick<ViewerTarget, "from" | "fromMarker"> =>
+  target.from !== undefined
+    ? { from: target.from, ...(target.fromMarker !== undefined ? { fromMarker: target.fromMarker } : {}) }
+    : { from: target.citationId, ...(target.marker !== undefined ? { fromMarker: target.marker } : {}) };
 
 /**
  * Whether the opened target is a footnote of the note itself, not one reached
@@ -122,6 +144,17 @@ export const openedHealth = (order: ReadonlyArray<MarkInText>, citation: Citatio
   const mark = order[openedIndex(order, citation.id, key)];
   if (mark !== undefined) return mark.health;
   return citation.health === undefined ? undefined : { state: "checking" };
+};
+
+/**
+ * What the viewer reads the opened citation again on (Viewer.tsx's stamp):
+ * its health as shown, and its source block. Not when it was checked: each
+ * autosave checks the note again, and reading again resets the viewer.
+ */
+export const viewStamp = (citation: Citation | undefined): string => {
+  if (citation === undefined) return "";
+  const { checkedAt: _checkedAt, ...shown } = citation.health ?? {};
+  return JSON.stringify([citation.text, shown]);
 };
 
 /** The mark J (1) or K (-1) goes to from the opened one at `index`, wrapping; from none, the first or the last. */

@@ -134,6 +134,14 @@ export function CitePassageCard({ container, citing }: { container: RefObject<HT
   const latestKey = useRef(cardKey);
   latestKey.current = cardKey;
   const request = useRef(0);
+  // A card gone (another citation opened) has nothing to settle: its selection isn't the one there now.
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   useEffect(() => setSent((s) => (s.kind === "busy" ? s : { kind: "idle" })), [cardKey]);
   if (selected === undefined || card === undefined) return null;
 
@@ -143,7 +151,7 @@ export function CitePassageCard({ container, citing }: { container: RefObject<HT
     const mine = ++request.current;
     const forKey = cardKey;
     const settle = (problem: string | undefined) => {
-      if (mine !== request.current) return;
+      if (!live.current || mine !== request.current) return;
       // The analyst selected something else meanwhile: that selection's card stays as it is.
       if (forKey !== latestKey.current) return setSent({ kind: "idle" });
       if (problem !== undefined) return setSent({ kind: "failed", problem });

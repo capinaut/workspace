@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addCitationProblem } from "../src/cite-picker.ts";
-import { editorCursorAt, markerGoes, markerPlace, markerProblem, passageCard } from "../src/cite-passage.ts";
+import type { Citation } from "@capinaut/contracts";
+import { marksInOrder } from "../src/document-display.ts";
+import { editorCursorAt, markCitedFrom, markerGoes, markerPlace, markerProblem, passageCard } from "../src/cite-passage.ts";
 
 // Cite from a document (docs/ui/slice-2.md#7-cite-from-a-document): what the
 // Cite this passage card says about a selection, and where Into this note puts
@@ -136,6 +138,24 @@ const NOTE = [
 test("Into this note says where the marker goes: at the cursor while editing, else at the end of the paragraph", () => {
   assert.equal(markerGoes(true), "The marker goes at your cursor in the note");
   assert.equal(markerGoes(false), "The marker goes at the end of the paragraph you came from");
+  // With no mark of the opened footnote to go by: where the marker really goes.
+  assert.equal(markerGoes(false, false), "The marker goes at the end of the note, before its sources");
+});
+
+test("once the opened mark's sentence is reworded, the marker goes by its footnote's only mark; with more, by none", () => {
+  const before = "Loans grew.[^s1]\n\nDeposits too.[^s2] Again.[^s2]\n\n[^s1]: provider=ceewire; doc=d1\n[^s2]: provider=ceewire; doc=d1\n";
+  const after = before.replace("Loans grew.", "Loans grew fast.").replace("Deposits too.", "Deposits grew too.");
+  const s = (id: string, keys: ReadonlyArray<string>): Citation => ({
+    id, number: 1, kind: "provider", fields: {}, text: "",
+    markers: keys.map((key, i) => ({ at: [...after.matchAll(new RegExp(`\\[\\^${id}\\](?!:)`, "g"))][i]!.index, key })),
+  });
+  // Rechecked: the reworded sentences' marks have new keys.
+  const order = marksInOrder(after, [s("s1", ["s1#new"]), s("s2", ["s2#new", "s2#b"])]);
+  assert.equal(markCitedFrom(order, "s1", "s1#old")?.at, after.indexOf("[^s1]"));
+  assert.equal(markCitedFrom(order, "s2", "s2#old"), undefined);
+  // A key a mark has: that mark; no key (from Sources): the footnote's first.
+  assert.equal(markCitedFrom(order, "s2", "s2#b")?.at, after.lastIndexOf("[^s2]\n\n"));
+  assert.equal(markCitedFrom(order, "s2", undefined)?.at, after.indexOf("[^s2]"));
 });
 
 test("Into this note puts the marker at the end of the paragraph the analyst came from", () => {
@@ -162,6 +182,16 @@ test("in a table row, the marker goes inside the last cell, never after the row'
   // The row the note ends with.
   const last = "| Item | Value |\n|---|---|\n| Deposits | 617,636[^s1] |";
   assert.equal(markerPlace(last, last.indexOf("[^s1]")), last.indexOf("[^s1]") + "[^s1]".length);
+});
+
+test("from no mark, a note ending with a table row gets the marker inside the row's last cell", () => {
+  const text = "Intro.\n\n| Item | Value |\n|---|---|\n| Deposits | 617,636 |\n\n[^s1]: provider=ceewire; doc=d1; page=4; as_of=x\n";
+  assert.equal(markerPlace(text, undefined), text.indexOf("617,636") + "617,636".length);
+});
+
+test("in a row without a closing pipe, a mark starting the last cell keeps the marker in that cell", () => {
+  const text = "| Item | Value |\n|---|---|\n| Deposits | [^s1]\n";
+  assert.equal(markerPlace(text, text.indexOf("[^s1]")), text.indexOf("[^s1]") + "[^s1]".length);
 });
 
 test("a list item wrapped onto more lines ends at its last line; a heading ends at its own line", () => {
