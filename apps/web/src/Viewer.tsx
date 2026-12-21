@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   documentBlocks,
   foundDivider,
-  healthHeading,
   healthLabel,
   highlightRuns,
   languageName,
@@ -13,6 +12,7 @@ import {
 } from "@capinaut/client-runtime";
 import type { CalcView, Citation, CitationHealth, CitationView, DocumentPage } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
+import { Banner, useCitationFix, type CitationFix } from "./FixBanner.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay, formatTime } from "./format.ts";
 import { navigate, notePath } from "./router.ts";
@@ -37,6 +37,8 @@ export interface ViewerProps {
   readonly onOpen: (target: ViewerTarget) => void;
   readonly onStep: (delta: 1 | -1) => void;
   readonly onClose: () => void;
+  /** Opens the next flagged citation in the note: ⏎ after a fix is applied. Undefined when nothing is flagged. */
+  readonly onNextFlagged: (() => void) | undefined;
   /** What the note says where the mark is, for the document page's rail. */
   readonly passage: string | undefined;
 }
@@ -91,6 +93,17 @@ export function Viewer(props: ViewerProps) {
   // The note's live health wins over the one read with the text.
   const citation = view === undefined ? noteCitation : { ...view.citation, ...(noteCitation?.health ? { health: noteCitation.health } : {}) };
 
+  const fix = useCitationFix({
+    dossierId: props.dossierId,
+    notePath: props.notePath,
+    target,
+    health: citation?.health,
+    onNextFlagged: props.onNextFlagged,
+    onOpen: props.onOpen,
+    // What was read before the fix is stale; the note's health changing reads the opened one again.
+    onFixed: () => reads.clear(),
+  });
+
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     body.current?.querySelector(".doc-hit")?.scrollIntoView({ block: "center" });
@@ -103,7 +116,7 @@ export function Viewer(props: ViewerProps) {
     ) : view === undefined ? (
       <p className="px-5 py-6 text-muted">Reading the cited page…</p>
     ) : (
-      <ViewBody view={view} citation={citation} target={target} onOpen={props.onOpen} dossierId={props.dossierId} />
+      <ViewBody view={view} citation={citation} fix={fix} target={target} onOpen={props.onOpen} dossierId={props.dossierId} />
     );
 
   return (
@@ -221,18 +234,22 @@ function SourceStrip({ view, citation }: { view: Extract<CitationView, { _tag: "
 function ViewBody({
   view,
   citation,
+  fix,
   target,
   onOpen,
   dossierId,
 }: {
   view: CitationView;
   citation: Citation | undefined;
+  fix: CitationFix;
   target: ViewerTarget;
   onOpen: (target: ViewerTarget) => void;
   dossierId: string;
 }) {
   const health = citation?.health;
-  const banner = health && health.state !== "verified" && health.state !== "checking" && <Banner health={health} />;
+  // A fixed citation keeps its banner, saying so, while it's checked again.
+  const flagged = health !== undefined && health.state !== "verified" && health.state !== "checking";
+  const banner = (flagged || fix.state.step !== "idle") && <Banner health={health} fix={fix} />;
   switch (view._tag) {
     case "Document":
       return (
@@ -288,16 +305,6 @@ function ViewBody({
         </div>
       );
   }
-}
-
-function Banner({ health }: { health: CitationHealth }) {
-  const tone = health.state === "toCheck" ? "to-check" : health.state === "broken" ? "broken" : "muted";
-  return (
-    <div className={`viewer-banner mx-4 mt-4 rounded border px-3 py-2 text-[12.5px]`} data-tone={tone}>
-      <p className="font-semibold">{healthHeading(health)}</p>
-      {health.detail && <p className="mt-0.5 text-muted">{health.detail}</p>}
-    </div>
-  );
 }
 
 function DocumentText({ view }: { view: Extract<CitationView, { _tag: "Document" }> }) {

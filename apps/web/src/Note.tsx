@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
+  analystMarks,
   flaggedInOrder,
   healthLabel,
   healthLine,
@@ -181,6 +182,8 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
   const currentKey = target !== undefined && target.from === undefined && target.path === note.path ? target.marker : undefined;
   const index = current === undefined ? -1 : openedIndex(order, current, currentKey);
   const currentMark = order[index];
+  // The purple dot: marks whose source the analyst fixed.
+  const fixedMarks = useMemo(() => analystMarks(note.text, note.authorship, order), [note.text, note.authorship, order]);
   const openMarker = useCallback(
     (mark: MarkInText) => open({ path: note.path, citationId: mark.citation.id, ...(mark.key !== undefined ? { marker: mark.key } : {}) }),
     [open, note.path],
@@ -300,6 +303,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               citation={citation && mark?.health ? { ...citation, health: mark.health } : citation}
               label={String(children)}
               active={mark !== undefined && mark === currentMark}
+              fixed={mark !== undefined && fixedMarks.has(mark.at)}
               onShow={() => (mark ? openMarker(mark) : citation && open({ path: note.path, citationId: citation.id }))}
             />
           );
@@ -315,7 +319,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
       section: ({ node: _node, children, ...props }) =>
         (props as Record<string, unknown>)["data-footnotes"] !== undefined ? null : <section>{children}</section>,
     }),
-    [citations, order, currentMark, open, openMarker, note.path],
+    [citations, order, currentMark, fixedMarks, open, openMarker, note.path],
   );
 
   const rehypePlugins = useMemo(
@@ -394,6 +398,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               onOpen={open}
               onStep={step}
               onClose={close}
+              onNextFlagged={flagged.length > 0 ? reviewNext : undefined}
               passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
             />
           </div>
@@ -649,11 +654,14 @@ function CitationMark({
   citation,
   label,
   active,
+  fixed,
   onShow,
 }: {
   citation: Citation | undefined;
   label: string;
   active: boolean;
+  /** The analyst fixed its source: it gets the purple dot. */
+  fixed: boolean;
   onShow: () => void;
 }) {
   const source = citation === undefined ? undefined : sourceLabel(citation);
@@ -665,10 +673,13 @@ function CitationMark({
       onClick={onShow}
       data-cite={citation?.id}
       data-state={state}
+      data-fixed={fixed || undefined}
       title={
         source === undefined
           ? "No source block for this mark"
-          : [source.title, source.detail, citation?.health ? healthText(citation.health) : undefined].filter(Boolean).join("\n")
+          : [source.title, source.detail, citation?.health ? healthText(citation.health) : undefined, fixed ? "Its source is your change" : undefined]
+              .filter(Boolean)
+              .join("\n")
       }
       className={`citation-mark ${active ? "citation-mark-active" : ""}`}
     >

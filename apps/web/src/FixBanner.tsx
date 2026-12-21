@@ -1,0 +1,261 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  fixDiffLines,
+  fixFlow,
+  fixOffer,
+  fixProblem,
+  fixSummary,
+  healthHeading,
+  idleFix,
+  noSpotReason,
+  reachText,
+  type FixEvent,
+  type FixOffer,
+  type FixState,
+  type ViewerTarget,
+} from "@capinaut/client-runtime";
+import type { CitationFixPreview, CitationHealth, FixReach } from "@capinaut/contracts";
+import { Kbd } from "./components/Kbd.tsx";
+import { useConnection } from "./connection.tsx";
+import { typing } from "./keys.ts";
+
+// Fixing a flagged citation in the viewer's banner (docs/ui/slice-2.md#5-fix-a-flagged-citation,
+// variant A): the banner says what's wrong and offers Use this spot; ⏎ shows the change, ⏎ again
+// applies it, Esc cancels; after it's applied, ⏎ goes to the next flagged citation.
+
+export interface CitationFixContext {
+  readonly dossierId: string;
+  readonly notePath: string;
+  readonly target: ViewerTarget;
+  /** The opened citation's health, as the banner shows it. */
+  readonly health: CitationHealth | undefined;
+  /** Opens the next flagged citation in the note (Review flagged's next). */
+  readonly onNextFlagged: (() => void) | undefined;
+  readonly onOpen: (target: ViewerTarget) => void;
+  /** After a fix: what the viewer read before is stale. */
+  readonly onFixed: () => void;
+}
+
+export interface CitationFix {
+  readonly state: FixState;
+  readonly offer: FixOffer;
+  /** A calc file's reach, read before ⏎ so it shows first. */
+  readonly reach: { readonly file: string; readonly reach: FixReach } | undefined;
+  readonly send: (event: FixEvent) => void;
+}
+
+const keyOf = (target: ViewerTarget) => [target.path, target.citationId, target.marker ?? ""].join("\u0000");
+
+/** The banner's fix for the opened citation: its step, kept per opened citation, and ⏎ / Esc while it's shown. */
+export const useCitationFix = (context: CitationFixContext): CitationFix => {
+  const connection = useConnection();
+  const { dossierId, notePath, target, health } = context;
+  const key = keyOf(target);
+  // Only a note's own citation is fixed from here; a calc mark's fix goes to its calc file on the Host.
+  const fixable = target.path === notePath && !target.citationId.startsWith("#") && health !== undefined;
+  const offer: FixOffer = fixable ? fixOffer(health) : "none";
+
+  const [held, setHeld] = useState<{ key: string; state: FixState }>({ key, state: idleFix });
+  const latest = useRef({ held, offer, context });
+  latest.current = { held, offer, context };
+  const state = held.key === key ? held.state : idleFix;
+
+  const send = useCallback(
+    (event: FixEvent, forKey: string = keyOf(latest.current.context.target)): boolean => {
+      const { held, offer, context } = latest.current;
+      // A result for a citation no longer opened is dropped.
+      if (forKey !== keyOf(context.target)) return false;
+      const now = held.key === forKey ? held.state : idleFix;
+      const next = fixFlow(now, event, offer);
+      const kept = { key: forKey, state: next.state };
+      latest.current = { ...latest.current, held: kept };
+      setHeld(kept);
+      const { dossierId, notePath, target } = context;
+      const subject = { dossierId, path: notePath, citationId: target.citationId, marker: target.marker, how: { _tag: "UseSpot" } as const };
+      const failed = (error: { _tag: string; reason?: string }) => send({ _tag: "Failed", problem: fixProblem(error) }, forKey);
+      if (next.run === "preview") {
+        connection.previewFix(subject).then(
+          (result) => (result.ok ? send({ _tag: "Previewed", preview: result.value }, forKey) : failed(result.error)),
+          () => failed({ _tag: "Defect" }),
+        );
+      } else if (next.run === "apply" && next.state.step === "applying") {
+        const preview = next.state.preview;
+        connection.fixCitation({ ...subject, base: preview.base }).then(
+          (result) => {
+            if (!result.ok) return failed(result.error);
+            context.onFixed();
+            send({ _tag: "Applied" }, forKey);
+            // Markers that moved now cite the new footnote: open it, still saying it's fixed.
+            if (preview.moves !== undefined && !preview.inPlace && preview.file === notePath) {
+              const moved = { path: notePath, citationId: preview.moves.to };
+              const done = { key: keyOf(moved), state: { step: "done", preview } as const };
+              latest.current = { ...latest.current, held: done };
+              setHeld(done);
+              context.onOpen(moved);
+            }
+          },
+          () => failed({ _tag: "Defect" }),
+        );
+      } else if (next.run === "next") context.onNextFlagged?.();
+      return next.handled;
+    },
+    [connection],
+  );
+
+  // ⏎ and Esc, in the capture phase: Esc cancelling the change mustn't also close the viewer.
+  const shown = offer !== "none" || state.step !== "idle";
+  useEffect(() => {
+    if (!shown) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || typing(event.target)) return;
+      if (event.key !== "Enter" && event.key !== "Escape") return;
+      if (send({ _tag: event.key === "Enter" ? "Enter" : "Escape" })) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [shown, send]);
+
+  // A calc mark's fix changes its calc file: its reach shows before ⏎.
+  const [reach, setReach] = useState<{ key: string; file: string; reach: FixReach } | undefined>(undefined);
+  const calcFix = offer === "useSpot" && health?.source !== undefined;
+  const stamp = `${key}\u0000${health?.checkedAt ?? ""}`;
+  useEffect(() => {
+    if (!calcFix) return;
+    let current = true;
+    connection
+      .previewFix({ dossierId, path: notePath, citationId: target.citationId, marker: target.marker, how: { _tag: "UseSpot" } })
+      .then(
+        (result) => {
+          if (current && result.ok && result.value.reach !== undefined) setReach({ key: stamp, file: result.value.file, reach: result.value.reach });
+        },
+        () => undefined,
+      );
+    return () => {
+      current = false;
+    };
+  }, [connection, calcFix, stamp, dossierId, notePath, target.citationId, target.marker]);
+
+  const previewed = state.step === "confirm" || state.step === "applying" || state.step === "done" ? state.preview : undefined;
+  const shownReach =
+    previewed?.reach !== undefined
+      ? { file: previewed.file, reach: previewed.reach }
+      : reach !== undefined && reach.key === stamp
+        ? { file: reach.file, reach: reach.reach }
+        : undefined;
+  return { state, offer, reach: shownReach, send: (event) => void send(event) };
+};
+
+/** The viewer's flagged banner, grown into the fix. */
+export function Banner({ health, fix }: { health: CitationHealth | undefined; fix: CitationFix }) {
+  const { state, offer } = fix;
+  const done = state.step === "done";
+  const tone = done ? "analyst" : health?.state === "toCheck" ? "to-check" : health?.state === "broken" ? "broken" : "muted";
+  const reason = health === undefined ? undefined : noSpotReason(health);
+  const showing = state.step === "confirm" || state.step === "applying" ? state.preview : undefined;
+  return (
+    <div className="viewer-banner mx-4 mt-4 rounded border px-3 py-2.5 text-[12.5px]" data-tone={tone}>
+      <p className="font-semibold">{done ? "● Fixed as your change." : health ? healthHeading(health) : ""}</p>
+      {!done && health?.detail && <p className="mt-0.5 text-muted">{health.detail}</p>}
+      {fix.reach && <ReachLine file={fix.reach.file} reach={fix.reach.reach} />}
+      {!done && health?.mismatch !== undefined && (
+        <p className="mt-1 text-muted">A fix never changes a number: correcting it is your own edit in the note.</p>
+      )}
+      {state.step === "idle" && reason && <p className="mt-1 text-muted">{reason}</p>}
+      {state.step === "idle" && state.problem !== undefined && <p className="mt-1 text-broken">{state.problem}</p>}
+
+      {(state.step === "idle" || state.step === "previewing") && offer !== "none" && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {offer === "useSpot" && (
+            <button type="button" className="viewer-button" data-primary disabled={state.step === "previewing"} onClick={() => fix.send({ _tag: "Enter" })}>
+              {state.step === "previewing" ? "Reading the change…" : "Use this spot"} <Kbd>⏎</Kbd>
+            </button>
+          )}
+          {/* The cite picker comes with #66. */}
+          <button type="button" className="viewer-button" disabled title="Comes with the cite picker">
+            Pick another source <Kbd>P</Kbd>
+          </button>
+          <span className="text-[11.5px] text-muted">The cite picker is coming.</span>
+        </div>
+      )}
+
+      {showing && (
+        <>
+          <p className="mt-2 font-semibold">
+            This is the change. Press <Kbd>⏎</Kbd> again to apply it, <Kbd>Esc</Kbd> to cancel.
+          </p>
+          <p className="mt-0.5 text-muted">{fixSummary(showing)}</p>
+          <Diff preview={showing} />
+          <div className="mt-2 flex gap-2">
+            <button type="button" className="viewer-button" data-primary disabled={state.step === "applying"} onClick={() => fix.send({ _tag: "Enter" })}>
+              {state.step === "applying" ? "Applying…" : "Apply"} <Kbd>⏎</Kbd>
+            </button>
+            <button type="button" className="viewer-button" disabled={state.step === "applying"} onClick={() => fix.send({ _tag: "Escape" })}>
+              Cancel <Kbd>Esc</Kbd>
+            </button>
+          </div>
+        </>
+      )}
+
+      {done && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-muted">{fixSummary(state.preview)} The check runs again.</span>
+          <button type="button" className="viewer-button" onClick={() => fix.send({ _tag: "Enter" })}>
+            Next flagged <Kbd>⏎</Kbd>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Diff({ preview }: { preview: CitationFixPreview }) {
+  return (
+    <div className="mt-2 rounded border border-line bg-panel text-[11.5px]">
+      <p className="border-b border-line px-2 py-1 font-mono text-muted">{preview.file}</p>
+      <pre className="overflow-x-auto px-2 py-1.5 font-mono leading-snug break-all whitespace-pre-wrap">
+        {fixDiffLines(preview).map((line, i) => (
+          <span key={i} className="block" data-diff={line.kind}>
+            {line.text}
+          </span>
+        ))}
+      </pre>
+    </div>
+  );
+}
+
+function ReachLine({ file, reach }: { file: string; reach: FixReach }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-2 rounded border border-line bg-bg px-2 py-1.5 text-[12px]">
+      <button type="button" className="text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+        This source is in the calc file <span className="font-mono">{file.replace(/^calcs\//, "").replace(/\.md$/, "")}</span>.{" "}
+        <span className="font-semibold">{reachText(reach)}</span>. {open ? "▾" : "▸"}
+      </button>
+      {open && (
+        <div className="mt-1 text-muted">
+          {reach.calcs.length > 0 && (
+            <ul className="mt-1">
+              {reach.calcs.map((calc) => (
+                <li key={calc.id}>
+                  <span className="font-mono text-fg">{calc.id}</span> {calc.what}
+                </li>
+              ))}
+            </ul>
+          )}
+          {reach.notes.length > 0 && (
+            <ul className="mt-1">
+              {reach.notes.map((note) => (
+                <li key={note.path} title={note.path}>
+                  {note.title}: {note.marks} {note.marks === 1 ? "mark" : "marks"}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

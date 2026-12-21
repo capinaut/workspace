@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
 import {
+  fixDiffLines,
   fixOffer,
+  fixProblem,
+  fixSummary,
   foundDivider,
   healthHeading,
   noSpotReason,
@@ -168,4 +171,50 @@ test("a fix in a calc file says its reach: how many calcs it changes, in how man
   // Calcs no note cites, and inputs no calc rests on.
   assert.equal(reachText({ calcs: [calc("c1"), calc("c2")], notes: [] }), "Fixing it changes 2 calcs, cited in no note");
   assert.equal(reachText({ calcs: [], notes: [] }), "Fixing it changes no calc");
+});
+
+const fixPreview = {
+  file: "notes/2026-12-08-business-model.md",
+  base: ["h1"],
+  removed: ["[^s2]: provider=ceewire; doc=d1; page=8 (provider locator, report pp.156–158); period=FY2025"],
+  added: ["<!-- analyst 2026-12-21 -->", "[^s2]: provider=ceewire; doc=d1; page=85; period=FY2025", "<!-- /analyst -->"],
+  inPlace: true,
+  spot: { page: 85 },
+} as const;
+
+test("the change a fix shows: lines taken out, lines put in, and the analyst markers around them muted", () => {
+  assert.deepEqual(fixDiffLines(fixPreview), [
+    { kind: "removed", text: "− [^s2]: provider=ceewire; doc=d1; page=8 (provider locator, report pp.156–158); period=FY2025" },
+    { kind: "marker", text: "+ <!-- analyst 2026-12-21 -->" },
+    { kind: "added", text: "+ [^s2]: provider=ceewire; doc=d1; page=85; period=FY2025" },
+    { kind: "marker", text: "+ <!-- /analyst -->" },
+  ]);
+});
+
+test("what a fix does, in a line: where it re-anchors, and which marks or inputs move", () => {
+  assert.equal(fixSummary(fixPreview), "Re-anchors the source to p. 85. None of its marks still verify there, so the footnote itself changes.");
+  assert.equal(
+    fixSummary({ ...fixPreview, inPlace: false, spot: { charStart: 1200, charEnd: 1480 }, moves: { from: "s2", to: "s11", count: 1 } }),
+    "Re-anchors the source to characters 1,200–1,480. 1 mark moves from [^s2] to the new [^s11]; the others still verify and stay.",
+  );
+  assert.equal(
+    fixSummary({ ...fixPreview, file: "calcs/2026-12-08-business-model.md", inPlace: false, moves: { from: "s2", to: "s11", count: 7 } }),
+    "Re-anchors the source to p. 85. 7 inputs move from [^s2] to the new [^s11]; the others still verify and stay.",
+  );
+  assert.equal(
+    fixSummary({ ...fixPreview, file: "calcs/2026-12-08-business-model.md" }),
+    "Re-anchors the source to p. 85. None of its inputs still verify there, so the footnote itself changes.",
+  );
+});
+
+test("why a fix didn't go through", () => {
+  assert.equal(fixProblem({ _tag: "Disconnected" }), "The Host isn’t connected.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "stale" }), "It changed since the change was shown. Press ⏎ to see it again.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "unknownVersion" }), "It changed since the change was shown. Press ⏎ to see it again.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "notFlagged" }), "It isn’t flagged any more.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "noSpot" }), "The check has no spot to use any more.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "mismatch" }), "It doesn’t match its calc: a fix never changes a number, only your own edit does.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "removed" }), "The file was deleted on disk. Restore it first.");
+  assert.equal(fixProblem({ _tag: "CitationNotFound" }), "The citation isn’t in the note any more.");
+  assert.equal(fixProblem({ _tag: "NoteNotFound" }), "This note isn’t on the Host any more.");
 });
