@@ -215,6 +215,17 @@ body {
 .citation-mark[data-state="analyst"] {
   color: var(--cp-analyst);
 }
+/* The purple dot: the analyst fixed this mark's source (slice-2.md#5-fix-a-flagged-citation). */
+.citation-mark[data-fixed]::after {
+  content: "";
+  display: inline-block;
+  width: 0.38em;
+  height: 0.38em;
+  margin-left: 0.12em;
+  border-radius: 50%;
+  background: var(--cp-analyst);
+  vertical-align: 0.5em;
+}
 /* On a past version, marks are plain numbers: only today's version is checked. */
 .citation-mark[data-state="past"] {
   cursor: default;
@@ -328,6 +339,37 @@ body {
 .viewer-banner[data-tone="muted"] {
   border-color: var(--cp-line);
   background: var(--cp-panel);
+}
+
+.viewer-banner[data-tone="analyst"] {
+  border-color: var(--cp-analyst);
+  background: color-mix(in srgb, var(--cp-analyst) 8%, transparent);
+}
+.viewer-banner[data-tone="analyst"] > p:first-child {
+  color: var(--cp-analyst);
+}
+.viewer-button[data-primary] {
+  border-color: currentColor;
+  font-weight: 600;
+}
+.viewer-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.viewer-button:disabled:hover {
+  background: var(--cp-bg);
+}
+/* A fix's change: lines taken out struck, lines put in purple, the analyst markers around them muted. */
+[data-diff="removed"] {
+  color: var(--cp-broken);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--cp-broken) 50%, transparent);
+}
+[data-diff="added"] {
+  color: var(--cp-analyst);
+}
+[data-diff="marker"] {
+  color: var(--cp-muted);
 }
 
 /* Provider text: lines as the provider gives them, in the reading face. */

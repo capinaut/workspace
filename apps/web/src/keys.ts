@@ -5,7 +5,8 @@ export const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 /** The palette key as the analyst's platform writes it. */
 export const paletteKey = isMac ? "⌘K" : "Ctrl K";
 
-const typing = (target: EventTarget | null) =>
+/** Focus is in a field: single-key shortcuts leave the key to it. */
+export const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
 /**
