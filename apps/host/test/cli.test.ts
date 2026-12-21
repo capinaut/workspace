@@ -12,7 +12,7 @@ after(() => {
   for (const child of children) child.kill("SIGTERM");
 });
 
-const startCli = (dataDir: string) =>
+const startCli = (dataDir: string, extraArgs: ReadonlyArray<string> = []) =>
   new Promise<{ output: string; child: ChildProcess }>((resolve, reject) => {
     const child = spawn(process.execPath, [
       cli,
@@ -22,6 +22,7 @@ const startCli = (dataDir: string) =>
       "--gateway-config", join(dataDir, "no-gateway.json"),
       "--research-folder", join(dataDir, "research"),
       "--temporary",
+      ...extraArgs,
     ]);
     children.push(child);
     let output = "";
@@ -41,6 +42,7 @@ test("start prints a one-time link to this machine; link prints another", async 
   assert.match(output, /Capinaut Host "test-box" is running on this machine only/);
   assert.match(output, /Data Providers: +none yet\. Finding companies needs .*no-gateway\.json/);
   assert.match(output, /Research folder: +.*research/);
+  assert.match(output, /Claude Code: +opus \(effort: medium\)/);
   const first = linkIn(output);
   assert.ok(first, output);
   const again = execFileSync(process.execPath, [cli, "link", "--data-dir", dataDir], { encoding: "utf8" });
@@ -137,4 +139,18 @@ test("a research folder in a temporary directory is refused, naming where it cam
   assert.match(fromGateway.stderr, /research folder .*from-gateway/);
   assert.match(fromGateway.stderr, /It comes from research_folder in .*gateway\.json\./);
   assert.ok(!existsSync(dataDir), "a refused Host writes nothing");
+});
+
+test("model and effort flags override the Claude Code defaults and reject invalid effort levels", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "capinaut-cli-"));
+  const { output } = await startCli(dataDir, ["--model", "sonnet", "--effort", "high"]);
+  assert.match(output, /Claude Code: +sonnet \(effort: high\)/);
+
+  const bad = refusal(["--data-dir", dataDir, "--gateway-config", join(dataDir, "none.json"), "--temporary", "--effort", "turbo"]);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /Not an effort level: turbo/);
+
+  const emptyModel = refusal(["--data-dir", dataDir, "--gateway-config", join(dataDir, "none.json"), "--temporary", "--model", "   "]);
+  assert.equal(emptyModel.status, 2);
+  assert.match(emptyModel.stderr, /--model cannot be empty/);
 });

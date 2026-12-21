@@ -28,7 +28,7 @@ import { makeCitePicker } from "./cite-picker.ts";
 import { providerReader } from "./document-reader.ts";
 import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
-import { makeClaudeCode } from "./harness/claude-code.ts";
+import { type ClaudeEffort, makeClaudeCode } from "./harness/claude-code.ts";
 import { makeNoteNotices } from "./note-notices.ts";
 import type { Harness } from "./harness/harness.ts";
 import { makeResearchFiles } from "./research-files.ts";
@@ -55,6 +55,10 @@ export interface HostOptions {
   readonly dataProviders?: DataProviders | "none";
   /** The harness sessions run on. Default: the user's own `claude` CLI. */
   readonly harness?: Harness;
+  /** Model passed to the default Claude Code harness. Default `"opus"`. */
+  readonly claudeModel?: string;
+  /** Effort level passed to the default Claude Code harness. Default `"medium"`. */
+  readonly claudeEffort?: ClaudeEffort;
   /** Harness sessions running at once. Default 3. */
   readonly sessionCap?: number;
 }
@@ -101,7 +105,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       ? undefined
       : (options.dataProviders ??
         (existsSync(options.gatewayConfigPath)
-          ? gatewayDataProviders(createGatewayFromFile(options.gatewayConfigPath).gateway)
+          ? gatewayDataProviders(createGatewayFromFile(options.gatewayConfigPath, { ignoreLimits: true }).gateway)
           : undefined));
   const store = await openStore(options.dataDir);
   const commands = makeCommandLog();
@@ -139,7 +143,13 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     hostName,
     store,
     // Private Field Notes never reach the agent (format v0 §2.3).
-    harness: options.harness ?? makeClaudeCode({ disallowedTools: ["Read(./dossiers/*/field-notes/private/**)"] }),
+    harness:
+      options.harness ??
+      makeClaudeCode({
+        disallowedTools: ["Read(./dossiers/*/field-notes/private/**)"],
+        ...(options.claudeModel !== undefined ? { model: options.claudeModel } : {}),
+        ...(options.claudeEffort !== undefined ? { effort: options.claudeEffort } : {}),
+      }),
     gatewayConfigPath: options.gatewayConfigPath,
     ...(options.sessionCap !== undefined ? { cap: options.sessionCap } : {}),
     onFilesWritten: (dossierId) => researchFiles.sync(dossierId),

@@ -530,6 +530,20 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         add(record, { _tag: "Text", at: at(), text: event.text });
         break;
       case "before-tool":
+        if (event.tool !== undefined) {
+          const decision = decidePermission(
+            { tool: event.tool, input: event.input ?? {} },
+            { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER },
+          );
+          if (decision.kind === "deny") {
+            if (event.id !== undefined) {
+              state.denied.add(event.id);
+              state.notRun.add(event.id);
+            }
+            event.block(decision.message);
+            return;
+          }
+        }
         if (!flushBeforeTool(state, record.dossierId, event.id)) {
           // Not run, so it changed no file.
           if (event.id !== undefined) state.notRun.add(event.id);
@@ -621,12 +635,22 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         }
         break;
       case "turn-end": {
+        const inputTokens = event.cumulativeTokens
+          ? Math.max(record.usage.inputTokens, event.inputTokens)
+          : record.usage.inputTokens + event.inputTokens;
+        const outputTokens = event.cumulativeTokens
+          ? Math.max(record.usage.outputTokens, event.outputTokens)
+          : record.usage.outputTokens + event.outputTokens;
+        const costUsd =
+          event.costUsd === undefined
+            ? record.usage.costUsd
+            : event.cumulativeCost
+              ? Math.max(record.usage.costUsd ?? 0, event.costUsd)
+              : (record.usage.costUsd ?? 0) + event.costUsd;
         record.usage = {
-          inputTokens: record.usage.inputTokens + event.inputTokens,
-          outputTokens: record.usage.outputTokens + event.outputTokens,
-          ...(event.costUsd !== undefined || record.usage.costUsd !== undefined
-            ? { costUsd: (record.usage.costUsd ?? 0) + (event.costUsd ?? 0) }
-            : {}),
+          inputTokens,
+          outputTokens,
+          ...(costUsd !== undefined ? { costUsd } : {}),
         };
         // Turns the harness starts by itself also end with a result.
         state.pendingTurns = Math.max(0, state.pendingTurns - 1);
@@ -903,6 +927,9 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           changed(sessionId);
           return;
         }
+        // The reset time is only what the harness said when it stopped; the analyst may
+        // know better (a reset of their plan). Try it: a limit still on stops the run again.
+        limitUntil = undefined;
         yield* requireReady;
         add(record, { _tag: "Analyst", at: at(), text: "Resumed", deviceId: stamp.deviceId });
         queuePaused = false;

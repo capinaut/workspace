@@ -10,11 +10,20 @@ import type { Harness, HarnessEvent, HarnessRun, HarnessStartOptions, Permission
 // `claude` itself. Permission prompts come to the Host over stdio
 // (`--permission-prompt-tool stdio`) so the analyst answers them in Capinaut.
 
+export const DEFAULT_CLAUDE_MODEL = "opus";
+export const DEFAULT_CLAUDE_EFFORT = "medium";
+export const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type ClaudeEffort = (typeof CLAUDE_EFFORT_LEVELS)[number];
+
 export interface ClaudeCodeOptions {
   /** The command, with any leading arguments. Default `["claude"]`. */
   readonly command?: ReadonlyArray<string>;
   /** Tool rules passed as `--disallowedTools`, e.g. private Field Notes. */
   readonly disallowedTools?: ReadonlyArray<string>;
+  /** Model passed as `--model`. Default `"opus"`. */
+  readonly model?: string;
+  /** Effort level passed as `--effort`. Default `"medium"`. */
+  readonly effort?: ClaudeEffort;
   readonly env?: NodeJS.ProcessEnv;
 }
 
@@ -78,6 +87,32 @@ const usageEvent = (info: Record<string, unknown>): HarnessEvent => {
 
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
+/**
+ * Sums Claude Code's session-cumulative `modelUsage` map (covering the main
+ * session, all subagents, auxiliary calls, and prior `--resume` runs).
+ * Verified on `claude 2.1.353`: `-p --resume <id>` restores per-session
+ * `modelUsage` and `total_cost_usd` even when other sessions run concurrently
+ * in the same working directory. Returns undefined when absent or empty.
+ */
+const sumModelUsage = (raw: unknown): { readonly inputTokens: number; readonly outputTokens: number; readonly costUsd?: number } | undefined => {
+  const entries = Object.values(record(raw));
+  if (entries.length === 0) return undefined;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let costUsd = 0;
+  let hasCost = false;
+  for (const entry of entries) {
+    const u = record(entry);
+    inputTokens += num(u["inputTokens"]) + num(u["cacheCreationInputTokens"]) + num(u["cacheReadInputTokens"]);
+    outputTokens += num(u["outputTokens"]);
+    if (typeof u["costUSD"] === "number" && Number.isFinite(u["costUSD"])) {
+      costUsd += u["costUSD"];
+      hasCost = true;
+    }
+  }
+  return { inputTokens, outputTokens, ...(hasCost ? { costUsd } : {}) };
+};
+
 /** Translates one stream-json message from `claude` into Host events. */
 export const translateClaudeMessage = (message: unknown): ReadonlyArray<HarnessEvent> => {
   const m = record(message);
@@ -120,20 +155,31 @@ export const translateClaudeMessage = (message: unknown): ReadonlyArray<HarnessE
       return [usageEvent(record(m["rate_limit_info"]))];
     case "result": {
       const usage = record(m["usage"]);
+      const modelUsage = sumModelUsage(m["modelUsage"]);
       const ok = m["is_error"] !== true && m["subtype"] === "success";
       const error = ok
         ? undefined
         : typeof m["result"] === "string" && m["result"] !== ""
           ? m["result"]
           : String(m["subtype"] ?? "error");
+      const inputTokens = modelUsage
+        ? modelUsage.inputTokens
+        : num(usage["input_tokens"]) + num(usage["cache_creation_input_tokens"]) + num(usage["cache_read_input_tokens"]);
+      const outputTokens = modelUsage ? modelUsage.outputTokens : num(usage["output_tokens"]);
+      const topCost = typeof m["total_cost_usd"] === "number" && Number.isFinite(m["total_cost_usd"]) ? m["total_cost_usd"] : undefined;
+      const costUsd =
+        topCost !== undefined && modelUsage?.costUsd !== undefined
+          ? Math.max(topCost, modelUsage.costUsd)
+          : (topCost ?? modelUsage?.costUsd);
       return [
         {
           type: "turn-end",
           ok,
           ...(error !== undefined ? { error } : {}),
-          inputTokens: num(usage["input_tokens"]) + num(usage["cache_creation_input_tokens"]) + num(usage["cache_read_input_tokens"]),
-          outputTokens: num(usage["output_tokens"]),
-          ...(typeof m["total_cost_usd"] === "number" ? { costUsd: m["total_cost_usd"] } : {}),
+          inputTokens,
+          outputTokens,
+          ...(modelUsage ? { cumulativeTokens: true } : {}),
+          ...(costUsd !== undefined ? { costUsd, cumulativeCost: true } : {}),
         },
       ];
     }
@@ -161,6 +207,7 @@ const BEFORE_TOOL = "capinaut-before-tool";
 export const claudeArgs = (
   options: Pick<HarnessStartOptions, "resume" | "mcpConfigPath">,
   disallowedTools: ReadonlyArray<string> = [],
+  settings: { readonly model?: string; readonly effort?: ClaudeEffort } = {},
 ): ReadonlyArray<string> => [
   "-p",
   "--input-format",
@@ -168,6 +215,10 @@ export const claudeArgs = (
   "--output-format",
   "stream-json",
   "--verbose",
+  "--model",
+  settings.model ?? DEFAULT_CLAUDE_MODEL,
+  "--effort",
+  settings.effort ?? DEFAULT_CLAUDE_EFFORT,
   "--permission-prompt-tool",
   "stdio",
   "--permission-mode",
@@ -219,7 +270,13 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
   const start = (run: HarnessStartOptions): HarnessRun => {
     const windows = process.platform === "win32";
     const [file, ...lead] = command;
-    const args = [...lead, ...claudeArgs(run, options.disallowedTools)];
+    const args = [
+      ...lead,
+      ...claudeArgs(run, options.disallowedTools, {
+        ...(options.model !== undefined ? { model: options.model } : {}),
+        ...(options.effort !== undefined ? { effort: options.effort } : {}),
+      }),
+    ];
     const child = spawn(windows ? quoteForCmd(file!) : file!, windows ? args.map(quoteForCmd) : args, {
       cwd: run.cwd,
       env,
@@ -260,8 +317,17 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
         try {
           const request = record(m["request"]);
           if (request["callback_id"] === BEFORE_TOOL) {
-            const id = request["tool_use_id"] ?? record(request["input"])["tool_use_id"];
-            run.onEvent({ type: "before-tool", ...(typeof id === "string" ? { id } : {}), block: (reason) => (blocked = reason) });
+            const hookInput = record(request["input"]);
+            const id = request["tool_use_id"] ?? hookInput["tool_use_id"];
+            const tool = typeof hookInput["tool_name"] === "string" ? hookInput["tool_name"] : undefined;
+            const input = hookInput["tool_input"] !== undefined ? record(hookInput["tool_input"]) : undefined;
+            run.onEvent({
+              type: "before-tool",
+              ...(typeof id === "string" ? { id } : {}),
+              ...(tool !== undefined ? { tool } : {}),
+              ...(input !== undefined ? { input } : {}),
+              block: (reason) => (blocked = reason),
+            });
           }
         } catch (error) {
           // Refused, not rethrown: an error here mustn't stop the Host. The transcript shows why.

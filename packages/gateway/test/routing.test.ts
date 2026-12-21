@@ -59,6 +59,7 @@ describe("routing through two providers", () => {
     assert.ok(names.includes("get_prices") && names.includes("get_fx") && names.includes("list_events"));
     assert.ok(!names.includes("get_estimates"), "no upstream declares estimates");
     assert.ok(!names.includes("calc"), "calc needs a research folder");
+    assert.ok(!names.includes("calc_batch"), "calc_batch needs a research folder");
   });
 
   test("describe_provider aggregates and namespaces a Region two providers share", async () => {

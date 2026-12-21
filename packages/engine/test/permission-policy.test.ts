@@ -25,12 +25,25 @@ test("reads run anywhere, except private Field Notes", () => {
   assert.equal(decide("Grep", { pattern: "x", path: "/home/a/research/dossiers/OTHER/field-notes/private" }), "deny");
 });
 
-test("writes inside the company's Dossier run", () => {
+test("writes inside the company's Dossier run, including .scratch data packs", () => {
   assert.equal(decide("Write", { file_path: "/home/a/research/dossiers/MICB/notes/2026-12-08-capital.md" }), "allow");
+  assert.equal(decide("Write", { file_path: "/home/a/research/dossiers/MICB/.scratch/2026-12-08-data-pack.md" }), "allow");
   assert.equal(decide("Edit", { file_path: "dossiers/MICB/calcs/2026-12-08-capital.md" }), "allow");
   assert.equal(decide("MultiEdit", { file_path: "/home/a/research/dossiers/MICB/proposals/x.md" }), "allow");
   // Scratch files outside the research folder are the harness's business.
   assert.equal(decide("Write", { file_path: "/tmp/scratch/table.csv" }), "allow");
+});
+
+test("forked subagents are refused so Playbooks run in fresh contexts; general-purpose subagents run", () => {
+  assert.equal(decide("Agent", { description: "Valuation", subagent_type: "general-purpose", prompt: "run" }), "allow");
+  assert.equal(decide("Agent", { description: "Valuation", prompt: "run" }), "allow");
+  for (const tool of ["Agent", "Task"]) {
+    for (const subagentType of ["fork", "Fork", " FORK "]) {
+      const decision = decidePermission({ tool, input: { description: "Valuation", subagent_type: subagentType, prompt: "run" } }, where);
+      assert.equal(decision.kind, "deny", `${tool}:${subagentType}`);
+      assert.match(decision.message, /dossiers\/MICB\/\.scratch\//);
+    }
+  }
 });
 
 test("analyst-only files are refused, never asked", () => {
