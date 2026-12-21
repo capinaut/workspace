@@ -7,8 +7,11 @@ import {
   Decoration, type DecorationSet, drawSelection, EditorView, gutter, GutterMarker, keymap, ViewPlugin, type ViewUpdate, WidgetType,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { type BodyBuffer, makeBodyBuffer, makeNoteSync, marginMark, type NoteSaveState, type NoteSync } from "@capinaut/client-runtime";
-import type { AuthorshipRange, Citation, NoteView } from "@capinaut/contracts";
+import {
+  type BodyBuffer, citeOpenerBefore, lineBefore, makeBodyBuffer, makeNoteSync, marginMark, type NoteSaveState, type NoteSync,
+} from "@capinaut/client-runtime";
+import type { AuthorshipRange, Citation, CitePick, NoteView } from "@capinaut/contracts";
+import { CitePicker } from "./CitePicker.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { isMac } from "./keys.ts";
@@ -30,6 +33,16 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
   done.current = onDone;
   const latest = useRef(note);
   latest.current = note;
+  // The cite picker (docs/ui/slice-2.md#6-the-cite-picker), opened by a typed `[^` or the toolbar:
+  // where the marker goes (the typed `[^` it replaces, kept in step with edits while it's open).
+  const [cite, setCite] = useState<{ readonly before: string; readonly problem?: string; readonly busy?: boolean } | undefined>(undefined);
+  const citeAt = useRef<{ from: number; to: number; typed: boolean } | undefined>(undefined);
+  const openCite = useRef((view: EditorView, typed: boolean) => {
+    const head = view.state.selection.main.head;
+    const from = typed ? head - 2 : head;
+    citeAt.current = { from, to: head, typed };
+    setCite({ before: lineBefore(view.state.doc.toString(), from) });
+  });
 
   useEffect(() => {
     if (!parent.current) return;
@@ -54,10 +67,16 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
           devicesField.init(() => note.devices),
           livePreview, EditorView.atomicRanges.of((v) => v.plugin(livePreview)?.atomic ?? Decoration.none), authorshipGutter,
           EditorView.updateListener.of((u) => {
-            if (!u.docChanged || u.transactions.some((tr) => tr.annotation(remoteEdit))) return;
+            if (!u.docChanged) return;
+            const at = citeAt.current;
+            if (at !== undefined) citeAt.current = { ...at, from: u.changes.mapPos(at.from, -1), to: u.changes.mapPos(at.to, 1) };
+            if (u.transactions.some((tr) => tr.annotation(remoteEdit))) return;
             const typed: Array<{ from: number; to: number; insert: string }> = [];
             u.changes.iterChanges((from, to, _a, _b, ins) => typed.push({ from, to, insert: ins.toString() }));
             sync.edited(buf.applyLocal(typed));
+            // `[^` typed: pick what it cites.
+            if (u.transactions.some((tr) => tr.isUserEvent("input.type")) && citeOpenerBefore(u.state.doc.toString(), u.state.selection.main.head))
+              openCite.current(u.view, true);
           }),
         ],
       }),
@@ -99,6 +118,30 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
     cmd(v);
     v.focus();
   };
+  const closeCite = () => {
+    citeAt.current = undefined;
+    setCite(undefined);
+    editor.current?.view.focus();
+  };
+  /** The Host writes the picked source's footnote; the marker goes where the picker was opened. */
+  const picked = (pick: CitePick) => {
+    setCite((c) => c && { ...c, busy: true, problem: undefined });
+    void connection.addCitation({ dossierId: note.dossierId, path: note.path, pick }).then((result) => {
+      const view = editor.current?.view;
+      const at = citeAt.current;
+      if (!result.ok) {
+        setCite((c) => c && { ...c, busy: false, problem: citeProblem(result.error._tag, "reason" in result.error ? result.error.reason : undefined) });
+        return;
+      }
+      if (view !== undefined && at !== undefined) {
+        // The typed `[^` gives way to the marker, if it's still there.
+        const from = at.typed && view.state.doc.sliceString(at.from, at.to) === "[^" ? at.from : at.to;
+        const insert = `[^${result.value.label}]`;
+        view.dispatch({ changes: { from, to: at.to, insert }, selection: { anchor: from + insert.length }, userEvent: "input.cite" });
+      }
+      closeCite();
+    });
+  };
   const mod = isMac ? "⌘" : "Ctrl ";
   return (
     <div className="h-full overflow-auto">
@@ -116,6 +159,18 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
               </button>
             </span>
           ))}
+          <span className="mx-1 h-5 w-px bg-line" />
+          <button
+            type="button" title="Cite a recorded source (or type [^)" aria-label="Cite"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              const v = editor.current?.view;
+              if (v && open) openCite.current(v, false);
+            }}
+            className="h-7 rounded px-2 text-[12.5px] text-fg hover:bg-selected"
+          >
+            Cite <Kbd>[^</Kbd>
+          </button>
           <span className="ml-auto flex items-center gap-3 text-[12px] text-muted">
             {saveState._tag === "Refused" ? (
               <span className="flex items-center gap-2 text-broken">
@@ -141,9 +196,32 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
         </p>
         <div ref={parent} className="note-editor" />
       </article>
+      {cite !== undefined && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/20 px-4 pt-[14vh]" onMouseDown={closeCite}>
+          <div className="w-full max-w-xl shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
+            <CitePicker
+              ask={{ dossierId: note.dossierId, path: note.path, before: cite.before }}
+              onPick={picked}
+              onClose={closeCite}
+              problem={cite.problem}
+              busy={cite.busy === true}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+
+/** Why a citation couldn't be added. */
+const citeProblem = (tag: string, reason: string | undefined): string =>
+  tag === "Disconnected"
+    ? "The Host isn’t connected."
+    : reason === "notRecorded"
+      ? "That source isn’t recorded any more. Pick another."
+      : reason === "removed"
+        ? "The note was deleted on disk. Restore it first."
+        : "The Host couldn’t add the citation.";
 
 // ---- Editor extensions -------------------------------------------------------
 
