@@ -301,6 +301,30 @@ test("a picked source takes only the failing markers it shows; the others stay o
   await store.close();
 });
 
+test("a pick is called what the picker called it: a dataset or a web page by its name when it has no title", async () => {
+  const s1 = '[^s1]: provider=ceewire; doc=d3; title="Press release"; page=1; as_of=x';
+  const setup = await setUp({
+    body: `Price 12.40.[^s1]\n\n${s1}\n`,
+    calcs: {
+      [ownCalcs]: calcFile(notePath, [], [], ["[^s1]: provider=ceewire; dataset=prices; as_of=x", "[^s2]: provider=web; url=https://example.com/duh; as_of=x"]),
+    },
+  });
+  const { store, health, candidates } = setup;
+  health.set(notePath, { s1: { state: "broken" } });
+  const key = markersIn(store.fileText("DUH", notePath)!, "s1")[0]!.key;
+  const offered = await candidates({ fixing: { citationId: "s1", marker: key } });
+  for (const citationId of ["s1", "s2"]) {
+    const candidate = offered.candidates.find((c) => c.pick._tag === "Source" && c.pick.path === ownCalcs && c.pick.citationId === citationId)!;
+    const shown = ok(await pickFix(setup, "s1", candidate.pick, key).preview());
+    assert.equal(shown.picked, candidate.title);
+  }
+  assert.deepEqual(
+    offered.candidates.filter((c) => c.pick._tag === "Source" && c.pick.path === ownCalcs).map((c) => c.title),
+    ["prices", "https://example.com/duh"],
+  );
+  await store.close();
+});
+
 test("My own statement for a footnote whose every marker fails: the footnote's line becomes the new one, under the next a label", async () => {
   const s1 = '[^s1]: provider=ceewire; doc=d3; title="Press release"; page=1; as_of=x';
   const setup = await setUp({ body: `Income 617,636.[^s1] Later.\n\n${s1}\n[^a1]: analyst=Niki; as_of=2026-12-08\n` });

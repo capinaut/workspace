@@ -70,6 +70,10 @@ const whereOf = (fields: Map<string, string>) =>
     .filter((part) => part !== undefined)
     .join(" · ");
 
+/** What the picker calls a recorded source: its title, else its document, dataset or web page, else its label. */
+const titleOf = (fields: ReadonlyMap<string, string>, label: string) =>
+  fields.get("title") ?? fields.get("doc") ?? fields.get("dataset") ?? fields.get("url") ?? label;
+
 const bodyOf = (text: string, fields: ReadonlyArray<SourceField>) => fields.map((f) => text.slice(f.from, f.to)).join("; ");
 
 /** The note an Analyst note or Field Note path names, if it's one the picker may offer: not a private Field Note. */
@@ -161,7 +165,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         return {
           pick: { _tag: "Source" as const, path: s.path, citationId: s.citationId, ...(spot ? { spot } : {}) },
           group: "source" as const,
-          title: s.fields.get("title") ?? s.fields.get("doc") ?? s.fields.get("dataset") ?? s.fields.get("url") ?? s.citationId,
+          title: titleOf(s.fields, s.citationId),
           detail: [where, `[^${s.citationId}] in ${fileName(s.path)}`].filter((part) => part !== "").join(" · "),
           contains,
           verified: s.verified,
@@ -216,7 +220,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         if (text === undefined || block === undefined || block.fields[0]?.key !== "provider") return undefined;
         const kept = block.fields.filter((f) => !QUOTES.has(f.key));
         const body = bodyOf(text, kept);
-        const title = kept.find((f) => f.key === "title")?.value ?? kept.find((f) => f.key === "doc")?.value ?? pick.citationId;
+        const title = titleOf(new Map(kept.map((f) => [f.key, f.value])), pick.citationId);
         if (pick.spot === undefined) return { kind: "provider", body, title };
         const moved = relocate(`[^${pick.citationId}]: ${body}`, pick.spot);
         return { kind: "provider", body: moved.slice(`[^${pick.citationId}]: `.length), title };
