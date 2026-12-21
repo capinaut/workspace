@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addCitationProblem } from "../src/cite-picker.ts";
-import { markerPlace, passageCard } from "../src/cite-passage.ts";
+import { markerPlace, markerProblem, passageCard } from "../src/cite-passage.ts";
 
 // Cite from a document (docs/ui/slice-2.md#7-cite-from-a-document): what the
 // Cite this passage card says about a selection, and where Into this note puts
@@ -88,4 +88,10 @@ test("Into this note puts the marker at the end of the paragraph the analyst cam
   // From no mark in the note: the end of its last paragraph, before the sources.
   assert.equal(markerPlace(NOTE, undefined), after("Last paragraph."));
   assert.equal(markerPlace("---\nkind: note\n---\n\nOnly text.\n", undefined), "---\nkind: note\n---\n\nOnly text.".length);
+});
+
+test("why the marker didn't go in once the passage's source is in the note", () => {
+  assert.equal(markerProblem({ _tag: "Disconnected" }), "The source is in the note, but the Host isn’t connected to put its marker in.");
+  assert.equal(markerProblem({ _tag: "NoteEditRefused", reason: "removed" }), "The file was deleted on disk. Restore it first.");
+  assert.equal(markerProblem({ _tag: "NoteEditRefused", reason: "unknownVersion" }), "The source is in the note, but the Host couldn’t put its marker in.");
 });

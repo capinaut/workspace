@@ -1,4 +1,6 @@
-import { codeAt, footnoteDefinitions, QUOTE_LIMIT, quoteLength, quoteOfSelection } from "@capinaut/contracts";
+import { codeAt, footnoteDefinitions, type NoteEditRefused, QUOTE_LIMIT, quoteLength, quoteOfSelection } from "@capinaut/contracts";
+import type { Disconnected } from "./connection.ts";
+import { FILE_DELETED } from "./note-display.ts";
 
 // Cite from a document (docs/ui/slice-2.md#7-cite-from-a-document): what the
 // Cite this passage card says about a selection in the document viewer, and
@@ -81,4 +83,11 @@ export const markerPlace = (text: string, at: number | undefined): number => {
     last++;
   }
   return trimmedEnd(text, line.from, lines[last]!.to);
+};
+
+/** Why the marker didn't go in, once the passage's source was added to the note. */
+export const markerProblem = (error: Pick<NoteEditRefused, "_tag" | "reason"> | Pick<Disconnected, "_tag"> | { readonly _tag: "DossierNotFound" | "NoteNotFound" | "Defect" }): string => {
+  if (error._tag === "Disconnected") return "The source is in the note, but the Host isn’t connected to put its marker in.";
+  if (error._tag === "NoteEditRefused" && error.reason === "removed") return FILE_DELETED;
+  return "The source is in the note, but the Host couldn’t put its marker in.";
 };
