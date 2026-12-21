@@ -290,6 +290,16 @@ export class Gateway {
     }
     const data = namespaceIds(r.data, route.provider);
     if (typeof data.next_cursor === "string") data.next_cursor = namespace(route.provider, data.next_cursor);
+    if (
+      name === "read_document" &&
+      this.config.limits?.trim_document_sections === true &&
+      (args.locator !== undefined || args.cursor !== undefined) &&
+      data.document &&
+      typeof data.document === "object" &&
+      "sections" in data.document
+    ) {
+      delete data.document.sections;
+    }
     data.gateway_provider = route.provider;
     await this.#log(name, args, [route.provider], upstreamArgs, "ok", data, collectSources(r.data, route.provider));
     return okResult(data);
@@ -344,6 +354,7 @@ export class Gateway {
     const errors: GatewayError[] = [];
     const regions: Json[] = [];
     const sizes: number[] = [];
+    const readChars: number[] = [];
     for (const id of this.#order) {
       const r = d.byProvider.get(id)!;
       if (!r.ok) {
@@ -362,6 +373,8 @@ export class Gateway {
       });
       const max = r.data.limits?.max_page_size;
       if (Number.isInteger(max)) sizes.push(max);
+      const maxRead = r.data.limits?.max_read_chars;
+      if (Number.isInteger(maxRead)) readChars.push(maxRead);
     }
     for (const [gid, { provider, region }] of d.regions) {
       const r = d.byProvider.get(provider)!;
@@ -375,6 +388,28 @@ export class Gateway {
       await this.#log("describe_provider", args, providers, {}, "error", err, [], errors);
       return errorResult(err);
     }
+    const okCount = upstream.filter((u) => u.status === "ok").length;
+    const cfgPage = this.config.limits?.max_page_size;
+    const cfgRead = this.config.limits?.max_read_chars;
+    const advertisedPage =
+      cfgPage !== undefined
+        ? Math.min(cfgPage, ...sizes)
+        : sizes.length === okCount && sizes.length
+          ? Math.min(...sizes)
+          : undefined;
+    const advertisedRead =
+      cfgRead !== undefined
+        ? Math.min(cfgRead, ...readChars)
+        : readChars.length === okCount && readChars.length
+          ? Math.min(...readChars)
+          : undefined;
+    const advertisedLimits =
+      advertisedPage !== undefined || advertisedRead !== undefined
+        ? {
+            ...(advertisedPage !== undefined ? { max_page_size: advertisedPage } : {}),
+            ...(advertisedRead !== undefined ? { max_read_chars: advertisedRead } : {}),
+          }
+        : undefined;
     const data: Json = {
       protocol_version: PROTOCOL_VERSION,
       provider: { id: GATEWAY_PROVIDER_ID, name: "Capinaut gateway" },
@@ -386,7 +421,7 @@ export class Gateway {
         baseline_accepted: true,
         logging: "Every call and result hash is recorded in a provenance log on this machine only. Upstream providers apply their own declared privacy terms.",
       },
-      ...(sizes.length === upstream.filter((u) => u.status === "ok").length && sizes.length ? { limits: { max_page_size: Math.min(...sizes) } } : {}),
+      ...(advertisedLimits ? { limits: advertisedLimits } : {}),
       upstream,
       ...(errors.length ? { gateway_errors: errors } : {}),
     };
@@ -411,6 +446,24 @@ export class Gateway {
     return p.id;
   }
 
+  /** Applies configured response-size bounds (`limit` or `max_chars`) to routed upstream args. */
+  #boundedArgs(name: string, args: Json): Json {
+    const limits = this.config.limits;
+    if (!limits) return args;
+    if (name === "read_document" && limits.max_read_chars !== undefined) {
+      const max_chars = typeof args.max_chars === "number" ? Math.min(args.max_chars, limits.max_read_chars) : limits.max_read_chars;
+      return { ...args, max_chars };
+    }
+    if (
+      limits.max_page_size !== undefined &&
+      (name === "list_filings" || name === "list_concepts" || name === "get_facts" || name === "get_estimates" || name === "list_events")
+    ) {
+      const limit = typeof args.limit === "number" ? Math.min(args.limit, limits.max_page_size) : limits.max_page_size;
+      return { ...args, limit };
+    }
+    return args;
+  }
+
   /** `d` is set for the tools that need discovery (see #call). */
   #plan(name: string, args: Json, d: Discovery | null): Plan {
     const byId = (key: "issuer_id" | "listing_id" | "document_id"): Plan => {
@@ -418,7 +471,8 @@ export class Gateway {
       if ("error" in p) return { kind: "error", error: p };
       const cursor = this.#cursorFor(p.provider, args.cursor);
       if (typeof cursor === "object") return { kind: "error", error: cursor };
-      return { kind: "route", route: { provider: p.provider, args: { ...args, [key]: p.id, ...(cursor !== undefined ? { cursor } : {}) } } };
+      const routed = this.#boundedArgs(name, { ...args, [key]: p.id, ...(cursor !== undefined ? { cursor } : {}) });
+      return { kind: "route", route: { provider: p.provider, args: routed } };
     };
 
     switch (name) {
@@ -445,7 +499,8 @@ export class Gateway {
         }
         const cursor = this.#cursorFor(target.provider, args.cursor);
         if (typeof cursor === "object") return { kind: "error", error: cursor };
-        return { kind: "route", route: { provider: target.provider, args: { ...args, region: target.region, ...(cursor !== undefined ? { cursor } : {}) } } };
+        const routed = this.#boundedArgs(name, { ...args, region: target.region, ...(cursor !== undefined ? { cursor } : {}) });
+        return { kind: "route", route: { provider: target.provider, args: routed } };
       }
       case "resolve":
         return { kind: "fanout", routes: this.#order.map((provider) => ({ provider, args })), merge: mergeResolve };
@@ -505,7 +560,9 @@ export class Gateway {
     // batch of waiting providers is queried in the same call (`more`).
     // Providers not queried yet go first (config order within each group), so
     // with limit below the number of providers every provider gets a turn.
-    const limit = typeof rest.limit === "number" ? rest.limit : undefined;
+    const cap = this.config.limits?.max_page_size;
+    const requested = typeof rest.limit === "number" ? rest.limit : undefined;
+    const limit = cap !== undefined ? (requested !== undefined ? Math.min(requested, cap) : cap) : requested;
     const keys = [...targets.keys()];
     const ids = [...keys.filter((id) => state.get(id) === null), ...keys.filter((id) => state.get(id) !== null)];
     const size = limit === undefined ? ids.length : limit;

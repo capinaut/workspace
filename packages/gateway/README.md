@@ -92,6 +92,7 @@ Provider-scoped ids must stay unambiguous across providers, so **ids the gateway
 
 - Routed results carry `gateway_provider`; their cursors are `<providerId>:<cursor>` and must come back to the same provider (`invalid_argument` otherwise).
 - An id that is not a gateway id, or names an unconfigured provider, is `not_found` (so the conformance suite's "unknown id" check sees the right code).
+- **Response-size bounds (`limits`).** `capinaut-gateway serve` applies agent-session bounds by default (`max_read_chars: 12000`, `max_page_size: 25`, `trim_document_sections: true`), clamping `read_document.max_chars` and paginated list/fact/search `limit` parameters before routing upstream (so upstreams paginate cleanly with `next_cursor`), stripping repeated `document.sections` on located or paged `read_document` calls, and advertising the effective limits in `describe_provider`. Override via `limits` in `gateway.json` or `--max-read-chars` / `--max-page-size`. In-process callers (`createGatewayFromFile`) keep upstream defaults unless `limits` is set in `gateway.json`.
 - Inputs are validated against the tool's input schema before any upstream is called.
 - A capability tool is listed only when at least one upstream declares the capability; otherwise a call gets `unsupported_capability`.
 

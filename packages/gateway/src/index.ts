@@ -10,7 +10,7 @@ import { Redactor } from "./secrets.ts";
 import { McpUpstream, type Upstream } from "./upstream.ts";
 
 export { Gateway, GATEWAY_PROVIDER_ID, type WorkspaceTool } from "./gateway.ts";
-export { loadConfig, parseConfig, ConfigError, type GatewayConfig, type ProviderConfig } from "./config.ts";
+export { loadConfig, parseConfig, ConfigError, DEFAULT_AGENT_LIMITS, type GatewayConfig, type GatewayLimits, type ProviderConfig } from "./config.ts";
 export { JsonlProvenanceLog, canonicalJson, sha256, type ProvenanceRecord, type ProvenanceSink } from "./provenance.ts";
 export { gatewayDocumentId, namespace, parseNamespaced } from "./ids.ts";
 export { serveHttp, serveStdio, mcpServer } from "./server.ts";
