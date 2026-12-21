@@ -13,6 +13,9 @@ export interface CitePassage {
   readonly markerGoes: string;
 }
 
+/** New Analyst note: starts one with the passage, about the note's company, and opens it (undefined); else why not. */
+export type NewNoteFromPassage = (passage: PassageToCite) => Promise<string | undefined>;
+
 /** The card's width, in pixels: it's kept inside the document's text. */
 const CARD_WIDTH = 300;
 
@@ -122,14 +125,22 @@ const useViewerSelection = (container: RefObject<HTMLElement | null>, card: RefO
   return [selected, () => setSelected(undefined)];
 };
 
-type Sent = { readonly kind: "idle" } | { readonly kind: "busy" } | { readonly kind: "failed"; readonly problem: string };
+type Sent = { readonly kind: "idle" } | { readonly kind: "busy"; readonly making: "marker" | "note" } | { readonly kind: "failed"; readonly problem: string };
 
 /**
  * The Cite this passage card over the document's text. `citing` is undefined
  * when the open file takes no citation from here: a calc file, a note the
- * analyst can't edit, or a past version of the note.
+ * analyst can't edit, or a past version of the note. A new Analyst note always can.
  */
-export function CitePassageCard({ container, citing }: { container: RefObject<HTMLElement | null>; citing: CitePassage | undefined }) {
+export function CitePassageCard({
+  container,
+  citing,
+  newNote,
+}: {
+  container: RefObject<HTMLElement | null>;
+  citing: CitePassage | undefined;
+  newNote: NewNoteFromPassage;
+}) {
   const cardElement = useRef<HTMLDivElement>(null);
   const [selected, clear] = useViewerSelection(container, cardElement);
   const [sent, setSent] = useState<Sent>({ kind: "idle" });
@@ -150,9 +161,9 @@ export function CitePassageCard({ container, citing }: { container: RefObject<HT
   useEffect(() => setSent((s) => (s.kind === "busy" ? s : { kind: "idle" })), [cardKey]);
   if (selected === undefined || card === undefined) return null;
 
-  const cite = () => {
-    if (card.kind !== "cite" || citing === undefined || sent.kind === "busy") return;
-    setSent({ kind: "busy" });
+  const send = (making: "marker" | "note", how: (passage: PassageToCite) => Promise<string | undefined>) => {
+    if (card.kind !== "cite" || sent.kind === "busy") return;
+    setSent({ kind: "busy", making });
     const mine = ++request.current;
     const forKey = cardKey;
     const settle = (problem: string | undefined) => {
@@ -164,7 +175,7 @@ export function CitePassageCard({ container, citing }: { container: RefObject<HT
       window.getSelection()?.removeAllRanges();
       clear();
     };
-    void citing.cite(card.passage).then(settle, () => settle(addCitationProblem({ _tag: "Defect" })));
+    void how(card.passage).then(settle, () => settle(addCitationProblem({ _tag: "Defect" })));
   };
 
   return (
@@ -183,15 +194,26 @@ export function CitePassageCard({ container, citing }: { container: RefObject<HT
       </p>
       {card.kind === "refused" ? (
         <p className="mt-1 text-muted">{card.why}</p>
-      ) : citing === undefined ? (
-        <p className="mt-1 text-muted">{NOT_EDITABLE}</p>
       ) : (
-        <div className="mt-2 flex items-center gap-2">
-          <button type="button" className="viewer-button" onClick={cite} disabled={sent.kind === "busy"} title={citing.markerGoes}>
-            {sent.kind === "busy" ? "Citing…" : "Into this note"}
-          </button>
-          {/* New Analyst note arrives with Analyst notes (docs/ui/slice-2.md#8-analyst-notes-and-the-librarys-notes-list). */}
-        </div>
+        <>
+          {citing === undefined && <p className="mt-1 text-muted">{NOT_EDITABLE}</p>}
+          <div className="mt-2 flex items-center gap-2">
+            {citing !== undefined && (
+              <button type="button" className="viewer-button" onClick={() => send("marker", citing.cite)} disabled={sent.kind === "busy"} title={citing.markerGoes}>
+                {sent.kind === "busy" && sent.making === "marker" ? "Citing…" : "Into this note"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="viewer-button"
+              onClick={() => send("note", newNote)}
+              disabled={sent.kind === "busy"}
+              title="Starts a note of yours with this passage and its citation"
+            >
+              {sent.kind === "busy" && sent.making === "note" ? "Creating…" : "New Analyst note"}
+            </button>
+          </div>
+        </>
       )}
       {sent.kind === "failed" && <p className="mt-1 text-broken">{sent.problem}</p>}
     </div>

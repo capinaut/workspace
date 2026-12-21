@@ -1,19 +1,21 @@
 import { useCallback, useState } from "react";
 import { connectionLabel, connectionShortLabel, type ConnectionSnapshot } from "@capinaut/client-runtime";
+import { ANALYST_NOTES } from "@capinaut/contracts";
+import { LibraryNotes } from "./AnalystNotes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useWatch } from "./connection.tsx";
 import { Dossier } from "./Dossier.tsx";
 import { paletteKey, usePaletteKey } from "./keys.ts";
 import { NoteScreen } from "./Note.tsx";
 import { Palette } from "./Palette.tsx";
-import { dossierPath, navigate, notePath, parseRoute, sessionPath, usePathname, type Route } from "./router.ts";
+import { dossierPath, libraryPath, navigate, notePath, parseRoute, sessionPath, usePathname, type Route } from "./router.ts";
 import { SessionScreen } from "./Session.tsx";
 import { NeedsBadge, SessionList } from "./SessionList.tsx";
 
 /**
  * The compact shell: sidebar, breadcrumb top bar, main area. Slice 1 has
  * one place, Sessions, and Dossiers opened from the palette or the pinned
- * list; the other places arrive with their slices and aren't shown before.
+ * list; slice 2 adds the Library, with its Notes. The other places arrive with their slices and aren't shown before.
  */
 export function Shell({ snapshot }: { snapshot: ConnectionSnapshot }) {
   const route = parseRoute(usePathname());
@@ -34,6 +36,8 @@ export function Shell({ snapshot }: { snapshot: ConnectionSnapshot }) {
             <NoteScreen key={`${route.dossierId}/${route.path}`} dossierId={route.dossierId} path={route.path} />
           ) : route.name === "session" ? (
             <SessionScreen sessionId={route.sessionId} tab={route.tab} />
+          ) : route.name === "library" ? (
+            <LibraryNotes />
           ) : (
             <SessionsPlace />
           )}
@@ -59,7 +63,7 @@ function Sidebar({ snapshot, route, onFind }: { snapshot: ConnectionSnapshot; ro
           onClick={onFind}
           className="flex h-7 w-full items-center gap-2 rounded border border-line bg-bg px-2 text-muted hover:text-fg"
         >
-          <span className="flex-1 text-left">Find a company…</span>
+          <span className="flex-1 text-left">Find a company or note…</span>
           <Kbd>{paletteKey}</Kbd>
         </button>
       </div>
@@ -71,6 +75,13 @@ function Sidebar({ snapshot, route, onFind }: { snapshot: ConnectionSnapshot; ro
           badge={needsYou > 0 ? <NeedsBadge count={needsYou} /> : undefined}
         >
           Sessions
+        </NavItem>
+        <NavItem
+          active={route.name === "library" || (route.name === "note" && route.dossierId === ANALYST_NOTES)}
+          onClick={() => navigate(libraryPath)}
+          icon={<LibraryIcon />}
+        >
+          Library
         </NavItem>
       </ul>
       {sidebar !== undefined && sidebar.pinned.length > 0 && (
@@ -158,6 +169,14 @@ function TopBar({ route }: { route: Route }) {
     <header className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line px-4 text-muted">
       {route.name === "dossier" ? (
         <DossierCrumbs dossierId={route.dossierId} tab={route.tab} />
+      ) : route.name === "library" ? (
+        <>
+          <span>Library</span>
+          <span aria-hidden>/</span>
+          <span className="text-fg">Notes</span>
+        </>
+      ) : route.name === "note" && route.dossierId === ANALYST_NOTES ? (
+        <AnalystNoteCrumbs path={route.path} />
       ) : route.name === "note" ? (
         <NoteCrumbs dossierId={route.dossierId} path={route.path} />
       ) : route.name === "session" ? (
@@ -208,6 +227,33 @@ function NoteCrumbs({ dossierId, path }: { dossierId: string; path: string }) {
       {link(dossierPath(dossierId), "Evidence")}
       <span aria-hidden>/</span>
       <span className="truncate text-fg" title={notePath(dossierId, path)}>
+        {title}
+      </span>
+    </>
+  );
+}
+
+function AnalystNoteCrumbs({ path }: { path: string }) {
+  const title = useWatch((c) => c.watchNote(ANALYST_NOTES, path), `note/${ANALYST_NOTES}/${path}`).state.value?.title ?? "…";
+  const library = (text: string) => (
+    <a
+      href={libraryPath}
+      onClick={(event) => {
+        event.preventDefault();
+        navigate(libraryPath);
+      }}
+      className="hover:text-fg"
+    >
+      {text}
+    </a>
+  );
+  return (
+    <>
+      {library("Library")}
+      <span aria-hidden>/</span>
+      {library("Notes")}
+      <span aria-hidden>/</span>
+      <span className="truncate text-fg" title={path}>
         {title}
       </span>
     </>
@@ -293,6 +339,14 @@ function SessionsEmpty() {
         Find a company with <Kbd>{paletteKey}</Kbd>, open its Dossier, and run a Method. Its sessions show up here.
       </p>
     </div>
+  );
+}
+
+function LibraryIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="size-3.5 text-muted" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M3 3v10M6.5 3v10M9.5 3.5l3 9.5" strokeLinecap="round" />
+    </svg>
   );
 }
 

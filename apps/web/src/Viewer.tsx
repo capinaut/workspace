@@ -14,8 +14,9 @@ import {
   viewStamp,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
+import { ANALYST_NOTES } from "@capinaut/contracts";
 import type { CalcView, Citation, CitationHealth, CitationView, CitedPassage, DocumentPage } from "@capinaut/contracts";
-import { CitePassageCard, type CitePassage } from "./CitePassage.tsx";
+import { CitePassageCard, type CitePassage, type NewNoteFromPassage } from "./CitePassage.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { Banner, useCitationFix, type CitationFix } from "./FixBanner.tsx";
 import { useConnection } from "./connection.tsx";
@@ -54,6 +55,8 @@ export interface ViewerProps {
    * from here: a calc file, a note the analyst can't edit, or a past version.
    */
   readonly citePassage: { readonly cite: (passage: CitedPassage) => Promise<string | undefined>; readonly markerGoes: string } | undefined;
+  /** Cite this passage's New Analyst note: starts one with the passage and opens it (undefined), or says why it couldn't. */
+  readonly newNote: (passage: CitedPassage) => Promise<string | undefined>;
 }
 
 // Reads are kept for the page's life, so stepping back and forth is instant.
@@ -137,6 +140,8 @@ export function Viewer(props: ViewerProps) {
     intoNote === undefined
       ? undefined
       : { cite: (passage) => intoNote.cite({ _tag: "Passage", path: target.path, citationId: target.citationId, ...passage }), markerGoes: intoNote.markerGoes };
+  const newNoteFromOpened: NewNoteFromPassage = (passage) =>
+    props.newNote({ _tag: "Passage", path: target.path, citationId: target.citationId, ...passage });
   const content =
     error !== undefined ? (
       <p className="px-5 py-6 text-muted">{error}</p>
@@ -152,6 +157,7 @@ export function Viewer(props: ViewerProps) {
         dossierId={props.dossierId}
         calcFiles={props.calcFiles}
         citing={citeFromOpened}
+        newNote={newNoteFromOpened}
       />
     );
 
@@ -279,6 +285,7 @@ function ViewBody({
   dossierId,
   calcFiles,
   citing,
+  newNote,
 }: {
   view: CitationView;
   citation: Citation | undefined;
@@ -288,6 +295,7 @@ function ViewBody({
   dossierId: string;
   calcFiles: ReadonlyMap<string, CalcFixes>;
   citing: CitePassage | undefined;
+  newNote: NewNoteFromPassage;
 }) {
   const health = citation?.health;
   // A banner for any health but verified or still checking: flagged, or couldn't be checked. A fixed
@@ -300,7 +308,7 @@ function ViewBody({
         <>
           {banner}
           {/* Its own for each citation opened: a read kept from before mustn't keep the last one's card. */}
-          <DocumentText key={targetKey(target)} view={view} citing={citing} />
+          <DocumentText key={targetKey(target)} view={view} citing={citing} newNote={newNote} />
         </>
       );
     case "Calc":
@@ -332,13 +340,14 @@ function ViewBody({
           <p className="mb-4 text-analyst">
             {view.notePath ? "Your own note: it cites judgement, not a document." : "Your own statement: it cites judgement, not a document."}
           </p>
-          {view.notePath && (
+          {/* Its path starts at the research folder. Field Notes open here once they arrive (step 9). */}
+          {view.notePath?.startsWith("notes/") && (
             <p className="mb-4">
               <a
-                href={notePath(dossierId, view.notePath)}
+                href={notePath(ANALYST_NOTES, view.notePath)}
                 onClick={(event) => {
                   event.preventDefault();
-                  navigate(notePath(dossierId, view.notePath!));
+                  navigate(notePath(ANALYST_NOTES, view.notePath!));
                 }}
                 className="text-fg underline decoration-line underline-offset-2"
               >
@@ -352,7 +361,7 @@ function ViewBody({
   }
 }
 
-function DocumentText({ view, citing }: { view: Extract<CitationView, { _tag: "Document" }>; citing: CitePassage | undefined }) {
+function DocumentText({ view, citing, newNote }: { view: Extract<CitationView, { _tag: "Document" }>; citing: CitePassage | undefined; newNote: NewNoteFromPassage }) {
   const documentText = useRef<HTMLDivElement>(null);
   const translated = view.pages.some((p) => p.translation !== undefined) || view.found?.translation !== undefined;
   const [show, setShow] = useState<"both" | "original" | "translation">("both");
@@ -361,7 +370,7 @@ function DocumentText({ view, citing }: { view: Extract<CitationView, { _tag: "D
   const columns = translated ? show : "original";
   return (
     <div ref={documentText} className="relative px-6 pb-16">
-      <CitePassageCard container={documentText} citing={citing} />
+      <CitePassageCard container={documentText} citing={citing} newNote={newNote} />
       {translated && (
         <div className="sticky top-0 z-10 -mx-6 mb-2 flex justify-end gap-1 bg-bg px-6 py-2 text-[11.5px]">
           {(

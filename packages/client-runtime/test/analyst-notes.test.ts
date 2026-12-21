@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AnalystNoteSummary, Citation, HistoryVersion } from "@capinaut/contracts";
-import { analystNoteProblem, citedCalcFiles, findAnalystNotes, parseViewerQuery, removedHeading, versionLine, viewerQuery } from "../src/index.ts";
+import { analystNoteProblem, citedCalcFiles, findAnalystNotes, parseViewerQuery, removedHeading, versionLine, viewerQuery, writingCursorAt } from "../src/index.ts";
 
 const none = { verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 };
 const note = (path: string, title: string, companies: Array<[string, string]> = []): AnalystNoteSummary => ({
   path, title, companies: companies.map(([dossierId, name]) => ({ dossierId, name })), writtenAt: "2026-12-21T09:30:00Z", updatedAt: "2026-12-21T09:30:00Z", citationCount: 0, health: none,
 });
 const view = {
+  companies: [],
   notes: [note("notes/b.md", "Funding costs", [["DUH", "Duh AD"]]), note("notes/a.md", "Sticky deposits")],
   deleted: [note("notes/c.md", "Old funding idea")],
 };
@@ -43,4 +44,17 @@ test("why an Analyst note wasn't made, changed or deleted, in plain words", () =
   assert.equal(analystNoteProblem({ _tag: "Disconnected" }), "The Host isn’t connected.");
   assert.equal(analystNoteProblem({ _tag: "NoteEditRefused", reason: "removed" }), "The note was deleted. Restore the file first.");
   assert.match(analystNoteProblem({ _tag: "AddCitationRefused", reason: "tooLong" }), /500/);
+});
+
+test("the cursor of an Analyst note opened to write is where the writing goes on: after its text, before its sources", () => {
+  const front = "---\nkind: analyst-note\n---\n";
+  const at = (body: string) => {
+    const cursor = writingCursorAt(front + body);
+    return `${body.slice(0, cursor)}|${body.slice(cursor)}`;
+  };
+  assert.equal(at("\n"), "\n|");
+  assert.equal(at("\nDeposits are sticky.\n"), "\nDeposits are sticky.|\n");
+  // Started from a passage: on the empty line after the quote.
+  assert.equal(at("\n> Deposits[^s1]\n\n\n\n[^s1]: provider=x\n"), "\n> Deposits[^s1]\n\n|\n\n[^s1]: provider=x\n");
+  assert.equal(at("\nText.[^s1]\n\n[^s1]: provider=x\n"), "\nText.[^s1]|\n\n[^s1]: provider=x\n");
 });
