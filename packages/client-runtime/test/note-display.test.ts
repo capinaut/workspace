@@ -2,14 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
 import {
+  fixOffer,
   foundDivider,
   healthHeading,
+  noSpotReason,
   healthLabel,
   healthLine,
   healthText,
   marginMark,
   nextReviewStatus,
   passageLabel,
+  reachText,
   reviewLine,
   sourceLabel,
 } from "../src/note-display.ts";
@@ -127,4 +130,42 @@ test("the viewer says where it found a figure: on a page, or for a character ran
   assert.equal(passageLabel({}, "cited"), "the cited text");
   assert.equal(passageLabel({ page: 152 }, "found"), "p. 152");
   assert.equal(passageLabel({}, "found"), "the passage where it was found");
+});
+
+test("the banner offers Use this spot when the check found the figure elsewhere, only Pick another source when there's no spot, and no fix for a mismatch or a check that couldn't run", () => {
+  assert.equal(fixOffer({ state: "toCheck", found: { page: 85 } }), "useSpot");
+  assert.equal(fixOffer({ state: "toCheck", found: { charStart: 1200, charEnd: 1480 } }), "useSpot");
+  assert.equal(fixOffer({ state: "toCheck" }), "pickOnly");
+  assert.equal(fixOffer({ state: "broken", detail: "33,784 not found in the document." }), "pickOnly");
+  assert.equal(fixOffer({ state: "broken", detail: "ceewire doesn’t know this document." }), "pickOnly");
+  // A fix never changes a number: correcting it is the analyst's own edit.
+  assert.equal(fixOffer({ state: "broken", mismatch: { figure: "36,000", result: "34,784" } }), "none");
+  assert.equal(fixOffer({ state: "couldntCheck", detail: "Couldn’t reach ceewire: timeout" }), "none");
+  assert.equal(fixOffer({ state: "verified" }), "none");
+  assert.equal(fixOffer({ state: "checking" }), "none");
+});
+
+test("with no spot to use, the banner says why: the figure is somewhere it couldn't place, nowhere in the document, or the provider doesn't know the document", () => {
+  assert.equal(noSpotReason({ state: "toCheck" }), "No spot to use: the check didn’t find where the figure is.");
+  assert.equal(
+    noSpotReason({ state: "broken", detail: "33,784 not found in the document." }),
+    "No spot to use: the check didn’t find the figure anywhere in the document.",
+  );
+  // The check's wording for a document the provider doesn't have (engine citation-check.ts).
+  assert.equal(noSpotReason({ state: "broken", detail: "ceewire doesn’t know this document." }), "No spot to use: ceewire doesn’t know this document.");
+  // Only when the banner offers Pick another source alone.
+  assert.equal(noSpotReason({ state: "toCheck", found: { page: 85 } }), undefined);
+  assert.equal(noSpotReason({ state: "broken", mismatch: { figure: "36,000", result: "34,784" } }), undefined);
+  assert.equal(noSpotReason({ state: "couldntCheck" }), undefined);
+});
+
+test("a fix in a calc file says its reach: how many calcs it changes, in how many notes", () => {
+  const calc = (id: string) => ({ id, what: `calc ${id}` });
+  const note = (path: string, marks: number) => ({ path, title: path, marks });
+  const twelve = Array.from({ length: 12 }, (_, i) => calc(`c${i + 5}`));
+  assert.equal(reachText({ calcs: twelve, notes: [note("notes/a.md", 14)] }), "Fixing it changes 12 calcs in 1 note");
+  assert.equal(reachText({ calcs: [calc("c1")], notes: [note("notes/a.md", 1), note("notes/b.md", 2)] }), "Fixing it changes 1 calc in 2 notes");
+  // Calcs no note cites, and inputs no calc rests on.
+  assert.equal(reachText({ calcs: [calc("c1"), calc("c2")], notes: [] }), "Fixing it changes 2 calcs, cited in no note");
+  assert.equal(reachText({ calcs: [], notes: [] }), "Fixing it changes no calc");
 });
