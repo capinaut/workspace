@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { decidePermission } from "../src/harness/permission-policy.ts";
 
 const where = { researchFolder: "/home/a/research", dossierId: "MICB", dataProviderServer: "capinaut" };
@@ -55,4 +58,77 @@ test("analyst-only files are refused, never asked", () => {
     assert.equal(decide("Write", { file_path: `/home/a/research/${path}` }), "deny", path);
   }
   assert.equal(decide("Edit", { file_path: "/home/a/research/dossiers/MICB/../../methods/banks.md" }), "deny");
+});
+
+const shell = (command: string, cwd?: string) => decidePermission({ tool: "Bash", input: { command } }, { ...where, ...(cwd ? { cwd } : {}) }).kind;
+
+test("a session reads the analyst's notes, from the shell too", () => {
+  assert.equal(decide("Read", { file_path: "/home/a/research/notes/idea.md" }), "allow");
+  for (const command of [
+    "cat notes/idea.md",
+    "ls notes && grep -rn deposits notes/ | head -5",
+    "sed -n '1,20p' notes/idea.md > dossiers/MICB/.scratch/idea.txt",
+    "find notes -name '*.md' 2>/dev/null",
+    "cp notes/idea.md dossiers/MICB/.scratch/",
+    // The Dossier's own notes are the session's.
+    "rm dossiers/MICB/notes/draft.md && echo x >> dossiers/MICB/notes/2026-12-08-capital.md",
+    "cd dossiers/MICB && echo x > notes/2026-12-08-capital.md",
+    // Naming a note in text isn't writing it.
+    "cat > dossiers/MICB/calcs/x.md <<'EOF'\nsee notes/idea.md\nEOF",
+    "echo 'as in notes/idea.md' >> dossiers/MICB/notes/x.md",
+    "python3 scripts/build.py --out dossiers/MICB/calcs/x.md",
+  ]) assert.equal(shell(command), "allow", command);
+  assert.equal(shell("echo x > notes/capital.md", "/home/a/research/dossiers/MICB"), "allow");
+});
+
+test("a session never writes the analyst's notes, from the shell either", () => {
+  for (const command of [
+    "echo x > notes/idea.md",
+    "echo x >>notes/idea.md",
+    "echo x >| './notes/idea.md'",
+    "cat a.txt &> /home/a/research/notes/idea.md",
+    "date | tee -a notes/idea.md",
+    "rm -f notes/idea.md",
+    "rm -rf notes",
+    "rm -rf ./*",
+    "mv notes/idea.md /tmp/",
+    "cp /tmp/x.md notes/",
+    "cp -t notes /tmp/x.md",
+    "touch notes/new.md",
+    "sed -i 's/a/b/' notes/idea.md",
+    "sed -i.bak -e 's/a/b/' notes/idea.md",
+    "find notes -name '*.md' -delete",
+    "find . -name 'idea.md' -exec rm {} \\;",
+    "cd notes && echo x > idea.md",
+    "cd dossiers/MICB && rm ../../notes/idea.md",
+    "(cd notes; truncate -s 0 idea.md)",
+    "N=notes/idea.md; echo x > $N",
+    "echo x > \"$PWD/notes/idea.md\"",
+    "bash -c 'echo x > notes/idea.md'",
+    "echo $(echo x > notes/idea.md)",
+    "python3 -c \"open('notes/idea.md','w').write('x')\"",
+    "python3 - <<'EOF'\nopen('/home/a/research/notes/idea.md','w')\nEOF",
+    "ls dossiers | xargs -I{} cp {} notes/",
+    "ln -s /tmp/x.md notes/x.md",
+    "cat <<EOF > notes/idea.md\nhello\nEOF",
+    "for f in notes/*.md; do echo x > \"$f\"; done",
+  ]) assert.equal(shell(command), "deny", command);
+  assert.equal(shell("echo x > idea.md", "/home/a/research/notes"), "deny");
+  assert.equal(decide("NotebookEdit", { notebook_path: "/home/a/research/notes/x.ipynb" }), "deny");
+  assert.equal(decide("Write", { file_path: "notes/2026-12-21-duh.md" }), "deny");
+});
+
+test("a link in the Dossier doesn't lead a session's write to the analyst's notes", () => {
+  const researchFolder = mkdtempSync(join(tmpdir(), "capinaut-policy-"));
+  mkdirSync(join(researchFolder, "notes"));
+  mkdirSync(join(researchFolder, "dossiers/MICB/notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "notes/idea.md"), "Mine.\n");
+  symlinkSync(join(researchFolder, "notes"), join(researchFolder, "dossiers/MICB/mine"));
+  symlinkSync(join(researchFolder, "notes/idea.md"), join(researchFolder, "dossiers/MICB/notes/idea.md"));
+  const at = { ...where, researchFolder };
+  for (const path of ["dossiers/MICB/mine/new.md", "dossiers/MICB/notes/idea.md"]) {
+    assert.equal(decidePermission({ tool: "Write", input: { file_path: join(researchFolder, path) } }, at).kind, "deny", path);
+    assert.equal(decidePermission({ tool: "Bash", input: { command: `echo x > ${path}` } }, at).kind, "deny", path);
+  }
+  assert.equal(decidePermission({ tool: "Write", input: { file_path: "dossiers/MICB/notes/own.md" } }, at).kind, "allow");
 });

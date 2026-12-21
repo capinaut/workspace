@@ -10,7 +10,7 @@ export type HarnessEvent =
   /** Background work (subagents, shells) still running after the main turn ended. */
   | { readonly type: "background"; readonly running: number }
   /** Fires before a tool call runs; the harness waits until this event is handled. `block` stops the call. */
-  | { readonly type: "before-tool"; readonly id?: string; readonly tool?: string; readonly input?: Record<string, unknown>; readonly block: (reason: string) => void }
+  | { readonly type: "before-tool"; readonly id?: string; readonly tool?: string; readonly input?: Record<string, unknown>; readonly cwd?: string; readonly block: (reason: string) => void }
   | { readonly type: "tool-start"; readonly id: string; readonly name: string; readonly input: Record<string, unknown> }
   | { readonly type: "tool-end"; readonly id: string; readonly ok: boolean; readonly output: string }
   /** The harness asks before a tool call; the Host must answer with `decide`. */

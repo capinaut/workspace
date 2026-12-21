@@ -326,6 +326,7 @@ export const makeClaudeCode = (options: ClaudeCodeOptions = {}): Harness => {
               ...(typeof id === "string" ? { id } : {}),
               ...(tool !== undefined ? { tool } : {}),
               ...(input !== undefined ? { input } : {}),
+              ...(typeof hookInput["cwd"] === "string" ? { cwd: hookInput["cwd"] } : {}),
               block: (reason) => (blocked = reason),
             });
           }

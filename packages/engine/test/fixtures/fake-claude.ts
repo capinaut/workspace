@@ -77,7 +77,7 @@ const beforeTool = async (tool: string, input: Record<string, unknown>, toolUseI
     const response = await new Promise<Record<string, unknown>>((resolveHook) => {
       const requestId = `req-${++requests}`;
       waiting.set(requestId, resolveHook);
-      send({ type: "control_request", request_id: requestId, request: { subtype: "hook_callback", callback_id, input: { hook_event_name: "PreToolUse", session_id: sessionId, tool_name: tool, tool_input: input, tool_use_id: toolUseId }, tool_use_id: toolUseId } });
+      send({ type: "control_request", request_id: requestId, request: { subtype: "hook_callback", callback_id, input: { hook_event_name: "PreToolUse", session_id: sessionId, cwd: process.cwd(), tool_name: tool, tool_input: input, tool_use_id: toolUseId }, tool_use_id: toolUseId } });
     });
     const out = response["hookSpecificOutput"] as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
     if (out?.permissionDecision === "deny") return `PreToolUse:${tool} hook error: ${out.permissionDecisionReason}`;
