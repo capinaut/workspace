@@ -10,7 +10,8 @@ const USAGE = `Usage:
   capinaut-host [start] [--port 7317] [--name <host name>] [--analyst <your name>] [--data-dir <dir>]
                        [--gateway-config <file>] [--research-folder <dir>] [--temporary]
       Start the Host. It listens on this machine only and prints a one-time sign-in link.
-      --analyst          the name My own statement cites you by (default: your account name)
+      --analyst          the name My own statement cites you by (default: your git user.name,
+                         else your account name)
       --data-dir         the Host's own data (default ~/.capinaut/host)
       --gateway-config   your Data Providers (default ~/.capinaut/gateway.json)
       --research-folder  the readable copy on disk (default: the gateway's research_folder,

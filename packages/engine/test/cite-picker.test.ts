@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,7 +10,7 @@ import { type CheckResult, type DocumentReader, markersIn } from "../src/citatio
 import type { CitationHealthService, FootnoteResult } from "../src/citation-health.ts";
 import { makeCitationFixer } from "../src/citation-fix-service.ts";
 import { makeCitePicker } from "../src/cite-picker.ts";
-import { analystNameOf } from "../src/host.ts";
+import { analystNameOf } from "../src/analyst-name.ts";
 import { openStore, type Store } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 
@@ -442,8 +442,15 @@ test("fixing a calc mark ranks by the calc file's inputs that fail, not those st
   await store.close();
 });
 
-test("My own statement names the analyst by the Host's setting, else the OS account's name", () => {
-  assert.equal(analystNameOf(" Niki Vasilev "), "Niki Vasilev");
-  assert.equal(analystNameOf(undefined), userInfo().username || "analyst");
-  assert.equal(analystNameOf("  "), userInfo().username || "analyst");
+test("My own statement names the analyst by the Host's setting, else their git name, else their account, not a system one", () => {
+  const found = (gitName: string | undefined, account: string | undefined) => ({ gitName: () => gitName, account: () => account });
+  assert.equal(analystNameOf(" Niki Vasilev ", found("Someone Else", "niki")), "Niki Vasilev");
+  assert.equal(analystNameOf(undefined, found(" Niki Vasilev\n", "niki")), "Niki Vasilev");
+  assert.equal(analystNameOf("  ", found(undefined, "niki")), "niki");
+  assert.equal(analystNameOf(undefined, found(undefined, "root")), "root");
+  assert.equal(analystNameOf(undefined, found("", "root")), "root");
+  assert.equal(analystNameOf(undefined, found(undefined, undefined)), "analyst");
+  // A system account's name names nobody, when there's a better one.
+  assert.equal(analystNameOf(undefined, found("root", "niki")), "niki");
+  assert.equal(analystNameOf(undefined, found("Administrator", "root")), "Administrator");
 });

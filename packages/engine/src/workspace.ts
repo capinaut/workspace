@@ -213,7 +213,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const notSetUp = new DataProvidersNotSetUp({ configPath: options.gatewayConfigPath });
 
     const picker =
-      options.picker ?? makeCitePicker({ store, reader: undefined, health: options.health, researchFolder: options.researchFolder, analyst: "analyst", now });
+      options.picker ?? makeCitePicker({ store, reader: undefined, health: options.health, researchFolder: options.researchFolder, now });
     const fixer = options.fixer ?? makeCitationFixer({ store, reader: undefined, health: options.health, now, picker });
     const prices = new Map<string, { readonly price: Price | null; readonly at: number }>();
     const fetching = new Set<string>();

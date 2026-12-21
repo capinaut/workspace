@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import * as Http from "node:http";
-import { hostname, userInfo } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -43,7 +43,7 @@ export interface HostOptions {
   /** 0 picks a free port. */
   readonly port: number;
   readonly hostName?: string;
-  /** Who My own statement names (`analyst=`, FORMAT.md §4.3). Default: the OS account's name, else `analyst`. */
+  /** Who My own statement names (`analyst=`, FORMAT.md §4.3). Default: the analyst's git name, else their OS account's (`analystNameOf`). */
   readonly analystName?: string;
   /** The `apps/web` build to serve. Without one, only the API answers. */
   readonly webRoot?: string;
@@ -90,17 +90,6 @@ export const readHostFile = (dataDir: string): HostFile | undefined => {
 export const linkUrl = (origin: string, token: string) => `${origin}/#token=${token}`;
 
 const json = (body: unknown, status = 200) => HttpServerResponse.jsonUnsafe(body, { status });
-
-/** Who My own statement names: the Host's setting, else the OS account's name, else `analyst` (FORMAT.md §4.3 allows a handle). */
-export const analystNameOf = (setting: string | undefined): string => {
-  const given = setting?.trim();
-  if (given) return given;
-  try {
-    return userInfo().username.trim() || "analyst";
-  } catch {
-    return "analyst";
-  }
-};
 
 export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const auth = openDeviceAuth(options.dataDir);
@@ -164,7 +153,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const reader = dataProviders === undefined ? undefined : providerReader(dataProviders);
   const health = makeCitationHealth({ store, reader, dataDir: options.dataDir });
   const citations = makeCitationViewer({ store, reader, health });
-  const picker = makeCitePicker({ store, reader, health, researchFolder: options.researchFolder, analyst: analystNameOf(options.analystName) });
+  const picker = makeCitePicker({ store, reader, health, researchFolder: options.researchFolder, analyst: options.analystName });
   const fixer = makeCitationFixer({ store, reader, health, picker });
 
   const program = Effect.gen(function* () {

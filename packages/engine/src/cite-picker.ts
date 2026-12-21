@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CiteCandidate, CiteCandidates, CiteCandidatesPayload, CitePick, TextChange } from "@capinaut/contracts";
 import { formatFields } from "@capinaut/gateway";
+import { analystNameOf } from "./analyst-name.ts";
 import {
   type Checker,
   type DocumentReader,
@@ -34,8 +35,8 @@ export interface CitePickerOptions {
   readonly health: CitationHealthService | undefined;
   /** Where Analyst notes (`notes/`) and the Dossiers' Field Notes are. */
   readonly researchFolder: string;
-  /** Who My own statement names. */
-  readonly analyst: string;
+  /** Who My own statement names: the Host's setting; without one, `analystNameOf` finds a name. */
+  readonly analyst?: string | undefined;
   readonly now?: () => Date;
 }
 
@@ -85,6 +86,8 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
   const now = options.now ?? (() => new Date());
   const reader = options.reader ?? noProviders;
   const today = () => now().toISOString().slice(0, 10);
+  let named: string | undefined;
+  const analyst = () => (named ??= analystNameOf(options.analyst));
 
   const stored = (dossierId: string, path: string, label: string) => options.health?.results(dossierId, path)?.byId.get(label);
 
@@ -212,7 +215,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     return {
       figures,
       candidates: ranked.map(({ elsewhere: _, ...c }) => c),
-      ownStatement: { analyst: options.analyst, asOf: today() },
+      ownStatement: { analyst: analyst(), asOf: today() },
     };
   };
 
@@ -250,7 +253,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         return { kind: "note", body: formatFields(fields), title };
       }
       case "OwnStatement":
-        return { kind: "analyst", body: formatFields([["analyst", options.analyst], ["as_of", today()]]), title: "your own statement" };
+        return { kind: "analyst", body: formatFields([["analyst", analyst()], ["as_of", today()]]), title: "your own statement" };
     }
   };
 
