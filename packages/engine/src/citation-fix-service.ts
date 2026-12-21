@@ -1,5 +1,6 @@
-import type { CitationFixPreview, CitationFixRefused, FoundSpot, PreviewFixPayload, TextChange } from "@capinaut/contracts";
+import type { CitationFixPreview, CitationFixRefused, CitePick, FoundSpot, PreviewFixPayload, TextChange } from "@capinaut/contracts";
 import {
+  type Checker,
   type CheckResult,
   type DocumentReader,
   footnotes,
@@ -9,15 +10,16 @@ import {
   noProviders,
   sourceFields,
 } from "./citation-check.ts";
-import { inputMarkers, type PickedLabel, planFix, planPick, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
+import { type FixPlan, inputMarkers, planFix, planPick, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
 import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
-import { type CitePicker, labelFor, ownCalcsOf, PREFIX, type PickedSource } from "./cite-picker.ts";
+import { type CitePicker, labelFor, ownCalcsOf, PREFIX } from "./cite-picker.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
-// Use this spot (docs/ui/slice-2.md#5-fix-a-flagged-citation): works out what
-// a fix writes, from the opened marker's health and the file's text. The
-// workspace previews it, and applies it as the analyst's change.
+// Fixing a flagged citation (docs/ui/slice-2.md#5-fix-a-flagged-citation), by
+// Use this spot or by a pick from the cite picker (§6): works out what a fix
+// writes, from the opened marker's health and the file's text. The workspace
+// previews it, and applies it as the analyst's change.
 
 export interface CitationFixerOptions {
   readonly store: Store;
@@ -52,8 +54,8 @@ export type FixPlanned = { readonly ok: true; readonly fix: PlannedFix } | FixRe
 
 export interface CitationFixer {
   /**
-   * What Use this spot writes for a footnote of a note (its opened marker, by
-   * key), in the file it changes as that file is when it's called.
+   * What Use this spot, or a pick, writes for a footnote of a note (its opened
+   * marker, by key), in the file it changes as that file is when it's called.
    */
   readonly plan: (target: PreviewFixPayload) => Promise<FixPlanned>;
 }
@@ -83,15 +85,71 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     const health = marker === undefined ? footnote : markerResult(footnote, marker.key);
     if (health?.mismatch !== undefined) return refused("mismatch");
     if (!flagged(health)) return refused("notFlagged");
-    // A pick needs no spot; Use this spot does.
+    // Use this spot needs the spot the check found, and a calc mark's comes from its calc file's footnote; a pick needs neither.
+    const usesSpot = target.how._tag === "UseSpot";
     const spot = health!.found;
-    if (target.how._tag === "UseSpot" && spot === undefined) return refused("noSpot");
+    if (usesSpot && spot === undefined) return refused("noSpot");
     const calc = fields.get("calc");
     if (calc !== undefined && health!.source !== undefined)
       // A calc mark: the calc file's footnote its health comes from.
       return { ok: true as const, kind: "calc" as const, file: health!.source.path, label: health!.source.citationId, spot, marker, footnote };
-    if (calc !== undefined && target.how._tag === "UseSpot") return refused("noSpot");
+    if (calc !== undefined && usesSpot) return refused("noSpot");
     return { ok: true as const, kind: "note" as const, file: target.path, label: target.citationId, spot, marker, footnote };
+  };
+
+  /** Where the fix sends the moving markers: Use this spot's re-anchored footnote, or a picked source. */
+  interface Destination {
+    readonly ok: true;
+    /**
+     * Whether a failing marker other than the one opened (or a calc file's
+     * failing input) with these figures moves there. `markerOpened`: the fix
+     * was opened from a marker, not from Sources.
+     */
+    readonly takes: (figures: ReadonlyArray<string>, markerOpened: boolean) => Promise<boolean>;
+    /** When none would move: a pick still takes every failing one, the analyst's choice; Use this spot has nowhere to go. */
+    readonly takesAllWhenNone: boolean;
+    readonly plan: (input: { readonly markers?: ReadonlyArray<number>; readonly failing: ReadonlyArray<number>; readonly moving: ReadonlyArray<number> }) => FixPlan;
+    readonly shown: Pick<CitationFixPreview, "spot" | "picked">;
+  }
+
+  type Planning = { readonly dossierId: string; readonly file: string; readonly text: string; readonly label: string; readonly checker: Checker; readonly date: string };
+
+  /** Use this spot: the footnote, re-anchored where the check found the figure; failing markers it shows there move. */
+  const toSpot = ({ text, label, checker, date }: Planning, footnote: string, spot: FoundSpot | undefined): Destination | FixRefusal => {
+    if (spot === undefined) return refused("noSpot");
+    const relocated = relocate(footnote, spot);
+    // Already at the spot: the recheck hasn't caught up with an applied fix, or an edit. A split would add a copy of it.
+    if (relocated === footnote) return refused("notFlagged");
+    const after = footnotes(relocated).get(label)!;
+    return {
+      ok: true,
+      takes: async (figures) => (await checker.checkSource(after, figures)).state === "verified",
+      takesAllWhenNone: false,
+      plan: (moves) => planFix({ text, label, ...moves, spot, date }),
+      shown: { spot },
+    };
+  };
+
+  /** Pick another source: a document source takes the failing markers it shows; a note, calc or own statement can't be checked, and vouches for what it's picked for. */
+  const toPick = ({ dossierId, file, text, label, checker, date }: Planning, pick: CitePick): Destination | FixRefusal => {
+    const source = options.picker?.source(dossierId, pick, file);
+    if (source === undefined) return refused("notRecorded");
+    const to = labelFor(text, source, file.startsWith("notes/") ? ownCalcsOf(store, dossierId, file) : []);
+    // The footnote is that source already.
+    if (to.label === label) return refused("notRecorded");
+    const after = sourceFields(source.body);
+    const keepsLabel = source.kind !== "calc" && new RegExp(`^${PREFIX[source.kind]}\\d+$`).test(label);
+    return {
+      ok: true,
+      takes:
+        source.kind === "provider"
+          ? async (figures) => (await checker.checkSource(after, figures)).state === "verified"
+          : // Picked for the opened marker only; from Sources (or for a calc file's inputs), for every failing one.
+            async (_, markerOpened) => !markerOpened,
+      takesAllWhenNone: true,
+      plan: ({ markers, moving }) => planPick({ text, label, ...(markers ? { markers } : {}), moving, body: source.body, to, keepsLabel, date }),
+      shown: { picked: source.title },
+    };
   };
 
   const plan: CitationFixer["plan"] = async (target) => {
@@ -107,31 +165,13 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     const before = footnotes(text).get(label);
     if (block === undefined || before === undefined) return refused("stale");
     const footnote = text.slice(block.from, block.to);
-    const how = target.how;
-    // What the moving markers will cite: the footnote at the spot, or the picked source.
-    let after: Map<string, string>;
-    let picked: (PickedSource & { readonly to: PickedLabel }) | undefined;
-    if (how._tag === "UseSpot") {
-      const relocated = relocate(footnote, spot!);
-      // Already at the spot: the recheck hasn't caught up with an applied fix, or an edit. A split would add a copy of it.
-      if (relocated === footnote) return refused("notFlagged");
-      after = footnotes(relocated).get(label)!;
-    } else {
-      const source = options.picker?.source(dossierId, how.pick, file);
-      if (source === undefined) return refused("notRecorded");
-      const to = labelFor(text, source, file.startsWith("notes/") ? ownCalcsOf(store, dossierId, file) : []);
-      // The footnote is that source already.
-      if (to.label === label) return refused("notRecorded");
-      picked = { ...source, to };
-      after = sourceFields(source.body);
-    }
     const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
-    // A picked note, calc or own statement can't be checked against a document: it takes every failing marker it's picked for.
-    const verifiesThere = async (figures: ReadonlyArray<string>) =>
-      (picked !== undefined && picked.kind !== "provider") || (await checker.checkSource(after, figures)).state === "verified";
+    const planning: Planning = { dossierId, file, text, label, checker, date: now().toISOString().slice(0, 10) };
+    const to = target.how._tag === "UseSpot" ? toSpot(planning, footnote, spot) : toPick(planning, target.how.pick);
+    if (!to.ok) return to;
 
     // workspace#54 rule 3: markers that still verify where the footnote points stay on it; failing ones the
-    // spot shows move. When none still verifies, the footnote itself changes (planFix).
+    // destination shows move. When none still verifies, the footnote itself changes.
     let failing: Array<number>;
     let moving: Array<number>;
     let markers: Array<number> | undefined;
@@ -145,29 +185,25 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
       // Opened from Sources, with no marker: the one the footnote's spot was found for.
       const opened = subject.marker ?? markers.find((m) => sameSpot(markerResult(subject.footnote, m.key)?.found, spot));
       const fails = markers.map((m) => m.key === opened?.key || flagged(markerResult(subject.footnote, m.key)));
-      // A picked note or own statement vouches for the marker it's picked for, not for the others failing.
-      const others = async (m: (typeof markers)[number]) => (picked !== undefined && picked.kind !== "provider" ? opened === undefined : verifiesThere(m.figures));
-      let moves = await Promise.all(markers.map(async (m, i) => fails[i]! && (m.key === opened?.key || (await others(m)))));
-      // Opened from Sources, and the picked source shows none of them: still the analyst's choice for all of them.
-      if (picked !== undefined && !moves.includes(true)) moves = fails;
+      let moves = await Promise.all(markers.map(async (m, i) => fails[i]! && (m.key === opened?.key || (await to.takes(m.figures, opened !== undefined)))));
+      if (to.takesAllWhenNone && !moves.includes(true)) moves = fails;
       failing = markers.filter((_, i) => fails[i]).map((m) => m.at);
       moving = markers.filter((_, i) => moves[i]).map((m) => m.at);
       movingKeys = markers.filter((_, i) => moves[i]).map((m) => m.key);
       if (markers.length > 0 && moving.length === 0) return refused("noSpot");
     } else {
-      // A calc file's inputs on that footnote, checked now: failing where it points, and shown at the new spot.
+      // A calc file's inputs on that footnote, checked now: failing where it points, and shown where the fix sends them.
       const rows = inputsCiting(text, label);
       const checked = await Promise.all(
         rows.map(async ({ figures }) => {
           const fails = flagged(await checker.checkSource(before, figures));
-          return { fails, moves: fails && (await verifiesThere(figures)) };
+          return { fails, moves: fails && (await to.takes(figures, false)) };
         }),
       );
       failingInputs = rows.filter((_, i) => checked[i]!.fails).map(({ id }) => id);
       movingInputs = rows.filter((_, i) => checked[i]!.moves).map(({ id }) => id);
-      // A picked source that shows none of them is still the analyst's choice for all of them.
-      if (picked !== undefined && movingInputs.length === 0) movingInputs = failingInputs;
-      if (movingInputs.length === 0) return refused(picked === undefined ? "noSpot" : "notFlagged");
+      if (to.takesAllWhenNone && movingInputs.length === 0) movingInputs = failingInputs;
+      if (movingInputs.length === 0) return refused(to.takesAllWhenNone ? "notFlagged" : "noSpot");
       // Its markers are the inputs' source cells: a [^label] in a name or the file's prose isn't one.
       markers = inputMarkers(text, label, rows.map(({ id }) => id));
       failing = inputMarkers(text, label, failingInputs);
@@ -175,20 +211,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
       movingKeys = movingInputs;
     }
 
-    const date = now().toISOString().slice(0, 10);
-    const planned =
-      picked === undefined
-        ? planFix({ text, label, ...(markers ? { markers } : {}), failing, moving, spot: spot!, date })
-        : planPick({
-            text,
-            label,
-            ...(markers ? { markers } : {}),
-            moving,
-            body: picked.body,
-            to: picked.to,
-            keepsLabel: picked.kind !== "calc" && new RegExp(`^${PREFIX[picked.kind]}\\d+$`).test(label),
-            date,
-          });
+    const planned = to.plan({ ...(markers ? { markers } : {}), failing, moving });
     // The inputs whose source changes: every failing one when the footnote changes itself.
     const inputs = planned.inPlace ? failingInputs : movingInputs;
     const reach =
@@ -219,7 +242,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
           added: [...planned.added],
           ...(planned.newLabel !== undefined ? { moves: { from: label, to: planned.newLabel, count: moving.length } } : {}),
           inPlace: planned.inPlace,
-          ...(picked === undefined ? { spot: spot! } : { picked: picked.title }),
+          ...to.shown,
           ...(reach
             ? {
                 reach: {
