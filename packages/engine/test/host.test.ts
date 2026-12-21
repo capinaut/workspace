@@ -582,3 +582,46 @@ test("a note deleted on disk while open shows as removed, refuses edits, and Res
   const missing = await connection.restoreNote("EXB", "notes/nope.md");
   assert.equal(!missing.ok && missing.error._tag, "NoteNotFound");
 });
+
+test("Use this spot over the connection: the preview, then the fix, which the recheck verifies", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const providers = fakeGateway([{ id: "ceewire" }]).dataProviders;
+  // Document d1 has the figure on p. 85, not on p. 8 where the note cites it.
+  const pages: Record<number, string> = { 8: "Contents.", 85: "Loans 33,784." };
+  const { connection } = await signedIn(await start({
+    researchFolder,
+    dataProviders: {
+      ...providers,
+      readDocument: async (_id, options = {}) => {
+        const chosen = options.locator === undefined ? [8, 85] : [Number(options.locator["page"])];
+        return { text: chosen.map((p) => `<!-- PAGE:${p} -->\n${pages[p] ?? ""}`).join("\n") };
+      },
+    },
+  }));
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const path = "notes/2026-12-08-valuation.md";
+  const file = join(researchFolder, "dossiers", "EXB", path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, "# Valuation\n\nLoans 33,784.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=8; as_of=2026-12-03\n");
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "evidence");
+  const opened = keep(connection.watchNote("EXB", path));
+  await until(() => opened().state.value?.citations[0]?.markers?.[0]?.health?.state === "toCheck", "the check", 10_000);
+  const marker = opened().state.value!.citations[0]!.markers![0]!.key;
+
+  const target = { dossierId: "EXB", path, citationId: "s1", marker, how: { _tag: "UseSpot" } as const };
+  const preview = await connection.previewFix(target);
+  assert.ok(preview.ok);
+  assert.deepEqual([preview.value.file, preview.value.inPlace, preview.value.spot], [path, true, { page: 85 }]);
+  const fixed = await connection.fixCitation({ ...target, base: preview.value.base });
+  assert.ok(fixed.ok);
+  assert.equal(fixed.value.path, path);
+  await until(() => opened().state.value?.citations[0]?.markers?.[0]?.health?.state === "verified", "the recheck", 10_000);
+  await until(() => readFileSync(file, "utf8").includes("page=85"), "the fix on disk");
+
+  // Fixed already: nothing to fix.
+  const again = await connection.previewFix(target);
+  assert.equal(!again.ok && again.error._tag === "CitationFixRefused" && again.error.reason, "notFlagged");
+});

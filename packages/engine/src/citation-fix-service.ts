@@ -1,0 +1,185 @@
+import type { CitationFixPreview, CitationFixRefused, FoundSpot, TextChange } from "@capinaut/contracts";
+import {
+  type CheckResult,
+  type DocumentReader,
+  calcRowsOf,
+  footnotes,
+  makeChecker,
+  markersIn,
+  marksIn,
+  numbersIn,
+} from "./citation-check.ts";
+import { applyChanges, inputMarkers, planFix, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
+import { type CitationHealthService, markerResult } from "./citation-health.ts";
+import { describeNote } from "./notes.ts";
+import type { Store } from "./store.ts";
+
+// Use this spot (docs/ui/slice-2.md#5-fix-a-flagged-citation): works out what
+// a fix writes, from the opened marker's health and the file's text. The
+// workspace previews it, and applies it as the analyst's change.
+
+export interface CitationFixerOptions {
+  readonly store: Store;
+  /** Re-checks which markers verify at the new spot. Undefined when the Host has no Data Providers. */
+  readonly reader: DocumentReader | undefined;
+  readonly health: CitationHealthService | undefined;
+  readonly now?: () => Date;
+}
+
+/** What a fix writes, with the changes to make. */
+export interface PlannedFix {
+  readonly preview: Omit<CitationFixPreview, "base">;
+  /** At the file's text it was planned on. */
+  readonly changes: ReadonlyArray<TextChange>;
+}
+
+/** Why there's no fix: a refusal, or no such footnote in the note. */
+export interface FixRefusal {
+  readonly ok: false;
+  readonly reason: CitationFixRefused["reason"] | "citationNotFound";
+}
+
+export type FixPlanned = { readonly ok: true; readonly fix: PlannedFix } | FixRefusal;
+
+export interface CitationFixer {
+  /**
+   * What Use this spot writes for a footnote of a note (its opened marker, by
+   * key), in the file it changes as that file is at `heads` (now, without).
+   */
+  readonly plan: (
+    target: { readonly dossierId: string; readonly path: string; readonly citationId: string; readonly marker?: string | undefined },
+    heads?: ReadonlyArray<string>,
+  ) => Promise<FixPlanned>;
+}
+
+const FLAGGED = new Set(["toCheck", "broken"]);
+const flagged = (r: CheckResult | undefined) => r !== undefined && FLAGGED.has(r.state) && r.mismatch === undefined;
+
+const noProviders: DocumentReader = {
+  read: async () => ({ ok: false, reason: "unreachable", message: "No Data Providers are set up on this Host." }),
+};
+
+const sameSpot = (a: FoundSpot | undefined, b: FoundSpot | undefined) =>
+  a !== undefined && b !== undefined && a.page === b.page && a.charStart === b.charStart && a.charEnd === b.charEnd;
+
+const refused = (reason: FixRefusal["reason"]): FixRefusal => ({ ok: false, reason });
+
+export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer => {
+  const { store } = options;
+  const now = options.now ?? (() => new Date());
+  const reader = options.reader ?? noProviders;
+
+  type Target = Parameters<CitationFixer["plan"]>[0];
+
+  /** The opened citation, its health, and where a fix of it goes. */
+  const subjectOf = (target: Target) => {
+    const text = store.fileText(target.dossierId, target.path);
+    if (text === undefined) return refused("removed");
+    const fields = footnotes(text).get(target.citationId);
+    if (fields === undefined) return refused("citationNotFound");
+    // The marker opened is named by its passage: one that names no marker now changed since it was shown.
+    const marker = target.marker === undefined ? undefined : markersIn(text, target.citationId).find((m) => m.key === target.marker);
+    if (target.marker !== undefined && marker === undefined) return refused("stale");
+    const footnote = options.health?.results(target.dossierId, target.path)?.byId.get(target.citationId);
+    const health = marker === undefined ? footnote : markerResult(footnote, marker.key);
+    if (health?.mismatch !== undefined) return refused("mismatch");
+    if (!flagged(health)) return refused("notFlagged");
+    const spot = health!.found;
+    if (spot === undefined) return refused("noSpot");
+    const calc = fields.get("calc");
+    if (calc !== undefined) {
+      // A calc mark: the calc file's footnote its health comes from.
+      if (health!.source === undefined) return refused("noSpot");
+      return { ok: true as const, kind: "calc" as const, file: health!.source.path, label: health!.source.citationId, spot, marker, footnote };
+    }
+    return { ok: true as const, kind: "note" as const, file: target.path, label: target.citationId, spot, marker, footnote };
+  };
+
+  const plan: CitationFixer["plan"] = async (target, heads) => {
+    const subject = subjectOf(target);
+    if (!subject.ok) return subject;
+    const { dossierId } = target;
+    const { file, label, spot } = subject;
+    const text = heads === undefined ? store.fileText(dossierId, file) : store.fileTextAt(dossierId, file, heads);
+    if (text === undefined) return refused(heads === undefined ? "removed" : "unknownVersion");
+    const block = sourceBlocks(text).find((b) => b.label === label);
+    const before = footnotes(text).get(label);
+    if (block === undefined || before === undefined) return refused("stale");
+    const after = footnotes(relocate(text.slice(block.from, block.to), spot)).get(label)!;
+    const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
+    const verifiesThere = async (figures: ReadonlyArray<string>) => (await checker.checkSource(after, figures)).state === "verified";
+
+    let moving: Array<number>;
+    let inputs: Array<string> | undefined;
+    if (subject.kind === "note") {
+      // The markers that fail where the footnote points and that the new spot shows move; the opened one always.
+      const markers = markersIn(text, label);
+      if (subject.marker !== undefined && !markers.some((m) => m.key === subject.marker!.key)) return refused("stale");
+      // Opened from Sources, with no marker: the one the footnote's spot was found for.
+      const opened = subject.marker ?? markers.find((m) => sameSpot(markerResult(subject.footnote, m.key)?.found, spot));
+      const moves = await Promise.all(
+        markers.map(async (m) =>
+          m.key === opened?.key || (flagged(markerResult(subject.footnote, m.key)) && (await verifiesThere(m.figures))),
+        ),
+      );
+      moving = markers.filter((_, i) => moves[i]).map((m) => m.at);
+      if (markers.length > 0 && moving.length === 0) return refused("noSpot");
+    } else {
+      // A calc file's inputs on that footnote: those failing where it points and shown at the new spot move.
+      const rows = [...calcRowsOf(text)].filter(([, row]) => row.kind === "input" && marksIn(row.cells[5] ?? "").includes(label));
+      const moves = await Promise.all(
+        rows.map(async ([, row]) => {
+          const value = row.cells[2] ?? "";
+          const figures = numbersIn(value).length > 0 ? [value] : [];
+          return flagged(await checker.checkSource(before, figures)) && (await verifiesThere(figures));
+        }),
+      );
+      inputs = rows.filter((_, i) => moves[i]).map(([id]) => id);
+      if (inputs.length === 0) return refused("noSpot");
+      moving = inputMarkers(text, label, inputs);
+    }
+
+    const planned = planFix({ text, label, moving, spot, date: now().toISOString().slice(0, 10) });
+    // Already at the spot: the recheck hasn't caught up with an applied fix.
+    if (planned.inPlace && applyChanges(text, planned.changes) === text) return refused("notFlagged");
+    const reach =
+      inputs === undefined
+        ? undefined
+        : reachOf({
+            calcPath: file,
+            calcText: text,
+            inputs,
+            notes: store
+              .files(dossierId)
+              .filter((p) => p.startsWith("notes/"))
+              .flatMap((p) => {
+                const noteText = store.fileText(dossierId, p);
+                return noteText === undefined ? [] : [{ path: p, text: noteText }];
+              }),
+          });
+    return {
+      ok: true,
+      fix: {
+        changes: planned.changes,
+        preview: {
+          file,
+          removed: [...planned.removed],
+          added: [...planned.added],
+          ...(planned.newLabel !== undefined ? { moves: { from: label, to: planned.newLabel, count: moving.length } } : {}),
+          inPlace: planned.inPlace,
+          spot,
+          ...(reach
+            ? {
+                reach: {
+                  calcs: [...reach.calcs],
+                  notes: reach.notes.map((n) => ({ ...n, title: describeNote(n.path, store.fileText(dossierId, n.path) ?? "").title })),
+                },
+              }
+            : {}),
+        },
+      },
+    };
+  };
+
+  return { plan };
+};

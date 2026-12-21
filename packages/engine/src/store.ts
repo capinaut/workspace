@@ -123,6 +123,8 @@ export interface Store {
     dossierId: string, path: string, base: ReadonlyArray<string>, changes: ReadonlyArray<TextChange>,
     author: NoteAuthor, options?: { readonly at?: Date; readonly requestId?: string; readonly sitting?: string },
   ) => ReadonlyArray<string>;
+  /** The file's heads after the change made for `requestId` since `base`, when one was: a retry finds what it did. */
+  readonly madeFor: (dossierId: string, path: string, base: ReadonlyArray<string>, requestId: string) => ReadonlyArray<string> | undefined;
   /** `restored`: the version whose text this puts back. */
   readonly writeFileAt: (
     dossierId: string, path: string, base: ReadonlyArray<string>, text: string, author: NoteAuthor, at?: Date,
@@ -452,6 +454,14 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       if (!doc || !base.every((h) => /^[0-9a-f]{64}$/.test(h)) || !Automerge.hasHeads(doc, [...base])) return false;
       const later = new Set(Automerge.getChangesMetaSince(doc, [...base]).map((c) => c.hash));
       return heads.every((h) => !later.has(h));
+    },
+    madeFor: (dossierId, path, base, requestId) => {
+      const doc = fileDoc(dossierId, path);
+      if (!doc || !base.every((h) => /^[0-9a-f]{64}$/.test(h)) || !Automerge.hasHeads(doc, [...base])) return undefined;
+      const made = Automerge.getChangesMetaSince(doc, [...base]).find(
+        (c) => c.message && (JSON.parse(c.message) as { request?: string }).request === requestId,
+      );
+      return made && [made.hash];
     },
     editFile: (dossierId, path, base, changes, author, { at, requestId, sitting } = {}) => {
       const doc = fileDoc(dossierId, path);

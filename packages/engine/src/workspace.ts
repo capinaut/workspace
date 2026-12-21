@@ -8,6 +8,10 @@ import {
   type Citation,
   CitationNotFound,
   type CitationView,
+  type CitationFixPreview,
+  CitationFixRefused,
+  type FixCitationHow,
+  type FixCitationResult,
   type CitationHealth,
   type EvidenceGroup,
   type EditNoteResult,
@@ -36,6 +40,7 @@ import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
 import { type Marker, markersIn } from "./citation-check.ts";
 import { type CitationHealthService, healthOf, markerResult } from "./citation-health.ts";
+import { type CitationFixer, type FixPlanned, makeCitationFixer } from "./citation-fix-service.ts";
 import type { CitationViewer } from "./citation-view.ts";
 import type { NoteNotices } from "./note-notices.ts";
 import { countPassages, type FileVersion } from "./file-versions.ts";
@@ -91,6 +96,15 @@ export interface Workspace {
     readonly figure?: string | undefined;
     readonly marker?: string | undefined;
   }) => Effect.Effect<CitationView, DossierNotFound | NoteNotFound | CitationNotFound>;
+  /** What fixing a flagged citation would change, before it's applied. */
+  readonly previewFix: (
+    input: FixTarget,
+  ) => Effect.Effect<CitationFixPreview, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused>;
+  /** Fixes a flagged citation as the preview at `base` showed it, as the analyst's change: a version of its own. */
+  readonly fixCitation: (
+    input: FixTarget & { readonly base: ReadonlyArray<string> },
+    stamp: Stamp,
+  ) => Effect.Effect<FixCitationResult, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused>;
   readonly editNote: (
     input: { readonly dossierId: string; readonly path: string; readonly base: ReadonlyArray<string>; readonly changes: ReadonlyArray<TextChange> },
     stamp: Stamp,
@@ -105,6 +119,15 @@ export interface Workspace {
     input: { readonly dossierId: string; readonly path: string },
     stamp: Stamp,
   ) => Effect.Effect<void, DossierNotFound | NoteNotFound>;
+}
+
+/** A flagged citation as the viewer opened it: a footnote of a note, and the marker by its key. */
+export interface FixTarget {
+  readonly dossierId: string;
+  readonly path: string;
+  readonly citationId: string;
+  readonly marker?: string | undefined;
+  readonly how: FixCitationHow;
 }
 
 /** What a Client may open: a note or calc file directly in the Dossier's folder. */
@@ -130,6 +153,8 @@ export interface WorkspaceOptions {
   readonly health?: CitationHealthService;
   /** Reads cited documents for the viewer. */
   readonly citations?: CitationViewer;
+  /** Works out what fixing a flagged citation writes; without one, re-checks at a new spot can't read documents. */
+  readonly fixer?: CitationFixer;
   /** Called after the analyst edits a note, to write it out. */
   readonly onNoteEdited?: (dossierId: string, path: string) => void;
   /** Writes a note deleted on disk back, as `author`'s change; false if there's nothing to restore. */
@@ -176,6 +201,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const priceTtlMs = options.priceTtlMs ?? 15 * 60 * 1000;
     const notSetUp = new DataProvidersNotSetUp({ configPath: options.gatewayConfigPath });
 
+    const fixer = options.fixer ?? makeCitationFixer({ store, reader: undefined, health: options.health, now });
     const prices = new Map<string, { readonly price: Price | null; readonly at: number }>();
     const fetching = new Set<string>();
 
@@ -622,6 +648,29 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         });
     };
 
+    /** The note a citation to fix is in: there, and not deleted on disk. */
+    const fixable = ({ dossierId, path, citationId }: FixTarget) =>
+      Effect.gen(function* () {
+        if (!store.dossier(dossierId)) return yield* new DossierNotFound({ dossierId });
+        if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
+        if (store.fileText(dossierId, path) === undefined) return yield* new CitationFixRefused({ dossierId, path, citationId, reason: "removed" });
+      });
+
+    const planned = (target: FixTarget, heads?: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const result: FixPlanned = yield* Effect.promise(() => fixer.plan(target, heads));
+        if (result.ok) return result.fix;
+        const { dossierId, path, citationId } = target;
+        return yield* result.reason === "citationNotFound"
+          ? new CitationNotFound({ dossierId, path, citationId })
+          : new CitationFixRefused({ dossierId, path, citationId, reason: result.reason });
+      });
+
+    /** The same fix: the same lines out and in, the same markers moving, to the same spot. */
+    const sameFix = (a: Omit<CitationFixPreview, "base">, b: Omit<CitationFixPreview, "base">) =>
+      JSON.stringify([a.file, a.removed, a.added, a.moves, a.inPlace, a.spot]) ===
+      JSON.stringify([b.file, b.removed, b.added, b.moves, b.inPlace, b.spot]);
+
     const hubFor = (record: DossierRecord) => {
       let hub = dossierHubs.get(record.id);
       if (hub === undefined) {
@@ -699,6 +748,47 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const view = viewer === undefined ? undefined : yield* Effect.promise(() => viewer.read(dossierId, path, citationId, { figure, marker }));
           if (view === undefined) return yield* new CitationNotFound({ dossierId, path, citationId });
           return view;
+        }),
+
+      previewFix: (target) =>
+        Effect.gen(function* () {
+          yield* fixable(target);
+          const { preview } = yield* planned(target);
+          return { ...preview, base: [...store.fileHeads(target.dossierId, preview.file)!] };
+        }),
+
+      fixCitation: ({ base, ...target }, stamp) =>
+        Effect.gen(function* () {
+          const { dossierId, path } = target;
+          yield* fixable(target);
+          const refuse = (reason: CitationFixRefused["reason"]) => new CitationFixRefused({ dossierId, path, citationId: target.citationId, reason });
+          // `base` is a version of the file the fix changes: the note, or one of the Dossier's calc files.
+          const file = [path, ...store.files(dossierId).filter((p) => p.startsWith("calcs/"))].find(
+            (p) => store.fileTextAt(dossierId, p, base) !== undefined,
+          );
+          if (file === undefined) return yield* refuse("unknownVersion");
+          // A retry of a fix already made.
+          const made = stamp.requestId ? store.madeFor(dossierId, file, base, stamp.requestId) : undefined;
+          if (made !== undefined) return { path: file, version: [...made] };
+          const current = yield* planned(target);
+          if (current.preview.file !== file) return yield* refuse("stale");
+          const heads = store.fileHeads(dossierId, file)!;
+          let changes = current.changes;
+          if (heads.join() !== base.join()) {
+            // Changed since the preview: applied at `base`, merging, if the fix there is the one shown.
+            const atBase = yield* planned(target, base);
+            if (!sameFix(atBase.preview, current.preview)) return yield* refuse("stale");
+            changes = atBase.changes;
+          }
+          const version = store.editFile(dossierId, file, base, changes, { _tag: "Analyst", device: stamp.deviceId }, {
+            at: now(),
+            // A fix is a version of its own: a sitting of its own, and edits after it start another.
+            sitting: randomUUID().slice(0, 8),
+            ...(stamp.requestId ? { requestId: stamp.requestId } : {}),
+          });
+          sittings.delete(`${dossierId}/${file}/${stamp.deviceId}`);
+          options.onNoteEdited?.(dossierId, file);
+          return { path: file, version: [...version] };
         }),
 
       editNote: ({ dossierId, path, base, changes }, stamp) =>
