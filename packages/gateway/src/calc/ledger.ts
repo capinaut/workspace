@@ -62,6 +62,24 @@ export type CalcArgs = {
   decimals?: number;
 };
 
+export type CalcBatchItem = {
+  id?: string;
+  name?: string;
+  what?: string;
+  formula: string;
+  inputs?: Record<string, InputArg>;
+  unit?: string;
+  decimals?: number;
+};
+
+export type CalcBatchArgs = {
+  dossier: string;
+  file?: string;
+  sources?: Record<string, Json>;
+  inputs?: Record<string, InputArg>;
+  calcs: CalcBatchItem[];
+};
+
 export type RecalcArgs = {
   dossier: string;
   file?: string;
@@ -411,25 +429,7 @@ export class Ledger {
       const before = this.evaluateAll(files);
       const alias = new Map<string, string>();
       const inputsOut: Json[] = [];
-      for (const [name, input] of Object.entries(args.inputs ?? {})) {
-        if (!NAME.test(name) || ROW_ID.test(name) || (FUNCTIONS as readonly string[]).includes(name)) {
-          throw new LedgerError(`input name "${name}" must be a plain name (not a row id like i3/c1, not a function name)`);
-        }
-        const ref = typeof input?.source?.calc === "string" ? parseCalcRef(input.source.calc) : null;
-        if (input?.source?.calc !== undefined && !ref) throw new LedgerError(`input ${name}: source.calc "${input.source.calc}" is not a calc reference (c3 or calcs/<file>.md#c3)`);
-        if (ref && (!ref.file || ref.file === fileName)) {
-          if (input.value !== undefined) throw new LedgerError(`input ${name} takes its value from ${ref.id}; do not also give a value`);
-          if (!file.row(ref.id)) throw new LedgerError(`input ${name}: ${relPath(fileName)} has no row ${ref.id}`);
-          if (ref.id === id) throw new LedgerError(`input ${name}: ${id} cannot refer to itself`);
-          alias.set(name, ref.id);
-          inputsOut.push({ name, id: ref.id, from: "calc" });
-          continue;
-        }
-        const row = ref ? this.#crossFileInput(files, file, name, input, ref as { file: string; id: string }, before) : this.#sourcedInput(file, name, input);
-        const rowId = row.get("id")!;
-        alias.set(name, rowId);
-        inputsOut.push({ name, id: rowId, value: row.get("value"), unit: row.get("unit"), source: row.get("source") });
-      }
+      this.#resolveInputs(files, file, fileName, args.inputs, before, alias, inputsOut, { selfId: id });
 
       // The formula, written with row ids.
       parse(args.formula);
@@ -492,6 +492,206 @@ export class Ledger {
         ...(applied.mismatches.length ? { mismatches: applied.mismatches } : {}),
       };
     });
+  }
+
+  // --- calc_batch ------------------------------------------------------------------
+
+  async calcBatch(args: CalcBatchArgs): Promise<Json> {
+    return this.#locked(args.dossier, async () => {
+      if (!Array.isArray(args.calcs) || args.calcs.length === 0) {
+        throw new LedgerError("calcs must contain at least one calculation");
+      }
+      const files = await this.load(args.dossier);
+      const fileName = normaliseFileName(args.file) ?? `${this.#now().toISOString().slice(0, 10)}-calcs`;
+      let file = files.get(fileName);
+      const created = !file;
+      if (!file) {
+        file = CalcFile.create(fileName, { company: args.dossier, note: `notes/${fileName}.md`, research_cutoff: fileName.slice(0, 10) });
+        files.set(fileName, file);
+      }
+      if (args.sources !== undefined) {
+        for (const [keyName, src] of Object.entries(args.sources)) {
+          if (!src || typeof src !== "object" || Array.isArray(src)) {
+            throw new LedgerError(`sources.${keyName} must be an object`);
+          }
+          if (typeof (src as Json).ref === "string") {
+            throw new LedgerError(`sources.${keyName} cannot itself use ref`);
+          }
+        }
+      }
+
+      const before = this.evaluateAll(files);
+      const sharedAlias = new Map<string, string>();
+      const sharedInputsOut: Json[] = [];
+      this.#resolveInputs(files, file, fileName, args.inputs, before, sharedAlias, sharedInputsOut, { sources: args.sources });
+
+      const batchCalcAliases = new Map<string, string>();
+      const batchIds = new Set<string>();
+      const managed = new Set<string>();
+      const entries: Array<{ id: string; name?: string; existing: boolean; row: Row; inputsOut: Json[] }> = [];
+
+      for (let i = 0; i < args.calcs.length; i++) {
+        const item = args.calcs[i]!;
+        const label = item.name ?? item.id ?? item.what ?? item.formula;
+        try {
+          if (item.id !== undefined && !CALC_ID.test(item.id)) {
+            throw new LedgerError(`id "${item.id}" is not a calc id (c1, c2, c14a)`);
+          }
+          if (item.name !== undefined) {
+            if (!NAME.test(item.name) || ROW_ID.test(item.name) || (FUNCTIONS as readonly string[]).includes(item.name)) {
+              throw new LedgerError(`calc name "${item.name}" must be a plain name (not a row id like i3/c1, not a function name)`);
+            }
+            if (batchCalcAliases.has(item.name)) throw new LedgerError(`duplicate calc name "${item.name}" in batch`);
+            if (sharedAlias.has(item.name)) throw new LedgerError(`calc name "${item.name}" conflicts with a shared input name`);
+          }
+          const existing = item.id ? file.row(item.id) : null;
+          if (existing?.table === "inputs") throw new LedgerError(`${item.id} is an input row`);
+          const id = item.id ?? file.nextId("c");
+          if (batchIds.has(id)) throw new LedgerError(`duplicate calc id "${id}" in batch`);
+          const decimals = item.decimals ?? 2;
+
+          const localAlias = new Map<string, string>([...sharedAlias, ...batchCalcAliases]);
+          const inputsOut: Json[] = [];
+          this.#resolveInputs(files, file, fileName, item.inputs, before, localAlias, inputsOut, {
+            sources: args.sources,
+            selfId: id,
+            batchAliases: batchCalcAliases,
+          });
+
+          parse(item.formula);
+          const formula = renameReferences(item.formula, (n) => {
+            const mapped = localAlias.get(n);
+            if (mapped) return mapped;
+            if (ROW_ID.test(n) && file!.row(n)) return n;
+            throw new CalcError("unknown_name", `formula uses "${n}", which is neither an input nor a row of ${relPath(fileName)}`);
+          });
+
+          const unit = item.unit;
+          if (unit !== undefined) {
+            const spec = parseUnitLabel(unit);
+            if (!labelScaleOk(spec)) throw new LedgerError(`unit "${unit}" has a scale that cannot be written`);
+          }
+
+          const row: Row = existing?.row ?? new Map();
+          const previous = new Map(row);
+          row.set("id", id);
+          const keepWhat = existing && !isDefaultWhat(previous.get("what"), previous.get("formula"));
+          row.set("what", item.what ?? (keepWhat ? previous.get("what") : undefined) ?? item.formula);
+          row.set("formula", formula);
+          row.set("unit", unit ?? "");
+          row.set("result", display(new Dec(0), decimals));
+          row.set("exact", "");
+          if (!existing) file.calcs.rows.push(row);
+
+          if (unit === undefined) {
+            const probed = this.evaluateAll(files);
+            const probe = probed.get(key(fileName, id));
+            if (probe && !probe.ok) throw new CalcError(probe.code as CalcError["code"], probe.error);
+            if (probe?.ok) row.set("unit", defaultUnit(file, formula, probe.q, probed));
+          }
+
+          batchIds.add(id);
+          managed.add(key(fileName, id));
+          if (item.name !== undefined) batchCalcAliases.set(item.name, id);
+          entries.push({ id, ...(item.name !== undefined ? { name: item.name } : {}), existing: !!existing, row, inputsOut });
+        } catch (e) {
+          throw prefixBatchError(i, label, e);
+        }
+      }
+
+      const applied = this.#apply(files, managed);
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]!;
+        const mine = applied.results.get(key(fileName, entry.id));
+        if (!mine || !mine.ok) {
+          const err = mine && !mine.ok ? mine : { code: "invalid", error: "calc was not evaluated" };
+          const code = (["invalid_formula", "unit_mismatch", "math", "unknown_name"].includes(err.code) ? err.code : "math") as CalcError["code"];
+          throw prefixBatchError(i, entry.name ?? entry.id, new CalcError(code, err.error));
+        }
+      }
+      refuseBreaking("this batch", newFailures(before, applied.results));
+      const recomputed = applied.changes.filter((c) => !(c.file === relPath(fileName) && batchIds.has(c.id)));
+      await this.#writeAll(args.dossier, [...new Set([fileName, ...applied.dirty])].map((name) => files.get(name)!));
+
+      return {
+        dossier: args.dossier,
+        file: relPath(fileName),
+        created_file: created,
+        ...(sharedInputsOut.length ? { inputs: sharedInputsOut } : {}),
+        calcs: entries.map(({ id, name, existing, row, inputsOut }) => {
+          const what = row.get("what")!;
+          const mine = applied.results.get(key(fileName, id))!;
+          return {
+            id,
+            ...(name !== undefined ? { name } : {}),
+            replaced: existing,
+            what,
+            formula: row.get("formula")!,
+            result: { value: row.get("exact"), display: row.get("result"), unit: row.get("unit"), estimate: mine.ok ? mine.q.estimate : false },
+            ...(inputsOut.length ? { inputs: inputsOut } : {}),
+            cite: `calc=${relPath(fileName)}#${id}; title=${quote(what)}`,
+          };
+        }),
+        recomputed,
+        ...(applied.mismatches.length ? { mismatches: applied.mismatches } : {}),
+      };
+    });
+  }
+
+  #resolveSource(name: string, input: InputArg, sources?: Record<string, Json>): InputArg {
+    const src = input?.source;
+    if (!src || typeof src !== "object" || Array.isArray(src) || typeof (src as Json).ref !== "string") return input;
+    const { ref, ...overrides } = src as Record<string, unknown> & { ref: string };
+    const base = sources?.[ref];
+    if (!base || typeof base !== "object" || Array.isArray(base)) {
+      throw new LedgerError(`input ${name}: source.ref "${ref}" is not defined in sources`);
+    }
+    const merged: Record<string, unknown> = { ...base };
+    for (const [k, v] of Object.entries(overrides)) {
+      const prev = merged[k];
+      if (v && typeof v === "object" && !Array.isArray(v) && prev && typeof prev === "object" && !Array.isArray(prev)) {
+        merged[k] = { ...prev, ...v };
+      } else {
+        merged[k] = v;
+      }
+    }
+    return { ...input, source: merged };
+  }
+
+  #resolveInputs(
+    files: Map<string, CalcFile>,
+    file: CalcFile,
+    fileName: string,
+    rawInputs: Record<string, InputArg> | undefined,
+    before: Map<string, Evaluated>,
+    alias: Map<string, string>,
+    inputsOut: Json[],
+    opts: { sources?: Record<string, Json>; selfId?: string; batchAliases?: Map<string, string> } = {},
+  ): void {
+    for (const [name, raw] of Object.entries(rawInputs ?? {})) {
+      if (!NAME.test(name) || ROW_ID.test(name) || (FUNCTIONS as readonly string[]).includes(name)) {
+        throw new LedgerError(`input name "${name}" must be a plain name (not a row id like i3/c1, not a function name)`);
+      }
+      const input = this.#resolveSource(name, raw, opts.sources);
+      const calcRaw = typeof input?.source?.calc === "string" ? input.source.calc : undefined;
+      const aliasedCalc = calcRaw !== undefined ? opts.batchAliases?.get(calcRaw) : undefined;
+      const ref = calcRaw !== undefined ? parseCalcRef(aliasedCalc ?? calcRaw) : null;
+      if (input?.source?.calc !== undefined && !ref) {
+        throw new LedgerError(`input ${name}: source.calc "${input.source.calc}" is not a calc reference (c3 or calcs/<file>.md#c3)`);
+      }
+      if (ref && (!ref.file || ref.file === fileName)) {
+        if (input.value !== undefined) throw new LedgerError(`input ${name} takes its value from ${ref.id}; do not also give a value`);
+        if (!file.row(ref.id)) throw new LedgerError(`input ${name}: ${relPath(fileName)} has no row ${ref.id}`);
+        if (opts.selfId !== undefined && ref.id === opts.selfId) throw new LedgerError(`input ${name}: ${opts.selfId} cannot refer to itself`);
+        alias.set(name, ref.id);
+        inputsOut.push({ name, id: ref.id, from: "calc" });
+        continue;
+      }
+      const row = ref ? this.#crossFileInput(files, file, name, input, ref as { file: string; id: string }, before) : this.#sourcedInput(file, name, input);
+      const rowId = row.get("id")!;
+      alias.set(name, rowId);
+      inputsOut.push({ name, id: rowId, value: row.get("value"), unit: row.get("unit"), source: row.get("source") });
+    }
   }
 
   /** An input row from a value and its source (provider block, citation or assumption). */
@@ -683,6 +883,14 @@ function periodText(period: unknown): string | undefined {
     return typeof p.label === "string" ? p.label : typeof p.end === "string" ? p.end : undefined;
   }
   return undefined;
+}
+
+function prefixBatchError(index: number, label: string, err: unknown): unknown {
+  const prefix = `calc #${index + 1} (${brief(label)}): `;
+  if (err instanceof CalcError) return new CalcError(err.code, `${prefix}${err.message}`);
+  if (err instanceof LedgerError) return new LedgerError(`${prefix}${err.message}`);
+  if (err instanceof UnitError) return new UnitError(`${prefix}${err.message}`);
+  return err;
 }
 
 function brief(s: string): string {

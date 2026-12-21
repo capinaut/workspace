@@ -153,6 +153,8 @@ This is the seed of the calculation trail: a calc input's source block can be ma
 
 Returns the calc id, the formula as written in the ledger (`(i1 - i2) / i3`), the result (`value` exact, `display`, `unit`, `estimate`), the input rows, and `cite`, the footnote body to cite it with (`calc=calcs/2026-11-21-capital-leverage-solvency.md#c3; title="TCE/TA, 30.06.2026"`).
 
+**Batching (`calc_batch`).** To compute an entire Playbook's table in one call, pass `{dossier, file?, sources?, inputs?, calcs: [{id?, name?, what?, formula, inputs?, unit?, decimals?}, ...]}`. Shared `sources` can be referenced via `{"ref": "<key>", ...overrides}` so repeated source blocks aren't duplicated; shared `inputs` are available to every formula; and giving a calc a `name` lets later formulas in the same batch reference it by name (as well as by its assigned `c<N>` id). The batch is atomic: if any calculation fails or breaks an existing dependent, nothing is written.
+
 **Inputs.** Each named input has a value and a source:
 
 - `value`: a decimal string as reported (`"412.5"`; no exponent, no grouping). Trailing zeros are kept in the file.
