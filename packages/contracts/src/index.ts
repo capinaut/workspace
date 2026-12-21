@@ -1,3 +1,4 @@
+export * from "./analyst-notes.ts";
 export * from "./auth.ts";
 export * from "./citation-source.ts";
 export * from "./citation-fix.ts";

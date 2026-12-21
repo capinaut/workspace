@@ -11,6 +11,7 @@ import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, HttpStat
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
+  ANALYST_NOTES,
   CONTRACT_VERSION,
   HostRpcs,
   type HostStatus,
@@ -153,7 +154,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     gatewayConfigPath: options.gatewayConfigPath,
     ...(options.sessionCap !== undefined ? { cap: options.sessionCap } : {}),
     onFilesWritten: (dossierId) => researchFiles.sync(dossierId),
-    beforeTool: (dossierId) => researchFiles.flush(dossierId),
+    // Sessions read Analyst notes too: both are written first.
+    beforeTool: (dossierId) => [dossierId, ANALYST_NOTES].every((id) => researchFiles.flush(id)),
   });
   sessionsRef = sessions;
   researchFiles.sync();
@@ -181,6 +183,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       fixer,
       picker,
       onNoteEdited: (dossierId, path) => researchFiles.edited(dossierId, path),
+      createFile: (dossierId, path, text, author) => researchFiles.create(dossierId, path, text, author),
+      removeFile: (dossierId, path, author) => researchFiles.remove(dossierId, path, author),
       restoreFile: (dossierId, path, author) => researchFiles.restore(dossierId, path, author),
       deviceLabel: (deviceId) => auth.label(deviceId),
       sessionName: (sessionId) => sessions.list().sessions.find((s) => s.id === sessionId)?.methodName,
@@ -263,6 +267,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "citation.candidates": (payload) => workspace.citeCandidates(payload),
             "sidebar.watch": ({ resume }) => workspace.watchSidebar(resume),
             "dossier.watch": ({ dossierId, resume }) => workspace.watchDossier(dossierId, resume),
+            "analystNote.list": ({ resume }) => workspace.watchAnalystNotes(resume),
             "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume, device.id),
             "note.history": ({ dossierId, path, resume }) => workspace.watchHistory(dossierId, path, resume),
             "note.atVersion": ({ dossierId, path, version, resume }) => workspace.watchVersion(dossierId, path, version, resume),
@@ -278,6 +283,10 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               once(requestId, workspace.restoreVersion({ dossierId, path, version }, stamp(requestId))),
             "note.setReview": ({ requestId, dossierId, path, base, status }) =>
               once(requestId, workspace.setReview({ dossierId, path, base, status }, stamp(requestId))),
+            "analystNote.create": ({ requestId, ...input }) => once(requestId, workspace.createAnalystNote(input, stamp(requestId))),
+            "analystNote.setCompanies": ({ requestId, path, companies }) =>
+              once(requestId, workspace.setNoteCompanies({ path, companies }, stamp(requestId))),
+            "analystNote.delete": ({ requestId, path }) => once(requestId, workspace.deleteAnalystNote({ path }, stamp(requestId))),
             "citation.fix": ({ requestId, ...fix }) => once(requestId, workspace.fixCitation(fix, stamp(requestId))),
             "citation.add": ({ requestId, dossierId, path, pick }) =>
               once(requestId, workspace.addCitation({ dossierId, path, pick }, stamp(requestId))),
@@ -317,6 +326,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               const app = guarded(HttpServerResponse.file(join(options.webRoot!, "index.html")).pipe(Effect.orDie));
               yield* router.add("GET", "/dossiers/*", app);
               yield* router.add("GET", "/sessions/*", app);
+              yield* router.add("GET", "/notes/*", app);
               yield* router.add("GET", "/*", guarded(serveFile));
             }),
           )

@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Automerge from "@automerge/automerge";
 import { type AutomergeUrl, type DocHandle, Repo } from "@automerge/automerge-repo";
 import { NodeFSStorageAdapter } from "@automerge/automerge-repo-storage-nodefs";
-import type { AuthorshipRange, Listing, NoteAuthor, NoteStatus, TextChange } from "@capinaut/contracts";
+import { ANALYST_NOTES, type AuthorshipRange, type Listing, type NoteAuthor, type NoteStatus, placeOf, type TextChange } from "@capinaut/contracts";
 import {
   type ChangeExtra, type FileVersion, groupVersions, type Hunk, hunksOf, readChangeMessage, type TextPatch, writeChangeMessage,
 } from "./file-versions.ts";
@@ -296,7 +297,13 @@ export const openStore = async (dataDir: string): Promise<Store> => {
     handle.on("change", notify);
   }
   root.on("change", notify);
-  const fileKey = (dossierId: string, path: string) => `${dossierId}/${path}`;
+  /** The analyst deleting a file or putting it back is a version of its own in History, whatever they did just before. */
+  const ownVersion = (author: NoteAuthor): ChangeExtra => (author._tag === "Analyst" ? { sitting: randomUUID().slice(0, 8) } : {});
+  // An Analyst note names a Dossier's file by its path from the research folder: the same file, under its own key.
+  const fileKey = (dossierId: string, path: string) => {
+    const place = dossierId === ANALYST_NOTES ? placeOf(path) : { dossierId, path };
+    return `${place.dossierId}/${place.path}`;
+  };
   const authorshipCache = new Map<string, { heads: string; replay: Replay }>();
   const versionsCache = new Map<string, { heads: string; grouped: ReturnType<typeof groupVersions> }>();
   /** The versions last diffed, by their heads; a few, as each holds two texts of the file. */
@@ -414,7 +421,7 @@ export const openStore = async (dataDir: string): Promise<Store> => {
         existing.change((d) => {
           d.removed = false;
           Automerge.updateText(d, ["text"], text);
-        }, changeOptions(author, at));
+        }, changeOptions(author, at, doc.removed ? ownVersion(author) : {}));
         return true;
       }
       const handle = repo.create<FileDoc>();
@@ -442,7 +449,7 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       if (handle === undefined || handle.doc().removed) return;
       handle.change((d) => {
         d.removed = true;
-      }, changeOptions(author, at));
+      }, changeOptions(author, at, ownVersion(author)));
     },
     fileHeads: (dossierId, path) => {
       const doc = fileDoc(dossierId, path);

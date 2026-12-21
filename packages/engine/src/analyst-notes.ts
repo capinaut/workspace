@@ -1,0 +1,97 @@
+import { ANALYST_NOTES, lineBreakOf, placeOf, type TextChange } from "@capinaut/contracts";
+import { fieldChange, frontMatterEnd, listField, readFrontMatter, stringField } from "./front-matter.ts";
+import type { Store } from "./store.ts";
+
+// Analyst notes on disk (docs/ui/slice-2.md#8-analyst-notes): plain Markdown in
+// the research folder's top-level `notes/`. FORMAT.md §5 says who writes them
+// (the analyst, never the agent) and leaves their front matter and names open:
+//
+//   notes/2026-12-21-duh.md
+//   ---
+//   kind: analyst-note
+//   companies:
+//     - DUH
+//   date: 2026-12-21
+//   written_by: analyst
+//   ---
+//
+// A note written in another editor may have none of it: then it names no company.
+
+/** The installer's own file about the folder isn't a note. */
+export const isAnalystNoteFile = (name: string) => name.endsWith(".md") && name.toLowerCase() !== "readme.md";
+
+const ANALYST_NOTE = /^notes\/[^/\\]+\.md$/;
+const DOSSIER_FILE = /^(notes|calcs)\/[^/\\]+\.md$/;
+
+/** Whether a path names an Analyst note's file (not one of a Dossier's). */
+export const isAnalystNote = (dossierId: string, path: string) => dossierId === ANALYST_NOTES && ANALYST_NOTE.test(path);
+
+/**
+ * What a Client may name in a Dossier, or under `ANALYST_NOTES`: a note or
+ * calc file directly in its folder. From the Analyst notes, a Dossier's file
+ * by its path from the research folder too. The store then holds it or not:
+ * no path from a Client reaches the disk.
+ */
+export const isReadablePath = (dossierId: string, path: string): boolean => {
+  if (dossierId !== ANALYST_NOTES) return DOSSIER_FILE.test(path);
+  const place = placeOf(path);
+  return place.dossierId === ANALYST_NOTES ? ANALYST_NOTE.test(path) : DOSSIER_FILE.test(place.path);
+};
+
+/** The Dossier ids a note's front matter names, each once: a list, `[DUH, MICB]` or a single one. */
+export const companiesIn = (text: string): ReadonlyArray<string> => {
+  const fm = readFrontMatter(text);
+  const single = stringField(fm, "companies");
+  const inline = /^\[(.*)\]$/.exec(single ?? "")?.[1];
+  const named = inline !== undefined ? inline.split(",").map((id) => id.trim().replace(/^(["'])(.*)\1$/, "$2")) : single !== undefined ? [single] : listField(fm, "companies");
+  return [...new Set(named.filter((id) => id !== ""))];
+};
+
+const companiesLines = (ids: ReadonlyArray<string>, eol: string) =>
+  ids.length === 0 ? "companies: []" : ["companies:", ...ids.map((id) => `  - ${id}`)].join(eol);
+
+/** The change that makes a note name these companies; the rest of its front matter stays as written. */
+export const companiesChange = (text: string, ids: ReadonlyArray<string>): TextChange => {
+  const eol = lineBreakOf(text);
+  const lines = companiesLines(ids, eol);
+  const head = text.slice(0, frontMatterEnd(text));
+  // The key's line, with the list items under it.
+  let found: RegExpExecArray | undefined;
+  for (const match of head.matchAll(/^companies:[^\r\n]*(?:\r?\n[ \t]+-(?:[ \t][^\r\n]*)?(?=\r?\n))*/gm)) found = match;
+  if (found !== undefined) return { from: found.index, to: found.index + found[0].length, insert: lines };
+  const added = fieldChange(text, "companies", "");
+  return { ...added, insert: added.insert.replace("companies: ", lines) };
+};
+
+/** The Dossiers a note names, among those there are. */
+export const dossiersOf = (store: Store, text: string): ReadonlyArray<string> => companiesIn(text).filter((id) => store.dossier(id) !== undefined);
+
+/** What a new note's file holds. */
+export const newNoteText = (companies: ReadonlyArray<string>, date: string, body: string): string =>
+  `${["---", "kind: analyst-note", companiesLines(companies, "\n"), `date: ${date}`, "written_by: analyst", "---"].join("\n")}\n\n${body}`;
+
+/** A new note's file, the `n`th try: the day and the companies it's about, `notes/2026-12-21-duh-2.md`. It never changes, as citations name it. */
+export const newNotePath = (companies: ReadonlyArray<string>, date: string, n: number): string => {
+  const slug = companies.slice(0, 3).join("-").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "note";
+  return `notes/${date}-${slug}${n === 1 ? "" : `-${n}`}.md`;
+};
+
+const TITLE_LENGTH = 80;
+
+/** An Analyst note's title: its first heading, else its first line in plain words. The file's name says nothing the analyst wrote. */
+export const analystNoteTitle = (text: string): string => {
+  const own = stringField(readFrontMatter(text), "title");
+  if (own !== undefined) return own;
+  const body = text.slice(frontMatterEnd(text));
+  const heading = /^#\s+(.+?)\s*#*\s*$/m.exec(body)?.[1];
+  const line =
+    heading ??
+    body
+      .split(/\r?\n/)
+      .filter((l) => !/^\[\^[^\]]+\]:/.test(l))
+      .map((l) => l.replace(/^\s*(?:>\s*|#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)+/, ""))
+      .find((l) => /[\p{L}\p{N}]/u.test(l));
+  if (line === undefined) return "Untitled note";
+  const plain = line.replace(/\[\^[^\]]+\]/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}/g, "").trim();
+  return plain.length <= TITLE_LENGTH ? plain : `${plain.slice(0, TITLE_LENGTH).replace(/\s+\S*$/, "")}…`;
+};
