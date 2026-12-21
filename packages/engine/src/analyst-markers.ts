@@ -8,6 +8,7 @@ const CLOSE = "<!-- /analyst -->";
 const definitionLine = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
 const fenceLine = /^ {0,3}(`{3,}|~{3,})/;
 const atomic = /\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]|!?\[[^\]\n]*\]\([^)\n]*\)|`[^`\n]+`|<[A-Za-z][A-Za-z0-9+.-]*:[^>\s]*>/g;
+const onlyMarks = /^\s*(?:\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]\s*)+$/;
 const delimiterRow = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const heading = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const blankLine = /^[ \t>]*$/;
@@ -125,7 +126,8 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
       } else if (to === lineEnd) to -= hardBreak(text.slice(from, to));
       if (slashes(text.slice(line.start, from)) % 2) from--;
       if (slashes(text.slice(line.start, to)) % 2) to--;
-      if (from < to && text.slice(from, to).trim()) {
+      // A segment of footnote marks alone (a fix's marker swap) isn't marked: the change record holds it (workspace#54, rule 11).
+      if (from < to && text.slice(from, to).trim() && !onlyMarks.test(text.slice(from, to))) {
         const prev = segments.at(-1);
         if (prev && from <= prev.to) prev.to = Math.max(prev.to, to);
         else segments.push({ from, to });

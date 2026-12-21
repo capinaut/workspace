@@ -26,7 +26,11 @@ const fm = "---\nkind: note\nstatus: draft\n---\n";
 const cases: Array<[string, string, string, number?]> = [
   ["untouched note", "# Capital\n\nCET1 was 18.2%.[^s1]\n", "# Capital\n\nCET1 was 18.2%.[^s1]\n"],
   ["inline passage with date", "Margins held.« Mostly on pricing.»\n", `Margins held.${A} Mostly on pricing.${Z}\n`],
-  ["citation mark inside passage", "CET1 was 18.2%.[^«s2»]\n", `CET1 was 18.2%.${A}[^s2]${Z}\n`],
+  ["citation mark alone unmarked (a fix's marker swap)", "CET1 was 18.2%.[^«s2»]\n", "CET1 was 18.2%.[^s2]\n"],
+  ["whole swapped marker unmarked", "CET1 was 18.2%.«[^s11]»\n", "CET1 was 18.2%.[^s11]\n"],
+  ["swapped marker in a stack unmarked", "Revenue grew.[^s1]«[^s11]»[^c2]\n", "Revenue grew.[^s1][^s11][^c2]\n"],
+  ["swapped marker in a table cell unmarked", "| a | b |\n|---|---|\n| 1 | 20[^«s11»] |\n", "| a | b |\n|---|---|\n| 1 | 20[^s11] |\n"],
+  ["text with its marker still marked", "CET1 was «18.2%.[^s2]»\n", `CET1 was ${A}18.2%.[^s2]${Z}\n`],
   ["passage ending inside citation mark", "«Fees grew 9%.[^»s3]\n", `${A}\nFees grew 9%.[^s3]${Z}\n`],
   ["whitespace alone unmarked", "One.«\n»\nTwo.\n", "One.\n\nTwo.\n"],
   ["front matter unmarked", "---\nkind: note\n«status: draft»\n---\n# T\n«Body.»\n", `${fm}# T\n${A}\nBody.${Z}\n`, fm.length],
