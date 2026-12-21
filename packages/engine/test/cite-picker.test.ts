@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,6 +10,7 @@ import { type CheckResult, type DocumentReader, markersIn } from "../src/citatio
 import type { CitationHealthService, FootnoteResult } from "../src/citation-health.ts";
 import { makeCitationFixer } from "../src/citation-fix-service.ts";
 import { makeCitePicker } from "../src/cite-picker.ts";
+import { analystNameOf } from "../src/host.ts";
 import { openStore, type Store } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 
@@ -357,4 +358,10 @@ test("DUH's business-model s2: one pick changes the calc file's footnote itself,
   assert.equal(ok(await fix(shown)).path, ownCalcs);
   assert.equal(store.fileText("DUH", ownCalcs), calcText.replace(s2, fixed));
   await store.close();
+});
+
+test("My own statement names the analyst by the Host's setting, else the OS account's name", () => {
+  assert.equal(analystNameOf(" Niki Vasilev "), "Niki Vasilev");
+  assert.equal(analystNameOf(undefined), userInfo().username || "analyst");
+  assert.equal(analystNameOf("  "), userInfo().username || "analyst");
 });

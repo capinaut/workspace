@@ -169,14 +169,40 @@ test("a fix's preview: the file it changes at which version, the footnote lines 
     fingerprint: "4e0a",
   };
   assert.deepEqual(decode(inPlace), inPlace);
-  assert.throws(() => decode({ ...inPlace, spot: undefined }));
+  // A pick from the cite picker: what it cites instead, in place of a spot.
+  const { spot: _, ...noSpot } = inPlace;
+  const picked = { ...noSpot, picked: "FY2025 annual report" };
+  assert.deepEqual(decode(picked), picked);
+  assert.deepEqual(
+    decodePayload({ dossierId: "d1", path: "notes/a.md", citationId: "s2", how: { _tag: "Pick", pick: { _tag: "Source", path: "notes/b.md", citationId: "s1", spot: { page: 85 } } } }).how,
+    { _tag: "Pick", pick: { _tag: "Source", path: "notes/b.md", citationId: "s1", spot: { page: 85 } } },
+  );
+  assert.throws(() => decodePayload({ dossierId: "d1", path: "notes/a.md", citationId: "s2", how: { _tag: "Pick", pick: { _tag: "Typed", text: "provider=x" } } }));
+});
+
+test("the cite picker: candidates ranked by a figure, and adding a pick, which names only what's recorded", async () => {
+  const { AddCitationPayload, CiteCandidates, CiteCandidatesPayload } = await import("../src/index.ts");
+  const ask = { dossierId: "d1", path: "notes/a.md", fixing: { citationId: "c5", marker: "c5#ab12" } };
+  assert.deepEqual(Schema.decodeUnknownSync(CiteCandidatesPayload)(ask), ask);
+  const found = {
+    figures: ["617,636"],
+    candidates: [
+      { pick: { _tag: "Source", path: "notes/a.md", citationId: "s1" }, group: "source", title: "FY2025 report", detail: "p. 107", contains: ["617,636"], verified: true },
+      { pick: { _tag: "Calc", path: "calcs/a.md", id: "i7" }, group: "calc", title: "Deposits", detail: "i7 · 617,636 BGN k", contains: ["617,636"], verified: false },
+      { pick: { _tag: "Note", path: "notes/doverie.md" }, group: "note", title: "Doverie", detail: "notes/doverie.md", contains: [], verified: false },
+    ],
+    ownStatement: { analyst: "Niki", asOf: "2026-12-21" },
+  };
+  assert.deepEqual(Schema.decodeUnknownSync(CiteCandidates)(found), found);
+  const add = { requestId: "r_0000000000000001", dossierId: "d1", path: "notes/a.md", pick: { _tag: "OwnStatement" } };
+  assert.deepEqual(Schema.encodeSync(AddCitationPayload)(Schema.decodeUnknownSync(AddCitationPayload)(add)), add);
 });
 
 test("a fix the Host won't make says why", async () => {
   const { CitationFixRefused } = await import("../src/index.ts");
   const decode = Schema.decodeUnknownSync(CitationFixRefused);
   const refused = { _tag: "CitationFixRefused", dossierId: "d1", path: "notes/a.md", citationId: "s1", reason: "noSpot" };
-  for (const reason of ["noSpot", "mismatch", "notFlagged", "stale", "unknownVersion", "removed"]) {
+  for (const reason of ["noSpot", "notRecorded", "mismatch", "notFlagged", "stale", "unknownVersion", "removed"]) {
     assert.equal(decode({ ...refused, reason }).reason, reason);
   }
   assert.throws(() => decode({ ...refused, reason: "busy" }));
