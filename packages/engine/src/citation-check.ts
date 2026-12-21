@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type CalcMismatch, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, quoteOf } from "@capinaut/contracts";
+import { type CalcMismatch, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, quoteOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 
@@ -472,19 +472,8 @@ export const rowValue = (row: CalcRow): { readonly value: string; readonly unit:
     ? { value: row.cells[3] ?? "", unit: row.cells[4] ?? "", exact: row.cells[5] ?? "" }
     : { value: row.cells[2] ?? "", unit: row.cells[3] ?? "", exact: "" };
 
-export const calcRowsOf = (file: string): Map<string, CalcRow> => {
-  const rows = new Map<string, CalcRow>();
-  let section: "input" | "calc" | undefined;
-  for (const line of file.split(/\r?\n/)) {
-    if (/^##\s+inputs/i.test(line)) section = "input";
-    else if (/^##\s+calculations/i.test(line)) section = "calc";
-    else if (/^##\s/.test(line)) section = undefined;
-    if (section === undefined || !/^\s*\|/.test(line)) continue;
-    const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
-    if (/^[ic]\d+[a-z]?$/.test(cells[0] ?? "")) rows.set(cells[0]!, { kind: section, cells });
-  }
-  return rows;
-};
+export const calcRowsOf = (file: string): Map<string, CalcRow> =>
+  new Map(calcRows(file).map((row) => [row.id, { kind: row.kind, cells: row.cells }] as const));
 
 /** The labels a cell cites, e.g. `[^s1] [^s2]` → `s1`, `s2`. */
 export const marksIn = (cell: string) => [...cell.matchAll(marker)].map((m) => m[1]!);

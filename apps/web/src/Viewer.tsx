@@ -8,6 +8,7 @@ import {
   originLabel,
   passageLabel,
   sourceLabel,
+  type CalcFixes,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
 import type { CalcView, Citation, CitationHealth, CitationView, DocumentPage } from "@capinaut/contracts";
@@ -41,6 +42,8 @@ export interface ViewerProps {
   readonly onNextFlagged: (() => void) | undefined;
   /** What the note says where the mark is, for the document page's rail. */
   readonly passage: string | undefined;
+  /** What the analyst fixed in the calc files the note cites, by path: a fixed input's source gets the purple dot. */
+  readonly calcFiles: ReadonlyMap<string, CalcFixes>;
 }
 
 // Reads are kept for the page's life, so stepping back and forth is instant.
@@ -116,7 +119,7 @@ export function Viewer(props: ViewerProps) {
     ) : view === undefined ? (
       <p className="px-5 py-6 text-muted">Reading the cited page…</p>
     ) : (
-      <ViewBody view={view} citation={citation} fix={fix} target={target} onOpen={props.onOpen} dossierId={props.dossierId} />
+      <ViewBody view={view} citation={citation} fix={fix} target={target} onOpen={props.onOpen} dossierId={props.dossierId} calcFiles={props.calcFiles} />
     );
 
   return (
@@ -238,6 +241,7 @@ function ViewBody({
   target,
   onOpen,
   dossierId,
+  calcFiles,
 }: {
   view: CitationView;
   citation: Citation | undefined;
@@ -245,6 +249,7 @@ function ViewBody({
   target: ViewerTarget;
   onOpen: (target: ViewerTarget) => void;
   dossierId: string;
+  calcFiles: ReadonlyMap<string, CalcFixes>;
 }) {
   const health = citation?.health;
   // A fixed citation keeps its banner, saying so, while it's checked again.
@@ -262,7 +267,7 @@ function ViewBody({
       return (
         <>
           {banner}
-          <CalcBody calc={view.calc} from={target.from ?? target.citationId} onOpen={onOpen} dossierId={dossierId} />
+          <CalcBody calc={view.calc} fixes={calcFiles.get(view.calc.path)} from={target.from ?? target.citationId} onOpen={onOpen} dossierId={dossierId} />
         </>
       );
     case "Unavailable":
@@ -444,7 +449,20 @@ function Runs({ runs }: { runs: ReadonlyArray<{ text: string; hit: boolean }> })
   );
 }
 
-function CalcBody({ calc, from, onOpen, dossierId }: { calc: CalcView; from: string; onOpen: (target: ViewerTarget) => void; dossierId: string }) {
+function CalcBody({
+  calc,
+  fixes,
+  from,
+  onOpen,
+  dossierId,
+}: {
+  calc: CalcView;
+  /** What the analyst fixed in its calc file. */
+  fixes: CalcFixes | undefined;
+  from: string;
+  onOpen: (target: ViewerTarget) => void;
+  dossierId: string;
+}) {
   return (
     <div className="px-6 py-5 text-[13px]">
       <p className="font-read text-[16px] leading-snug">{calc.what}</p>
@@ -483,6 +501,8 @@ function CalcBody({ calc, from, onOpen, dossierId }: { calc: CalcView; from: str
                       key={source.id}
                       type="button"
                       className="viewer-link block text-left"
+                      data-fixed={fixes?.sources.get(input.id)?.has(source.id) || undefined}
+                      title={fixes?.sources.get(input.id)?.has(source.id) ? "Its source is your change" : undefined}
                       onClick={() => onOpen({ path: calc.path, citationId: source.id, figure: input.value, from })}
                     >
                       {source.title}

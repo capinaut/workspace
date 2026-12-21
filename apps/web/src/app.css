@@ -215,8 +215,9 @@ body {
 .citation-mark[data-state="analyst"] {
   color: var(--cp-analyst);
 }
-/* The purple dot: the analyst fixed this mark's source (slice-2.md#5-fix-a-flagged-citation). */
-.citation-mark[data-fixed]::after {
+/* The purple dot: the analyst fixed this mark's source (slice-2.md#5-fix-a-flagged-citation), or a calc input's. */
+.citation-mark[data-fixed]::after,
+.viewer-link[data-fixed]::after {
   content: "";
   display: inline-block;
   width: 0.38em;

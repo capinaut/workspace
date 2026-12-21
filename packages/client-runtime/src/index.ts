@@ -22,6 +22,9 @@ export {
 export { fixFlow, idleFix, type FixEvent, type FixState, type FixTransition } from "./fix-flow.ts";
 export {
   analystMarks,
+  calcFixes,
+  citedCalcFiles,
+  type CalcFixes,
   documentBlocks,
   flaggedInOrder,
   highlightRuns,

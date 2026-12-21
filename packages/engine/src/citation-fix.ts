@@ -1,6 +1,5 @@
-import { codeAt, footnoteDefinitions, type FoundSpot, type TextChange } from "@capinaut/contracts";
+import { calcRows, codeAt, footnoteDefinitions, type FoundSpot, restingOn, type TextChange } from "@capinaut/contracts";
 import { KEY_ORDER } from "@capinaut/gateway";
-import { calcRowsOf } from "./citation-check.ts";
 
 // What fixing a flagged citation writes (docs/ui/slice-2.md §5, rules of
 // workspace#54): pure text functions over a note's or calc file's text. A fix
@@ -26,20 +25,6 @@ export interface SourceBlock {
   readonly to: number;
   readonly fields: ReadonlyArray<SourceField>;
 }
-
-/** The lines of a text with their offsets, without line breaks. */
-const linesOf = (text: string) => {
-  const out: Array<{ start: number; end: number; text: string }> = [];
-  for (let start = 0; start <= text.length; ) {
-    const nl = text.indexOf("\n", start);
-    let end = nl < 0 ? text.length : nl;
-    if (end > start && text[end - 1] === "\r") end--;
-    out.push({ start, end, text: text.slice(start, end) });
-    if (nl < 0) break;
-    start = nl + 1;
-  }
-  return out;
-};
 
 /** Every footnote definition in a text, with field offsets (format v0 §4.2; read strictly, else split on `; `). */
 export const sourceBlocks = (text: string): Array<SourceBlock> =>
@@ -278,15 +263,11 @@ export const inputMarkers = (calcText: string, label: string, inputs: ReadonlyAr
   const mark = `[^${label}]`;
   const wanted = new Set(inputs);
   const out: Array<number> = [];
-  let inInputs = false;
-  for (const line of linesOf(calcText)) {
-    if (/^##\s/.test(line.text)) inInputs = /^##\s+inputs/i.test(line.text);
-    if (!inInputs || !/^\s*\|/.test(line.text)) continue;
-    const pipes = [...line.text.matchAll(/\|/g)].map((m) => m.index);
-    const id = line.text.slice(pipes[0]! + 1, pipes[1]).trim();
-    if (!wanted.has(id) || pipes.length < 7) continue;
-    const cell = line.text.slice(pipes[5]! + 1, pipes[6]);
-    for (let i = cell.indexOf(mark); i >= 0; i = cell.indexOf(mark, i + 1)) out.push(line.start + pipes[5]! + 1 + i);
+  for (const row of calcRows(calcText)) {
+    const span = row.spans[5];
+    if (row.kind !== "input" || !wanted.has(row.id) || span === undefined) continue;
+    const cell = calcText.slice(span[0], span[1]);
+    for (let i = cell.indexOf(mark); i >= 0; i = cell.indexOf(mark, i + 1)) out.push(span[0] + i);
   }
   return out;
 };
@@ -300,8 +281,6 @@ export interface Reach {
   readonly notes: ReadonlyArray<{ readonly path: string; readonly marks: number }>;
 }
 
-const refs = (formula: string) => formula.match(/\b[ic]\d+[a-z]?\b/g) ?? [];
-
 /** What a fix of a calc file's footnote changes: the calcs on its moving inputs, and the notes' marks citing them. */
 export const reachOf = (input: {
   readonly calcPath: string;
@@ -309,17 +288,9 @@ export const reachOf = (input: {
   readonly inputs: ReadonlyArray<string>;
   readonly notes: ReadonlyArray<{ readonly path: string; readonly text: string }>;
 }): Reach => {
-  const rows = [...calcRowsOf(input.calcText)].filter(([, row]) => row.kind === "calc");
-  const hit = new Set(input.inputs);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const [id, row] of rows)
-      if (!hit.has(id) && refs(row.cells[2] ?? "").some((r) => hit.has(r))) {
-        hit.add(id);
-        grew = true;
-      }
-  }
-  const calcs = rows.filter(([id]) => hit.has(id)).map(([id, row]) => ({ id, what: row.cells[1] ?? "" }));
+  const rows = calcRows(input.calcText);
+  const hit = restingOn(rows, input.inputs);
+  const calcs = rows.filter((row) => row.kind === "calc" && hit.has(row.id)).map((row) => ({ id: row.id, what: row.cells[1] ?? "" }));
   const changed = new Set(calcs.map((c) => `${input.calcPath}#${c.id}`));
   const notes = [];
   for (const note of input.notes) {

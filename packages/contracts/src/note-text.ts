@@ -55,9 +55,16 @@ export interface FootnoteDefinition {
 const DEFINITION = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:[ \t]?/;
 const CONTINUATION = /^ {4}\S/;
 
-/** Every footnote definition in a text, in order, LF or CRLF. */
-export const footnoteDefinitions = (text: string): Array<FootnoteDefinition> => {
-  const lines: Array<{ readonly start: number; readonly end: number; readonly text: string }> = [];
+/** A line of a text: where it starts and ends, without its line break (LF or CRLF). */
+export interface TextLine {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+/** The lines of a text with their offsets. */
+export const textLines = (text: string): Array<TextLine> => {
+  const lines: Array<TextLine> = [];
   for (let start = 0; start <= text.length; ) {
     const nl = text.indexOf("\n", start);
     let end = nl < 0 ? text.length : nl;
@@ -66,6 +73,12 @@ export const footnoteDefinitions = (text: string): Array<FootnoteDefinition> => 
     if (nl < 0) break;
     start = nl + 1;
   }
+  return lines;
+};
+
+/** Every footnote definition in a text, in order, LF or CRLF. */
+export const footnoteDefinitions = (text: string): Array<FootnoteDefinition> => {
+  const lines = textLines(text);
   const out: Array<FootnoteDefinition> = [];
   for (let i = 0; i < lines.length; i++) {
     const def = DEFINITION.exec(lines[i]!.text);

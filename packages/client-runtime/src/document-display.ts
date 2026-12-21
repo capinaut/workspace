@@ -1,4 +1,4 @@
-import { codeAt, footnoteDefinitions, type AuthorshipRange, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
+import { calcRows, codeAt, footnoteDefinitions, restingOn, type AuthorshipRange, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
 
 // What the document viewer needs that isn't drawing: the URL of an opened
 // citation, provider text as blocks, highlights, and labels.
@@ -120,25 +120,82 @@ export const openedHealth = (order: ReadonlyArray<MarkInText>, citation: Citatio
 export const stepFrom = (length: number, index: number, delta: 1 | -1): number =>
   index < 0 ? (delta > 0 ? 0 : length - 1) : (index + delta + length) % length;
 
+/** Whether the analyst wrote any of a text's `from`–`to`: the purple dot's test. */
+const analystWrote = (authorship: ReadonlyArray<AuthorshipRange>) => {
+  const analyst = authorship.filter((r) => r.author._tag === "Analyst");
+  return (from: number, to: number) => analyst.some((r) => r.from < to && r.to > from);
+};
+
+/** Each footnote definition's span (with its continuation lines), by label. */
+const definitionSpans = (text: string) => new Map(footnoteDefinitions(text).map((d) => [d.label, [d.from, d.to] as const]));
+
+/** A `calc=calcs/x.md#c5` source: the calc file and the row. */
+const calcSource = (citation: Citation) => {
+  const ref = /^(.+)#([^#]+)$/.exec(citation.kind === "calc" ? (citation.fields["calc"] ?? "") : "");
+  return ref ? { path: ref[1]!, id: ref[2]! } : undefined;
+};
+
+/** The calc files a note's calc marks cite, in order: what the purple dot needs read besides the note. */
+export const citedCalcFiles = (citations: ReadonlyArray<Citation>): Array<string> => [
+  ...new Set(citations.flatMap((c) => calcSource(c)?.path ?? [])),
+];
+
+/** What the analyst fixed in a calc file (docs/ui/slice-2.md#5-fix-a-flagged-citation): a fix there changes no note. */
+export interface CalcFixes {
+  /** By input row, the labels of its sources the analyst fixed: its `[^id]` swapped, or the footnote's text theirs. */
+  readonly sources: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Those inputs, and every calc resting on one of them, directly or through other calcs. */
+  readonly rows: ReadonlySet<string>;
+}
+
+/** A calc file's inputs whose source the analyst fixed, and the calcs on them, from its text and authorship. */
+export const calcFixes = (text: string, authorship: ReadonlyArray<AuthorshipRange>): CalcFixes => {
+  const wrote = analystWrote(authorship);
+  const definitions = definitionSpans(text);
+  const sources = new Map<string, Set<string>>();
+  const rows = calcRows(text);
+  for (const row of rows) {
+    const span = row.spans[5];
+    if (row.kind !== "input" || span === undefined) continue;
+    for (const mark of text.slice(span[0], span[1]).matchAll(markPattern)) {
+      const at = span[0] + mark.index;
+      const definition = definitions.get(mark[1]!);
+      if (!wrote(at, at + mark[0].length) && !(definition !== undefined && wrote(definition[0], definition[1]))) continue;
+      sources.set(row.id, (sources.get(row.id) ?? new Set()).add(mark[1]!));
+    }
+  }
+  return { sources, rows: restingOn(rows, sources.keys()) };
+};
+
 /**
- * The marks with the purple dot: the analyst fixed their source
- * (docs/ui/slice-2.md#5-fix-a-flagged-citation). Its `[^id]` was swapped by the
- * analyst, or its footnote's definition (and continuation lines) has text the
- * analyst wrote. By `MarkInText.at`. A calc mark whose calc file's source was
- * fixed has none: the note didn't change, the calc file's History shows it.
+ * The marks with the purple dot (docs/ui/slice-2.md#5-fix-a-flagged-citation),
+ * by `MarkInText.at`. Its `[^id]` or its footnote's definition (continuation
+ * lines included) has text the analyst wrote: a fix's marker swap, a footnote
+ * changed in place or added. Purple is the analyst's colour throughout (their
+ * passages, their versions), so a mark they typed themselves, or any mark of
+ * a note they wrote, has the dot too: it reads "your source", which a fix is
+ * one case of. A calc mark has it when its calc rests on an input whose source
+ * the analyst fixed in its calc file (`calcFiles`, by path; see `calcFixes`):
+ * that fix changes the calc file, not the note.
  */
 export const analystMarks = (
   text: string,
   authorship: ReadonlyArray<AuthorshipRange>,
   order: ReadonlyArray<MarkInText>,
+  calcFiles: ReadonlyMap<string, CalcFixes> = new Map(),
 ): ReadonlySet<number> => {
-  const analyst = authorship.filter((r) => r.author._tag === "Analyst");
-  const touched = (from: number, to: number) => analyst.some((r) => r.from < to && r.to > from);
-  const definitions = new Map(footnoteDefinitions(text).map((d) => [d.label, [d.from, d.to] as const]));
+  const wrote = analystWrote(authorship);
+  const definitions = definitionSpans(text);
   const dotted = new Set<number>();
   for (const mark of order) {
     const span = definitions.get(mark.citation.id);
-    if (touched(mark.at, mark.at + mark.citation.id.length + 3) || (span !== undefined && touched(span[0], span[1]))) dotted.add(mark.at);
+    const calc = calcSource(mark.citation);
+    if (
+      wrote(mark.at, mark.at + mark.citation.id.length + 3) ||
+      (span !== undefined && wrote(span[0], span[1])) ||
+      (calc !== undefined && calcFiles.get(calc.path)?.rows.has(calc.id) === true)
+    )
+      dotted.add(mark.at);
   }
   return dotted;
 };
