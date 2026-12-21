@@ -290,3 +290,118 @@ test("Analyst notes survive a restart, and a deletion while the Host was off is 
   assert.deepEqual((await again.note(kept)).writtenBy, { _tag: "Analyst", device: "dev-1" });
   assert.deepEqual((await again.note(gone)).removedBy, { _tag: "Disk" });
 });
+
+const pickOf = async (env: Awaited<ReturnType<typeof setUp>>, path: string, title: string, dossierId: string = ANALYST_NOTES) => {
+  const { candidates } = ok(await env.run(env.workspace.citeCandidates({ dossierId, path })));
+  const found = candidates.find((c) => c.title === title);
+  assert.ok(found, `${title} in ${candidates.map((c) => c.title).join(", ")}`);
+  return found.pick;
+};
+
+test("an Analyst note cites its companies' evidence: their sources and calcs, checked and counted like any citation", async () => {
+  const env = await setUp();
+  env.put(`dossiers/MICB/${evidence}`, "# MICB\n\n[^s1]\n\n[^s1]: provider=ceewire; doc=d9; title=MICB report; page=1\n");
+  env.files.sync();
+  const other = await env.create();
+  ok(await env.type(other, "# Funding\n"));
+  const path = await env.create(["DUH"]);
+  ok(await env.type(path, "# Thoughts\n"));
+  const { candidates } = ok(await env.run(env.workspace.citeCandidates({ dossierId: ANALYST_NOTES, path, before: "Deposits 617,636" })));
+  assert.deepEqual(candidates.map((c) => c.title).sort(), ["Annual report 2025", "Annual report 2025", "Funding", "Liabilities, again", "Total liabilities"]);
+  assert.deepEqual(candidates[0]!.contains, ["617,636"]);
+
+  const add = async (pick: CitationPick) => ok(await env.run(env.workspace.addCitation({ dossierId: ANALYST_NOTES, path, pick }, env.stamp()))).label;
+  assert.equal(await add(candidates[0]!.pick), "s1");
+  assert.equal(await add(await pickOf(env, path, "Liabilities, again")), "cf1");
+  assert.equal(await add(await pickOf(env, path, "Funding")), "n1");
+  const view = await env.note(path);
+  assert.match(view.text, /\[\^s1\]: provider=ceewire; doc=d1; title=Annual report 2025; page=107\n/);
+  // A calc's path starts at its Dossier's folder; the Dossier is an extension key.
+  assert.match(view.text, /\[\^cf1\]: calc=calcs\/2026-12-08-business-model\.md#c1; x_dossier=DUH\n/);
+  assert.match(view.text, new RegExp(`\\[\\^n1\\]: note=${other}; title=Funding; updated=2026-12-21; origin=as_filed`));
+
+  const at = view.text.indexOf("# Thoughts\n") + "# Thoughts\n".length;
+  ok(await env.run(env.workspace.editNote({ dossierId: ANALYST_NOTES, path, base: view.version, changes: [{ from: at, to: at, insert: "\nDeposits 617,636.[^s1] Liabilities 2,028,569.[^cf1] As I wrote.[^n1]\n" }] }, env.stamp())));
+  await env.health.idle();
+  const checked = await env.note(path);
+  assert.deepEqual(checked.citations.map((c) => [c.id, c.health?.state]), [["s1", "verified"], ["cf1", "verified"], ["n1", undefined]]);
+  assert.deepEqual([checked.citationCount, checked.health.verified], [2, 2]);
+  // Again, it's the same source.
+  assert.equal(await add(await pickOf(env, path, "Liabilities, again")), "cf1");
+});
+
+test("a calc cited from an Analyst note opens with its inputs, and is checked again when its Dossier's calc file changes", async () => {
+  const env = await setUp();
+  const path = await env.create(["DUH"]);
+  ok(await env.type(path, `Liabilities 2,028,569.[^cf1]\n\n[^cf1]: calc=${calcs}#c1; x_dossier=DUH\n`));
+  await env.health.idle();
+  const read = async (file: string, citationId: string) => ok(await env.run(env.workspace.readCitation({ dossierId: ANALYST_NOTES, path: file, citationId })));
+  const opened = await read(path, "cf1");
+  assert.ok(opened._tag === "Calc");
+  assert.equal(opened.calc.path, `dossiers/DUH/${calcs}`);
+  // Its input's source opens from there.
+  const source = await read(opened.calc.path, "s1");
+  assert.ok(source._tag === "Document");
+
+  env.put(`dossiers/DUH/${calcs}`, DUH_CALCS.replace("| 2,028,569 | BGN thousand |\n\n[", "| 3,000,000 | BGN thousand |\n\n[").replace("i1 | 2,028,569", "i1 | 3,000,000"));
+  env.files.sync("DUH");
+  await env.health.idle();
+  assert.equal((await env.note(path)).citations[0]!.health?.state, "broken");
+});
+
+test("fixing a calc's source from an Analyst note changes its Dossier's calc file, and says which notes it reaches", async () => {
+  const env = await setUp();
+  env.put(`dossiers/DUH/${calcs}`, DUH_CALCS.replace("page=4", "page=107"));
+  env.files.sync("DUH");
+  const path = await env.create(["DUH"]);
+  ok(await env.type(path, `# Leverage\n\nLiabilities 2,028,569.[^cf1]\n\n[^cf1]: calc=${calcs}#c1; x_dossier=DUH\n`));
+  await env.health.idle();
+  const target = { dossierId: ANALYST_NOTES, path, citationId: "cf1", how: { _tag: "UseSpot" as const } };
+  const { base, fingerprint, reach, file } = ok(await env.run(env.workspace.previewFix(target)));
+  assert.equal(file, `dossiers/DUH/${calcs}`);
+  assert.deepEqual(reach?.notes.map((n) => [n.title, n.marks]), [["Business model", 1], ["Leverage", 1]]);
+  // The same fix opened from the Dossier's note counts both notes too.
+  const own = ok(await env.run(env.workspace.previewFix({ ...target, dossierId: "DUH", path: evidence, citationId: "c1" })));
+  assert.deepEqual(own.reach?.notes.map((n) => [n.title, n.marks]), [["Business model", 1], ["Leverage", 1]]);
+  ok(await env.run(env.workspace.fixCitation({ ...target, base, fingerprint }, env.stamp())));
+  env.files.flush();
+  assert.match(env.disk(`dossiers/DUH/${calcs}`), /page=4/);
+  await env.health.idle();
+  assert.equal((await env.note(path)).citations[0]!.health?.state, "verified");
+});
+
+test("a Dossier's note cites an Analyst note, by its title and last change, outside health", async () => {
+  const env = await setUp();
+  const path = await env.create(["DUH"]);
+  ok(await env.type(path, "Deposits are sticky.\n"));
+  env.files.flush();
+  const pick = await pickOf(env, evidence, "Deposits are sticky.", "DUH");
+  assert.deepEqual(pick, { _tag: "Note", researchPath: path });
+  ok(await env.run(env.workspace.addCitation({ dossierId: "DUH", path: evidence, pick }, env.stamp())));
+  assert.match(env.store.fileText("DUH", evidence)!, new RegExp(`\\[\\^n1\\]: note=${path}; title="?Deposits are sticky\\."?; updated=2026-12-21; origin=as_filed`));
+  // The installer's README about the folder isn't a note to cite.
+  env.put("notes/README.md", "# Your notes\n");
+  const { candidates } = ok(await env.run(env.workspace.citeCandidates({ dossierId: "DUH", path: evidence })));
+  assert.equal(candidates.some((c) => c.title === "Your notes"), false);
+});
+
+test("Cite this passage's New Analyst note: a note about the company, quoting the passage and citing it", async () => {
+  const env = await setUp();
+  const passage = { _tag: "Passage" as const, path: evidence, citationId: "s1", quote: "Customer deposits of\n617,636 thousand", page: 107 };
+  const path = await env.create(["DUH"], { dossierId: "DUH", pick: passage });
+  const view = await env.note(path);
+  assert.match(
+    view.text,
+    /---\n\n> Customer deposits of 617,636 thousand\[\^s1\]\n\n\[\^s1\]: provider=ceewire; doc=d1; title="Annual report 2025"; page=107; origin=as_filed; x_quote="Customer deposits of 617,636 thousand"\n$/,
+  );
+  await env.health.idle();
+  assert.equal((await env.note(path)).citations[0]!.health?.state, "verified");
+  // A passage of a document opened from an Analyst note goes in another the same way.
+  const next = await env.create([], { dossierId: ANALYST_NOTES, pick: { ...passage, path } });
+  assert.match((await env.note(next)).text, /\[\^s1\]: provider=ceewire; doc=d1/);
+  // A passage that isn't there makes no note.
+  const before = (await env.list()).notes.length;
+  const refused = await env.run(env.workspace.createAnalystNote({ companies: ["DUH"], passage: { ...passage, dossierId: "DUH", quote: "Not in it" } }, env.stamp()));
+  assert.equal(refusal(refused), "AddCitationRefused: notInDocument");
+  assert.equal((await env.list()).notes.length, before);
+});

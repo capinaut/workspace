@@ -1,3 +1,4 @@
+import { ANALYST_NOTES, placeOf, researchPathOf } from "@capinaut/contracts";
 import type { CitationFixPreview, CitationFixRefused, CitePick, FoundSpot, PreviewFixPayload, TextChange } from "@capinaut/contracts";
 import {
   type Checker,
@@ -13,6 +14,7 @@ import {
 import { type FixPlan, inputMarkers, planFix, planPick, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
 import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
 import { type CitePicker, labelFor, ownCalcsOf, PREFIX } from "./cite-picker.ts";
+import { analystNoteTitle, isCalcFile } from "./analyst-notes.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
@@ -134,7 +136,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
   const toPick = ({ dossierId, file, text, label, checker, date }: Planning, pick: CitePick): Destination | FixRefusal => {
     const source = options.picker?.source(dossierId, pick, file);
     if (source === undefined) return refused("notRecorded");
-    const to = labelFor(text, source, file.startsWith("notes/") ? ownCalcsOf(store, dossierId, file) : []);
+    const to = labelFor(text, source, !isCalcFile(file) ? ownCalcsOf(store, dossierId, file) : []);
     // The footnote is that source already.
     if (to.label === label) return refused("notRecorded");
     const after = sourceFields(source.body);
@@ -150,6 +152,20 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
       plan: ({ markers, moving }) => planPick({ text, label, ...(markers ? { markers } : {}), moving, body: source.body, to, keepsLabel, date }),
       shown: { picked: source.title },
     };
+  };
+
+  /** The notes a calc file's results can be cited in: its Dossier's, and the Analyst notes. Their paths start at the research folder. */
+  const notesCiting = (dossierId: string, file: string) => {
+    const at = placeOf(researchPathOf(dossierId, file));
+    return [at.dossierId, ANALYST_NOTES].flatMap((id) =>
+      store
+        .files(id)
+        .filter((p) => p.startsWith("notes/"))
+        .flatMap((p) => {
+          const text = store.fileText(id, p);
+          return text === undefined ? [] : [{ path: researchPathOf(id, p), text, calcPath: id === ANALYST_NOTES ? researchPathOf(at.dossierId, at.path) : at.path }];
+        }),
+    );
   };
 
   const plan: CitationFixer["plan"] = async (target) => {
@@ -221,13 +237,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
             calcPath: file,
             calcText: text,
             inputs,
-            notes: store
-              .files(dossierId)
-              .filter((p) => p.startsWith("notes/"))
-              .flatMap((p) => {
-                const noteText = store.fileText(dossierId, p);
-                return noteText === undefined ? [] : [{ path: p, text: noteText }];
-              }),
+            notes: notesCiting(dossierId, file),
           });
     return {
       ok: true,
@@ -247,7 +257,11 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
             ? {
                 reach: {
                   calcs: [...reach.calcs],
-                  notes: reach.notes.map((n) => ({ ...n, title: describeNote(n.path, store.fileText(dossierId, n.path) ?? "").title })),
+                  notes: reach.notes.map(({ path: researchPath, marks }) => {
+                    const at = placeOf(researchPath);
+                    const noteText = store.fileText(at.dossierId, at.path) ?? "";
+                    return { path: at.path, marks, title: at.dossierId === ANALYST_NOTES ? analystNoteTitle(noteText) : describeNote(at.path, noteText).title };
+                  }),
                 },
               }
             : {}),

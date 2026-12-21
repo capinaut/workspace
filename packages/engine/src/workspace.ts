@@ -855,7 +855,11 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           yield* fixable(target);
           const refuse = (reason: CitationFixRefused["reason"]) => new CitationFixRefused({ dossierId, path, citationId: target.citationId, reason });
           // `base` is a version of the file the fix changes: the note, or one of the Dossier's calc files (deleted since, too).
-          const file = [path, ...store.files(dossierId, { removed: true }).filter((p) => p.startsWith("calcs/"))].find(
+          const calcDossiers = dossierId === ANALYST_NOTES ? store.dossierIds() : [dossierId];
+          const calcFiles = calcDossiers.flatMap((id) =>
+            store.files(id, { removed: true }).filter((p) => p.startsWith("calcs/")).map((p) => (dossierId === ANALYST_NOTES ? researchPathOf(id, p) : p)),
+          );
+          const file = [path, ...calcFiles].find(
             (p) => store.fileTextAt(dossierId, p, base) !== undefined,
           );
           if (file === undefined) return yield* refuse("unknownVersion");

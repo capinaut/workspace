@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type AddCitationRefused,
+  ANALYST_NOTES,
+  calcRefOf,
   type CiteCandidate,
   type CiteCandidates,
   type CiteCandidatesPayload,
@@ -12,13 +14,16 @@ import {
   lineBreakOf,
   LOCATOR_KEYS,
   locatorOf,
+  placeOf,
   QUOTE_LIMIT,
   quoteLength,
   quoteOfSelection,
   quotePlaces,
+  researchPathOf,
   type TextChange,
 } from "@capinaut/contracts";
 import { formatFields } from "@capinaut/gateway";
+import { analystNoteTitle, dossiersOf, isAnalystNote, isAnalystNoteFile, isCalcFile, isReadablePath } from "./analyst-notes.ts";
 import { analystNameOf } from "./analyst-name.ts";
 import {
   type Checker,
@@ -99,7 +104,12 @@ const unquotedMap = (fields: Iterable<readonly [string, string]>): Map<string, s
 const GROUPS = ["source", "calc", "note"] as const;
 
 /** `calcs/2026-12-08-business-model.md` → `2026-12-08-business-model`. */
-const fileName = (path: string) => path.replace(/^(notes|calcs)\//, "").replace(/\.md$/, "");
+const fileName = (path: string) => {
+  const at = placeOf(path);
+  const name = at.path.replace(/^(notes|calcs)\//, "").replace(/\.md$/, "");
+  // From an Analyst note, which can name several companies: whose it is.
+  return at.dossierId === ANALYST_NOTES ? name : `${at.dossierId} · ${name}`;
+};
 
 /** Where in its document a source points (`describeLocator`, "p. 107"); nothing for no locator. */
 const whereOf = (fields: ReadonlyMap<string, string>) => {
@@ -126,20 +136,32 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
 
   const stored = (dossierId: string, path: string, label: string) => options.health?.results(dossierId, path)?.byId.get(label);
 
-  /** Analyst notes, and the Dossier's Field Notes (not private ones): paths from the research folder. */
-  const notesOf = (dossierId: string): Array<string> => {
-    const listed = (dir: string) => {
+  /** The Dossiers whose sources and calcs a file may cite: its own, or those an Analyst note names. */
+  const dossiersFor = (dossierId: string, file: string): ReadonlyArray<string> => {
+    const at = placeOf(researchPathOf(dossierId, file));
+    return at.dossierId === ANALYST_NOTES ? dossiersOf(store, store.fileText(at.dossierId, at.path) ?? "") : [at.dossierId];
+  };
+
+  /** Analyst notes, and the Dossiers' Field Notes (not private ones): paths from the research folder. A note isn't offered to itself. */
+  const notesOf = (dossierId: string, file: string): Array<string> => {
+    const listed = (dir: string, isNote = (name: string) => name.endsWith(".md")) => {
       const full = join(researchFolder, dir);
       if (!existsSync(full)) return [];
       return readdirSync(full, { withFileTypes: true })
-        .filter((e) => e.isFile() && e.name.endsWith(".md"))
+        .filter((e) => e.isFile() && isNote(e.name))
         .map((e) => `${dir}/${e.name}`)
         .sort();
     };
-    return [...listed(`dossiers/${dossierId}/field-notes`), ...listed("notes")];
+    return [...dossiersFor(dossierId, file).flatMap((id) => listed(`dossiers/${id}/field-notes`)), ...listed("notes", isAnalystNoteFile)].filter(
+      (p) => p !== researchPathOf(dossierId, file),
+    );
   };
 
-  const noteTitle = (path: string, text: string) => stringField(readFrontMatter(text), "title") ?? describeNote(path, text).title;
+  const noteTitle = (path: string, text: string) =>
+    isAnalystNote(ANALYST_NOTES, path) ? analystNoteTitle(text) : (stringField(readFrontMatter(text), "title") ?? describeNote(path, text).title);
+
+  /** A note's text: an Analyst note's as the Host has it, with edits not on disk yet. */
+  const noteText = (path: string) => store.fileText(ANALYST_NOTES, path) ?? readFileSync(join(researchFolder, path), "utf8");
 
   /** The figures a flagged citation fails on, and the file its fix goes to. */
   const fixingOf = async (dossierId: string, text: string, fixing: NonNullable<CiteCandidatesPayload["fixing"]>, path: string, checker: Checker) => {
@@ -171,9 +193,13 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     if (fixing !== undefined && fix === undefined) return undefined;
     const last = before === undefined ? undefined : numbersIn(before).at(-1);
     const figures = fix?.figures ?? (last === undefined ? [] : [last]);
-    const files = store.files(dossierId);
-    const notes = files.filter((p) => p.startsWith("notes/")).sort();
-    const calcFiles = files.filter((p) => p.startsWith("calcs/")).sort();
+    // An Analyst note's own sources come first, then its companies'.
+    const files =
+      dossierId === ANALYST_NOTES
+        ? dossiersFor(dossierId, path).flatMap((id) => store.files(id).map((p) => researchPathOf(id, p)))
+        : store.files(dossierId);
+    const notes = [...(dossierId === ANALYST_NOTES ? [path] : []), ...files.filter((p) => !isCalcFile(p)).sort()];
+    const calcFiles = files.filter(isCalcFile).sort();
 
     // Each recorded provider source once (its quote aside), a note's first; verified where any copy of it is.
     type Source = { path: string; citationId: string; fields: Map<string, string>; verified: boolean };
@@ -182,7 +208,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     for (const p of [...notes, ...calcFiles]) {
       for (const citation of parseCitations(store.fileText(dossierId, p) ?? "")) {
         const verified = stored(dossierId, p, citation.id)?.state === "verified";
-        if (citation.kind === "calc" && verified) calcVerified.add(citation.fields["calc"] ?? "");
+        if (citation.kind === "calc" && verified) calcVerified.add(calcRefOf((key) => citation.fields[key]) ?? "");
         if (citation.kind !== "provider") continue;
         const fields = unquotedMap(Object.entries(citation.fields));
         const key = sourceKey(fields);
@@ -215,7 +241,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       }),
     );
     // A calc file's fix can't cite another calc (a cross-file input is Model work).
-    if (!fix?.file.startsWith("calcs/")) {
+    if (fix === undefined || !isCalcFile(fix.file)) {
       for (const p of calcFiles) {
         for (const [id, row] of calcRowsOf(store.fileText(dossierId, p) ?? "")) {
           const { value, unit } = rowValue(row);
@@ -231,11 +257,11 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         }
       }
     }
-    for (const p of notesOf(dossierId)) {
-      const noteText = readFileSync(join(researchFolder, p), "utf8");
+    for (const p of notesOf(dossierId, path)) {
+      const text = noteText(p);
       // A note has no citation health of its own: it ranks by the figures it states.
-      const contains = figures.filter((f) => showsFigure(f, noteText));
-      ranked.push({ pick: { _tag: "Note", researchPath: p }, group: "note", title: noteTitle(p, noteText), detail: p, contains, verified: false, elsewhere: false });
+      const contains = figures.filter((f) => showsFigure(f, text));
+      ranked.push({ pick: { _tag: "Note", researchPath: p }, group: "note", title: noteTitle(p, text), detail: p, contains, verified: false, elsewhere: false });
     }
 
     const order = new Map(ranked.map((c, i) => [c, i]));
@@ -257,7 +283,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
   const source: CitePicker["source"] = (dossierId, pick, file) => {
     switch (pick._tag) {
       case "Source": {
-        if (!/^(notes|calcs)\//.test(pick.path)) return undefined;
+        if (!isReadablePath(dossierId, pick.path)) return undefined;
         const text = store.fileText(dossierId, pick.path);
         const block = text === undefined ? undefined : sourceBlocks(text).find((b) => b.label === pick.citationId);
         if (text === undefined || block === undefined || block.fields[0]?.key !== "provider") return undefined;
@@ -270,20 +296,26 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       }
       case "Calc": {
         // A calc file's input from another calc file is Model work, not a fix.
-        if (file.startsWith("calcs/") || !pick.path.startsWith("calcs/")) return undefined;
+        if (isCalcFile(file) || !isCalcFile(pick.path)) return undefined;
         const row = calcRowsOf(store.fileText(dossierId, pick.path) ?? "").get(pick.id);
         if (row === undefined) return undefined;
-        return { kind: "calc", body: formatFields([["calc", `${pick.path}#${pick.id}`]]), title: row.cells[1] ?? pick.id };
+        // An Analyst note is in no Dossier: its calc citation names the calc's (`calcRefOf`).
+        const at = placeOf(pick.path);
+        const dossier: Array<[string, string]> = at.dossierId === ANALYST_NOTES ? [] : [["x_dossier", at.dossierId]];
+        return { kind: "calc", body: formatFields([["calc", `${at.path}#${pick.id}`], ...dossier]), title: row.cells[1] ?? pick.id };
       }
       case "Note": {
         const match = NOTE_PATH.exec(pick.researchPath);
-        if (match === null || (match[1] !== undefined && match[1] !== dossierId)) return undefined;
+        if (match === null || (match[1] !== undefined && !dossiersFor(dossierId, file).includes(match[1]))) return undefined;
+        if (pick.researchPath === researchPathOf(dossierId, file)) return undefined;
         const full = join(researchFolder, pick.researchPath);
         if (!existsSync(full)) return undefined;
-        const noteText = readFileSync(full, "utf8");
-        const fm = readFrontMatter(noteText);
-        const title = noteTitle(pick.researchPath, noteText);
-        const updated = stringField(fm, "updated") ?? stringField(fm, "date");
+        const text = noteText(pick.researchPath);
+        const fm = readFrontMatter(text);
+        const title = noteTitle(pick.researchPath, text);
+        // An Analyst note's front matter says when it was begun; the Host knows when it last changed.
+        const changed = store.fileHistory(ANALYST_NOTES, pick.researchPath).at(-1)?.at.slice(0, 10);
+        const updated = stringField(fm, "updated") ?? changed ?? stringField(fm, "date");
         const fields: Array<[string, string]> = [["note", pick.researchPath], ["title", title], ...(updated ? [["updated", updated] as [string, string]] : []), ["origin", "as_filed"]];
         return { kind: "note", body: formatFields(fields), title };
       }
@@ -313,7 +345,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     const refused = (reason: PickRefused): Picked => ({ ok: false, reason });
     const quote = quoteOfSelection(selected);
     if (quoteLength(quote) > QUOTE_LIMIT) return refused("tooLong");
-    if (!/^(notes|calcs)\//.test(path)) return refused("notRecorded");
+    if (!isReadablePath(dossierId, path)) return refused("notRecorded");
     const text = store.fileText(dossierId, path);
     const block = text === undefined ? undefined : sourceBlocks(text).find((b) => b.label === citationId);
     if (block === undefined || block.fields[0]?.key !== "provider") return refused("notRecorded");
@@ -384,11 +416,14 @@ const sourceKey = (fields: ReadonlyMap<string, string>) => JSON.stringify([...un
 /** A kind's label prefix (FORMAT.md §4.1). */
 export const PREFIX = { provider: "s", note: "n", analyst: "a" } as const;
 
+const valueIn = (fields: ReadonlyArray<SourceField>) => (key: string) => fields.find((f) => f.key === key)?.value;
+
 /** The same source: the same fields, quotes aside; a calc row or a note by the row or note it names. */
 export const sameSource = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<SourceField>): boolean => {
   const [x, y] = [unquoted(a), unquoted(b)];
   if (x[0] === undefined || y[0] === undefined || x[0].key !== y[0].key) return false;
-  if (x[0].key === "calc" || x[0].key === "note") return x[0].value === y[0].value;
+  if (x[0].key === "calc") return calcRefOf(valueIn(x)) === calcRefOf(valueIn(y));
+  if (x[0].key === "note") return x[0].value === y[0].value;
   return sameFields(x, y);
 };
 
