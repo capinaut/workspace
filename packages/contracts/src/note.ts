@@ -3,7 +3,7 @@ import { commandPayload } from "./command.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
 /**
- * Files in a Dossier's research folder (notes and calcs) are kept on the Host
+ * Files in a Dossier's research folder (notes and calcs), and Analyst notes, are kept on the Host
  * as operations: every change records who made it. What a harness writes is
  * attributed to its session; a change the Host didn't make (an editor, a
  * sync tool) is "on disk". Authorship in the reading view comes from this
@@ -174,6 +174,10 @@ export const EvidenceGroup = Schema.Struct({
 });
 export type EvidenceGroup = typeof EvidenceGroup.Type;
 
+/** A company an Analyst note names; `name` is the id when it has no Dossier. */
+export const NoteCompany = Schema.Struct({ dossierId: Schema.String, name: Schema.String });
+export type NoteCompany = typeof NoteCompany.Type;
+
 /** A note or calc version (Automerge heads). */
 export const NoteVersion = Schema.Array(Schema.String);
 export type NoteVersion = typeof NoteVersion.Type;
@@ -203,8 +207,12 @@ export const NoteView = Schema.Struct({
   bodyStart: Schema.Number,
   authorship: Schema.Array(AuthorshipRange),
   citations: Schema.Array(Citation),
-  /** Deleted on disk, outside Capinaut: `text` is its last text, and editing waits for Restore. */
+  /** Deleted, on disk outside Capinaut or by the analyst (an Analyst note): `text` is its last text, and editing waits for Restore. */
   removed: Schema.Boolean,
+  /** Who deleted it, while it's deleted. */
+  removedBy: Schema.optional(NoteAuthor),
+  /** On an Analyst note only: the companies it names. */
+  companies: Schema.optional(Schema.Array(NoteCompany)),
   /** Shown on the note until the analyst next edits it. */
   analystTextKept: Schema.optional(AnalystTextKept),
   /** What the devices in `authorship` are called, by id. */
@@ -301,7 +309,7 @@ export const HistoryVersion = Schema.Struct({
   at: Schema.String,
   /**
    * - `created`: the first version, which wrote the file;
-   * - `deleted`: the file was deleted on disk; `putBack`: a deleted file came back;
+   * - `deleted`: the file was deleted, on disk or by the analyst (an Analyst note); `putBack`: a deleted file came back;
    * - `restored`: the analyst put an earlier version's text back;
    * - `reviewed`, `markedDraft`: the analyst marked the note reviewed, or set it back to draft.
    */

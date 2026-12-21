@@ -13,6 +13,13 @@ import {
   SidebarEvent,
   WatchDossierPayload,
 } from "./dossier.ts";
+import {
+  AnalystNotesEvent,
+  CreateAnalystNotePayload,
+  CreateAnalystNoteResult,
+  DeleteAnalystNotePayload,
+  SetNoteCompaniesPayload,
+} from "./analyst-notes.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
 import { CitationFixPreview, CitationFixRefused, FixCitationPayload, FixCitationResult, PreviewFixPayload } from "./citation-fix.ts";
 import { CitationNotFound, CitationView, ReadCitationPayload } from "./citation-view.ts";
@@ -97,6 +104,13 @@ export const DossierRpc = Rpc.make("dossier.watch", {
   stream: true,
 });
 
+/** The Library's Notes: every Analyst note, newest first. */
+export const AnalystNotesRpc = Rpc.make("analystNote.list", {
+  payload: SubscribePayload,
+  success: AnalystNotesEvent,
+  stream: true,
+});
+
 export const NoteRpc = Rpc.make("note.watch", {
   payload: WatchNotePayload,
   success: NoteEvent,
@@ -150,6 +164,22 @@ export const SetReviewRpc = Rpc.make("note.setReview", {
   payload: SetReviewPayload,
   success: Schema.Void,
   error: Schema.Union([DossierNotFound, NoteNotFound, NoteEditRefused]),
+});
+
+export const CreateAnalystNoteRpc = Rpc.make("analystNote.create", {
+  payload: CreateAnalystNotePayload,
+  success: CreateAnalystNoteResult,
+  error: Schema.Union([DossierNotFound, AddCitationRefused]),
+});
+export const SetNoteCompaniesRpc = Rpc.make("analystNote.setCompanies", {
+  payload: SetNoteCompaniesPayload,
+  success: Schema.Void,
+  error: Schema.Union([DossierNotFound, NoteNotFound, NoteEditRefused]),
+});
+export const DeleteAnalystNoteRpc = Rpc.make("analystNote.delete", {
+  payload: DeleteAnalystNotePayload,
+  success: Schema.Void,
+  error: NoteNotFound,
 });
 
 export const FixCitationRpc = Rpc.make("citation.fix", {
@@ -217,6 +247,7 @@ export class HostRpcs extends RpcGroup.make(
   HostStatusRpc,
   SidebarRpc,
   DossierRpc,
+  AnalystNotesRpc,
   NoteRpc,
   NoteHistoryRpc,
   NoteAtVersionRpc,
@@ -226,6 +257,9 @@ export class HostRpcs extends RpcGroup.make(
   RestoreNoteRpc,
   RestoreVersionRpc,
   SetReviewRpc,
+  CreateAnalystNoteRpc,
+  SetNoteCompaniesRpc,
+  DeleteAnalystNoteRpc,
   FixCitationRpc,
   AddCitationRpc,
   SessionOptionsRpc,
