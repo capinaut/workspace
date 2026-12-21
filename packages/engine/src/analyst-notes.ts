@@ -1,5 +1,5 @@
 import { ANALYST_NOTES, lineBreakOf, placeOf, type TextChange } from "@capinaut/contracts";
-import { fieldChange, frontMatterEnd, listField, readFrontMatter, stringField } from "./front-matter.ts";
+import { fieldChange, fieldRange, frontMatterEnd, LIST_ITEM, listField, listItem, readFrontMatter, stringField } from "./front-matter.ts";
 import type { Store } from "./store.ts";
 
 // Analyst notes on disk (docs/ui/slice-2.md#8-analyst-notes): plain Markdown in
@@ -45,7 +45,8 @@ export const isCalcFile = (path: string) => placeOf(path).path.startsWith("calcs
 export const companiesIn = (text: string): ReadonlyArray<string> => {
   const fm = readFrontMatter(text);
   const single = stringField(fm, "companies");
-  const inline = /^\[(.*)\]$/.exec(single ?? "")?.[1];
+  // `[DUH, MICB]`; one that never closes names none.
+  const inline = single?.startsWith("[") ? (/^\[(.*)\]$/.exec(single)?.[1] ?? "") : undefined;
   const named = inline !== undefined ? inline.split(",").map((id) => id.trim().replace(/^(["'])(.*)\1$/, "$2")) : single !== undefined ? [single] : listField(fm, "companies");
   return [...new Set(named.filter((id) => id !== ""))];
 };
@@ -53,18 +54,30 @@ export const companiesIn = (text: string): ReadonlyArray<string> => {
 const companiesLines = (ids: ReadonlyArray<string>, eol: string) =>
   ids.length === 0 ? "companies: []" : ["companies:", ...ids.map((id) => `  - ${id}`)].join(eol);
 
-/** The change that makes a note name these companies; the rest of its front matter stays as written. */
+/**
+ * The change that makes a note name these companies. The rest of its front matter stays as written,
+ * and so do the comments in the list and the items of companies that stay.
+ */
 export const companiesChange = (text: string, ids: ReadonlyArray<string>): TextChange => {
   const eol = lineBreakOf(text);
-  const lines = companiesLines(ids, eol);
-  const head = text.slice(0, frontMatterEnd(text));
-  // The key's line, with the list items under it.
-  let found: RegExpExecArray | undefined;
-  for (const match of head.matchAll(/^companies:[^\r\n]*(?:\r?\n[ \t]+-(?:[ \t][^\r\n]*)?(?=\r?\n))*/gm)) found = match;
-  if (found !== undefined) return { from: found.index, to: found.index + found[0].length, insert: lines };
-  const added = fieldChange(text, "companies", "");
-  return { ...added, insert: added.insert.replace("companies: ", lines) };
+  const range = fieldRange(text, "companies");
+  if (range === undefined) {
+    const added = fieldChange(text, "companies", "");
+    return { ...added, insert: added.insert.replace("companies: ", companiesLines(ids, eol)) };
+  }
+  const [first, ...rest] = text.slice(range.from, range.to).split(/\r?\n/) as [string, ...Array<string>];
+  const left = new Set(ids);
+  // `delete`: a company listed twice stays once.
+  const kept = rest.filter((line) => /^\s*#/.test(line) || (LIST_ITEM.test(line) && left.delete(listItem(line)!)));
+  const indent = /^\s*/.exec(rest.find((line) => LIST_ITEM.test(line)) ?? "  ")![0];
+  const key = ids.length === 0 ? "companies: []" : /^companies:\s*(?:#.*)?$/.test(first) ? first : "companies:";
+  return { ...range, insert: [key, ...kept, ...[...left].map((id) => `${indent}- ${id}`)].join(eol) };
 };
+
+/** `current` with what a Client did to `base` (added, took out) done to it: another Client's changes since stay. */
+export const mergeCompanies = (base: ReadonlyArray<string>, wanted: ReadonlyArray<string>, current: ReadonlyArray<string>): ReadonlyArray<string> => [
+  ...new Set([...current.filter((id) => wanted.includes(id) || !base.includes(id)), ...wanted.filter((id) => !base.includes(id))]),
+];
 
 /** The Dossiers a note names, among those there are. */
 export const dossiersOf = (store: Store, text: string): ReadonlyArray<string> => companiesIn(text).filter((id) => store.dossier(id) !== undefined);

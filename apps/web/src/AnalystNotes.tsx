@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { analystNoteProblem } from "@capinaut/client-runtime";
 import { ANALYST_NOTES, type AnalystNoteSummary, type CreateAnalystNotePayload, type NoteCompany, type NoteView } from "@capinaut/contracts";
-import { health } from "@capinaut/tokens";
 import { Kbd } from "./components/Kbd.tsx";
+import { NeedsALook } from "./components/NeedsALook.tsx";
 import { useConnection, useWatch } from "./connection.tsx";
 import { formatDay } from "./format.ts";
 import { historyQuery } from "./History.tsx";
@@ -137,21 +137,7 @@ function NoteTable({ notes, besides }: { notes: ReadonlyArray<AnalystNoteSummary
                 .join(", ") || "—"}
             </td>
             <td className="py-2 pr-4 text-right align-top font-mono">{note.citationCount}</td>
-            <td className="py-2 pr-4 align-top font-mono whitespace-nowrap">
-              {note.health.toCheck > 0 && (
-                <span className="mr-2 text-to-check">
-                  {note.health.toCheck} {health.toCheck.symbol}
-                </span>
-              )}
-              {note.health.broken > 0 && (
-                <span className="text-broken">
-                  {note.health.broken} {health.broken.symbol}
-                </span>
-              )}
-              {note.health.checking > 0 && note.health.toCheck + note.health.broken === 0 && (
-                <span className="font-ui text-[11.5px] text-muted">checking…</span>
-              )}
-            </td>
+            <NeedsALook health={note.health} />
             <td className="py-2 align-top whitespace-nowrap text-muted">{formatDay(note.writtenAt)}</td>
           </tr>
         ))}
@@ -185,7 +171,7 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
       setBusy(false);
     }
   };
-  const set = (next: ReadonlyArray<NoteCompany>) => void run(() => connection.setNoteCompanies(note.path, next.map((c) => c.dossierId)));
+  const set = (next: ReadonlyArray<NoteCompany>) => void run(() => connection.setNoteCompanies({ path: note.path, base: note.version, companies: next.map((c) => c.dossierId) }));
   const remove = () => void run(() => connection.deleteAnalystNote(note.path));
 
   return (
@@ -334,7 +320,7 @@ function CompanyList({ named, onClose, onAdd }: { named: ReadonlyArray<NoteCompa
   );
 }
 
-/** Whether an Analyst note's address asks for more than the note: a citation or its History, which open beside the reading view. */
+/** Whether an address opens an Analyst note in the editor: not when it asks for a citation or History, which open beside the reading view. */
 export const opensToWrite = (dossierId: string, search: string) => dossierId === ANALYST_NOTES && search === "";
 
 /** An Analyst note's History, from its editor. */

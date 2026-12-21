@@ -132,7 +132,9 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
         if (sessionId) {
           sessionsRef?.notice(
             sessionId,
-            `This session's write to ${path} would have deleted or changed the analyst's text. The Host kept the analyst's text and applied the rest of the write; read the file again before editing it.`,
+            characters === 0
+              ? `This session wrote to ${path}, which only the analyst writes. The analyst is told; write in this Dossier's folder instead.`
+              : `This session's write to ${path} would have deleted or changed the analyst's text. The Host kept the analyst's text and applied the rest of the write; read the file again before editing it.`,
           );
         }
       }
@@ -153,7 +155,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       }),
     gatewayConfigPath: options.gatewayConfigPath,
     ...(options.sessionCap !== undefined ? { cap: options.sessionCap } : {}),
-    onFilesWritten: (dossierId) => researchFiles.sync(dossierId),
+    // Its shell can reach the Analyst notes too: they're put right before its next tool call.
+    onFilesWritten: (dossierId) => [dossierId, ANALYST_NOTES].forEach((id) => researchFiles.sync(id)),
     // Sessions read Analyst notes too: both are written first.
     beforeTool: (dossierId) => [dossierId, ANALYST_NOTES].every((id) => researchFiles.flush(id)),
   });
@@ -284,8 +287,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "note.setReview": ({ requestId, dossierId, path, base, status }) =>
               once(requestId, workspace.setReview({ dossierId, path, base, status }, stamp(requestId))),
             "analystNote.create": ({ requestId, ...input }) => once(requestId, workspace.createAnalystNote(input, stamp(requestId))),
-            "analystNote.setCompanies": ({ requestId, path, companies }) =>
-              once(requestId, workspace.setNoteCompanies({ path, companies }, stamp(requestId))),
+            "analystNote.setCompanies": ({ requestId, path, base, companies }) =>
+              once(requestId, workspace.setNoteCompanies({ path, base, companies }, stamp(requestId))),
             "analystNote.delete": ({ requestId, path }) => once(requestId, workspace.deleteAnalystNote({ path }, stamp(requestId))),
             "citation.fix": ({ requestId, ...fix }) => once(requestId, workspace.fixCitation(fix, stamp(requestId))),
             "citation.add": ({ requestId, dossierId, path, pick }) =>

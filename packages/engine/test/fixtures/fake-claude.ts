@@ -3,6 +3,7 @@
 // stream-json --permission-prompt-tool stdio). What it does with the first
 // message comes from FAKE_CLAUDE_SCRIPT (JSON steps); later messages are
 // echoed. FAKE_CLAUDE_LOG gets one JSON line per process with its argv.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -10,8 +11,8 @@ import { createInterface } from "node:readline";
 
 type Step =
   | { text: string }
-  /** `hold`: ms the call still runs after writing its file. `noAskPermission`: skip can_use_tool (like Claude's built-in Agent). */
-  | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string }; hold?: number; noAskPermission?: boolean }
+  /** `run`: a Bash call's command really runs. `hold`: ms the call still runs after writing its file. `noAskPermission`: skip can_use_tool (like Claude's built-in Agent). */
+  | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string }; run?: true; hold?: number; noAskPermission?: boolean }
   | { question: { question: string; header?: string; options: Array<{ label: string }> } }
   | { questions: Array<{ question: string; header?: string; options: Array<{ label: string }>; multiSelect?: boolean }> }
   | { usage: number; resetsAt?: number }
@@ -166,6 +167,7 @@ const runSteps = async (steps: Step[]) => {
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, step.writeFile.content);
       }
+      if (step.run) execFileSync("bash", ["-c", String(input["command"])], { stdio: "ignore" });
       if (step.hold) await new Promise((r) => setTimeout(r, step.hold));
       toolResult(id, step.output ?? "ok", false);
     }

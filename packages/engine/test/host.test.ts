@@ -765,7 +765,7 @@ test("an Analyst note over the connection: written about a company, listed, give
   await until(() => readFileSync(join(researchFolder, path), "utf8").endsWith("# Capital\n"), "the file");
   await until(() => list().state.value!.notes[0]?.title === "Capital", "the title in the list");
 
-  assert.ok((await connection.setNoteCompanies(path, [])).ok);
+  assert.ok((await connection.setNoteCompanies({ path, base: opened().state.value!.version, companies: [] })).ok);
   await until(() => dossier().state.value!.yourNotes.length === 0, "no company");
   assert.ok((await connection.deleteAnalystNote(path)).ok);
   await until(() => list().state.value!.deleted[0]?.path === path && opened().state.value!.removed, "deleted");
@@ -778,4 +778,48 @@ test("an Analyst note over the connection: written about a company, listed, give
   await until(() => list().state.value!.notes.some((n) => n.title === "An idea."), "the note from disk");
   const outside = await connection.deleteAnalystNote("../secrets.md");
   assert.equal(!outside.ok && outside.error._tag, "NoteNotFound");
+});
+
+test("a session that gets past the shell check into notes/ can't undo the analyst's notes: their text stays, on disk too, and the change is named the session's", async () => {
+  // Each reads as harmless to the check (shell-writes.ts), and writes: the Host's guard holds.
+  const mine = "# Deposits\n\nSticky, in my view.\n";
+  const cases: Array<{ command: string; text?: string }> = [
+    { command: "find notes -name '*.md' | xargs rm" },
+    { command: "ls notes/*.md | xargs sed -i 's/Sticky/Flighty/'" },
+    { command: "for f in notes/*.md; do echo x > \"$f\"; done", text: `${mine}x\n` },
+    { command: "python3 -c \"open('notes/idea.md','w').write('')\"" },
+    { command: "python3 - <<'EOF'\nimport os\nos.remove('notes/' + 'idea.md')\nEOF" },
+    { command: "find . -name 'idea.md' -exec rm {} \\;" },
+    // Keeps the old file's time.
+    { command: "printf 'Other.\\n' > /tmp/$$.md; touch -d '2020-01-01' /tmp/$$.md; python3 -c \"import os,shutil,sys; shutil.move(sys.argv[1], 'no'+'tes/idea.md')\" /tmp/$$.md", text: `${mine}Other.\n` },
+  ];
+  for (const { command, text = mine } of cases) {
+    const researchFolder = temp("capinaut-research-");
+    mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });
+    writeFileSync(join(researchFolder, "methods", "quick.md"), "---\nkind: method\nname: Quick look\nplaybooks:\n  - playbooks/valuation.md\n---\n");
+    writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), "---\nkind: playbook\nname: Valuation\n---\n");
+    const file = join(researchFolder, "notes", "idea.md");
+    mkdirSync(dirname(file));
+    writeFileSync(file, mine);
+    const host = await start({ researchFolder, harness: fakeClaude([{ sleep: 1200 }, { tool: "Bash", input: { command }, run: true }, { sleep: 300 }]) });
+    const { connection } = await signedIn(host);
+    const found = await connection.findCompany("Example");
+    assert.ok(found.ok);
+    await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+    const opened = keep(connection.watchNote(ANALYST_NOTES, "notes/idea.md"));
+    await until(() => opened().state.value !== undefined, "the note");
+    const started = await connection.startSession({ dossierId: "EXB", methodPath: "methods/quick.md", harness: "claude-code" });
+    assert.ok(started.ok);
+    const { sessionId } = started.value;
+    await until(() => opened().state.value!.analystTextKept !== undefined, `the note's notice: ${command}`, 10_000);
+    const view = opened().state.value!;
+    assert.equal(view.analystTextKept!.sessionId, sessionId, command);
+    assert.deepEqual([view.text, view.removed], [text, false], command);
+    // What the session did add is its own.
+    const added = view.authorship.filter((r) => r.author._tag === "Agent").map((r) => view.text.slice(r.from, r.to)).join("");
+    assert.equal(added, text.slice(mine.length), command);
+    await until(() => existsSync(file) && readFileSync(file, "utf8") === text, `the file, written again: ${command}`);
+    const session = keep(connection.watchSession(sessionId));
+    await until(() => session().state.value?.transcript.some((e) => e._tag === "Notice" && e.text.includes("notes/idea.md")) === true, "the session's notice");
+  }
 });

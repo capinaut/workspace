@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { removedHeading } from "@capinaut/client-runtime";
+import { keptHeading, removedHeading } from "@capinaut/client-runtime";
 import type { NoteView } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
 import { navigate, sessionPath } from "./router.ts";
@@ -62,13 +62,13 @@ export function RemovedBanner({ note }: { note: NoteView }) {
   );
 }
 
-/** A session's write would have undone the analyst's text; the Host kept it. Shown until the analyst next edits. */
+/** A session's write would have undone the analyst's text, which the Host kept, or was in an Analyst note. Shown until the analyst next edits. */
 export function KeptNotice({ note }: { note: NoteView }) {
   const kept = note.analystTextKept;
   if (kept === undefined) return null;
   return (
     <p className="mb-5 rounded border border-line bg-panel px-3 py-2 text-[12.5px] text-muted">
-      <span className="text-analyst">A session tried to change your text; it was kept.</span>{" "}
+      <span className="text-analyst">{keptHeading(kept)}</span>{" "}
       {kept.sessionId ? (
         <>
           See <Link to={sessionPath(kept.sessionId)}>the session</Link>.

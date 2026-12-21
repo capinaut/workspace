@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { CitedPassage } from "./cite-picker.ts";
 import { commandPayload } from "./command.ts";
-import { HealthCounts, NoteCompany } from "./note.ts";
+import { HealthCounts, NoteCompany, NoteVersion } from "./note.ts";
 import { subscriptionEvent } from "./subscription.ts";
 
 /**
@@ -86,8 +86,13 @@ export type CreateAnalystNotePayload = typeof CreateAnalystNotePayload.Type;
 export const CreateAnalystNoteResult = Schema.Struct({ path: Schema.String });
 export type CreateAnalystNoteResult = typeof CreateAnalystNoteResult.Type;
 
-/** Replaces the companies an Analyst note names, as the analyst's change. */
-export const SetNoteCompaniesPayload = commandPayload({ path: Schema.String, companies: Schema.Array(Schema.String) });
+/**
+ * The companies an Analyst note names, as the analyst's change to the version
+ * at `base`: what they added or took out there is done to the note as it is
+ * now, so another Client's changes since stay. Refused (`NoteEditRefused`) at
+ * a version the note never had (`unknownVersion`), and when it's deleted.
+ */
+export const SetNoteCompaniesPayload = commandPayload({ path: Schema.String, base: NoteVersion, companies: Schema.Array(Schema.String) });
 
 /** Deletes an Analyst note's file. Its history stays, and `note.restore` puts it back. */
 export const DeleteAnalystNotePayload = commandPayload({ path: Schema.String });

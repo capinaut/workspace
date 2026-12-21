@@ -5,7 +5,7 @@ import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSyn
 import { tmpdir } from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import type { NoteAuthor } from "@capinaut/contracts";
+import { ANALYST_NOTES, type NoteAuthor } from "@capinaut/contracts";
 import { makeResearchFiles } from "../src/research-files.ts";
 import { openStore } from "../src/store.ts";
 
@@ -631,4 +631,84 @@ test("a session's write landing while the analyst's edits are written isn't writ
   assert.match(read(key), /Mostly\.<!-- \/analyst -->\nCapital is adequate\.\n$/);
   files.close();
   await store.close();
+});
+
+const guardingNotes = async (initial: string) => {
+  const researchFolder = temp("research");
+  const dataDir = temp("data");
+  const store = await openStore(dataDir);
+  let author: NoteAuthor = { _tag: "Disk" };
+  const kept: Array<[string, number]> = [];
+  const full = (path: string) => join(researchFolder, path);
+  mkdirSync(full("notes"));
+  writeFileSync(full("notes/idea.md"), initial);
+  const files = makeResearchFiles({
+    researchFolder, store, stateFile: join(dataDir, "disk-versions.json"), writeDelayMs: 60_000,
+    attribute: () => author,
+    onKept: (_d, path, _author, n) => kept.push([path, n]),
+  });
+  files.sync();
+  author = agent;
+  return {
+    store, files, kept, full, text: () => store.fileText(ANALYST_NOTES, "notes/idea.md"),
+    disk: () => readFileSync(full("notes/idea.md"), "utf8"),
+    setAuthor: (a: NoteAuthor) => (author = a),
+    /** A session's write, found on disk. */
+    write: (text: string, path = "notes/idea.md") => {
+      writeFileSync(full(path), text);
+      files.sync(ANALYST_NOTES);
+    },
+  };
+};
+
+test("all of an Analyst note is the analyst's: a session's write keeps text from another editor and the front matter, and adds its own", async () => {
+  const front = "---\ncompanies:\n  - DUH\n---\n";
+  const env = await guardingNotes(`${front}\nDeposits are sticky.\n`);
+  env.write("---\ncompanies:\n  - MICB\nstatus: done\n---\n\nDeposits are flighty.\nSays the session.\n");
+  assert.equal(env.text(), `${front}\nDeposits are sticky.\nSays the session.\n`);
+  assert.equal(env.disk(), env.text());
+  assert.equal(env.kept.length, 1);
+  assert.ok(env.kept[0]![1] > "sticky".length);
+  // The front matter taken out, or all of it.
+  env.write("Deposits are sticky.\nSays the session.\n");
+  env.write("");
+  assert.equal(env.text()!.trimEnd(), `${front}\nDeposits are sticky.`);
+  assert.equal(env.disk(), env.text());
+  // The analyst's own hand in another editor isn't guarded.
+  env.setAuthor({ _tag: "Disk" });
+  env.write("Deposits are flighty.\n");
+  assert.equal(env.text(), "Deposits are flighty.\n");
+  env.files.close();
+  await env.store.close();
+});
+
+test("the analyst's edit not on disk yet survives a session's write to an Analyst note, their front matter too", async () => {
+  const env = await guardingNotes("---\ncompanies:\n  - DUH\n---\nOne.\n");
+  const at = "---\ncompanies:\n  - DUH\n".length;
+  env.store.editFile(ANALYST_NOTES, "notes/idea.md", env.store.fileHeads(ANALYST_NOTES, "notes/idea.md")!, [{ from: at, to: at, insert: "  - MICB\n" }, { from: at + 9, to: at + 9, insert: "Two.\n" }], analyst);
+  env.write("---\ncompanies:\n  - DUH\n---\nOne.\nThe session's.\n");
+  assert.match(env.text()!, /^---\ncompanies:\n  - DUH\n  - MICB\n---\nOne\.\n/);
+  assert.deepEqual(env.text()!.split("\n").slice(5).sort(), ["", "One.", "The session's.", "Two."].sort());
+  assert.equal(env.disk(), env.text());
+  env.files.close();
+  await env.store.close();
+});
+
+test("a session deleting an Analyst note gets it put back; a new file there is the session's, and the analyst hears of both", async () => {
+  const env = await guardingNotes("Mine.\n");
+  rmSync(env.full("notes"), { recursive: true });
+  env.files.sync();
+  assert.deepEqual([env.text(), env.disk()], ["Mine.\n", "Mine.\n"]);
+  assert.deepEqual(env.kept, [["notes/idea.md", "Mine.\n".length]]);
+  env.write("# Session's\n", "notes/new.md");
+  assert.deepEqual(env.store.fileHistory(ANALYST_NOTES, "notes/new.md").map((c) => c.author), [agent]);
+  assert.deepEqual(env.kept.at(-1), ["notes/new.md", 0]);
+  assert.equal(existsSync(env.full("notes/new.md")), true);
+  // Deleted in the file manager: the analyst's own hand.
+  env.setAuthor({ _tag: "Disk" });
+  rmSync(env.full("notes/idea.md"));
+  env.files.sync();
+  assert.equal(env.text(), undefined);
+  env.files.close();
+  await env.store.close();
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { findAnalystNotes, type FoundAnalystNote } from "@capinaut/client-runtime";
+import { findAnalystNotes, paletteNotes, type FoundAnalystNote } from "@capinaut/client-runtime";
 import { ANALYST_NOTES, type CompanyMatch, type FindCompanyResult } from "@capinaut/contracts";
 import { useAnalystNotes, useNewAnalystNote } from "./AnalystNotes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
@@ -12,20 +12,19 @@ type Search =
   | { readonly kind: "found"; readonly result: FindCompanyResult }
   | { readonly kind: "failed"; readonly message: string };
 
+type Item =
+  | { readonly kind: "company"; readonly match: CompanyMatch }
+  | { readonly kind: "note"; readonly found: FoundAnalystNote }
+  | { readonly kind: "more-notes"; readonly count: number }
+  | { readonly kind: "new-note" };
+
+const NEW_NOTE = "new analyst note";
+
 /**
  * ⌘K: find a company through the Host's gateway, then open its Dossier or
  * create one; find an Analyst note, deleted ones too; or start a new one.
  * Sessions and the other commands join the palette later.
  */
-type Item =
-  | { readonly kind: "company"; readonly match: CompanyMatch }
-  | { readonly kind: "note"; readonly found: FoundAnalystNote }
-  | { readonly kind: "new-note" };
-
-/** How many notes show at once: typing narrows the rest. */
-const NOTES_SHOWN = 6;
-const NEW_NOTE = "new analyst note";
-
 export function Palette({ onClose }: { onClose: () => void }) {
   const connection = useConnection();
   const [query, setQuery] = useState("");
@@ -33,6 +32,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
   // The analyst's own move; until then the first item is selected, once the companies are in.
   const [moved, setMoved] = useState<number | undefined>(undefined);
   const notes = useAnalystNotes();
+  const [allNotes, setAllNotes] = useState(false);
   const createNote = useNewAnalystNote();
   const [creatingNote, setCreatingNote] = useState(false);
   const [creating, setCreating] = useState<string | undefined>();
@@ -67,15 +67,20 @@ export function Palette({ onClose }: { onClose: () => void }) {
 
   const matches = search.kind === "found" ? search.result.matches : [];
   const typed = query.trim().toLowerCase();
+  const found = paletteNotes(findAnalystNotes(notes, query), allNotes);
   const items: ReadonlyArray<Item> = [
     ...matches.map((match) => ({ kind: "company" as const, match })),
-    ...findAnalystNotes(notes, query).slice(0, NOTES_SHOWN).map((found) => ({ kind: "note" as const, found })),
+    ...found.shown.map((note) => ({ kind: "note" as const, found: note })),
+    ...(found.more > 0 ? [{ kind: "more-notes" as const, count: found.more }] : []),
     ...(typed === "" || typed.split(/\s+/).every((word) => NEW_NOTE.includes(word)) ? [{ kind: "new-note" as const }] : []),
   ];
   const selected = Math.min(moved ?? 0, Math.max(0, items.length - 1));
   // A company typed and entered quickly mustn't open a note that was found first.
   const settled = moved !== undefined || (search.kind !== "searching" && (typed.length < 2 || search.kind !== "idle"));
   const busy = creating !== undefined || creatingNote;
+  // Moved to with the arrow keys, past what shows of the list.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }), [selected]);
 
   const choose = async (match: CompanyMatch) => {
     if (match.dossierId !== undefined) {
@@ -107,6 +112,12 @@ export function Palette({ onClose }: { onClose: () => void }) {
     if (busy) return;
     if (item.kind === "company") void choose(item.match);
     else if (item.kind === "new-note") void newNote();
+    else if (item.kind === "more-notes") {
+      // The first of those that now show takes its place.
+      setMoved(selected);
+      setAllNotes(true);
+      input.current?.focus();
+    }
     else {
       navigate(notePath(ANALYST_NOTES, item.found.note.path));
       onClose();
@@ -144,6 +155,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
             onChange={(event) => {
               setQuery(event.target.value);
               setMoved(undefined);
+              setAllNotes(false);
             }}
             placeholder="Find a company (name, ticker or ISIN) or a note of yours"
             className="h-11 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted"
@@ -151,7 +163,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
           />
           <Kbd>Esc</Kbd>
         </div>
-        <div className="max-h-[50vh] overflow-auto py-1">
+        <div ref={list} className="max-h-[50vh] overflow-auto py-1">
           {search.kind === "idle" && <Hint>Type at least two letters to find a company. Matches come from the Data Providers on this Host.</Hint>}
           {search.kind === "searching" && <Hint>Searching…</Hint>}
           {search.kind === "failed" && <Hint tone="broken">{search.message}</Hint>}
@@ -168,7 +180,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
               />
             ) : (
               <NoteRow
-                key={item.kind === "note" ? item.found.note.path : "new-note"}
+                key={item.kind === "note" ? item.found.note.path : item.kind}
                 item={item}
                 active={index === selected}
                 creating={creatingNote}
@@ -235,8 +247,8 @@ function Row(props: {
   );
 }
 
-/** An Analyst note, marked deleted when it is, or the command that starts one. */
-function NoteRow(props: { item: Extract<Item, { kind: "note" | "new-note" }>; active: boolean; creating: boolean; onHover: () => void; onChoose: () => void }) {
+/** An Analyst note, marked deleted when it is; the row that shows the rest; or the command that starts one. */
+function NoteRow(props: { item: Extract<Item, { kind: "note" | "more-notes" | "new-note" }>; active: boolean; creating: boolean; onHover: () => void; onChoose: () => void }) {
   const { item } = props;
   const about = item.kind === "note" ? item.found.note.companies.map((c) => c.name).join(", ") : "";
   return (
@@ -249,11 +261,11 @@ function NoteRow(props: { item: Extract<Item, { kind: "note" | "new-note" }>; ac
     >
       <span className="w-20 shrink-0 text-[12px] text-analyst">{item.kind === "note" ? "✎ Note" : "✎"}</span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{item.kind === "note" ? item.found.note.title : "New Analyst note"}</span>
+        <span className="block truncate">{item.kind === "note" ? item.found.note.title : item.kind === "more-notes" ? `${item.count} more ${item.count === 1 ? "note" : "notes"} of yours` : "New Analyst note"}</span>
         {item.kind === "note" && <span className="block truncate text-[11.5px] text-muted">{about === "" ? "No company" : about}</span>}
       </span>
       <span className={`shrink-0 text-[12px] ${item.kind === "note" && item.found.deleted ? "text-broken" : props.active ? "text-fg" : "text-muted"}`}>
-        {item.kind === "new-note" ? (props.creating ? "Creating…" : "Create") : item.found.deleted ? "Deleted" : "Open note"}
+        {item.kind === "new-note" ? (props.creating ? "Creating…" : "Create") : item.kind === "more-notes" ? "Show" : item.found.deleted ? "Deleted" : "Open note"}
         {props.active && !(item.kind === "new-note" && props.creating) && (
           <>
             {" "}

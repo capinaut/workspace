@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -109,6 +109,9 @@ const setUp = async (options: { researchFolder?: string; dataDir?: string } = {}
     list: () => now1(workspace.watchAnalystNotes()),
     disk: (path: string) => readFileSync(join(researchFolder, path), "utf8"),
     onDisk: (path: string) => existsSync(join(researchFolder, path)),
+    /** Gives the note these companies, as a Client that has seen it as it is now. */
+    setCompanies: async (path: string, companies: Array<string>, base?: ReadonlyArray<string>) =>
+      run(workspace.setNoteCompanies({ path, companies, base: base ?? store.fileHeads(ANALYST_NOTES, path) ?? [] }, stamp())),
     /** Types `text` at the end of the note. */
     type: async (path: string, text: string) => {
       const view = await now1(workspace.watchNote(ANALYST_NOTES, path));
@@ -168,7 +171,7 @@ test("it shows under Your notes on every company it names, and in the Library's 
 test("its companies change: several, or none; the rest of its front matter stays", async () => {
   const env = await setUp();
   const path = await env.create(["DUH"]);
-  const set = async (companies: Array<string>) => env.run(env.workspace.setNoteCompanies({ path, companies }, env.stamp()));
+  const set = (companies: Array<string>) => env.setCompanies(path, companies);
   ok(await set(["DUH", "MICB"]));
   env.files.flush();
   assert.equal(env.disk(path), "---\nkind: analyst-note\ncompanies:\n  - DUH\n  - MICB\ndate: 2026-12-21\nwritten_by: analyst\n---\n\n");
@@ -192,12 +195,86 @@ test("a note written in another editor is an Analyst note too, with or without f
     ["notes/banks.md", "Banks", ["DUH", "MICB", "GONE"]],
     ["notes/idea.md", "Sticky deposits?", []],
   ]);
-  ok(await env.run(env.workspace.setNoteCompanies({ path: "notes/idea.md", companies: ["DUH"] }, env.stamp())));
+  ok(await env.setCompanies("notes/idea.md", ["DUH"]));
   // A company with no Dossier here stays until the analyst takes it out.
-  ok(await env.run(env.workspace.setNoteCompanies({ path: "notes/banks.md", companies: ["DUH", "GONE"] }, env.stamp())));
+  ok(await env.setCompanies("notes/banks.md", ["DUH", "GONE"]));
   env.files.flush();
   assert.equal(env.disk("notes/idea.md"), "---\ncompanies:\n  - DUH\n---\nSticky deposits?\n");
   assert.equal(env.disk("notes/banks.md"), "---\ncompanies:\n  - DUH\n  - GONE\n---\n\n# Banks\n");
+});
+
+test("companies written by hand are read, and changed without leaving the old ones behind", async () => {
+  const env = await setUp();
+  const cases: Array<[string, Array<string>, Array<string>, string]> = [
+    // Not indented.
+    ["companies:\n- DUH\ndate: 2026-12-21", ["DUH"], ["DUH", "MICB"], "companies:\n- DUH\n- MICB\ndate: 2026-12-21"],
+    ["companies:\n- DUH\ndate: 2026-12-21", ["DUH"], [], "companies: []\ndate: 2026-12-21"],
+    // A comment above the items, and one on an item, stay.
+    ["companies:\n  # the bank\n  - DUH\ndate: 2026-12-21", ["DUH"], ["MICB"], "companies:\n  # the bank\n  - MICB\ndate: 2026-12-21"],
+    ["companies:\n  - DUH # mine\n  - MICB\n# when\ndate: 2026-12-21", ["DUH", "MICB"], ["DUH"], "companies:\n  - DUH # mine\n# when\ndate: 2026-12-21"],
+    // [...] over several lines.
+    ["companies: [\n  DUH, # the bank\n  'MICB'\n]\ndate: 2026-12-21", ["DUH", "MICB"], ["MICB"], "companies:\n  - MICB\ndate: 2026-12-21"],
+    ["companies: [DUH,\n  MICB]", ["DUH", "MICB"], [], "companies: []"],
+    // Never closed: no company, and only its own line is replaced.
+    ["companies: [\ndate: 2026-12-21", [], ["DUH"], "companies:\n  - DUH\ndate: 2026-12-21"],
+  ];
+  for (const [i, [yaml, read, set, after]] of cases.entries()) {
+    for (const eol of ["\n", "\r\n"]) {
+      const path = `notes/hand-${i}-${eol.length}.md`;
+      const file = (front: string) => `---\n${front}\n---\n\nMine.\n`.replace(/\n/g, eol);
+      env.put(path, file(yaml));
+      env.files.sync();
+      assert.deepEqual((await env.note(path)).companies!.map((c) => c.dossierId), read, yaml);
+      ok(await env.setCompanies(path, set));
+      env.files.flush();
+      assert.equal(env.disk(path), file(after), yaml);
+      assert.deepEqual((await env.note(path)).companies!.map((c) => c.dossierId), set, yaml);
+    }
+  }
+});
+
+test("two Clients change a note's companies from the same version: both changes hold", async () => {
+  const env = await setUp();
+  env.store.createDossier({ id: "GOOGL", name: "Alphabet", issuerIds: [], listings: [], createdAt: "2026-12-08T09:00:00Z" }, { deviceId: "dev-1" });
+  const path = await env.create(["DUH"]);
+  const { version } = await env.note(path);
+  const named = async () => (await env.note(path)).companies!.map((c) => c.dossierId);
+  ok(await env.setCompanies(path, ["DUH", "MICB"], version));
+  ok(await env.setCompanies(path, ["DUH", "GOOGL"], version));
+  assert.deepEqual(await named(), ["DUH", "MICB", "GOOGL"]);
+  // One takes DUH out as the other, who hadn't seen that, adds nothing: it stays out.
+  ok(await env.setCompanies(path, ["MICB"], (await env.note(path)).version));
+  assert.deepEqual(await named(), ["MICB"]);
+  ok(await env.setCompanies(path, ["DUH"], version));
+  assert.deepEqual(await named(), ["MICB"]);
+  assert.equal(refusal(await env.setCompanies(path, [], ["0".repeat(64)])), "NoteEditRefused: unknownVersion");
+  // A retry after another Client took the company out again doesn't put it back.
+  const stamp = env.stamp();
+  const add = { path, base: (await env.note(path)).version, companies: ["MICB", "DUH"] };
+  ok(await env.run(env.workspace.setNoteCompanies(add, stamp)));
+  ok(await env.setCompanies(path, ["MICB"]));
+  ok(await env.run(env.workspace.setNoteCompanies(add, stamp)));
+  assert.deepEqual(await named(), ["MICB"]);
+});
+
+test("only notes/ is written as an Analyst note: a Dossier's own files are read there, not changed", async () => {
+  const env = await setUp();
+  const path = `dossiers/DUH/${evidence}`;
+  const file = { dossierId: ANALYST_NOTES, path };
+  const { version, latestVersion } = await env.note(path);
+  assert.equal(refusal(await env.run(env.workspace.restoreVersion({ ...file, version: latestVersion }, env.stamp()))), "NoteEditRefused: notEditable");
+  assert.equal(refusal(await env.run(env.workspace.addCitation({ ...file, pick: { _tag: "OwnStatement" } }, env.stamp()))), "AddCitationRefused: notEditable");
+  assert.equal(refusal(await env.run(env.workspace.setReview({ ...file, base: version, status: "reviewed" }, env.stamp()))), "NoteEditRefused: notEditable");
+  const target = { ...file, citationId: "s1", how: { _tag: "UseSpot" as const } };
+  assert.equal(refusal(await env.run(env.workspace.previewFix(target))), "NoteNotFound");
+  assert.equal(refusal(await env.run(env.workspace.fixCitation({ ...target, base: version, fingerprint: "" }, env.stamp()))), "NoteNotFound");
+
+  rmSync(join(env.researchFolder, path));
+  env.files.sync();
+  assert.equal(refusal(await env.run(env.workspace.restoreNote(file, env.stamp()))), "NoteNotFound");
+  assert.equal(env.onDisk(path), false);
+  ok(await env.run(env.workspace.restoreNote({ dossierId: "DUH", path: evidence }, env.stamp())));
+  assert.equal(env.onDisk(path), true);
 });
 
 test("new notes never take the name of another: one on disk, or one deleted", async () => {
@@ -225,7 +302,7 @@ test("deleting takes the file away as the analyst's change; the note is still fo
   assert.equal(gone.removed, true);
   assert.deepEqual(gone.removedBy, { _tag: "Analyst", device: "dev-1" });
   assert.equal(refusal(await env.type(path, "more")), "NoteEditRefused: removed");
-  assert.equal(refusal(await env.run(env.workspace.setNoteCompanies({ path, companies: [] }, env.stamp()))), "NoteEditRefused: removed");
+  assert.equal(refusal(await env.setCompanies(path, [])), "NoteEditRefused: removed");
   // Once more changes nothing, and a sync doesn't either.
   ok(await env.run(env.workspace.deleteAnalystNote({ path }, env.stamp())));
   env.files.sync();
@@ -270,7 +347,7 @@ test("a path from a Client reaches only Analyst notes the Host has, never outsid
   const outside = ["mandates/value.md", "notes/../mandates/value.md", "../x.md", "notes/private/x.md", "/etc/passwd", "notes\\..\\mandates\\value.md", `dossiers/DUH/${evidence}`, "notes/nope.md", "calcs/x.md"];
   for (const path of outside) {
     assert.equal(refusal(await env.run(env.workspace.deleteAnalystNote({ path }, env.stamp()))), "NoteNotFound", path);
-    assert.equal(refusal(await env.run(env.workspace.setNoteCompanies({ path, companies: [] }, env.stamp()))), "NoteNotFound", path);
+    assert.equal(refusal(await env.setCompanies(path, [])), "NoteNotFound", path);
     const edited = refusal(await env.run(env.workspace.editNote({ dossierId: ANALYST_NOTES, path, base: [], changes: [] }, env.stamp())));
     // A Dossier's note opens from an Analyst note that cites it, but changes only as that Dossier's.
     assert.equal(edited, path.startsWith("dossiers/DUH/") ? "NoteEditRefused: notEditable" : "NoteNotFound", path);
@@ -285,7 +362,6 @@ test("Analyst notes survive a restart, and a deletion while the Host was off is 
   env.files.flush();
   env.files.close();
   await env.store.close();
-  const { rmSync } = await import("node:fs");
   rmSync(join(env.researchFolder, gone));
   const again = await setUp({ researchFolder: env.researchFolder, dataDir: env.dataDir });
   assert.deepEqual((await again.list()).notes.map((n) => n.path), [kept]);

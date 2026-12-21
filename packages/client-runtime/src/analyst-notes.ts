@@ -1,4 +1,4 @@
-import type { AddCitationRefused, AnalystNotesView, AnalystNoteSummary, NoteView } from "@capinaut/contracts";
+import type { AddCitationRefused, AnalystNotesView, AnalystNoteSummary, AnalystTextKept, NoteView } from "@capinaut/contracts";
 import { addCitationProblem } from "./cite-picker.ts";
 
 // Analyst notes on a Client (docs/ui/slice-2.md#8-analyst-notes-and-the-librarys-notes-list):
@@ -26,6 +26,18 @@ export const findAnalystNotes = (view: AnalystNotesView | undefined, query: stri
 /** The red banner on a deleted note: who deleted it. */
 export const removedHeading = (note: Pick<NoteView, "removedBy">): string =>
   note.removedBy?._tag === "Analyst" ? "You deleted this note" : "This note was deleted on disk, outside Capinaut";
+
+/** The notice on a note about a session's write that touched the analyst's text, or wrote in an Analyst note. */
+export const keptHeading = (kept: AnalystTextKept): string =>
+  kept.characters === 0 ? "A session wrote in this note, which is yours alone to write." : "A session tried to change your text; it was kept.";
+
+/** ⌘K shows this many notes at first. */
+const NOTES_SHOWN = 6;
+/** The notes ⌘K lists, and how many more there are to show: none is left out without saying so. */
+export const paletteNotes = (found: ReadonlyArray<FoundAnalystNote>, all: boolean): { readonly shown: ReadonlyArray<FoundAnalystNote>; readonly more: number } => {
+  const shown = all ? found : found.slice(0, NOTES_SHOWN);
+  return { shown, more: found.length - shown.length };
+};
 
 /** Why the Host didn't make, change or delete an Analyst note. */
 export const analystNoteProblem = (error: { readonly _tag: string; readonly reason?: string }): string => {

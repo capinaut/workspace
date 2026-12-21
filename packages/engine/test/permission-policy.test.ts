@@ -77,11 +77,27 @@ test("a session reads the analyst's notes, from the shell too", () => {
     "cat > dossiers/MICB/calcs/x.md <<'EOF'\nsee notes/idea.md\nEOF",
     "echo 'as in notes/idea.md' >> dossiers/MICB/notes/x.md",
     "python3 scripts/build.py --out dossiers/MICB/calcs/x.md",
+    "mkdir -p dossiers/DUH/{notes,calcs}",
+    "git commit -m \"Add DUH notes\"",
+    "git commit -m \"$(cat <<'EOF'\nrm notes/idea.md > notes/x.md\nEOF\n)\"",
+    "git log notes/",
+    "git diff notes/a.md",
+    "python3 -c \"print(open('notes/a.md').read())\"",
+    "python3 - <<'EOF'\nfrom pathlib import Path\nout = Path('dossiers') / 'DUH' / \"notes\"\n(out / 'x.md').write_text('> notes')\nEOF",
+    "find notes -name '*.md' -exec grep -l deposits {} \\;",
+    "find . -name '*.tmp' -delete",
+    "(cd notes && ls) ; echo x > dossiers/MICB/.scratch/ls.txt",
+    "sed 's/a/b/' notes/idea.md | tee dossiers/MICB/.scratch/idea.md",
+    "cp -r notes dossiers/MICB/.scratch/ 2>/dev/null",
+    "echo 'it > notes/idea.md' # rm notes/idea.md",
+    "awk '$1 > 5' notes/idea.md 2>&1",
+    "cat < notes/idea.md",
   ]) assert.equal(shell(command), "allow", command);
   assert.equal(shell("echo x > notes/capital.md", "/home/a/research/dossiers/MICB"), "allow");
+  assert.equal(shell("cat idea.md 2>&1", "/home/a/research/notes"), "allow");
 });
 
-test("a session never writes the analyst's notes, from the shell either", () => {
+test("a session's plain writes to the analyst's notes are refused, from the shell too", () => {
   for (const command of [
     "echo x > notes/idea.md",
     "echo x >>notes/idea.md",
@@ -98,7 +114,17 @@ test("a session never writes the analyst's notes, from the shell either", () => 
     "sed -i 's/a/b/' notes/idea.md",
     "sed -i.bak -e 's/a/b/' notes/idea.md",
     "find notes -name '*.md' -delete",
-    "find . -name 'idea.md' -exec rm {} \\;",
+    "find notes -name 'idea.md' -exec rm {} \\;",
+    "yq -i '.a = 1' notes/a.md",
+    "awk -i inplace '{print}' notes/a.md",
+    "perl -pi -e 's/a/b/' notes/a.md",
+    "export R=/home/a/research; echo x > $R/notes/a.md",
+    "echo x > \"$(pwd)/notes/a.md\"",
+    "rm $(pwd)/notes/a.md",
+    "cp -r /tmp/x/notes .",
+    "mv /tmp/x/notes /home/a/research/ 2>/dev/null",
+    "cp /tmp/x.md notes/ 2>/dev/null",
+    "if true; then rm notes/a.md; fi",
     "cd notes && echo x > idea.md",
     "cd dossiers/MICB && rm ../../notes/idea.md",
     "(cd notes; truncate -s 0 idea.md)",
@@ -106,14 +132,14 @@ test("a session never writes the analyst's notes, from the shell either", () => 
     "echo x > \"$PWD/notes/idea.md\"",
     "bash -c 'echo x > notes/idea.md'",
     "echo $(echo x > notes/idea.md)",
-    "python3 -c \"open('notes/idea.md','w').write('x')\"",
-    "python3 - <<'EOF'\nopen('/home/a/research/notes/idea.md','w')\nEOF",
     "ls dossiers | xargs -I{} cp {} notes/",
     "ln -s /tmp/x.md notes/x.md",
     "cat <<EOF > notes/idea.md\nhello\nEOF",
-    "for f in notes/*.md; do echo x > \"$f\"; done",
   ]) assert.equal(shell(command), "deny", command);
   assert.equal(shell("echo x > idea.md", "/home/a/research/notes"), "deny");
+  // Not read as writes: the Host's guard on what reaches the disk holds (host.test.ts, "gets past the shell check").
+  for (const command of ["find notes -name '*.md' | xargs rm", "python3 -c \"open('notes/idea.md','w')\"", "for f in notes/*.md; do echo x > \"$f\"; done"])
+    assert.equal(shell(command), "allow", command);
   assert.equal(decide("NotebookEdit", { notebook_path: "/home/a/research/notes/x.ipynb" }), "deny");
   assert.equal(decide("Write", { file_path: "notes/2026-12-21-duh.md" }), "deny");
 });

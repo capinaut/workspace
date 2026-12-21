@@ -23,7 +23,7 @@ import {
   type TextChange,
 } from "@capinaut/contracts";
 import { formatFields } from "@capinaut/gateway";
-import { analystNoteTitle, dossiersOf, isAnalystNote, isAnalystNoteFile, isCalcFile, isReadablePath } from "./analyst-notes.ts";
+import { dossiersOf, isAnalystNoteFile, isCalcFile, isReadablePath } from "./analyst-notes.ts";
 import { analystNameOf } from "./analyst-name.ts";
 import {
   type Checker,
@@ -45,7 +45,8 @@ import {
 import { keyRank, nextLabel, type PickedLabel, relocate, sameFields, sourceBlocks, type SourceField, type Spot, spotFields } from "./citation-fix.ts";
 import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
 import { readFrontMatter, stringField } from "./front-matter.ts";
-import { describeNote, parseCitations } from "./notes.ts";
+import { noteTitle } from "./note-home.ts";
+import { parseCitations } from "./notes.ts";
 import type { Store } from "./store.ts";
 
 // The cite picker (docs/ui/slice-2.md#6-the-cite-picker): what it offers, only
@@ -157,8 +158,8 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     );
   };
 
-  const noteTitle = (path: string, text: string) =>
-    isAnalystNote(ANALYST_NOTES, path) ? analystNoteTitle(text) : (stringField(readFrontMatter(text), "title") ?? describeNote(path, text).title);
+  /** A Field Note's own title counts too. */
+  const titleOfNote = (path: string, text: string) => stringField(readFrontMatter(text), "title") ?? noteTitle(ANALYST_NOTES, path, text);
 
   /** A note's text: an Analyst note's as the Host has it, with edits not on disk yet. */
   const noteText = (path: string) => store.fileText(ANALYST_NOTES, path) ?? readFileSync(join(researchFolder, path), "utf8");
@@ -261,7 +262,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       const text = noteText(p);
       // A note has no citation health of its own: it ranks by the figures it states.
       const contains = figures.filter((f) => showsFigure(f, text));
-      ranked.push({ pick: { _tag: "Note", researchPath: p }, group: "note", title: noteTitle(p, text), detail: p, contains, verified: false, elsewhere: false });
+      ranked.push({ pick: { _tag: "Note", researchPath: p }, group: "note", title: titleOfNote(p, text), detail: p, contains, verified: false, elsewhere: false });
     }
 
     const order = new Map(ranked.map((c, i) => [c, i]));
@@ -312,7 +313,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         if (!existsSync(full)) return undefined;
         const text = noteText(pick.researchPath);
         const fm = readFrontMatter(text);
-        const title = noteTitle(pick.researchPath, text);
+        const title = titleOfNote(pick.researchPath, text);
         // An Analyst note's front matter says when it was begun; the Host knows when it last changed.
         const changed = store.fileHistory(ANALYST_NOTES, pick.researchPath).at(-1)?.at.slice(0, 10);
         const updated = stringField(fm, "updated") ?? changed ?? stringField(fm, "date");

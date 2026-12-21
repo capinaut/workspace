@@ -141,10 +141,9 @@ export interface HostConnection {
   readonly createAnalystNote: (
     input: Omit<CreateAnalystNotePayload, "requestId">,
   ) => Promise<Result<CreateAnalystNoteResult, DossierNotFound | AddCitationRefused | Disconnected>>;
-  /** Replaces the companies an Analyst note names. */
+  /** The companies an Analyst note names, changed from those at the version seen (`base`); another Client's changes since stay. */
   readonly setNoteCompanies: (
-    path: string,
-    companies: ReadonlyArray<string>,
+    input: { readonly path: string; readonly base: ReadonlyArray<string>; readonly companies: ReadonlyArray<string> },
   ) => Promise<Result<void, DossierNotFound | NoteNotFound | NoteEditRefused | Disconnected>>;
   /** Deletes an Analyst note; `restoreNote` puts it back. */
   readonly deleteAnalystNote: (path: string) => Promise<Result<void, NoteNotFound | Disconnected>>;
@@ -455,8 +454,8 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     watchAnalystNotes: () => watch<AnalystNotesView, never>("analyst-notes", (client, resume) => client["analystNote.list"]({ resume })),
     createAnalystNote: ({ companies, passage }) =>
       command((client, payload) => client["analystNote.create"](payload), { companies: [...companies], ...(passage !== undefined ? { passage } : {}) }),
-    setNoteCompanies: (path, companies) =>
-      command((client, payload) => client["analystNote.setCompanies"](payload), { path, companies: [...companies] }),
+    setNoteCompanies: ({ path, base, companies }) =>
+      command((client, payload) => client["analystNote.setCompanies"](payload), { path, base: [...base], companies: [...companies] }),
     deleteAnalystNote: (path) => command((client, payload) => client["analystNote.delete"](payload), { path }),
     sessionOptions: (dossierId) => read((client) => client["session.options"]({ dossierId })),
     startSession: (input) => command((client, payload) => client["session.start"](payload), { ...input }),
