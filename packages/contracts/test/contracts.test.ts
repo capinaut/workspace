@@ -109,7 +109,7 @@ test("a calc file's rows: inputs and calculations with each cell's span, and the
   assert.deepEqual([...restingOn(rows, ["i1"])].sort(), ["c1", "c2", "i1"]);
 });
 
-test("a fix-citation command names the opened marker, how to fix it and the version of the file the preview showed", async () => {
+test("a fix-citation command names the opened marker, how to fix it, and the version of the file and the fix the preview showed", async () => {
   const { FixCitationPayload } = await import("../src/index.ts");
   const decode = Schema.decodeUnknownSync(FixCitationPayload);
   const fix = {
@@ -120,6 +120,7 @@ test("a fix-citation command names the opened marker, how to fix it and the vers
     marker: "s2#9f2c3a7b1d4e5f60",
     how: { _tag: "UseSpot" },
     base: ["h1"],
+    fingerprint: "9b1c",
   };
   assert.deepEqual(decode(fix), fix);
   assert.deepEqual(Schema.encodeSync(FixCitationPayload)(decode(fix)), fix);
@@ -129,6 +130,7 @@ test("a fix-citation command names the opened marker, how to fix it and the vers
   // Picking another source comes with the cite picker (#66).
   assert.throws(() => decode({ ...fix, how: { _tag: "Retype" } }));
   assert.throws(() => decode({ ...fix, base: undefined }));
+  assert.throws(() => decode({ ...fix, fingerprint: undefined }));
 });
 
 test("a fix's preview: the file it changes at which version, the footnote lines out and in, who moves, and for a calc file its reach", async () => {
@@ -153,6 +155,7 @@ test("a fix's preview: the file it changes at which version, the footnote lines 
       calcs: [{ id: "c5", what: "Banking operating margin FY2024" }],
       notes: [{ path: "notes/2026-12-08-business-model.md", title: "Business model", marks: 12 }],
     },
+    fingerprint: "9b1c",
   };
   assert.deepEqual(decode(split), split);
   assert.deepEqual(Schema.encodeSync(CitationFixPreview)(decode(split)), split);
@@ -163,6 +166,7 @@ test("a fix's preview: the file it changes at which version, the footnote lines 
     added: ["<!-- analyst 2026-12-21 -->", "[^s1]: provider=ceewire; doc=d1; page=85", "<!-- /analyst -->"],
     inPlace: true,
     spot: { charStart: 1200, charEnd: 1480 },
+    fingerprint: "4e0a",
   };
   assert.deepEqual(decode(inPlace), inPlace);
   assert.throws(() => decode({ ...inPlace, spot: undefined }));

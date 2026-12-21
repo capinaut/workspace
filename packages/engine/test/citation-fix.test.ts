@@ -108,6 +108,13 @@ test("planFix adds a new footnote after the old one and swaps only the moving ma
   assert.deepEqual(plan.added, ["<!-- analyst 2026-12-21 -->", added, "<!-- /analyst -->"]);
 });
 
+test("planFix gives a moved provider source the next s label, whatever the old footnote's label (#54 rule 13)", () => {
+  const text = NOTE.replaceAll("[^s2]", "[^fy24]");
+  const failing = [at(text, "[^fy24]", 2)];
+  const plan = planFix({ text, label: "fy24", failing, moving: failing, spot: { page: 85 }, date: "2026-12-21" });
+  assert.equal(plan.newLabel, "s11");
+});
+
 test("planFix keeps a failing marker the spot doesn't show on the old footnote when another still verifies there", () => {
   const plan = planFix({ text: NOTE, label: "s2", failing: [s2Markers[1]!, s2Markers[2]!], moving: [s2Markers[2]!], spot: { page: 85 }, date: "2026-12-21" });
   assert.equal(plan.inPlace, false);
@@ -217,6 +224,13 @@ test("inputMarkers finds a footnote's marker in the source cell of each input ro
   const source = "334,954 | BGN k | 2024-01-01..2024-12-31 | ";
   assert.deepEqual(inputMarkers(CALC, "s2", ["i6", "i13"]), [at(CALC, source) + source.length, at(CALC, "[^s2] [^s1]")]);
   assert.deepEqual(inputMarkers(CALC, "s2", ["i1"]), []);
+});
+
+test("planFix in a calc file counts only the inputs' source cells as markers: a [^s2] in an input's name isn't one", () => {
+  const all = inputMarkers(CALC, "s2", ["i6", "i7", "i11", "i12", "i13"]);
+  const plan = planFix({ text: CALC, label: "s2", markers: all, failing: all, moving: all.slice(0, 2), spot: { page: 85 }, date: "2026-12-21" });
+  assert.equal(plan.inPlace, true);
+  assert.deepEqual(plan.removed, [CALC_S2]);
 });
 
 test("planFix in a calc file swaps the moving inputs' source cells and adds the footnote", () => {

@@ -615,7 +615,7 @@ test("Use this spot over the connection: the preview, then the fix, which the re
   const preview = await connection.previewFix(target);
   assert.ok(preview.ok);
   assert.deepEqual([preview.value.file, preview.value.inPlace, preview.value.spot], [path, true, { page: 85 }]);
-  const fixed = await connection.fixCitation({ ...target, base: preview.value.base });
+  const fixed = await connection.fixCitation({ ...target, base: preview.value.base, fingerprint: preview.value.fingerprint });
   assert.ok(fixed.ok);
   assert.equal(fixed.value.path, path);
   await until(() => opened().state.value?.citations[0]?.markers?.[0]?.health?.state === "verified", "the recheck", 10_000);
