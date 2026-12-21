@@ -2,6 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import {
+  AddCitationRefused,
+  type AddCitationResult,
+  type CiteCandidates,
+  type CiteCandidatesPayload,
+  type CitePick,
   DataProvidersNotSetUp,
   DossierNotFound,
   type DossierView,
@@ -42,6 +47,7 @@ import { type Marker, markersIn } from "./citation-check.ts";
 import { type CitationHealthService, FLAGGED, healthOf, markerResult } from "./citation-health.ts";
 import { type CitationFixer, type FixPlanned, makeCitationFixer, type PlannedFix } from "./citation-fix-service.ts";
 import type { CitationViewer } from "./citation-view.ts";
+import { addDefinition, type CitePicker, labelFor, makeCitePicker, ownCalcsOf } from "./cite-picker.ts";
 import type { NoteNotices } from "./note-notices.ts";
 import { countPassages, type FileVersion } from "./file-versions.ts";
 import { fieldChange } from "./front-matter.ts";
@@ -108,6 +114,16 @@ export interface Workspace {
     input: PreviewFixPayload & { readonly base: ReadonlyArray<string>; readonly fingerprint: string },
     stamp: Stamp,
   ) => Effect.Effect<FixCitationResult, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused>;
+  /** The cite picker's candidates for a note, ranked by the figure before the cursor or the one a fix fails on. */
+  readonly citeCandidates: (input: CiteCandidatesPayload) => Effect.Effect<CiteCandidates, DossierNotFound | NoteNotFound | CitationNotFound>;
+  /**
+   * Adds a picked source's footnote to a note as the analyst's change, by the naming rules; an
+   * identical source already there is reused, and nothing is written.
+   */
+  readonly addCitation: (
+    input: { readonly dossierId: string; readonly path: string; readonly pick: CitePick },
+    stamp: Stamp,
+  ) => Effect.Effect<AddCitationResult, DossierNotFound | NoteNotFound | AddCitationRefused>;
   readonly editNote: (
     input: { readonly dossierId: string; readonly path: string; readonly base: ReadonlyArray<string>; readonly changes: ReadonlyArray<TextChange> },
     stamp: Stamp,
@@ -149,6 +165,8 @@ export interface WorkspaceOptions {
   readonly citations?: CitationViewer;
   /** Works out what fixing a flagged citation writes; without one, re-checks at a new spot can't read documents. */
   readonly fixer?: CitationFixer;
+  /** The cite picker's candidates and what a pick writes; without one, sources aren't checked for the figure. */
+  readonly picker?: CitePicker;
   /** Called after the analyst edits a note, to write it out. */
   readonly onNoteEdited?: (dossierId: string, path: string) => void;
   /** Writes a note deleted on disk back, as `author`'s change; false if there's nothing to restore. */
@@ -194,7 +212,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const priceTtlMs = options.priceTtlMs ?? 15 * 60 * 1000;
     const notSetUp = new DataProvidersNotSetUp({ configPath: options.gatewayConfigPath });
 
-    const fixer = options.fixer ?? makeCitationFixer({ store, reader: undefined, health: options.health, now });
+    const picker =
+      options.picker ?? makeCitePicker({ store, reader: undefined, health: options.health, researchFolder: options.researchFolder, analyst: "analyst", now });
+    const fixer = options.fixer ?? makeCitationFixer({ store, reader: undefined, health: options.health, now, picker });
     const prices = new Map<string, { readonly price: Price | null; readonly at: number }>();
     const fetching = new Set<string>();
 
@@ -662,14 +682,14 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     /**
      * The fix a preview shows, as the fix command echoes it: the same footnote,
      * the same lines out and in (the analyst markers' day aside), the same
-     * markers moving, to the same spot, reaching the same calcs and notes.
+     * markers moving, to the same spot or picked source, reaching the same calcs and notes.
      */
     const fingerprintOf = ({ preview: fix, footnote, moving }: PlannedFix) =>
       createHash("sha256")
         .update(
           JSON.stringify([
             fix.file, footnote, fix.removed, fix.added.filter((line) => !/^<!-- \/?analyst\b/.test(line)),
-            fix.moves ?? null, moving, fix.inPlace, fix.spot, fix.reach ?? null,
+            fix.moves ?? null, moving, fix.inPlace, fix.spot ?? null, fix.picked ?? null, fix.reach ?? null,
           ]),
         )
         .digest("hex")
@@ -793,6 +813,39 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           sittings.delete(`${dossierId}/${file}/${stamp.deviceId}`);
           options.onNoteEdited?.(dossierId, file);
           return { path: file, version: [...version] };
+        }),
+
+      citeCandidates: (input) =>
+        Effect.gen(function* () {
+          const { dossierId, path } = input;
+          if (store.dossier(dossierId) === undefined) return yield* new DossierNotFound({ dossierId });
+          if (!READABLE.test(path) || store.fileText(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
+          const found = yield* Effect.promise(() => picker.candidates(input));
+          if (found === undefined) return yield* new CitationNotFound({ dossierId, path, citationId: input.fixing?.citationId ?? "" });
+          return found;
+        }),
+
+      addCitation: ({ dossierId, path, pick }, stamp) =>
+        Effect.gen(function* () {
+          if (!store.dossier(dossierId)) return yield* new DossierNotFound({ dossierId });
+          if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
+          const refuse = (reason: AddCitationRefused["reason"]) => new AddCitationRefused({ dossierId, path, reason });
+          if (!path.startsWith("notes/")) return yield* refuse("notEditable");
+          const text = store.fileText(dossierId, path);
+          const heads = store.fileHeads(dossierId, path);
+          if (text === undefined || heads === undefined) return yield* refuse("removed");
+          const source = picker.source(dossierId, pick, path);
+          if (source === undefined) return yield* refuse("notRecorded");
+          // A retry finds its footnote in, identical, and reuses it.
+          const { label, reused } = labelFor(text, source, ownCalcsOf(store, dossierId, path));
+          if (reused) return { label, version: [...heads] };
+          const version = store.editFile(
+            dossierId, path, heads, [addDefinition(text, label, source.body)],
+            { _tag: "Analyst", device: stamp.deviceId },
+            { at: now(), sitting: sittingFor(`${dossierId}/${path}/${stamp.deviceId}`), ...(stamp.requestId ? { requestId: stamp.requestId } : {}) },
+          );
+          options.onNoteEdited?.(dossierId, path);
+          return { label, version: [...version] };
         }),
 
       editNote: ({ dossierId, path, base, changes }, stamp) =>
