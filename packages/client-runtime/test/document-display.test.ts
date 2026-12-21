@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation } from "@capinaut/contracts";
-import { documentBlocks, flaggedInOrder, highlightRuns, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
+import { analystMarks, documentBlocks, flaggedInOrder, highlightRuns, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
 
 const note = "notes/2026-12-08-debt.md";
 
@@ -201,4 +201,35 @@ test("a single-marker footnote opened by its mark reads its view again once its 
   const during = s1("s1#b", { state: "checking" });
   assert.deepEqual(openedHealth(marksInOrder(text, [before]), before, "s1#a"), checked);
   assert.deepEqual(openedHealth(marksInOrder(text, [during]), during, "s1#a"), { state: "checking" });
+});
+
+test("a mark the analyst fixed has the purple dot: its marker swapped, or its footnote changed in place", () => {
+  const fixed = [
+    "Loans were 33,784.[^s3] Floating 33,142.[^s2] Leases 1,000.[^s1]",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=107",
+    "[^s3]: provider=ceewire; doc=d1; page=85",
+    "[^s2]: provider=ceewire; doc=d1; page=12",
+    "    title=Annual report",
+    "",
+  ].join("\n");
+  const cites: Array<Citation> = ["s1", "s2", "s3"].map((id, i) => ({ id, number: i + 1, kind: "provider", fields: {}, text: "" }));
+  const agent = { _tag: "Agent", harness: "claude-code" } as const;
+  const analyst = { _tag: "Analyst", device: "laptop" } as const;
+  const range = (from: number, to: number, author: typeof agent | typeof analyst) => ({ from, to, author, at: "2026-12-21T10:00:00.000Z", version: "v" });
+  const s3 = fixed.indexOf("[^s3]");
+  const s2line = fixed.indexOf("[^s2]:");
+  const s1line = fixed.indexOf("[^s1]:");
+  const order = marksInOrder(fixed, cites);
+  const dotted = (ranges: ReadonlyArray<ReturnType<typeof range>>) => [...analystMarks(fixed, ranges, order)].map((at) => fixed.slice(at, at + 5));
+
+  // The swap [^s1] → [^s3] in the sentence: only the "3" is the analyst's.
+  assert.deepEqual(dotted([range(0, fixed.length, agent), range(s3 + 3, s3 + 4, analyst)]), ["[^s3]"]);
+  // s2's footnote changed in place, on its continuation line: its marker has the dot.
+  const title = fixed.indexOf("Annual");
+  assert.deepEqual(dotted([range(0, fixed.length, agent), range(title, title + 6, analyst)]), ["[^s2]"]);
+  // The agent's own marks and footnotes have none.
+  assert.deepEqual(dotted([range(0, fixed.length, agent)]), []);
+  // A whole new footnote line the analyst wrote dots every mark citing it.
+  assert.deepEqual(dotted([range(s1line, s1line + 40, analyst)]), ["[^s1]"]);
 });

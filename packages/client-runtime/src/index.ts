@@ -15,11 +15,13 @@ export { checkSession, memorySessionStore, signIn, tokenFromHash, type SessionSt
 export { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } from "./subscription-state.ts";
 export { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "./answer-draft.ts";
 export {
-  fixOffer, foundDivider, healthHeading, healthLabel, healthLine, healthText, marginMark, nextReviewStatus, noSpotReason, passageLabel, reachText,
-  reviewLine, sourceLabel,
-  type FixOffer, type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
+  fixDiffLines, fixOffer, fixProblem, fixSummary, foundDivider, healthHeading, healthLabel, healthLine, healthText, marginMark, nextReviewStatus,
+  noSpotReason, passageLabel, reachText, reviewLine, sourceLabel,
+  type FixDiffLine, type FixOffer, type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
 } from "./note-display.ts";
+export { fixFlow, idleFix, type FixEvent, type FixState, type FixTransition } from "./fix-flow.ts";
 export {
+  analystMarks,
   documentBlocks,
   flaggedInOrder,
   highlightRuns,
