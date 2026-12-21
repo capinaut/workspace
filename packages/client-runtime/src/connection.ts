@@ -108,6 +108,8 @@ export interface HostConnection {
     input: PreviewFixPayload & {
       /** `CitationFixPreview.base`: the version of the file the preview showed. */
       readonly base: NoteVersion;
+      /** `CitationFixPreview.fingerprint`: the fix it showed. */
+      readonly fingerprint: string;
     },
   ) => Promise<Result<FixCitationResult, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
   readonly createDossier: (input: {
@@ -391,13 +393,14 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       ),
     previewFix: ({ dossierId, path, citationId, marker, how }) =>
       read((client) => client["citation.previewFix"]({ dossierId, path, citationId, how, ...(marker !== undefined ? { marker } : {}) })),
-    fixCitation: ({ dossierId, path, citationId, marker, how, base }) =>
+    fixCitation: ({ dossierId, path, citationId, marker, how, base, fingerprint }) =>
       command((client, payload) => client["citation.fix"](payload), {
         dossierId,
         path,
         citationId,
         how,
         base: [...base],
+        fingerprint,
         ...(marker !== undefined ? { marker } : {}),
       }),
     createDossier: (input) =>

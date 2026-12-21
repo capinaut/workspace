@@ -29,9 +29,11 @@ export interface CitationFixerOptions {
 
 /** What a fix writes, with the changes to make. */
 export interface PlannedFix {
-  readonly preview: Omit<CitationFixPreview, "base">;
+  readonly preview: Omit<CitationFixPreview, "base" | "fingerprint">;
   /** At the file's text it was planned on. */
   readonly changes: ReadonlyArray<TextChange>;
+  /** The file's version it was planned on: read before any live read, so an edit while they run comes after it. */
+  readonly heads: ReadonlyArray<string>;
 }
 
 /** Why there's no fix: a refusal, or no such footnote in the note. */
@@ -45,9 +47,9 @@ export type FixPlanned = { readonly ok: true; readonly fix: PlannedFix } | FixRe
 export interface CitationFixer {
   /**
    * What Use this spot writes for a footnote of a note (its opened marker, by
-   * key), in the file it changes as that file is at `heads` (now, without).
+   * key), in the file it changes as that file is when it's called.
    */
-  readonly plan: (target: PreviewFixPayload, heads?: ReadonlyArray<string>) => Promise<FixPlanned>;
+  readonly plan: (target: PreviewFixPayload) => Promise<FixPlanned>;
 }
 
 const flagged = (r: CheckResult | undefined) => r !== undefined && FLAGGED.has(r.state) && r.mismatch === undefined;
@@ -86,13 +88,15 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     return { ok: true as const, kind: "note" as const, file: target.path, label: target.citationId, spot, marker, footnote };
   };
 
-  const plan: CitationFixer["plan"] = async (target, heads) => {
+  const plan: CitationFixer["plan"] = async (target) => {
     const subject = subjectOf(target);
     if (!subject.ok) return subject;
     const { dossierId } = target;
     const { file, label, spot } = subject;
-    const text = heads === undefined ? store.fileText(dossierId, file) : store.fileTextAt(dossierId, file, heads);
-    if (text === undefined) return refused(heads === undefined ? "removed" : "unknownVersion");
+    // The version planned on, read with its text before the first live read.
+    const heads = store.fileHeads(dossierId, file);
+    const text = store.fileText(dossierId, file);
+    if (text === undefined || heads === undefined) return refused("removed");
     const block = sourceBlocks(text).find((b) => b.label === label);
     const before = footnotes(text).get(label);
     if (block === undefined || before === undefined) return refused("stale");
@@ -104,6 +108,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     // spot shows move. When none still verifies, the footnote itself changes (planFix).
     let failing: Array<number>;
     let moving: Array<number>;
+    let markers: Array<number> | undefined;
     let failingInputs: Array<string> | undefined;
     let movingInputs: Array<string> | undefined;
     if (subject.kind === "note") {
@@ -131,11 +136,13 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
       failingInputs = rows.filter((_, i) => checked[i]!.fails).map(([id]) => id);
       movingInputs = rows.filter((_, i) => checked[i]!.moves).map(([id]) => id);
       if (movingInputs.length === 0) return refused("noSpot");
+      // Its markers are the inputs' source cells: a [^label] in a name or the file's prose isn't one.
+      markers = inputMarkers(text, label, rows.map(([id]) => id));
       failing = inputMarkers(text, label, failingInputs);
       moving = inputMarkers(text, label, movingInputs);
     }
 
-    const planned = planFix({ text, label, failing, moving, spot, date: now().toISOString().slice(0, 10) });
+    const planned = planFix({ text, label, ...(markers ? { markers } : {}), failing, moving, spot, date: now().toISOString().slice(0, 10) });
     // Already at the spot: the recheck hasn't caught up with an applied fix.
     if (planned.inPlace && applyChanges(text, planned.changes) === text) return refused("notFlagged");
     // The inputs whose source changes: every failing one when the footnote changes itself.
@@ -159,6 +166,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
       ok: true,
       fix: {
         changes: planned.changes,
+        heads: [...heads],
         preview: {
           file,
           removed: [...planned.removed],

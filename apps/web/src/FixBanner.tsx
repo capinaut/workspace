@@ -34,7 +34,7 @@ export interface CitationFixContext {
   readonly target: ViewerTarget;
   /** The opened citation's health, as the banner shows it. */
   readonly health: CitationHealth | undefined;
-  /** Opens the next flagged citation in the note (Review flagged's next). */
+  /** Opens the next flagged citation in the note (Review flagged's next); undefined when no other is flagged. */
   readonly onNextFlagged: (() => void) | undefined;
   readonly onOpen: (target: ViewerTarget) => void;
   /** After a fix: what the viewer read before is stale. */
@@ -46,8 +46,14 @@ export interface CitationFix {
   readonly offer: FixOffer;
   /** A calc file's reach, read before ⏎ so it shows first. */
   readonly reach: { readonly file: string; readonly reach: FixReach } | undefined;
+  /** Another flagged citation for ⏎ to go to once the fix is applied. */
+  readonly nextFlagged: boolean;
   readonly send: (event: FixEvent) => void;
 }
+
+/** A focused button or link other than the banner's ⏎ one (`data-primary`): ⏎ is its own. */
+const otherControl = (target: EventTarget | null) =>
+  target instanceof HTMLElement && target.matches("button:not([data-primary]), a[href]");
 
 const keyOf = (target: ViewerTarget) => [target.path, target.citationId, target.marker ?? ""].join("\u0000");
 
@@ -80,7 +86,7 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
       // A result for a citation no longer opened is dropped.
       if (forKey !== keyOf(context.target)) return false;
       const now = held.key === forKey ? held.state : idleFix;
-      const next = fixFlow(now, event, offer);
+      const next = fixFlow(now, event, offer, context.onNextFlagged !== undefined);
       const kept = { key: forKey, state: next.state };
       latest.current = { ...latest.current, held: kept };
       setHeld(kept);
@@ -94,15 +100,15 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
         );
       } else if (next.run === "apply" && next.state.step === "applying") {
         const preview = next.state.preview;
-        connection.fixCitation({ ...subject, base: preview.base }).then(
+        connection.fixCitation({ ...subject, base: preview.base, fingerprint: preview.fingerprint }).then(
           (result) => {
             if (!result.ok) return failed(result.error);
             context.onFixed();
-            send({ _tag: "Applied" }, forKey);
+            send({ _tag: "Applied", checkedAt: latest.current.context.health?.checkedAt }, forKey);
             // Markers that moved now cite the new footnote: open it, still saying it's fixed.
             if (preview.moves !== undefined && !preview.inPlace && preview.file === notePath) {
               const moved = { path: notePath, citationId: preview.moves.to };
-              const done = { key: keyOf(moved), state: { step: "done", preview } as const };
+              const done = { key: keyOf(moved), state: { step: "done", preview, checkedAt: undefined } as const };
               latest.current = { ...latest.current, held: done };
               setHeld(done);
               context.onOpen(moved);
@@ -123,7 +129,7 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || typing(event.target)) return;
       if (event.key !== "Enter" && event.key !== "Escape") return;
-      if (send({ _tag: event.key === "Enter" ? "Enter" : "Escape" })) {
+      if (send(event.key === "Enter" ? { _tag: "Enter", onOtherControl: otherControl(event.target) } : { _tag: "Escape" })) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -131,6 +137,13 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [shown, send]);
+
+  // Checked again after the fix: still flagged, the banner says what's wrong again.
+  const checkedAt = health?.checkedAt;
+  const stillFlagged = health?.state === "toCheck" || health?.state === "broken";
+  useEffect(() => {
+    if (checkedAt !== undefined) send({ _tag: "Checked", checkedAt, flagged: stillFlagged }, key);
+  }, [send, key, checkedAt, stillFlagged]);
 
   // A calc mark's fix changes its calc file: its reach shows before ⏎.
   const [reach, setReach] = useState<{ key: string; file: string; reach: FixReach } | undefined>(undefined);
@@ -160,7 +173,7 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
       : reach !== undefined && reach.key === stamp
         ? { file: reach.file, reach: reach.reach }
         : undefined;
-  return { state, offer, reach: shownReach, send: (event) => void send(event) };
+  return { state, offer, reach: shownReach, nextFlagged: context.onNextFlagged !== undefined, send: (event) => void send(event) };
 };
 
 /** The viewer's flagged banner, grown into the fix. */
@@ -202,7 +215,7 @@ export function Banner({ health, fix }: { health: CitationHealth | undefined; fi
             This is the change. Press <Kbd>⏎</Kbd> again to apply it, <Kbd>Esc</Kbd> to cancel.
           </p>
           <p className="mt-0.5 text-muted">{fixSummary(showing)}</p>
-          <Diff preview={showing} />
+          {(showing.removed.length > 0 || showing.added.length > 0) && <Diff preview={showing} />}
           <div className="mt-2 flex gap-2">
             <button type="button" className="viewer-button" data-primary disabled={state.step === "applying"} onClick={() => fix.send({ _tag: "Enter" })}>
               {state.step === "applying" ? "Applying…" : "Apply"} <Kbd>⏎</Kbd>
@@ -217,9 +230,11 @@ export function Banner({ health, fix }: { health: CitationHealth | undefined; fi
       {done && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <span className="text-muted">{fixDone(state.preview).detail}</span>
-          <button type="button" className="viewer-button" onClick={() => fix.send({ _tag: "Enter" })}>
-            Next flagged <Kbd>⏎</Kbd>
-          </button>
+          {fix.nextFlagged && (
+            <button type="button" className="viewer-button" onClick={() => fix.send({ _tag: "Enter" })}>
+              Next flagged <Kbd>⏎</Kbd>
+            </button>
+          )}
         </div>
       )}
     </div>

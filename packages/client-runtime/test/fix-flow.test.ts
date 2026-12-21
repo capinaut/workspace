@@ -10,10 +10,11 @@ const preview: CitationFixPreview = {
   added: ["<!-- analyst 2026-12-21 -->", "[^s2]: provider=ceewire; doc=d1; page=85", "<!-- /analyst -->"],
   inPlace: true,
   spot: { page: 85 },
+  fingerprint: "f1",
 };
 
 const run = (state: FixState, ...events: Parameters<typeof fixFlow>[1][]) =>
-  events.reduce<{ state: FixState; run?: string; handled: boolean }>((last, event) => fixFlow(last.state, event, "useSpot"), { state, handled: false });
+  events.reduce<{ state: FixState; run?: string; handled: boolean }>((last, event) => fixFlow(last.state, event, "useSpot", true), { state, handled: false });
 
 test("⏎ previews the change, ⏎ again applies it, and after it's applied ⏎ goes to the next flagged citation", () => {
   const asked = fixFlow(idleFix, { _tag: "Enter" }, "useSpot");
@@ -22,16 +23,16 @@ test("⏎ previews the change, ⏎ again applies it, and after it's applied ⏎ 
   assert.deepEqual(shown.state, { step: "confirm", preview });
   const applying = fixFlow(shown.state, { _tag: "Enter" }, "useSpot");
   assert.deepEqual(applying, { state: { step: "applying", preview }, run: "apply", handled: true });
-  const done = fixFlow(applying.state, { _tag: "Applied" }, "useSpot");
-  assert.deepEqual(done.state, { step: "done", preview });
-  assert.deepEqual(fixFlow(done.state, { _tag: "Enter" }, "useSpot"), { state: done.state, run: "next", handled: true });
+  const done = fixFlow(applying.state, { _tag: "Applied", checkedAt: "2026-12-21T10:00:00Z" }, "useSpot");
+  assert.deepEqual(done.state, { step: "done", preview, checkedAt: "2026-12-21T10:00:00Z" });
+  assert.deepEqual(fixFlow(done.state, { _tag: "Enter" }, "useSpot", true), { state: done.state, run: "next", handled: true });
 });
 
 test("Esc cancels the shown change, and only then: otherwise it's left to close the viewer", () => {
   const shown = run(idleFix, { _tag: "Enter" }, { _tag: "Previewed", preview });
   assert.deepEqual(fixFlow(shown.state, { _tag: "Escape" }, "useSpot"), { state: idleFix, handled: true });
   assert.equal(fixFlow(idleFix, { _tag: "Escape" }, "useSpot").handled, false);
-  const done = run(shown.state, { _tag: "Enter" }, { _tag: "Applied" });
+  const done = run(shown.state, { _tag: "Enter" }, { _tag: "Applied", checkedAt: undefined });
   assert.equal(fixFlow(done.state, { _tag: "Escape" }, "useSpot").handled, false);
 });
 
@@ -49,4 +50,34 @@ test("a refused preview or fix goes back to the start with the problem; ⏎ trie
   assert.equal(fixFlow(failed.state, { _tag: "Enter" }, "useSpot").run, "preview");
   // A result that comes after Esc cancelled is dropped.
   assert.deepEqual(fixFlow(idleFix, { _tag: "Previewed", preview }, "useSpot").state, idleFix);
+});
+
+test("Esc while the fix is being applied is the banner's: it doesn't close the viewer, and the fix still lands", () => {
+  const applying = run(idleFix, { _tag: "Enter" }, { _tag: "Previewed", preview }, { _tag: "Enter" });
+  assert.deepEqual(fixFlow(applying.state, { _tag: "Escape" }, "useSpot"), { state: applying.state, handled: true });
+});
+
+test("on the last flagged citation, ⏎ after a fix goes nowhere: there's no next", () => {
+  const done = run(idleFix, { _tag: "Enter" }, { _tag: "Previewed", preview }, { _tag: "Enter" }, { _tag: "Applied", checkedAt: undefined });
+  assert.deepEqual(fixFlow(done.state, { _tag: "Enter" }, "useSpot", false), { state: done.state, handled: false });
+});
+
+test("checked again after the fix and still flagged, the banner says what's wrong again; verified, it stays fixed", () => {
+  const done = run(idleFix, { _tag: "Enter" }, { _tag: "Previewed", preview }, { _tag: "Enter" }, { _tag: "Applied", checkedAt: "2026-12-21T10:00:00Z" });
+  // The result from before the fix, seen again: still the fix's.
+  assert.deepEqual(fixFlow(done.state, { _tag: "Checked", checkedAt: "2026-12-21T10:00:00Z", flagged: true }, "useSpot").state, done.state);
+  assert.deepEqual(fixFlow(done.state, { _tag: "Checked", checkedAt: "2026-12-21T10:05:00Z", flagged: false }, "useSpot").state, done.state);
+  assert.deepEqual(fixFlow(done.state, { _tag: "Checked", checkedAt: "2026-12-21T10:05:00Z", flagged: true }, "useSpot"), { state: idleFix, handled: false });
+  // A footnote new with the fix had no result: its first is the recheck.
+  const moved = run(idleFix, { _tag: "Enter" }, { _tag: "Previewed", preview }, { _tag: "Enter" }, { _tag: "Applied", checkedAt: undefined });
+  assert.deepEqual(fixFlow(moved.state, { _tag: "Checked", checkedAt: "2026-12-21T10:05:00Z", flagged: true }, "useSpot").state, idleFix);
+  // Before a fix, a recheck changes nothing in the flow.
+  assert.deepEqual(fixFlow(idleFix, { _tag: "Checked", checkedAt: "2026-12-21T10:05:00Z", flagged: true }, "useSpot"), { state: idleFix, handled: false });
+});
+
+test("⏎ on a focused button other than the banner's own is that button's", () => {
+  for (const state of [idleFix, run(idleFix, { _tag: "Enter" }, { _tag: "Previewed", preview }).state])
+    assert.deepEqual(fixFlow(state, { _tag: "Enter", onOtherControl: true }, "useSpot", true), { state, handled: false });
+  const done = run(idleFix, { _tag: "Enter" }, { _tag: "Previewed", preview }, { _tag: "Enter" }, { _tag: "Applied", checkedAt: undefined });
+  assert.deepEqual(fixFlow(done.state, { _tag: "Enter", onOtherControl: true }, "useSpot", true), { state: done.state, handled: false });
 });

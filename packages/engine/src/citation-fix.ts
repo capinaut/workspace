@@ -205,6 +205,12 @@ export const planFix = (input: {
   readonly text: string;
   readonly label: string;
   /**
+   * Where every marker of the footnote starts, when not every `[^label]` in
+   * the file is one: a calc file's are its input rows' source cells
+   * (`inputMarkers`). Default: each `[^label]` outside definitions and code.
+   */
+  readonly markers?: ReadonlyArray<number>;
+  /**
    * Where each marker `[^label]` that fails where the footnote points starts:
    * a note's marker `at`, or in a calc file an input row's source cell. A marker
    * not named may still verify there.
@@ -221,7 +227,7 @@ export const planFix = (input: {
   const block = blocks.find((b) => b.label === label);
   if (!block) throw new Error(`No footnote [^${label}] in the file`);
   const mark = `[^${label}]`;
-  const markers = markersOf(text, mark, blocks);
+  const markers = input.markers ?? markersOf(text, mark, blocks);
   for (const at of input.failing) if (!markers.includes(at)) throw new Error(`No marker ${mark} at ${at}`);
   for (const at of input.moving) if (!input.failing.includes(at)) throw new Error(`The marker ${mark} at ${at} doesn't fail where it points`);
   if (input.moving.length === 0 && markers.length > 0) throw new Error(`No marker ${mark} moves`);
@@ -233,7 +239,8 @@ export const planFix = (input: {
 
   const fixed = sourceBlocks(after)[0]!.fields;
   const same = blocks.find((b) => b.label !== label && sameFields(b.fields, fixed));
-  const newLabel = same?.label ?? nextLabel(text, label.replace(/\d+[a-z]?$/, ""));
+  // A provider source: the next `s` label (#54 rule 13), whatever the old one is called.
+  const newLabel = same?.label ?? nextLabel(text, "s");
   const swaps = [...new Set(input.moving)].map((at) => ({ from: at, to: at + mark.length, insert: `[^${newLabel}]` }));
   if (same) return { changes: swaps.sort((a, b) => a.from - b.from), removed: [], added: [], inPlace: false, newLabel };
   const line = `[^${newLabel}]:${after.slice(mark.length + 1)}`;

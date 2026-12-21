@@ -11,13 +11,21 @@ export type FixState =
   | { readonly step: "previewing" }
   | { readonly step: "confirm"; readonly preview: CitationFixPreview }
   | { readonly step: "applying"; readonly preview: CitationFixPreview }
-  | { readonly step: "done"; readonly preview: CitationFixPreview };
+  | {
+      readonly step: "done";
+      readonly preview: CitationFixPreview;
+      /** When the citation's health shown at the fix was checked; none for a footnote the fix put in. */
+      readonly checkedAt: string | undefined;
+    };
 
 export type FixEvent =
-  | { readonly _tag: "Enter" }
+  /** `onOtherControl`: focus is on a button or link other than the banner's ⏎ one, whose key it is. */
+  | { readonly _tag: "Enter"; readonly onOtherControl?: boolean }
   | { readonly _tag: "Escape" }
   | { readonly _tag: "Previewed"; readonly preview: CitationFixPreview }
-  | { readonly _tag: "Applied" }
+  | { readonly _tag: "Applied"; readonly checkedAt: string | undefined }
+  /** The opened citation's health, as it is now. */
+  | { readonly _tag: "Checked"; readonly checkedAt: string | undefined; readonly flagged: boolean }
   | { readonly _tag: "Failed"; readonly problem: string };
 
 export interface FixTransition {
@@ -30,27 +38,40 @@ export interface FixTransition {
 
 export const idleFix: FixState = { step: "idle" };
 
-export const fixFlow = (state: FixState, event: FixEvent, offer: FixOffer): FixTransition => {
+/**
+ * The banner's next step. `nextFlagged`: there's another flagged citation in
+ * the note for ⏎ to go to once the fix is applied.
+ */
+export const fixFlow = (state: FixState, event: FixEvent, offer: FixOffer, nextFlagged = false): FixTransition => {
   const stay = (handled: boolean): FixTransition => ({ state, handled });
   switch (event._tag) {
     case "Enter":
+      // While the Host works, ⏎ is still the banner's; otherwise a focused Cancel or reach line takes it.
+      if (event.onOtherControl === true && state.step !== "previewing" && state.step !== "applying") return stay(false);
       switch (state.step) {
         case "idle":
           return offer === "useSpot" ? { state: { step: "previewing" }, run: "preview", handled: true } : stay(false);
         case "confirm":
           return { state: { step: "applying", preview: state.preview }, run: "apply", handled: true };
         case "done":
-          return { state, run: "next", handled: true };
+          return nextFlagged ? { state, run: "next", handled: true } : stay(false);
         default:
           return stay(true);
       }
     case "Escape":
-      return state.step === "confirm" || state.step === "previewing" ? { state: idleFix, handled: true } : stay(false);
+      if (state.step === "confirm" || state.step === "previewing") return { state: idleFix, handled: true };
+      // The fix is on its way: Esc can't take it back, nor close the viewer under it.
+      return stay(state.step === "applying");
     // A result that comes after Esc cancelled (or for a step it isn't waiting on) is dropped.
     case "Previewed":
       return state.step === "previewing" ? { state: { step: "confirm", preview: event.preview }, handled: false } : stay(false);
     case "Applied":
-      return state.step === "applying" ? { state: { step: "done", preview: state.preview }, handled: false } : stay(false);
+      return state.step === "applying" ? { state: { step: "done", preview: state.preview, checkedAt: event.checkedAt }, handled: false } : stay(false);
+    // Checked again since the fix and still flagged: the banner says what's wrong again.
+    case "Checked":
+      return state.step === "done" && event.flagged && event.checkedAt !== undefined && event.checkedAt !== state.checkedAt
+        ? { state: idleFix, handled: false }
+        : stay(false);
     case "Failed":
       return state.step === "previewing" || state.step === "applying" ? { state: { step: "idle", problem: event.problem }, handled: false } : stay(false);
   }

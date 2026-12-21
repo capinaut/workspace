@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import {
@@ -100,9 +100,12 @@ export interface Workspace {
   readonly previewFix: (
     input: PreviewFixPayload,
   ) => Effect.Effect<CitationFixPreview, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused>;
-  /** Fixes a flagged citation as the preview at `base` showed it, as the analyst's change: a version of its own. */
+  /**
+   * Fixes a flagged citation as the preview at `base` showed it (`fingerprint`), as the analyst's
+   * change to the file as it is: a version of its own.
+   */
   readonly fixCitation: (
-    input: PreviewFixPayload & { readonly base: ReadonlyArray<string> },
+    input: PreviewFixPayload & { readonly base: ReadonlyArray<string>; readonly fingerprint: string },
     stamp: Stamp,
   ) => Effect.Effect<FixCitationResult, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused>;
   readonly editNote: (
@@ -646,9 +649,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         if (store.fileText(dossierId, path) === undefined) return yield* new CitationFixRefused({ dossierId, path, citationId, reason: "removed" });
       });
 
-    const planned = (target: PreviewFixPayload, heads?: ReadonlyArray<string>) =>
+    const planned = (target: PreviewFixPayload) =>
       Effect.gen(function* () {
-        const result: FixPlanned = yield* Effect.promise(() => fixer.plan(target, heads));
+        const result: FixPlanned = yield* Effect.promise(() => fixer.plan(target));
         if (result.ok) return result.fix;
         const { dossierId, path, citationId } = target;
         return yield* result.reason === "citationNotFound"
@@ -656,10 +659,15 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           : new CitationFixRefused({ dossierId, path, citationId, reason: result.reason });
       });
 
-    /** The same fix: the same lines out and in, the same markers moving, to the same spot. */
-    const sameFix = (a: Omit<CitationFixPreview, "base">, b: Omit<CitationFixPreview, "base">) =>
-      JSON.stringify([a.file, a.removed, a.added, a.moves, a.inPlace, a.spot]) ===
-      JSON.stringify([b.file, b.removed, b.added, b.moves, b.inPlace, b.spot]);
+    /**
+     * The fix a preview shows, as the fix command echoes it: the same lines out
+     * and in (the analyst markers' day aside), the same markers moving, to the same spot.
+     */
+    const fingerprintOf = (fix: Omit<CitationFixPreview, "base" | "fingerprint">) =>
+      createHash("sha256")
+        .update(JSON.stringify([fix.file, fix.removed, fix.added.filter((line) => !/^<!-- \/?analyst\b/.test(line)), fix.moves ?? null, fix.inPlace, fix.spot]))
+        .digest("hex")
+        .slice(0, 32);
 
     const hubFor = (record: DossierRecord) => {
       let hub = dossierHubs.get(record.id);
@@ -743,11 +751,14 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       previewFix: (target) =>
         Effect.gen(function* () {
           yield* fixable(target);
-          const { preview } = yield* planned(target);
-          return { ...preview, base: [...store.fileHeads(target.dossierId, preview.file)!] };
+          // Planned at the version read before the live reads: `base` is the text it shows.
+          const { preview, heads } = yield* planned(target);
+          if (store.fileText(target.dossierId, preview.file) === undefined)
+            return yield* new CitationFixRefused({ dossierId: target.dossierId, path: target.path, citationId: target.citationId, reason: "removed" });
+          return { ...preview, base: [...heads], fingerprint: fingerprintOf(preview) };
         }),
 
-      fixCitation: ({ base, ...target }, stamp) =>
+      fixCitation: ({ base, fingerprint, ...target }, stamp) =>
         Effect.gen(function* () {
           const { dossierId, path } = target;
           yield* fixable(target);
@@ -760,17 +771,13 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           // A retry of a fix already made.
           const made = stamp.requestId ? store.madeFor(dossierId, file, base, stamp.requestId) : undefined;
           if (made !== undefined) return { path: file, version: [...made] };
+          // Planned now: an edit elsewhere since the preview still lets it apply, a different fix is stale.
           const current = yield* planned(target);
-          if (current.preview.file !== file) return yield* refuse("stale");
-          const heads = store.fileHeads(dossierId, file)!;
-          let changes = current.changes;
-          if (heads.join() !== base.join()) {
-            // Changed since the preview: applied at `base`, merging, if the fix there is the one shown.
-            const atBase = yield* planned(target, base);
-            if (!sameFix(atBase.preview, current.preview)) return yield* refuse("stale");
-            changes = atBase.changes;
-          }
-          const version = store.editFile(dossierId, file, base, changes, { _tag: "Analyst", device: stamp.deviceId }, {
+          if (current.preview.file !== file || fingerprintOf(current.preview) !== fingerprint) return yield* refuse("stale");
+          // Nothing changed the file while it read (an edit, another tab's fix): applied to the text it was planned on.
+          if (store.fileText(dossierId, file) === undefined) return yield* refuse("removed");
+          if (store.fileHeads(dossierId, file)?.join() !== current.heads.join()) return yield* refuse("stale");
+          const version = store.editFile(dossierId, file, current.heads, current.changes, { _tag: "Analyst", device: stamp.deviceId }, {
             at: now(),
             // A fix is a version of its own: a sitting of its own, and edits after it start another.
             sitting: randomUUID().slice(0, 8),

@@ -240,16 +240,18 @@ const spotLabel = (spot: FoundSpot) =>
     : `characters ${(spot.charStart ?? 0).toLocaleString("en-US")}–${(spot.charEnd ?? 0).toLocaleString("en-US")}`;
 
 /** What a fix does, over its change: where it re-anchors, and which marks (a calc file's inputs) move. */
-export const fixSummary = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot">): string => {
+export const fixSummary = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot" | "added">): string => {
   const what = preview.file.startsWith("calcs/") ? "input" : "mark";
   const where = `Re-anchors the source to ${spotLabel(preview.spot)}.`;
   if (preview.moves === undefined || preview.inPlace) return `${where} None of its ${what}s still verify where it points, so the footnote itself changes.`;
   const { from, to, count } = preview.moves;
-  return `${where} ${plural(count, what)} ${count === 1 ? "moves" : "move"} from [^${from}] to the new [^${to}]; the others stay on [^${from}].`;
+  // No line put in: they move to an identical source already in the file.
+  const onto = preview.added.length > 0 ? `the new [^${to}]` : `[^${to}], the same source already in the ${preview.file.startsWith("calcs/") ? "calc file" : "note"}`;
+  return `${where} ${plural(count, what)} ${count === 1 ? "moves" : "move"} from [^${from}] to ${onto}; the others stay on [^${from}].`;
 };
 
 /** The banner once a fix is applied, in the analyst's purple: what it did, while it's checked again. */
-export const fixDone = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot">): { readonly heading: string; readonly detail: string } => ({
+export const fixDone = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot" | "added">): { readonly heading: string; readonly detail: string } => ({
   heading: "● Fixed as your change.",
   detail: `${fixSummary(preview)} The check runs again.`,
 });

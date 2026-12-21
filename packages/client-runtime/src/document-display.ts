@@ -211,6 +211,10 @@ export const analystMarks = (
 export const flaggedInOrder = (marks: ReadonlyArray<MarkInText>): Array<MarkInText> =>
   marks.filter((m) => m.health?.state === "toCheck" || m.health?.state === "broken");
 
+/** Review flagged's next: the first flagged marker after the opened one, wrapping; never the opened one itself. */
+export const nextFlagged = (flagged: ReadonlyArray<MarkInText>, opened: MarkInText | undefined): MarkInText | undefined =>
+  opened === undefined ? flagged[0] : (flagged.find((m) => m.at > opened.at) ?? flagged.find((m) => m.at !== opened.at));
+
 export type DocumentBlock =
   | { readonly kind: "line"; readonly text: string }
   | { readonly kind: "heading"; readonly text: string }

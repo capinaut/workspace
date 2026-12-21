@@ -76,11 +76,17 @@ export const CitationFixPreview = Schema.Struct({
   spot: FoundSpot,
   /** For a fix in a calc file. */
   reach: Schema.optional(FixReach),
+  /** The fix shown (its lines, moves and spot), as the fix command echoes it: one that would write anything else is `stale`. */
+  fingerprint: Schema.String,
 });
 export type CitationFixPreview = typeof CitationFixPreview.Type;
 
-/** Applies the fix the preview showed, to `file` at `base` (`CitationFixPreview.base`), as the analyst's change. */
-export const FixCitationPayload = commandPayload({ ...fixTarget, base: NoteVersion });
+/**
+ * Applies the fix the preview showed (`CitationFixPreview.base` and
+ * `.fingerprint`) as the analyst's change, to `file` as it is now: an edit
+ * elsewhere since still lets it apply, a different fix doesn't.
+ */
+export const FixCitationPayload = commandPayload({ ...fixTarget, base: NoteVersion, fingerprint: Schema.String });
 export type FixCitationPayload = typeof FixCitationPayload.Type;
 
 /** The file the fix changed (the note, or a calc file) and its new version. */
@@ -91,7 +97,7 @@ export type FixCitationResult = typeof FixCitationResult.Type;
  * - `noSpot`: the check found no spot to use;
  * - `mismatch`: it doesn't match its calc, which only the analyst's own edit corrects;
  * - `notFlagged`: the citation isn't flagged (any more);
- * - `stale`: the citation changed since `base`: preview it again;
+ * - `stale`: the citation, or what fixing it writes, changed since the preview: preview it again;
  * - `unknownVersion`: the file never had `base`;
  * - `removed`: the file was deleted on disk.
  */
