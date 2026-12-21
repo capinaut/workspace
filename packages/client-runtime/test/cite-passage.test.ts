@@ -205,6 +205,11 @@ test("from no mark, a note ending with a table row gets the marker inside the ro
   assert.equal(markerPlace(text, undefined), text.indexOf("617,636") + "617,636".length);
 });
 
+test("in a table's header row, the marker goes inside its last cell, the delimiter row below it", () => {
+  const text = "| Metric | Value |[^s1]\n|---|---|\n| Deposits | 617,636 |\n";
+  assert.equal(markerPlace(text, text.indexOf("[^s1]")), "| Metric | Value".length);
+});
+
 test("in a row without a closing pipe, a mark starting the last cell keeps the marker in that cell", () => {
   const text = "| Item | Value |\n|---|---|\n| Deposits | [^s1]\n";
   assert.equal(markerPlace(text, text.indexOf("[^s1]")), text.indexOf("[^s1]") + "[^s1]".length);

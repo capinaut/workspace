@@ -34,9 +34,14 @@ const unpaged: Record<string, string> = {
   d4: "Съобщение за медиите.\n\nДружеството обяви дивидент от 0,42 лв. на акция.\n\nКрай.",
   // The same words twice: the analyst selects the second.
   d6: "Дивидентът е 0,42 лв. на акция за 2024.\n\nЗа 2025 дивидентът е 0,42 лв. на акция отново.",
+  // The provider's own page heading inside the text, and no page marks.
+  d9: "Първо: дивидент 0,42 лв.\n\n## Page 2\n\nВторо: дивидент 0,42 лв.",
 };
 /** Chunks of the unpaged documents, by `chunk_id`: the second sentence of d6, and a stretch it holds twice. */
-const chunks: Record<string, Record<string, string>> = { d6: { c2: "За 2025 дивидентът е 0,42 лв. на акция отново.", twice: "0,42 лв. на акция" } };
+const chunks: Record<string, Record<string, string>> = {
+  d6: { c2: "За 2025 дивидентът е 0,42 лв. на акция отново.", twice: "0,42 лв. на акция" },
+  d9: { p2: "## Page 2\n\nВторо: дивидент 0,42 лв." },
+};
 /** A document whose provider doesn't mark its pages. */
 const unmarked: Record<string, Record<number, string>> = { d8: { 9: "Дивидент 0,42 лв.", 10: "Изплаща се през май." } };
 /** Documents whose provider says nothing of how the text was produced. */
@@ -47,6 +52,7 @@ const reader: DocumentReader = {
     reads.push({ doc, locator });
     if (doc === "gone") return { ok: false, reason: "unreachable", message: "timed out" };
     const chunk = locator?.["chunk_id"];
+    if (chunk === "down") return { ok: false, reason: "unreachable", message: "timed out" };
     if (chunk !== undefined) return { ok: true, text: chunks[doc]?.[chunk]! };
     if (unmarked[doc] !== undefined) {
       const from = Number(locator?.["page"]);
@@ -286,6 +292,23 @@ test("a passage of a chunk is cited where the analyst selected it, the chunk fou
   assert.match(line("s2")!, new RegExp(`char_start=${second}; char_end=${second + quote.length};`));
   // A chunk whose text is in the document twice: which one was shown, and so which quote, is a guess.
   assert.equal(refusal(await cite({ citationId: "s1", quote: "лв. на акция", shownAt: { chunk_id: "twice" }, occurrence: 0 })), "repeated");
+});
+
+test("a chunk holding the provider's own page heading is found in the document, and a chunk that can't be read is unreachable, not a guess", async () => {
+  const { cite, line } = await setUp(
+    [
+      "Dividend 0.42.[^s1]",
+      "",
+      '[^s1]: provider=ceewire; doc=d9; title="Press release"; chunk_id=p2; as_of=2026-04-02; redistribution=allowed; origin=as_filed',
+      "",
+    ].join("\n"),
+  );
+  const text = unpaged["d9"]!;
+  const quote = "дивидент 0,42 лв";
+  assert.equal(ok(await cite({ citationId: "s1", quote, shownAt: { chunk_id: "p2" }, occurrence: 0 })).label, "s2");
+  const second = text.lastIndexOf(quote);
+  assert.match(line("s2")!, new RegExp(`char_start=${second}; char_end=${second + quote.length};`));
+  assert.equal(refusal(await cite({ citationId: "s1", quote, shownAt: { chunk_id: "down" }, occurrence: 0 })), "unreachable");
 });
 
 test("a passage selected in pages read without page marks is cited at those pages", async () => {

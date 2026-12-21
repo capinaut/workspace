@@ -148,11 +148,14 @@ export const openedHealth = (order: ReadonlyArray<MarkInText>, citation: Citatio
 
 /**
  * What the viewer reads the opened citation again on (Viewer.tsx's stamp):
- * its health as shown, and its source block. Not when it was checked: each
- * autosave checks the note again, and reading again resets the viewer.
+ * its health as shown, and its source block. Not when a document citation
+ * was checked: each autosave checks the note again, and reading again resets
+ * the viewer. A calc's is: its inputs and result can change while its health
+ * reads the same, and its view holds no selection to lose.
  */
 export const viewStamp = (citation: Citation | undefined): string => {
   if (citation === undefined) return "";
+  if (citation.kind === "calc") return JSON.stringify([citation.text, citation.health ?? {}]);
   const { checkedAt: _checkedAt, ...shown } = citation.health ?? {};
   return JSON.stringify([citation.text, shown]);
 };

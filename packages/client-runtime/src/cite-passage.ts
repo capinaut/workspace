@@ -122,9 +122,12 @@ const cellEnd = (text: string, lines: ReadonlyArray<Line>, index: number, at: nu
   const pipes = [...line.text.matchAll(PIPE)].map((m) => line.from + m.index);
   const next = pipes.find((p) => p >= at);
   if (next !== undefined) return trimmedEnd(text, line.from, next);
+  // The table's delimiter row: above the row, or just below a header row.
   let top = index;
   while (top > 0 && TABLE_ROW.test(lines[top - 1]!.text)) top--;
-  const delimiter = lines.slice(top, index + 1).find((l) => DELIMITER_ROW.test(l.text) && l.text.includes("-"));
+  let bottom = index;
+  while (bottom + 1 < lines.length && TABLE_ROW.test(lines[bottom + 1]!.text)) bottom++;
+  const delimiter = lines.slice(top, bottom + 1).find((l) => DELIMITER_ROW.test(l.text) && l.text.includes("-"));
   const columns = delimiter === undefined ? undefined : delimiter.text.split(PIPE).filter((cell) => cell.includes("-")).length;
   const closing = columns !== undefined ? pipes[columns] : /(?<!\\)\|\s*$/.test(line.text) ? pipes.at(-1) : undefined;
   return closing !== undefined && BLANK.test(text.slice(closing + 1, at)) ? trimmedEnd(text, line.from, closing) : trimmedEnd(text, line.from, line.to);

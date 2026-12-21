@@ -292,12 +292,20 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     }
   };
 
-  /** Where the text read at `locator` (a chunk, a section) starts in the document's text `whole`: known only when it's there once. */
-  const startIn = async (whole: string, provider: string, doc: string, locator: Record<string, string | number>): Promise<number | undefined> => {
+  /**
+   * Where the text read at `locator` (a chunk, a section) starts in the document's text `whole` (page marks
+   * and headings blanked): known only when it's there once. Unreachable when the provider can't be reached.
+   */
+  const startIn = async (whole: string, provider: string, doc: string, locator: Record<string, string | number>): Promise<number | "unreachable" | undefined> => {
     const shown = await reader.read(provider, doc, locator, { urgent: true });
-    if (!shown.ok || shown.text === "") return undefined;
-    const first = whole.indexOf(shown.text);
-    return first >= 0 && whole.indexOf(shown.text, first + 1) < 0 ? first : undefined;
+    if (!shown.ok) return shown.reason === "unreachable" ? "unreachable" : undefined;
+    // Blanked as `whole` is, so a chunk holding the provider's own page heading is still found.
+    const text = withoutPageMarks(shown.text).trim();
+    if (text === "") return undefined;
+    const first = whole.indexOf(text);
+    if (first < 0 || whole.indexOf(text, first + 1) >= 0) return undefined;
+    // Back over what the trim took, so the offset is where the shown text starts.
+    return first - (withoutPageMarks(shown.text).length - withoutPageMarks(shown.text).trimStart().length);
   };
 
   /** The source block quoting a passage of a recorded source's document, or why it can't be cited. */
@@ -338,6 +346,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       // only a quote that's in the document once says which it is.
       const whole = withoutPageMarks(read.text);
       const shown = shownFrom ?? (shownAt === undefined ? undefined : await startIn(whole, provider, doc, shownAt));
+      if (shown === "unreachable") return refused("unreachable");
       const from = Math.max(0, shown ?? 0);
       const places = quotePlaces(whole.slice(from), quote);
       if (shown === undefined && places.length > 1) return refused("repeated");

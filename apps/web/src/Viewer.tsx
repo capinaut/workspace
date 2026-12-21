@@ -76,7 +76,8 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
       .then((result) => {
         if (!current) return;
         if (result.ok) {
-          reads.set(key, result.value);
+          // A provider that couldn't be reached may be back by the next look: don't keep that.
+          if (!(result.value._tag === "Unavailable" && result.value.reason === "unreachable")) reads.set(key, result.value);
           setState({ key, view: result.value });
         } else {
           setState({

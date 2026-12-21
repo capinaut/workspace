@@ -237,6 +237,11 @@ test("the viewer reads its citation again when what it shows changes, not each t
   assert.equal(viewStamp(undefined), "");
 });
 
+test("a calc citation's view is read again each time it's checked: its inputs can change with its health the same", () => {
+  const c1 = (checkedAt: string): Citation => ({ id: "c1", number: 1, kind: "calc", fields: {}, text: "[^c1]: calc=calcs/a.md#r1", health: { state: "verified", detail: "Every input checked.", checkedAt } });
+  assert.notEqual(viewStamp(c1("2026-12-21T10:00:00Z")), viewStamp(c1("2026-12-21T10:00:05Z")));
+});
+
 test("a single-marker footnote opened by its mark reads its view again once its passage is edited", () => {
   // The viewer keeps reads by the opened health (Viewer.tsx's stamp): before the recheck, the footnote's
   // health is still its verified one from before the edit, so a stale key showing it would serve the old view.
