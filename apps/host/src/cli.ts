@@ -3,17 +3,30 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { linkUrl, openDeviceAuth, readGatewaySetUp, readHostFile, startHost } from "@capinaut/engine";
+import {
+  CLAUDE_EFFORT_LEVELS,
+  DEFAULT_CLAUDE_EFFORT,
+  DEFAULT_CLAUDE_MODEL,
+  type ClaudeEffort,
+  linkUrl,
+  openDeviceAuth,
+  readGatewaySetUp,
+  readHostFile,
+  startHost,
+} from "@capinaut/engine";
 import { temporaryRootOf } from "./temporary-dir.ts";
 
 const USAGE = `Usage:
   capinaut-host [start] [--port 7317] [--name <host name>] [--data-dir <dir>]
-                       [--gateway-config <file>] [--research-folder <dir>] [--temporary]
+                       [--gateway-config <file>] [--research-folder <dir>]
+                       [--model <model>] [--effort <level>] [--temporary]
       Start the Host. It listens on this machine only and prints a one-time sign-in link.
       --data-dir         the Host's own data (default ~/.capinaut/host)
       --gateway-config   your Data Providers (default ~/.capinaut/gateway.json)
       --research-folder  the readable copy on disk (default: the gateway's research_folder,
                          else ~/capinaut-research)
+      --model            Claude Code model for sessions (default ${DEFAULT_CLAUDE_MODEL})
+      --effort           Claude Code effort level: ${CLAUDE_EFFORT_LEVELS.join(", ")} (default ${DEFAULT_CLAUDE_EFFORT})
       --temporary        allow the data directory and the research folder in a temporary
                          directory, for tests and throwaway demos
   capinaut-host link [--data-dir <dir>]
@@ -27,6 +40,8 @@ const { values, positionals } = parseArgs({
     "data-dir": { type: "string", default: join(homedir(), ".capinaut", "host") },
     "gateway-config": { type: "string", default: join(homedir(), ".capinaut", "gateway.json") },
     "research-folder": { type: "string" },
+    model: { type: "string" },
+    effort: { type: "string" },
     temporary: { type: "boolean", default: false },
     help: { type: "boolean", short: "h" },
   },
@@ -59,6 +74,17 @@ if (values.help === true) {
     console.error(`Not a port: ${values.port}`);
     process.exit(2);
   }
+  const effort = values.effort;
+  if (effort !== undefined && !(CLAUDE_EFFORT_LEVELS as ReadonlyArray<string>).includes(effort)) {
+    console.error(`Not an effort level: ${effort}. Choose one of: ${CLAUDE_EFFORT_LEVELS.join(", ")}`);
+    process.exit(2);
+  }
+  if (values.model !== undefined && values.model.trim() === "") {
+    console.error("Not a model: --model cannot be empty");
+    process.exit(2);
+  }
+  const claudeModel = values.model?.trim() ?? DEFAULT_CLAUDE_MODEL;
+  const claudeEffort = (effort as ClaudeEffort | undefined) ?? DEFAULT_CLAUDE_EFFORT;
   const gatewayConfigPath = values["gateway-config"];
   let gateway: ReturnType<typeof readGatewaySetUp>;
   try {
@@ -100,6 +126,8 @@ if (values.help === true) {
       webRoot,
       researchFolder,
       gatewayConfigPath,
+      claudeModel,
+      claudeEffort,
       ...(values.name ? { hostName: values.name } : {}),
     });
     const providers =
@@ -109,6 +137,7 @@ if (values.help === true) {
     console.log(`Capinaut Host "${host.hostName}" is running on this machine only (127.0.0.1:${host.port}).
   Data Providers:   ${providers}
   Research folder:  ${researchFolder}
+  Claude Code:      ${claudeModel} (effort: ${claudeEffort})
 
 ${linkBlock(host.issueLink())}
 For another browser later: capinaut-host link

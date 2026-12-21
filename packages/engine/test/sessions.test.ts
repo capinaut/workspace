@@ -654,3 +654,118 @@ test("a session's write still running when another call writes the analyst's edi
   assert.match(store.fileText("MICB", path)!, /None found\. Checked the call notes\./);
   assert.match(store.fileText("MICB", path)!, /Mine\.\n$/);
 });
+
+test("session usage includes subagent modelUsage and never double-counts across background wakeups or resumes", async (t) => {
+  const { sessions } = await setUp({
+    script: [
+      {
+        report: {
+          totalCostUsd: 1.5,
+          modelUsage: {
+            "claude-opus-5-5": { inputTokens: 100, cacheCreationInputTokens: 20_000, cacheReadInputTokens: 100_000, outputTokens: 5_000, costUSD: 1.5 },
+          },
+        },
+      },
+      {
+        background: {
+          after: 50,
+          tool: "Read",
+          input: { file_path: "dossiers/MICB/dossier.md" },
+          report: {
+            totalCostUsd: 8.75,
+            modelUsage: {
+              "claude-opus-5-5": { inputTokens: 250, cacheCreationInputTokens: 80_000, cacheReadInputTokens: 2_000_000, outputTokens: 45_000, costUSD: 8.5 },
+              "claude-haiku-5-5": { inputTokens: 50, cacheCreationInputTokens: 5_000, cacheReadInputTokens: 50_000, outputTokens: 1_200, costUSD: 0.25 },
+            },
+          },
+        },
+      },
+    ],
+    resumeScript: [
+      {
+        report: {
+          totalCostUsd: 9.25,
+          modelUsage: {
+            "claude-opus-5-5": { inputTokens: 300, cacheCreationInputTokens: 85_000, cacheReadInputTokens: 2_200_000, outputTokens: 48_000, costUSD: 9.0 },
+            "claude-haiku-5-5": { inputTokens: 50, cacheCreationInputTokens: 5_000, cacheReadInputTokens: 50_000, outputTokens: 1_200, costUSD: 0.25 },
+          },
+        },
+      },
+      { text: "Continued." },
+    ],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  const first = await statusIs(sessions, id, "finished");
+  // Exact cumulative totals after main + background subagent wakeup (not 1.5 + 8.75).
+  assert.deepEqual(first.usage, {
+    inputTokens: 2_135_300,
+    outputTokens: 46_200,
+    costUsd: 8.75,
+  });
+
+  // Resuming the same session in a new process carries cumulative totals without double-counting.
+  await Effect.runPromise(sessions.message(id, "Double check the table.", analyst));
+  const second = await waitFor(
+    () => {
+      const v = sessions.view(id);
+      return v?.status === "finished" && v.transcript.some((e) => e._tag === "Text" && e.text === "Continued.") ? v : undefined;
+    },
+    "resumed turn finished",
+  );
+  assert.deepEqual(second.usage, {
+    inputTokens: 2_340_350,
+    outputTokens: 49_200,
+    costUsd: 9.25,
+  });
+});
+
+test("forked subagents are blocked in PreToolUse even when claude never sends can_use_tool", async (t) => {
+  const { sessions } = await setUp({
+    script: [
+      { tool: "Agent", input: { description: "Valuation", subagent_type: "fork", prompt: "run" }, noAskPermission: true },
+      { tool: "Agent", input: { description: "Indebtedness", subagent_type: " Fork ", prompt: "run" }, noAskPermission: true },
+      { tool: "Agent", input: { description: "Business Model", subagent_type: "general-purpose", prompt: "run" }, noAskPermission: true },
+    ],
+  });
+  t.after(() => sessions.close());
+  const done = await statusIs(sessions, await start(sessions), "finished");
+  const agents = done.transcript.filter((e) => e._tag === "Tool" && e.name === "Agent");
+  assert.equal(agents.length, 3);
+  assert.equal(agents[0]!._tag === "Tool" && agents[0]!.status, "denied");
+  assert.equal(agents[1]!._tag === "Tool" && agents[1]!.status, "denied");
+  assert.equal(agents[2]!._tag === "Tool" && agents[2]!.status, "ok");
+});
+
+test("a zero-cost or empty-usage error turn never regresses recorded session usage", async (t) => {
+  const { sessions } = await setUp({
+    script: [
+      {
+        report: {
+          totalCostUsd: 4.5,
+          modelUsage: {
+            "claude-opus-5-5": { inputTokens: 100, cacheCreationInputTokens: 10_000, cacheReadInputTokens: 50_000, outputTokens: 2_000, costUSD: 4.5 },
+          },
+        },
+      },
+      { text: "First turn." },
+    ],
+    resumeScript: [{ report: { totalCostUsd: 0, modelUsage: {} } }, { text: "Empty report." }],
+  });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  const first = await statusIs(sessions, id, "finished");
+  assert.deepEqual(first.usage, { inputTokens: 60_100, outputTokens: 2_000, costUsd: 4.5 });
+
+  await Effect.runPromise(sessions.message(id, "Follow up", analyst));
+  const second = await waitFor(
+    () => {
+      const v = sessions.view(id);
+      return v?.status === "finished" && v.transcript.some((e) => e._tag === "Text" && e.text === "Empty report.") ? v : undefined;
+    },
+    "second turn finished",
+  );
+  assert.equal(second.usage.costUsd, 4.5);
+  assert.ok(second.usage.inputTokens >= 60_100);
+  assert.ok(second.usage.outputTokens >= 2_000);
+});

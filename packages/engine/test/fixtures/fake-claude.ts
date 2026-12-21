@@ -10,8 +10,8 @@ import { createInterface } from "node:readline";
 
 type Step =
   | { text: string }
-  /** `hold`: ms the call still runs after writing its file. */
-  | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string }; hold?: number }
+  /** `hold`: ms the call still runs after writing its file. `noAskPermission`: skip can_use_tool (like Claude's built-in Agent). */
+  | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string }; hold?: number; noAskPermission?: boolean }
   | { question: { question: string; header?: string; options: Array<{ label: string }> } }
   | { questions: Array<{ question: string; header?: string; options: Array<{ label: string }>; multiSelect?: boolean }> }
   | { usage: number; resetsAt?: number }
@@ -19,8 +19,10 @@ type Step =
   | { wait: "interrupt" }
   | { fail: string }
   | { sleep: number }
+  /** Override the next `result` event's cumulative cost and/or modelUsage (mirrors real claude). */
+  | { report: { totalCostUsd?: number; modelUsage?: Record<string, Record<string, number>> } }
   /** A background subagent: the main turn ends, the subagent asks to use a tool later, then a new turn reports back. */
-  | { background: { after: number; tool: string; input: Record<string, unknown> } };
+  | { background: { after: number; tool: string; input: Record<string, unknown>; report?: { totalCostUsd?: number; modelUsage?: Record<string, Record<string, number>> } } };
 
 const argv = process.argv.slice(2);
 if (process.env["FAKE_CLAUDE_LOG"]) appendFileSync(process.env["FAKE_CLAUDE_LOG"], `${JSON.stringify({ argv, cwd: process.cwd() })}\n`);
@@ -45,15 +47,16 @@ const assistant = (content: unknown[]) =>
   send({ type: "assistant", message: { role: "assistant", content }, parent_tool_use_id: null, session_id: sessionId });
 const toolResult = (id: string, content: string, isError: boolean) =>
   send({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] }, parent_tool_use_id: null, session_id: sessionId });
-const result = (ok: boolean, text: string) =>
+const result = (ok: boolean, text: string, report?: { totalCostUsd?: number; modelUsage?: Record<string, Record<string, number>> }) =>
   send({
     type: "result",
     subtype: ok ? "success" : "error_during_execution",
     is_error: !ok,
     result: text,
     session_id: sessionId,
-    total_cost_usd: 0.01,
+    total_cost_usd: report?.totalCostUsd ?? 0.01,
     usage: { input_tokens: 10, cache_creation_input_tokens: 5, cache_read_input_tokens: 100, output_tokens: 20 },
+    ...(report?.modelUsage !== undefined ? { modelUsage: report.modelUsage } : {}),
   });
 
 const waiting = new Map<string, (response: Record<string, unknown>) => void>();
@@ -89,13 +92,16 @@ let background: Promise<void> | undefined;
 
 const runSteps = async (steps: Step[]) => {
   init();
+  let nextReport: { totalCostUsd?: number; modelUsage?: Record<string, Record<string, number>> } | undefined;
   for (const step of steps) {
-    if ("background" in step) {
+    if ("report" in step) {
+      nextReport = step.report;
+    } else if ("background" in step) {
       const taskUse = `toolu_${++requests}`;
       assistant([{ type: "tool_use", id: taskUse, name: "Agent", input: { description: "a Playbook", run_in_background: true } }]);
       tasks([{ task_id: "t1", task_type: "local_agent", description: "a Playbook" }]);
       toolResult(taskUse, "Async agent launched successfully.", false);
-      const { after, tool, input } = step.background;
+      const { after, tool, input, report: bgReport } = step.background;
       background = (async () => {
         await new Promise((r) => setTimeout(r, after));
         // The subagent's own tool call still needs the Host's permission.
@@ -108,7 +114,7 @@ const runSteps = async (steps: Step[]) => {
         tasks([]);
         init();
         assistant([{ type: "text", text: `The subagent finished: ${ok ? "ok" : "denied"}.` }]);
-        result(true, "Done");
+        result(true, "Done", bgReport);
       })();
     } else if ("text" in step) assistant([{ type: "text", text: step.text }]);
     else if ("sleep" in step) await new Promise((r) => setTimeout(r, step.sleep));
@@ -142,16 +148,18 @@ const runSteps = async (steps: Step[]) => {
         toolResult(id, hookDenied, true);
         continue;
       }
-      const response = await askPermission(tool, input, id);
-      if (response["behavior"] !== "allow") {
-        toolResult(id, String(response["message"] ?? "denied"), true);
-        continue;
-      }
-      if (asks) {
-        const answers = (response["updatedInput"] as { answers?: Record<string, string> }).answers ?? {};
-        toolResult(id, JSON.stringify(answers), false);
-        assistant([{ type: "text", text: `Answer: ${Object.values(answers).join(", ")}` }]);
-        continue;
+      if (!(!asks && step.noAskPermission)) {
+        const response = await askPermission(tool, input, id);
+        if (response["behavior"] !== "allow") {
+          toolResult(id, String(response["message"] ?? "denied"), true);
+          continue;
+        }
+        if (asks) {
+          const answers = (response["updatedInput"] as { answers?: Record<string, string> }).answers ?? {};
+          toolResult(id, JSON.stringify(answers), false);
+          assistant([{ type: "text", text: `Answer: ${Object.values(answers).join(", ")}` }]);
+          continue;
+        }
       }
       if (step.writeFile) {
         const path = resolve(process.cwd(), step.writeFile.path);
@@ -162,7 +170,7 @@ const runSteps = async (steps: Step[]) => {
       toolResult(id, step.output ?? "ok", false);
     }
   }
-  result(true, "Done");
+  result(true, "Done", nextReport);
 };
 
 const queue: string[] = [];

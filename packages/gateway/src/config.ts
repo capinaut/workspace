@@ -30,6 +30,22 @@ export type LocalProviderConfig = {
 
 export type ProviderConfig = RemoteProviderConfig | LocalProviderConfig;
 
+export type GatewayLimits = {
+  /** Default and upper bound for `read_document` `max_chars`. */
+  max_read_chars?: number;
+  /** Default and upper bound for paginated list/fact/search tools (`limit`). */
+  max_page_size?: number;
+  /** Omit `document.sections` on located or paginated `read_document` responses. */
+  trim_document_sections?: boolean;
+};
+
+/** Bounded defaults applied by `capinaut-gateway serve` for agent sessions. */
+export const DEFAULT_AGENT_LIMITS: Required<GatewayLimits> = {
+  max_read_chars: 12_000,
+  max_page_size: 25,
+  trim_document_sections: true,
+};
+
 export type GatewayConfig = {
   /** Where the provenance log lives. Default ~/.capinaut/gateway. */
   data_dir: string;
@@ -46,6 +62,8 @@ export type GatewayConfig = {
     /** Optional bearer token required from local HTTP clients. */
     token_env?: string;
   };
+  /** Optional response-size bounds enforced on requests and responses. */
+  limits?: GatewayLimits;
   /** How long upstream describe_provider answers are reused, in seconds. */
   discovery_ttl_seconds: number;
 };
@@ -146,12 +164,38 @@ export function parseConfig(raw: unknown, base = process.cwd()): GatewayConfig {
   if (!Number.isInteger(http.port) || http.port < 0 || http.port > 65535) throw new ConfigError("http.port must be a port number");
   const ttl = r.discovery_ttl_seconds ?? 300;
   if (!(Number.isInteger(ttl) && ttl >= 0)) throw new ConfigError("discovery_ttl_seconds must be a non-negative integer");
+  let limits: GatewayLimits | undefined;
+  if (r.limits !== undefined) {
+    if (!r.limits || typeof r.limits !== "object" || Array.isArray(r.limits)) throw new ConfigError("limits must be an object");
+    const l = r.limits as Record<string, unknown>;
+    const parsed: GatewayLimits = {};
+    if (l.max_read_chars !== undefined) {
+      if (!(typeof l.max_read_chars === "number" && Number.isSafeInteger(l.max_read_chars) && l.max_read_chars >= 1)) {
+        throw new ConfigError("limits.max_read_chars must be a positive integer");
+      }
+      parsed.max_read_chars = l.max_read_chars;
+    }
+    if (l.max_page_size !== undefined) {
+      if (!(typeof l.max_page_size === "number" && Number.isSafeInteger(l.max_page_size) && l.max_page_size >= 1)) {
+        throw new ConfigError("limits.max_page_size must be a positive integer");
+      }
+      parsed.max_page_size = l.max_page_size;
+    }
+    if (l.trim_document_sections !== undefined) {
+      if (typeof l.trim_document_sections !== "boolean") {
+        throw new ConfigError("limits.trim_document_sections must be a boolean");
+      }
+      parsed.trim_document_sections = l.trim_document_sections;
+    }
+    limits = parsed;
+  }
   return {
     data_dir: expand(r.data_dir ?? "~/.capinaut/gateway", base),
     ...(r.research_folder ? { research_folder: expand(r.research_folder, base) } : {}),
     providers,
     routing,
     http,
+    ...(limits !== undefined ? { limits } : {}),
     discovery_ttl_seconds: ttl,
   };
 }

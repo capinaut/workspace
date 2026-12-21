@@ -44,6 +44,7 @@ describe("calc", () => {
     const tools = await h.gateway.listTools();
     const calc = tools.find((t) => t.name === "calc")!;
     assert.equal(calc.annotations.readOnlyHint, false);
+    assert.ok(tools.some((t) => t.name === "calc_batch"));
     assert.ok(tools.some((t) => t.name === "recalc"));
   });
 
@@ -483,5 +484,207 @@ describe("inputs that must not corrupt the ledger", () => {
     } finally {
       await s.close();
     }
+  });
+});
+
+describe("calc_batch", () => {
+  let h: Harness;
+  let root: string;
+  let calcs: (name?: string) => string;
+  let fact: any;
+  before(async () => {
+    ({ h, root, calcs } = await setup());
+    fact = (await h.call("get_facts", { issuer_id: "alpha:iss-1", concepts: ["ifrs-full:InterestRevenueExpense"] })).data.facts[0];
+  });
+  after(() => h.close());
+
+  test("computes chained calculations with shared sources and inputs in a single call", async () => {
+    const file = "2026-11-21-batch";
+    const r = await h.call("calc_batch", {
+      dossier: "EXB",
+      file,
+      sources: {
+        ar2025: fact.source,
+      },
+      inputs: {
+        equity: { value: "1200.0", unit: "EUR m", period: "2025-12-31", label: "Total equity", source: { ref: "ar2025", locator: { row: "Total equity" } } },
+        intangibles: { value: "50.0", unit: "EUR m", period: "2025-12-31", label: "Intangibles", source: { ref: "ar2025", locator: { row: "Intangibles" } } },
+        assets: { value: "10500.0", unit: "EUR m", period: "2025-12-31", label: "Total assets", source: { ref: "ar2025", locator: { row: "Total assets" } } },
+      },
+      calcs: [
+        { name: "tce", what: "Tangible common equity", formula: "equity - intangibles", decimals: 1 },
+        { name: "tce_ratio", what: "TCE / Total assets", formula: "tce / assets", unit: "%", decimals: 2 },
+        { what: "Double TCE/TA (by id)", formula: "c2 * 2", unit: "%", decimals: 2 },
+        {
+          what: "TCE per share",
+          formula: "tce / shares",
+          inputs: {
+            shares: { value: "100", unit: "shares", scale: 6, label: "Diluted shares", period: "2025-12-31", source: { assumption: "100m shares" } },
+          },
+          unit: "EUR per share",
+          decimals: 2,
+        },
+      ],
+    });
+    assert.ok(r.ok, JSON.stringify(r.error));
+    assert.equal(r.data.created_file, true);
+    assert.equal(r.data.file, `calcs/${file}.md`);
+    assert.equal(r.data.inputs.length, 3);
+    assert.equal(r.data.calcs.length, 4);
+    assert.deepEqual(r.data.calcs.map((c: any) => [c.id, c.formula, c.result.display, c.result.unit, c.result.estimate]), [
+      ["c1", "i1 - i2", "1,150.0", "EUR m", false],
+      ["c2", "c1 / i3", "10.95", "%", false],
+      ["c3", "c2 * 2", "21.90", "%", false],
+      ["c4", "c1 / i4", "11.50", "EUR per share (estimate)", true],
+    ]);
+    assert.equal(r.data.calcs[0].name, "tce");
+    assert.equal(r.data.calcs[0].cite, `calc=calcs/${file}.md#c1; title="Tangible common equity"`);
+    assert.deepEqual(validateCitation(r.data.calcs[0].cite).problems, []);
+
+    // Each source override created its own distinct row footnote on disk while keeping shared locator fields.
+    const text = readFileSync(calcs(file), "utf8");
+    assert.ok(text.includes('page=41; table="Income statement"; row="Total equity"'));
+    assert.ok(text.includes('page=41; table="Income statement"; row=Intangibles'));
+    assert.ok(text.includes('page=41; table="Income statement"; row="Total assets"'));
+    assert.ok(text.includes("| c4 | TCE per share | c1 / i4 | 11.50 | EUR per share (estimate) | 11.5 |"));
+
+    // Provenance log records one calc_batch entry covering all written ids with exact & unit.
+    const batchLogs = h.log().filter((l) => l.tool === "calc_batch" && l.outcome === "ok");
+    assert.equal(batchLogs.length, 1);
+    assert.equal(batchLogs[0]!.extra.count, 4);
+    assert.deepEqual(batchLogs[0]!.extra.calc_ids, ["c1", "c2", "c3", "c4"]);
+    assert.deepEqual(batchLogs[0]!.extra.calcs, [
+      { id: "c1", exact: "1150", unit: "EUR m" },
+      { id: "c2", exact: "10.95238095238095238095238095238095", unit: "%" },
+      { id: "c3", exact: "21.9047619047619047619047619047619", unit: "%" },
+      { id: "c4", exact: "11.5", unit: "EUR per share (estimate)" },
+    ]);
+
+    // Subsequent recalc sees zero errors and zero mismatches.
+    const check = await h.call("recalc", { dossier: "EXB" });
+    assert.ok(check.ok, JSON.stringify(check.error));
+    assert.deepEqual(check.data.errors, []);
+    assert.deepEqual(check.data.mismatches, []);
+    assert.deepEqual(check.data.changed, []);
+
+    const findings = await packCheck(root);
+    if (findings) assert.deepEqual(findings.filter((f) => f.level === "error"), []);
+  });
+
+  test("is atomic: an error in a later item writes nothing to disk and reports which item failed", async () => {
+    const file = "2026-11-21-batch";
+    const before = readFileSync(calcs(file), "utf8");
+    const r = await h.call("calc_batch", {
+      dossier: "EXB",
+      file,
+      calcs: [
+        { what: "Valid first calc", formula: "c1 + i2", unit: "EUR m" },
+        { name: "bad_unit", what: "Broken unit mismatch", formula: "c1 + usd", inputs: { usd: { value: "10", unit: "USD m", source: { assumption: "test" } } } },
+      ],
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.error?.error.code, "invalid_argument");
+    assert.equal(r.error?.error.details.calc_error, "unit_mismatch");
+    assert.match(r.error?.error.message, /calc #2 \(bad_unit\):.*cannot add EUR and USD/);
+    assert.equal(readFileSync(calcs(file), "utf8"), before);
+  });
+
+  test("replaces an existing calc in a batch and recomputes cross-file dependents", async () => {
+    const file = "2026-11-21-batch";
+    const depFile = "2026-11-22-batch-dep";
+    const dep = await h.call("calc_batch", {
+      dossier: "EXB",
+      file: depFile,
+      inputs: { ratio: { source: { calc: `calcs/${file}.md#c2` } } },
+      calcs: [{ what: "Triple ratio", formula: "ratio * 3", unit: "%" }],
+    });
+    assert.ok(dep.ok, JSON.stringify(dep.error));
+    assert.equal(dep.data.calcs[0].result.display, "32.86");
+
+    const updated = await h.call("calc_batch", {
+      dossier: "EXB",
+      file,
+      calcs: [
+        { id: "c1", formula: "i1 - i2 * 2", unit: "EUR m", decimals: 1 },
+        { what: "Added after update", formula: "c1 / 10", unit: "EUR m", decimals: 1 },
+      ],
+    });
+    assert.ok(updated.ok, JSON.stringify(updated.error));
+    assert.equal(updated.data.calcs[0].replaced, true);
+    assert.equal(updated.data.calcs[0].what, "Tangible common equity");
+    assert.equal(updated.data.calcs[0].result.display, "1,100.0");
+    assert.equal(updated.data.calcs[1].id, "c5");
+    assert.equal(updated.data.calcs[1].result.display, "110.0");
+    const recomputedIds = updated.data.recomputed.map((c: any) => `${c.file}#${c.id}`).sort();
+    assert.deepEqual(recomputedIds, [
+      `calcs/${file}.md#c2`,
+      `calcs/${file}.md#c3`,
+      `calcs/${file}.md#c4`,
+      `calcs/${depFile}.md#c1`,
+      `calcs/${depFile}.md#i1`,
+    ]);
+  });
+
+  test("validates source refs, duplicate names/ids, and breaking replacements", async () => {
+    const file = "2026-11-21-batch";
+    const before = readFileSync(calcs(file), "utf8");
+    const cases: [any, RegExp][] = [
+      [{ dossier: "EXB", file, inputs: { x: { value: "1", unit: "EUR m", source: { ref: "missing" } } }, calcs: [{ formula: "x" }] }, /source\.ref "missing" is not defined/],
+      [{ dossier: "EXB", file, sources: { ok: fact.source }, inputs: { x: { value: "1", unit: "EUR m", source: { ref: "__proto__" } } }, calcs: [{ formula: "x" }] }, /source\.ref "__proto__" is not defined/],
+      [{ dossier: "EXB", file, sources: { ok: fact.source }, inputs: { x: { value: "1", unit: "EUR m", source: { ref: "constructor" } } }, calcs: [{ formula: "x" }] }, /source\.ref "constructor" is not defined/],
+      [{ dossier: "EXB", file, sources: { ok: fact.source }, inputs: { x: { value: "1", unit: "EUR m", source: { ref: 123 } } }, calcs: [{ formula: "x" }] }, /source\.ref must be a non-empty string/],
+      [{ dossier: "EXB", file, sources: { a: { ref: "b" } }, calcs: [{ formula: "1" }] }, /cannot itself use ref/],
+      [{ dossier: "EXB", file, sources: { a: { ref: 123 } }, calcs: [{ formula: "1" }] }, /cannot itself use ref/],
+      [{ dossier: "EXB", file, calcs: [{ name: "dup", formula: "1" }, { name: "dup", formula: "2" }] }, /duplicate calc name "dup"/],
+      [{ dossier: "EXB", file, inputs: { dup: { value: "1", source: { assumption: "a" } } }, calcs: [{ name: "dup", formula: "dup * 2" }] }, /conflicts with a shared input name/],
+      [{ dossier: "EXB", file, calcs: [{ name: "base", formula: "i1" }, { formula: "base + 1", inputs: { base: { value: "2", unit: "EUR m", source: { assumption: "a" } } } }] }, /conflicts with an earlier calc name/],
+      [{ dossier: "EXB", file, calcs: [{ id: "c1", formula: "i1" }, { id: "c1", formula: "i2" }] }, /duplicate calc id "c1"/],
+      // Replacing c1 with a dimensionless ratio breaks c2 (c1 / i3 -> dimensionless / EUR) and c4 (EUR per share).
+      [{ dossier: "EXB", file, calcs: [{ id: "c1", formula: "i1 / i1", unit: "x" }] }, /would break.*nothing was written/],
+    ];
+    for (const [args, pattern] of cases) {
+      const r = await h.call("calc_batch", args);
+      assert.equal(r.ok, false, JSON.stringify(args));
+      assert.match(r.error?.error.message, pattern, JSON.stringify(args));
+    }
+    assert.equal(readFileSync(calcs(file), "utf8"), before);
+  });
+
+  test("prunes unused shared inputs, supports local overrides and source.calc by batch name, and rejects malformed items", async () => {
+    const file = "2026-11-23-batch-edge";
+    const r = await h.call("calc_batch", {
+      dossier: "EXB",
+      file,
+      inputs: {
+        a: { value: "100", unit: "EUR m", source: { assumption: "shared a" } },
+        unused: { value: "999", unit: "EUR m", source: { assumption: "never referenced" } },
+      },
+      calcs: [
+        { name: "first", what: "Shared a", formula: "a * 2", unit: "EUR m", decimals: 0 },
+        {
+          what: "Local a override plus named calc via source.calc",
+          formula: "a + prev",
+          inputs: {
+            a: { value: "50", unit: "EUR m", source: { assumption: "local override" } },
+            prev: { source: { calc: "first" } },
+          },
+          unit: "EUR m",
+          decimals: 0,
+        },
+      ],
+    });
+    assert.ok(r.ok, JSON.stringify(r.error));
+    assert.equal(r.data.inputs.length, 1, "unused shared input is pruned");
+    assert.equal(r.data.calcs[0].result.display, "200");
+    assert.equal(r.data.calcs[1].result.display, "250");
+    const text = readFileSync(calcs(file), "utf8");
+    assert.ok(!text.includes("never referenced"), "no orphan input row on disk");
+
+    // Direct Ledger call with a malformed item throws LedgerError (not TypeError).
+    const ledger = new Ledger(root, { now: NOW });
+    await assert.rejects(
+      () => ledger.calcBatch({ dossier: "EXB", file, calcs: [null as any] }),
+      /calc #1: must be an object with a non-empty formula string/,
+    );
   });
 });

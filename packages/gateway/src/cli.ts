@@ -2,15 +2,16 @@
 // capinaut-gateway serve --config <file> (--stdio | --http [--port N])
 import type { Server as HttpServer } from "node:http";
 import { parseArgs } from "node:util";
-import { ConfigError, loadConfig, readKey } from "./config.ts";
+import { ConfigError, DEFAULT_AGENT_LIMITS, loadConfig, readKey } from "./config.ts";
 import { createGateway } from "./index.ts";
 import type { Redactor } from "./secrets.ts";
 import { serveHttp, serveStdio } from "./server.ts";
 
 const USAGE = `usage:
-  capinaut-gateway serve --config <gateway.json> --stdio
-  capinaut-gateway serve --config <gateway.json> --http [--port 8765]
+  capinaut-gateway serve --config <gateway.json> --stdio [--max-read-chars N] [--max-page-size N]
+  capinaut-gateway serve --config <gateway.json> --http [--port N] [--max-read-chars N] [--max-page-size N]
 
+Default agent-session limits: max_read_chars=${DEFAULT_AGENT_LIMITS.max_read_chars}, max_page_size=${DEFAULT_AGENT_LIMITS.max_page_size}, trim_document_sections=${DEFAULT_AGENT_LIMITS.trim_document_sections} (override in gateway.json "limits" or via flags).
 Config: see packages/gateway/README.md. Provider keys come from the environment
 variables or 0600 key files the config names; they are never printed.`;
 
@@ -26,6 +27,8 @@ async function main(): Promise<number> {
       stdio: { type: "boolean" },
       http: { type: "boolean" },
       port: { type: "string" },
+      "max-read-chars": { type: "string" },
+      "max-page-size": { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -37,8 +40,20 @@ async function main(): Promise<number> {
     console.error(`capinaut-gateway: --port must be an integer from 0 to 65535`);
     return 2;
   }
+  for (const flag of ["max-read-chars", "max-page-size"] as const) {
+    const raw = values[flag];
+    if (raw !== undefined && !(/^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) && Number(raw) >= 1)) {
+      console.error(`capinaut-gateway: --${flag} must be a positive integer`);
+      return 2;
+    }
+  }
   const config = loadConfig(values.config);
   if (values.port !== undefined) config.http.port = Number(values.port);
+  config.limits = {
+    max_read_chars: values["max-read-chars"] !== undefined ? Number(values["max-read-chars"]) : (config.limits?.max_read_chars ?? DEFAULT_AGENT_LIMITS.max_read_chars),
+    max_page_size: values["max-page-size"] !== undefined ? Number(values["max-page-size"]) : (config.limits?.max_page_size ?? DEFAULT_AGENT_LIMITS.max_page_size),
+    trim_document_sections: config.limits?.trim_document_sections ?? DEFAULT_AGENT_LIMITS.trim_document_sections,
+  };
   const created = createGateway(config);
   const gateway = created.gateway;
   redactor = created.redactor;

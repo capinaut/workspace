@@ -20,6 +20,7 @@ export type PermissionDecision =
 
 const READS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);
 const WRITES = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+const SUBAGENTS = new Set(["Agent", "Task"]);
 /** The harness's way of asking the analyst a question. */
 const QUESTIONS = new Set(["AskUserQuestion"]);
 
@@ -51,6 +52,13 @@ export const decidePermission = (
 ): PermissionDecision => {
   const { tool, input } = call;
   if (QUESTIONS.has(tool)) return { kind: "ask" };
+
+  if (SUBAGENTS.has(tool) && typeof input["subagent_type"] === "string" && input["subagent_type"].trim().toLowerCase() === "fork") {
+    return {
+      kind: "deny",
+      message: `Do not fork the parent transcript for subagents; launch a fresh general-purpose subagent that reads dossiers/${context.dossierId}/.scratch/ instead.`,
+    };
+  }
 
   if (READS.has(tool)) {
     const rel = inside(context.researchFolder, pathOf(input) ?? ".");
