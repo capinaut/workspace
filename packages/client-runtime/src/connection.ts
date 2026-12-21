@@ -11,6 +11,7 @@ import {
   type AddCitationResult,
   type CiteCandidates,
   type CiteCandidatesPayload,
+  type CitedPassage,
   type CitePick,
   type DossierNotFound,
   type CitationNotFound,
@@ -119,11 +120,11 @@ export interface HostConnection {
   ) => Promise<Result<FixCitationResult, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
   /** The cite picker's candidates for a note, ranked by the figure before the cursor (`before`) or the one a fix fails on (`fixing`). */
   readonly citeCandidates: (input: CiteCandidatesPayload) => Promise<Result<CiteCandidates, DossierNotFound | NoteNotFound | CitationNotFound | Disconnected>>;
-  /** Adds a picked source's footnote to a note; the label to mark with comes back. */
+  /** Adds a picked source's footnote, or one quoting a passage of a document, to a note; the label to mark with comes back. */
   readonly addCitation: (input: {
     readonly dossierId: string;
     readonly path: string;
-    readonly pick: CitePick;
+    readonly pick: CitePick | CitedPassage;
   }) => Promise<Result<AddCitationResult, DossierNotFound | NoteNotFound | AddCitationRefused | Disconnected>>;
   readonly createDossier: (input: {
     readonly issuerId: string;
