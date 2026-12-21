@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  calcFileName,
   fixDiffLines,
+  fixDone,
   fixFlow,
   fixOffer,
   fixProblem,
@@ -8,13 +10,16 @@ import {
   healthHeading,
   idleFix,
   noSpotReason,
+  ownFootnote,
+  reachNoteLine,
   reachText,
+  type FixError,
   type FixEvent,
   type FixOffer,
   type FixState,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
-import type { CitationFixPreview, CitationHealth, FixReach } from "@capinaut/contracts";
+import type { CitationFixPreview, CitationHealth, FixReach, PreviewFixPayload } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { typing } from "./keys.ts";
@@ -46,13 +51,22 @@ export interface CitationFix {
 
 const keyOf = (target: ViewerTarget) => [target.path, target.citationId, target.marker ?? ""].join("\u0000");
 
+/** Use this spot on the opened marker of a note's own footnote: what the preview and the fix both name. */
+const spotFix = (dossierId: string, notePath: string, target: Pick<ViewerTarget, "citationId" | "marker">): PreviewFixPayload => ({
+  dossierId,
+  path: notePath,
+  citationId: target.citationId,
+  marker: target.marker,
+  how: { _tag: "UseSpot" },
+});
+
 /** The banner's fix for the opened citation: its step, kept per opened citation, and ⏎ / Esc while it's shown. */
 export const useCitationFix = (context: CitationFixContext): CitationFix => {
   const connection = useConnection();
   const { dossierId, notePath, target, health } = context;
   const key = keyOf(target);
   // Only a note's own citation is fixed from here; a calc mark's fix goes to its calc file on the Host.
-  const fixable = target.path === notePath && !target.citationId.startsWith("#") && health !== undefined;
+  const fixable = ownFootnote(target, notePath) && health !== undefined;
   const offer: FixOffer = fixable ? fixOffer(health) : "none";
 
   const [held, setHeld] = useState<{ key: string; state: FixState }>({ key, state: idleFix });
@@ -71,8 +85,8 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
       latest.current = { ...latest.current, held: kept };
       setHeld(kept);
       const { dossierId, notePath, target } = context;
-      const subject = { dossierId, path: notePath, citationId: target.citationId, marker: target.marker, how: { _tag: "UseSpot" } as const };
-      const failed = (error: { _tag: string; reason?: string }) => send({ _tag: "Failed", problem: fixProblem(error) }, forKey);
+      const subject = spotFix(dossierId, notePath, target);
+      const failed = (error: FixError) => send({ _tag: "Failed", problem: fixProblem(error) }, forKey);
       if (next.run === "preview") {
         connection.previewFix(subject).then(
           (result) => (result.ok ? send({ _tag: "Previewed", preview: result.value }, forKey) : failed(result.error)),
@@ -122,11 +136,12 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
   const [reach, setReach] = useState<{ key: string; file: string; reach: FixReach } | undefined>(undefined);
   const calcFix = offer === "useSpot" && health?.source !== undefined;
   const stamp = `${key}\u0000${health?.checkedAt ?? ""}`;
+  const { citationId, marker } = target;
   useEffect(() => {
     if (!calcFix) return;
     let current = true;
     connection
-      .previewFix({ dossierId, path: notePath, citationId: target.citationId, marker: target.marker, how: { _tag: "UseSpot" } })
+      .previewFix(spotFix(dossierId, notePath, { citationId, marker }))
       .then(
         (result) => {
           if (current && result.ok && result.value.reach !== undefined) setReach({ key: stamp, file: result.value.file, reach: result.value.reach });
@@ -136,7 +151,7 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
     return () => {
       current = false;
     };
-  }, [connection, calcFix, stamp, dossierId, notePath, target.citationId, target.marker]);
+  }, [connection, calcFix, stamp, dossierId, notePath, citationId, marker]);
 
   const previewed = state.step === "confirm" || state.step === "applying" || state.step === "done" ? state.preview : undefined;
   const shownReach =
@@ -157,7 +172,7 @@ export function Banner({ health, fix }: { health: CitationHealth | undefined; fi
   const showing = state.step === "confirm" || state.step === "applying" ? state.preview : undefined;
   return (
     <div className="viewer-banner mx-4 mt-4 rounded border px-3 py-2.5 text-[12.5px]" data-tone={tone}>
-      <p className="font-semibold">{done ? "● Fixed as your change." : health ? healthHeading(health) : ""}</p>
+      <p className="font-semibold">{done ? fixDone(state.preview).heading : health ? healthHeading(health) : ""}</p>
       {!done && health?.detail && <p className="mt-0.5 text-muted">{health.detail}</p>}
       {fix.reach && <ReachLine file={fix.reach.file} reach={fix.reach.reach} />}
       {!done && health?.mismatch !== undefined && (
@@ -201,7 +216,7 @@ export function Banner({ health, fix }: { health: CitationHealth | undefined; fi
 
       {done && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <span className="text-muted">{fixSummary(state.preview)} The check runs again.</span>
+          <span className="text-muted">{fixDone(state.preview).detail}</span>
           <button type="button" className="viewer-button" onClick={() => fix.send({ _tag: "Enter" })}>
             Next flagged <Kbd>⏎</Kbd>
           </button>
@@ -231,7 +246,7 @@ function ReachLine({ file, reach }: { file: string; reach: FixReach }) {
   return (
     <div className="mt-2 rounded border border-line bg-bg px-2 py-1.5 text-[12px]">
       <button type="button" className="text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
-        This source is in the calc file <span className="font-mono">{file.replace(/^calcs\//, "").replace(/\.md$/, "")}</span>.{" "}
+        This source is in the calc file <span className="font-mono">{calcFileName(file)}</span>.{" "}
         <span className="font-semibold">{reachText(reach)}</span>. {open ? "▾" : "▸"}
       </button>
       {open && (
@@ -249,7 +264,7 @@ function ReachLine({ file, reach }: { file: string; reach: FixReach }) {
             <ul className="mt-1">
               {reach.notes.map((note) => (
                 <li key={note.path} title={note.path}>
-                  {note.title}: {note.marks} {note.marks === 1 ? "mark" : "marks"}
+                  {reachNoteLine(note)}
                 </li>
               ))}
             </ul>

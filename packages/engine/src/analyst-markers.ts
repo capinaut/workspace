@@ -127,7 +127,9 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
       } else if (to === lineEnd) to -= hardBreak(text.slice(from, to));
       if (slashes(text.slice(line.start, from)) % 2) from--;
       if (slashes(text.slice(line.start, to)) % 2) to--;
-      // A segment of footnote marks alone (a fix's marker swap) isn't marked: the change record holds it (workspace#54, rule 11).
+      // A segment of footnote marks alone isn't marked: version history holds it (workspace#54, rule 11). Not only
+      // a fix's marker swap: the file can't tell one from a mark the analyst typed, and a marker wrapped alone reads as
+      // a passage of theirs. The purple dot shows the Client which marks are the analyst's (document-display analystMarks).
       if (from < to && text.slice(from, to).trim() && !onlyMarks.test(text.slice(from, to))) {
         const prev = segments.at(-1);
         if (prev && from <= prev.to) prev.to = Math.max(prev.to, to);

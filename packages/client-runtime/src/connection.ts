@@ -12,13 +12,13 @@ import {
   type CitationView,
   type CitationFixPreview,
   type CitationFixRefused,
-  type FixCitationHow,
   type FixCitationResult,
   type EditNoteResult,
   type NoteEditRefused,
   type NoteNotFound,
   type NoteStatus,
   type NoteVersion,
+  type PreviewFixPayload,
   type NoteAtVersion,
   type NoteHistory,
   type NoteVersionNotFound,
@@ -102,23 +102,14 @@ export interface HostConnection {
     readonly marker?: string | undefined;
   }) => Promise<Result<CitationView, DossierNotFound | NoteNotFound | CitationNotFound | Disconnected>>;
   /** What fixing the opened flagged citation would change (the footnote lines, and a calc file's reach), before it's applied. */
-  readonly previewFix: (input: {
-    readonly dossierId: string;
-    readonly path: string;
-    readonly citationId: string;
-    readonly marker?: string | undefined;
-    readonly how: FixCitationHow;
-  }) => Promise<Result<CitationFixPreview, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
+  readonly previewFix: (input: PreviewFixPayload) => Promise<Result<CitationFixPreview, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
   /** Applies the fix a preview showed, at its `base`, as the analyst's change to the note or calc file. */
-  readonly fixCitation: (input: {
-    readonly dossierId: string;
-    readonly path: string;
-    readonly citationId: string;
-    readonly marker?: string | undefined;
-    readonly how: FixCitationHow;
-    /** `CitationFixPreview.base`: the version of the file the preview showed. */
-    readonly base: NoteVersion;
-  }) => Promise<Result<FixCitationResult, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
+  readonly fixCitation: (
+    input: PreviewFixPayload & {
+      /** `CitationFixPreview.base`: the version of the file the preview showed. */
+      readonly base: NoteVersion;
+    },
+  ) => Promise<Result<FixCitationResult, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
   readonly createDossier: (input: {
     readonly issuerId: string;
     readonly listingId?: string | undefined;

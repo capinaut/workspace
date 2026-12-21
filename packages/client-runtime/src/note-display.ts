@@ -1,8 +1,26 @@
 import { describeLocator, locatorOf, quoteOf } from "@capinaut/contracts";
-import type { AuthorshipRange, Citation, CitationFixPreview, CitationHealth, DocumentPage, FixReach, FoundSpot, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
+import type {
+  AuthorshipRange,
+  Citation,
+  CitationFixPreview,
+  CitationFixRefused,
+  CitationHealth,
+  CitationNotFound,
+  DocumentPage,
+  DossierNotFound,
+  FixReach,
+  FixReachNote,
+  FoundSpot,
+  HealthCounts,
+  NoteAuthor,
+  NoteNotFound,
+  NoteStatus,
+  NoteSummary,
+} from "@capinaut/contracts";
+import type { Disconnected } from "./connection.ts";
 import { health as healthTokens } from "@capinaut/tokens";
 
-// How a note reads: margin marks from the change record, and short labels
+// How a note reads: margin marks from version history, and short labels
 // for its source blocks. Pure, so every Client shows the same.
 
 export type MarkKind = "agent" | "analyst" | "disk" | "mixed";
@@ -198,6 +216,12 @@ export const reachText = (reach: FixReach): string => {
   return `Fixing it changes ${plural(reach.calcs.length, "calc")}${where}`;
 };
 
+/** A note in a reach's expanded list: "Business model: 3 marks". */
+export const reachNoteLine = (note: Pick<FixReachNote, "title" | "marks">): string => `${note.title}: ${plural(note.marks, "mark")}`;
+
+/** A calc file as the banner names it: `calcs/2026-12-08-business-model.md` → `2026-12-08-business-model`. */
+export const calcFileName = (path: string): string => path.replace(/^calcs\//, "").replace(/\.md$/, "");
+
 export interface FixDiffLine {
   /** `marker`: the analyst markers the file on disk wraps the new line in, shown muted. */
   readonly kind: "removed" | "added" | "marker";
@@ -219,13 +243,26 @@ const spotLabel = (spot: FoundSpot) =>
 export const fixSummary = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot">): string => {
   const what = preview.file.startsWith("calcs/") ? "input" : "mark";
   const where = `Re-anchors the source to ${spotLabel(preview.spot)}.`;
-  if (preview.moves === undefined || preview.inPlace) return `${where} None of its ${what}s still verify there, so the footnote itself changes.`;
+  if (preview.moves === undefined || preview.inPlace) return `${where} None of its ${what}s still verify where it points, so the footnote itself changes.`;
   const { from, to, count } = preview.moves;
-  return `${where} ${plural(count, what)} ${count === 1 ? "moves" : "move"} from [^${from}] to the new [^${to}]; the others still verify and stay.`;
+  return `${where} ${plural(count, what)} ${count === 1 ? "moves" : "move"} from [^${from}] to the new [^${to}]; the others stay on [^${from}].`;
 };
 
+/** The banner once a fix is applied, in the analyst's purple: what it did, while it's checked again. */
+export const fixDone = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot">): { readonly heading: string; readonly detail: string } => ({
+  heading: "● Fixed as your change.",
+  detail: `${fixSummary(preview)} The check runs again.`,
+});
+
+/** What a fix's preview or the fix can fail with: the Host's errors, no connection, or a defect. */
+export type FixError =
+  | Pick<CitationFixRefused, "_tag" | "reason">
+  | Pick<DossierNotFound | NoteNotFound | CitationNotFound, "_tag">
+  | Disconnected
+  | { readonly _tag: "Defect" };
+
 /** Why a fix's preview or the fix didn't go through, from the error the Host (or the connection) gave. */
-export const fixProblem = (error: { readonly _tag: string; readonly reason?: string }): string => {
+export const fixProblem = (error: FixError): string => {
   switch (error._tag) {
     case "Disconnected":
       return "The Host isn’t connected.";
@@ -234,6 +271,8 @@ export const fixProblem = (error: { readonly _tag: string; readonly reason?: str
     case "DossierNotFound":
     case "NoteNotFound":
       return "This note isn’t on the Host any more.";
+    case "Defect":
+      return "The Host couldn’t fix it.";
     case "CitationFixRefused":
       switch (error.reason) {
         case "stale":
@@ -249,5 +288,4 @@ export const fixProblem = (error: { readonly _tag: string; readonly reason?: str
           return "The file was deleted on disk. Restore it first.";
       }
   }
-  return "The Host couldn’t fix it.";
 };

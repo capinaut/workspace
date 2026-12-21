@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CitationHealth } from "@capinaut/contracts";
-import { checkNote, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck } from "./citation-check.ts";
+import { checkNote, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck, noProviders } from "./citation-check.ts";
 import type { Store } from "./store.ts";
 
 /**
@@ -16,6 +16,9 @@ export type FootnoteResult = CheckResult & { readonly markers?: ReadonlyArray<Ch
  */
 export const markerResult = (footnote: FootnoteResult | undefined, key: string): CheckResult | undefined =>
   footnote?.markers?.find((m) => m.key === key);
+
+/** The states that flag a citation for the analyst: Review flagged's, and the ones a fix repairs. */
+export const FLAGGED: ReadonlySet<string> = new Set(["toCheck", "broken"]);
 
 /** A check's result as Clients see it. */
 export const healthOf = (result: CheckResult): CitationHealth => ({
@@ -64,10 +67,6 @@ interface Saved {
   readonly version: string;
   readonly byId: Record<string, FootnoteResult>;
 }
-
-const noProviders: DocumentReader = {
-  read: async () => ({ ok: false, reason: "unreachable", message: "No Data Providers are set up on this Host." }),
-};
 
 const formatTime = (iso: string) => iso.slice(0, 16).replace("T", " ");
 

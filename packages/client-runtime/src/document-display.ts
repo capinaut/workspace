@@ -48,6 +48,13 @@ export const parseViewerQuery = (search: string, notePath: string): ViewerTarget
   };
 };
 
+/**
+ * Whether the opened target is a footnote of the note itself, not one reached
+ * through it (a calc file's footnote, or a calc row `#c2`): the viewer's
+ * banner fixes only the note's own.
+ */
+export const ownFootnote = (target: ViewerTarget, notePath: string): boolean => target.path === notePath && !target.citationId.startsWith("#");
+
 /** A marker `[^id]` in a note's text. */
 export interface MarkInText {
   readonly citation: Citation;

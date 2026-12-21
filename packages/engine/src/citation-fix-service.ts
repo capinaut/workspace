@@ -1,4 +1,4 @@
-import type { CitationFixPreview, CitationFixRefused, FoundSpot, TextChange } from "@capinaut/contracts";
+import type { CitationFixPreview, CitationFixRefused, FoundSpot, PreviewFixPayload, TextChange } from "@capinaut/contracts";
 import {
   type CheckResult,
   type DocumentReader,
@@ -7,10 +7,11 @@ import {
   makeChecker,
   markersIn,
   marksIn,
+  noProviders,
   numbersIn,
 } from "./citation-check.ts";
 import { applyChanges, inputMarkers, planFix, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
-import { type CitationHealthService, markerResult } from "./citation-health.ts";
+import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
@@ -46,18 +47,10 @@ export interface CitationFixer {
    * What Use this spot writes for a footnote of a note (its opened marker, by
    * key), in the file it changes as that file is at `heads` (now, without).
    */
-  readonly plan: (
-    target: { readonly dossierId: string; readonly path: string; readonly citationId: string; readonly marker?: string | undefined },
-    heads?: ReadonlyArray<string>,
-  ) => Promise<FixPlanned>;
+  readonly plan: (target: PreviewFixPayload, heads?: ReadonlyArray<string>) => Promise<FixPlanned>;
 }
 
-const FLAGGED = new Set(["toCheck", "broken"]);
 const flagged = (r: CheckResult | undefined) => r !== undefined && FLAGGED.has(r.state) && r.mismatch === undefined;
-
-const noProviders: DocumentReader = {
-  read: async () => ({ ok: false, reason: "unreachable", message: "No Data Providers are set up on this Host." }),
-};
 
 const sameSpot = (a: FoundSpot | undefined, b: FoundSpot | undefined) =>
   a !== undefined && b !== undefined && a.page === b.page && a.charStart === b.charStart && a.charEnd === b.charEnd;
@@ -69,10 +62,8 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
   const now = options.now ?? (() => new Date());
   const reader = options.reader ?? noProviders;
 
-  type Target = Parameters<CitationFixer["plan"]>[0];
-
   /** The opened citation, its health, and where a fix of it goes. */
-  const subjectOf = (target: Target) => {
+  const subjectOf = (target: PreviewFixPayload) => {
     const text = store.fileText(target.dossierId, target.path);
     if (text === undefined) return refused("removed");
     const fields = footnotes(text).get(target.citationId);

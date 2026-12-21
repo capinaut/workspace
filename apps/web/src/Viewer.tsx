@@ -6,6 +6,7 @@ import {
   highlightRuns,
   languageName,
   originLabel,
+  ownFootnote,
   passageLabel,
   sourceLabel,
   type CalcFixes,
@@ -112,7 +113,7 @@ export function Viewer(props: ViewerProps) {
     body.current?.querySelector(".doc-hit")?.scrollIntoView({ block: "center" });
   }, [view]);
 
-  const nested = target.path !== props.notePath || target.citationId.startsWith("#");
+  const nested = !ownFootnote(target, props.notePath);
   const content =
     error !== undefined ? (
       <p className="px-5 py-6 text-muted">{error}</p>
@@ -252,9 +253,10 @@ function ViewBody({
   calcFiles: ReadonlyMap<string, CalcFixes>;
 }) {
   const health = citation?.health;
-  // A fixed citation keeps its banner, saying so, while it's checked again.
-  const flagged = health !== undefined && health.state !== "verified" && health.state !== "checking";
-  const banner = (flagged || fix.state.step !== "idle") && <Banner health={health} fix={fix} />;
+  // A banner for any health but verified or still checking: flagged, or couldn't be checked. A fixed
+  // citation keeps its banner, saying so, while it's checked again.
+  const healthToSay = health !== undefined && health.state !== "verified" && health.state !== "checking";
+  const banner = (healthToSay || fix.state.step !== "idle") && <Banner health={health} fix={fix} />;
   switch (view._tag) {
     case "Document":
       return (

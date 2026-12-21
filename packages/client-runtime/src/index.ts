@@ -15,9 +15,9 @@ export { checkSession, memorySessionStore, signIn, tokenFromHash, type SessionSt
 export { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } from "./subscription-state.ts";
 export { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "./answer-draft.ts";
 export {
-  fixDiffLines, fixOffer, fixProblem, fixSummary, foundDivider, healthHeading, healthLabel, healthLine, healthText, marginMark, nextReviewStatus,
-  noSpotReason, passageLabel, reachText, reviewLine, sourceLabel,
-  type FixDiffLine, type FixOffer, type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
+  calcFileName, fixDiffLines, fixDone, fixOffer, fixProblem, fixSummary, foundDivider, healthHeading, healthLabel, healthLine, healthText, marginMark,
+  nextReviewStatus, noSpotReason, passageLabel, reachNoteLine, reachText, reviewLine, sourceLabel,
+  type FixDiffLine, type FixError, type FixOffer, type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
 } from "./note-display.ts";
 export { fixFlow, idleFix, type FixEvent, type FixState, type FixTransition } from "./fix-flow.ts";
 export {
@@ -33,6 +33,7 @@ export {
   openedHealth,
   openedIndex,
   originLabel,
+  ownFootnote,
   parseViewerQuery,
   passageOf,
   stepFrom,

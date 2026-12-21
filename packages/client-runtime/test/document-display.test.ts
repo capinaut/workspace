@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation } from "@capinaut/contracts";
-import { analystMarks, calcFixes, citedCalcFiles, documentBlocks, flaggedInOrder, highlightRuns, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
+import { analystMarks, calcFixes, citedCalcFiles, documentBlocks, ownFootnote, flaggedInOrder, highlightRuns, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
 
 const note = "notes/2026-12-08-debt.md";
 
@@ -16,6 +16,13 @@ test("each opened citation has its own URL, and a URL opens it again", () => {
   assert.equal(viewerQuery({ path: note, citationId: "s3" }, note), "?c=s3");
   assert.equal(viewerQuery(undefined, note), "");
   assert.equal(parseViewerQuery("", note), undefined);
+});
+
+test("an opened target is the note's own footnote, or one reached through it: a calc file's footnote, a calc row", () => {
+  assert.equal(ownFootnote({ path: note, citationId: "s3" }, note), true);
+  assert.equal(ownFootnote({ path: "calcs/2026-12-08-debt.md", citationId: "s1", from: "c1" }, note), false);
+  assert.equal(ownFootnote({ path: "calcs/2026-12-08-debt.md", citationId: "#c2", from: "c1" }, note), false);
+  assert.equal(ownFootnote({ path: note, citationId: "#c2" }, note), false);
 });
 
 const text = [

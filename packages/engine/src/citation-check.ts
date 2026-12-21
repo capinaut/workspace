@@ -42,6 +42,11 @@ export interface DocumentReader {
   ) => Promise<ReadResult>;
 }
 
+/** The reader of a Host with no Data Providers set up: every document is out of reach. */
+export const noProviders: DocumentReader = {
+  read: async () => ({ ok: false, reason: "unreachable", message: "No Data Providers are set up on this Host." }),
+};
+
 export interface CheckOptions {
   readonly reader: DocumentReader;
   /** A calc file's text, by its path in the Dossier's folder (`calcs/x.md`). */
