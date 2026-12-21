@@ -70,3 +70,72 @@ test("a CRLF blank line ends a paragraph, so an inline code span doesn't run acr
   const text = "Write `this\r\n\r\nLoans 33,784.[^s1] and `that`.\r\n";
   assert.equal(codeAt(text)(text.indexOf("[^s1]")), false);
 });
+
+test("a fix-citation command names the opened marker, how to fix it and the version of the file the preview showed", async () => {
+  const { FixCitationPayload } = await import("../src/index.ts");
+  const decode = Schema.decodeUnknownSync(FixCitationPayload);
+  const fix = {
+    requestId: "r_0123456789abcdef",
+    dossierId: "d1",
+    path: "notes/2026-12-08-business-model.md",
+    citationId: "s2",
+    marker: "s2#9f2c3a7b1d4e5f60",
+    how: { _tag: "UseSpot" },
+    base: ["h1"],
+  };
+  assert.deepEqual(decode(fix), fix);
+  assert.deepEqual(Schema.encodeSync(FixCitationPayload)(decode(fix)), fix);
+  // A footnote opened from Sources has no marker.
+  const { marker: _, ...footnote } = fix;
+  assert.deepEqual(decode(footnote), footnote);
+  // Picking another source comes with the cite picker (#66).
+  assert.throws(() => decode({ ...fix, how: { _tag: "Retype" } }));
+  assert.throws(() => decode({ ...fix, base: undefined }));
+});
+
+test("a fix's preview: the file it changes at which version, the footnote lines out and in, who moves, and for a calc file its reach", async () => {
+  const { CitationFixPreview, PreviewFixPayload } = await import("../src/index.ts");
+  const decodePayload = Schema.decodeUnknownSync(PreviewFixPayload);
+  assert.deepEqual(decodePayload({ dossierId: "d1", path: "notes/a.md", citationId: "c5", how: { _tag: "UseSpot" } }), {
+    dossierId: "d1",
+    path: "notes/a.md",
+    citationId: "c5",
+    how: { _tag: "UseSpot" },
+  });
+  const decode = Schema.decodeUnknownSync(CitationFixPreview);
+  const split = {
+    file: "calcs/2026-12-08-business-model.md",
+    base: ["h7"],
+    removed: [],
+    added: ["<!-- analyst 2026-12-21 -->", "[^s11]: provider=ceewire; doc=f287b91f; page=85", "<!-- /analyst -->"],
+    moves: { from: "s2", to: "s11", count: 7 },
+    inPlace: false,
+    spot: { page: 85 },
+    reach: {
+      calcs: [{ id: "c5", what: "Banking operating margin FY2024" }],
+      notes: [{ path: "notes/2026-12-08-business-model.md", title: "Business model", marks: 12 }],
+    },
+  };
+  assert.deepEqual(decode(split), split);
+  assert.deepEqual(Schema.encodeSync(CitationFixPreview)(decode(split)), split);
+  const inPlace = {
+    file: "notes/a.md",
+    base: ["h2"],
+    removed: ["[^s1]: provider=ceewire; doc=d1; page=8 (provider locator, report pp.156–158)"],
+    added: ["<!-- analyst 2026-12-21 -->", "[^s1]: provider=ceewire; doc=d1; page=85", "<!-- /analyst -->"],
+    inPlace: true,
+    spot: { charStart: 1200, charEnd: 1480 },
+  };
+  assert.deepEqual(decode(inPlace), inPlace);
+  assert.throws(() => decode({ ...inPlace, spot: undefined }));
+});
+
+test("a fix the Host won't make says why", async () => {
+  const { CitationFixRefused } = await import("../src/index.ts");
+  const decode = Schema.decodeUnknownSync(CitationFixRefused);
+  const refused = { _tag: "CitationFixRefused", dossierId: "d1", path: "notes/a.md", citationId: "s1", reason: "noSpot" };
+  for (const reason of ["noSpot", "mismatch", "notFlagged", "stale", "unknownVersion", "removed"]) {
+    assert.equal(decode({ ...refused, reason }).reason, reason);
+  }
+  assert.throws(() => decode({ ...refused, reason: "busy" }));
+});
