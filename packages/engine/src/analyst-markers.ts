@@ -78,7 +78,8 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
     if (last < 0) continue;
     for (let k = i; k <= last; k++) wholeLines.add(k);
     const block = { start: line.start, end: lines[last]!.end };
-    const date = latest(block.start, block.end);
+    // A line break alone isn't the block's text: a line added after a file's last line breaks that one.
+    const date = latest(block.start, lines[last]!.start + lines[last]!.text.length);
     if (!date) closeBlock();
     else if (open && open.end === block.start) open = { start: open.start, end: block.end, date: date > open.date ? date : open.date };
     else {

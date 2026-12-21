@@ -53,6 +53,7 @@ const cases: Array<[string, string, string, number?]> = [
   ["analyst hard break preserved", "«Line one\\\nLine two»\n", `${A}\nLine one${Z}${A}\\\nLine two${Z}\n`],
   ["no marker after backslash", "Path «C:\\» folder\n", `Path ${A}C:${Z}\\ folder\n`],
   ["adjacent footnote definitions wrapped whole", "Text.[^s1][^a1]\n\n[^s1]: provider=sec; doc=10-K\n[^a1]: analyst=«call with CFO»\n[^a2]: «analyst=site visit»\n", `Text.[^s1][^a1]\n\n[^s1]: provider=sec; doc=10-K\n${A}\n[^a1]: analyst=call with CFO\n[^a2]: analyst=site visit\n${Z}\n`],
+  ["footnote line added after a last line with no line break: only the new one marked", "x\n\n[^s1]: provider=sec«\n[^s2]: provider=sec; page=85»", `x\n\n[^s1]: provider=sec\n${A}\n[^s2]: provider=sec; page=85\n${Z}`],
   ["footnote at EOF without newline", "x\n\n[^a1]: «analyst=call»", `x\n\n${A}\n[^a1]: analyst=call\n${Z}`],
   ["whole table marks cells only", "Text.\n\n«| Column | Column |\n| --- | --- |\n| 100 | 200 |\n»", `Text.\n\n| ${A}Column${Z} | ${A}Column${Z} |\n| --- | --- |\n| ${A}100${Z} | ${A}200${Z} |\n`],
   ["single table cell", "| a | b |\n|---|---|\n| 1 | «20» |\n", `| a | b |\n|---|---|\n| 1 | ${A}20${Z} |\n`],

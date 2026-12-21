@@ -157,6 +157,27 @@ test("only the markers that fail and that the spot shows move, to a new footnote
   await store.close();
 });
 
+test("two failing markers found on different pages: the footnote changes itself to one spot, and the other is fixed next", async () => {
+  const { store, health, keyOf, preview, fix } = await setUp(`Loans 33,784.[^s1] Fees 4,321.[^s1]\n\n${s1}\n`);
+  health.set(path, { s1: [toCheck(85), toCheck(86)] });
+
+  // None verifies where s1 points: s1 itself moves to p. 85, Fees with it, though p. 85 doesn't show 4,321.
+  const shown = ok(await preview("s1", keyOf("s1", 0)));
+  const at85 = s1.replace("page=8 (provider locator, report pp.156–158)", "page=85");
+  assert.deepEqual({ inPlace: shown.inPlace, moves: shown.moves, removed: shown.removed }, { inPlace: true, moves: undefined, removed: [s1] });
+  ok(await fix("s1", keyOf("s1", 0), shown.base));
+  assert.equal(store.fileText("EXB", path), note(`Loans 33,784.[^s1] Fees 4,321.[^s1]\n\n${at85}\n`));
+
+  // Rechecked: Loans verifies at p. 85, Fees is still flagged, found on p. 86. Its fix moves it alone.
+  health.set(path, { s1: [verified, toCheck(86)] });
+  const next = ok(await preview("s1", keyOf("s1", 1)));
+  assert.deepEqual({ inPlace: next.inPlace, moves: next.moves }, { inPlace: false, moves: { from: "s1", to: "s2", count: 1 } });
+  ok(await fix("s1", keyOf("s1", 1), next.base));
+  const s2 = at85.replace("[^s1]", "[^s2]").replace("page=85", "page=86");
+  assert.equal(store.fileText("EXB", path), note(`Loans 33,784.[^s1] Fees 4,321.[^s2]\n\n${at85}\n${s2}\n`));
+  await store.close();
+});
+
 const refusal = <A, E>(exit: Exit.Exit<A, E>) => {
   assert.ok(Exit.isFailure(exit), "refused");
   const error = exit.cause.reasons.find((r) => r._tag === "Fail")?.error as { _tag: string; reason?: string } | undefined;

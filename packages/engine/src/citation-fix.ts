@@ -1,4 +1,4 @@
-import type { FoundSpot, TextChange } from "@capinaut/contracts";
+import { codeAt, footnoteDefinitions, type FoundSpot, type TextChange } from "@capinaut/contracts";
 import { KEY_ORDER } from "@capinaut/gateway";
 import { calcRowsOf } from "./citation-check.ts";
 
@@ -27,8 +27,6 @@ export interface SourceBlock {
   readonly fields: ReadonlyArray<SourceField>;
 }
 
-const definition = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:[ \t]?/;
-
 /** The lines of a text with their offsets, without line breaks. */
 const linesOf = (text: string) => {
   const out: Array<{ start: number; end: number; text: string }> = [];
@@ -44,20 +42,8 @@ const linesOf = (text: string) => {
 };
 
 /** Every footnote definition in a text, with field offsets (format v0 §4.2; read strictly, else split on `; `). */
-export const sourceBlocks = (text: string): Array<SourceBlock> => {
-  const blocks: Array<SourceBlock> = [];
-  const lines = linesOf(text);
-  for (let i = 0; i < lines.length; i++) {
-    const def = definition.exec(lines[i]!.text);
-    if (!def) continue;
-    const from = lines[i]!.start;
-    while (i + 1 < lines.length && /^ {4}\S/.test(lines[i + 1]!.text)) i++;
-    const to = lines[i]!.end;
-    const bodyFrom = from + def[0].length;
-    blocks.push({ label: def[1]!, from, to, fields: fieldsOf(text, bodyFrom, to) });
-  }
-  return blocks;
-};
+export const sourceBlocks = (text: string): Array<SourceBlock> =>
+  footnoteDefinitions(text).map(({ label, from, bodyFrom, to }) => ({ label, from, to, fields: fieldsOf(text, bodyFrom, to) }));
 
 const fieldsOf = (text: string, from: number, to: number): Array<SourceField> => {
   let end = to;
@@ -214,7 +200,7 @@ export interface FixPlan {
   readonly removed: ReadonlyArray<string>;
   /** The definition lines it writes, wrapped in analyst markers as the file on disk will have them. */
   readonly added: ReadonlyArray<string>;
-  /** The footnote itself changes: no marker moves. */
+  /** The footnote itself changes (none of its markers still verifies where it points): no marker moves. */
   readonly inPlace: boolean;
   /** When markers move: the label they move to (new, or an identical source already in the file). */
   readonly newLabel?: string;
@@ -224,14 +210,22 @@ const wrapped = (lines: ReadonlyArray<string>, date: string) => [`<!-- analyst $
 const linesIn = (text: string) => text.split(/\r?\n/);
 
 /**
- * What Use this spot writes into a file (a note, or a calc file): when every
- * marker of the footnote moves, the footnote itself changes; else the moving
- * markers swap to a new footnote: the old one, at the spot.
+ * What Use this spot writes into a file (a note, or a calc file), by workspace#54
+ * rule 3: markers that still verify where the footnote points stay on it. When
+ * none does (every marker fails there), the footnote itself changes, and every
+ * marker follows: one the spot doesn't show stays flagged, and is fixed next.
+ * Else the moving markers swap to a new footnote: the old one, at the spot.
  */
 export const planFix = (input: {
   readonly text: string;
   readonly label: string;
-  /** Where each moving marker `[^label]` starts: a note's marker `at`, or in a calc file an input row's source cell. */
+  /**
+   * Where each marker `[^label]` that fails where the footnote points starts:
+   * a note's marker `at`, or in a calc file an input row's source cell. A marker
+   * not named may still verify there.
+   */
+  readonly failing: ReadonlyArray<number>;
+  /** The failing markers the spot shows: they move to a new footnote when the footnote doesn't change itself. */
   readonly moving: ReadonlyArray<number>;
   readonly spot: FoundSpot;
   /** The day the analyst markers carry (`YYYY-MM-DD`). */
@@ -243,12 +237,13 @@ export const planFix = (input: {
   if (!block) throw new Error(`No footnote [^${label}] in the file`);
   const mark = `[^${label}]`;
   const markers = markersOf(text, mark, blocks);
-  for (const at of input.moving) if (!markers.includes(at)) throw new Error(`No marker ${mark} at ${at}`);
+  for (const at of input.failing) if (!markers.includes(at)) throw new Error(`No marker ${mark} at ${at}`);
+  for (const at of input.moving) if (!input.failing.includes(at)) throw new Error(`The marker ${mark} at ${at} doesn't fail where it points`);
   if (input.moving.length === 0 && markers.length > 0) throw new Error(`No marker ${mark} moves`);
   const relocation = relocateChanges(block, spot);
   const before = text.slice(block.from, block.to);
   const after = applyChanges(before, relocation.map((c) => ({ ...c, from: c.from - block.from, to: c.to - block.from })));
-  if (markers.every((at) => input.moving.includes(at)))
+  if (markers.every((at) => input.failing.includes(at)))
     return { changes: relocation, removed: linesIn(before), added: wrapped(linesIn(after), date), inPlace: true };
 
   const fixed = sourceBlocks(after)[0]!.fields;
@@ -269,11 +264,12 @@ export const planFix = (input: {
 const sameFields = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<SourceField>) =>
   a.length === b.length && a.every((f, i) => f.key === b[i]!.key && f.value === b[i]!.value);
 
-/** Where each marker `[^label]` starts, outside footnote definitions. */
+/** Where each marker `[^label]` starts, outside footnote definitions and code (as the check reads them). */
 const markersOf = (text: string, mark: string, blocks: ReadonlyArray<SourceBlock>) => {
+  const inCode = codeAt(text);
   const out: Array<number> = [];
   for (let at = text.indexOf(mark); at >= 0; at = text.indexOf(mark, at + 1))
-    if (!blocks.some((b) => b.from <= at && at < b.to)) out.push(at);
+    if (!blocks.some((b) => b.from <= at && at < b.to) && !inCode(at)) out.push(at);
   return out;
 };
 

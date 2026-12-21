@@ -1,4 +1,4 @@
-import { codeAt, type AuthorshipRange, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
+import { codeAt, footnoteDefinitions, type AuthorshipRange, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
 
 // What the document viewer needs that isn't drawing: the URL of an opened
 // citation, provider text as blocks, highlights, and labels.
@@ -134,32 +134,13 @@ export const analystMarks = (
 ): ReadonlySet<number> => {
   const analyst = authorship.filter((r) => r.author._tag === "Analyst");
   const touched = (from: number, to: number) => analyst.some((r) => r.from < to && r.to > from);
-  const definitions = definitionSpans(text);
+  const definitions = new Map(footnoteDefinitions(text).map((d) => [d.label, [d.from, d.to] as const]));
   const dotted = new Set<number>();
   for (const mark of order) {
     const span = definitions.get(mark.citation.id);
     if (touched(mark.at, mark.at + mark.citation.id.length + 3) || (span !== undefined && touched(span[0], span[1]))) dotted.add(mark.at);
   }
   return dotted;
-};
-
-/** Each footnote definition's span in the text, its 4-space continuation lines included. */
-const definitionSpans = (text: string): Map<string, readonly [number, number]> => {
-  const spans = new Map<string, readonly [number, number]>();
-  let open: { id: string; from: number } | undefined;
-  let lineStart = 0;
-  for (const line of text.split("\n")) {
-    const start = lineStart;
-    lineStart += line.length + 1;
-    const id = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:/.exec(line)?.[1];
-    if (id !== undefined) open = { id, from: start };
-    else if (open === undefined || !line.startsWith("    ")) {
-      open = undefined;
-      continue;
-    }
-    spans.set(open.id, [open.from, start + line.length]);
-  }
-  return spans;
 };
 
 /** The flagged markers in reading order, for Review flagged: one failing figure flags only its own marker. */

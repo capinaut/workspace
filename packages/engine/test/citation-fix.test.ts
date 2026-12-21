@@ -84,8 +84,8 @@ const at = (text: string, marker: string, nth = 0) => {
 };
 const s2Markers = [at(NOTE, "[^s2]", 0), at(NOTE, "[^s2]", 1), at(NOTE, "[^s2]", 2)];
 
-test("planFix changes the footnote in place when every marker moves", () => {
-  const plan = planFix({ text: NOTE, label: "s2", moving: s2Markers, spot: { page: 85 }, date: "2026-12-21" });
+test("planFix changes the footnote in place when every marker fails where it points, the spot showing only some", () => {
+  const plan = planFix({ text: NOTE, label: "s2", failing: s2Markers, moving: [s2Markers[0]!], spot: { page: 85 }, date: "2026-12-21" });
   const fixed = NOTE_S2.replace("page=8 (provider locator, report pp.156–158)", "page=85");
   assert.equal(plan.inPlace, true);
   assert.equal(plan.newLabel, undefined);
@@ -96,7 +96,7 @@ test("planFix changes the footnote in place when every marker moves", () => {
 });
 
 test("planFix adds a new footnote after the old one and swaps only the moving markers", () => {
-  const plan = planFix({ text: NOTE, label: "s2", moving: [s2Markers[2]!], spot: { page: 85 }, date: "2026-12-21" });
+  const plan = planFix({ text: NOTE, label: "s2", failing: [s2Markers[2]!], moving: [s2Markers[2]!], spot: { page: 85 }, date: "2026-12-21" });
   const added = NOTE_S2.replace("[^s2]:", "[^s11]:").replace("page=8 (provider locator, report pp.156–158)", "page=85");
   assert.equal(plan.inPlace, false);
   assert.equal(plan.newLabel, "s11");
@@ -108,20 +108,72 @@ test("planFix adds a new footnote after the old one and swaps only the moving ma
   assert.deepEqual(plan.added, ["<!-- analyst 2026-12-21 -->", added, "<!-- /analyst -->"]);
 });
 
+test("planFix keeps a failing marker the spot doesn't show on the old footnote when another still verifies there", () => {
+  const plan = planFix({ text: NOTE, label: "s2", failing: [s2Markers[1]!, s2Markers[2]!], moving: [s2Markers[2]!], spot: { page: 85 }, date: "2026-12-21" });
+  assert.equal(plan.inPlace, false);
+  assert.equal(applyChanges(NOTE, plan.changes).match(/\[\^s2\](?!:)/g)?.length, 2);
+  assert.ok(applyChanges(NOTE, plan.changes).includes("416,777[^s11]"));
+});
+
+test("planFix refuses a moving marker that doesn't fail where the footnote points", () => {
+  assert.throws(() => planFix({ text: NOTE, label: "s2", failing: [s2Markers[2]!], moving: [s2Markers[1]!, s2Markers[2]!], spot: { page: 85 }, date: "2026-12-21" }));
+});
+
 test("planFix refuses an offset that isn't a marker of the footnote, nothing to move, or no spot", () => {
-  assert.throws(() => planFix({ text: NOTE, label: "s2", moving: [at(NOTE, "[^s1]")], spot: { page: 85 }, date: "2026-12-21" }));
-  assert.throws(() => planFix({ text: NOTE, label: "s2", moving: [], spot: { page: 85 }, date: "2026-12-21" }));
-  assert.throws(() => planFix({ text: NOTE, label: "s2", moving: s2Markers, spot: {}, date: "2026-12-21" }));
+  assert.throws(() => planFix({ text: NOTE, label: "s2", failing: [at(NOTE, "[^s1]")], moving: [at(NOTE, "[^s1]")], spot: { page: 85 }, date: "2026-12-21" }));
+  assert.throws(() => planFix({ text: NOTE, label: "s2", failing: s2Markers, moving: [], spot: { page: 85 }, date: "2026-12-21" }));
+  assert.throws(() => planFix({ text: NOTE, label: "s2", failing: s2Markers, moving: s2Markers, spot: {}, date: "2026-12-21" }));
+});
+
+test("planFix doesn't count a [^label] in code as a marker: the others moving is every marker", () => {
+  const text = NOTE.replace("| Segment |", "```\nWrite 334,954[^s2] for a mark.\n```\n\nInline `[^s2]` too.\n\n| Segment |");
+  const markers = [at(text, "[^s2]", 0), at(text, "[^s2]", 3), at(text, "[^s2]", 4)];
+  const plan = planFix({ text, label: "s2", failing: markers, moving: [markers[0]!], spot: { page: 85 }, date: "2026-12-21" });
+  assert.equal(plan.inPlace, true);
+  assert.throws(() => planFix({ text, label: "s2", failing: [at(text, "[^s2]", 1)], moving: [at(text, "[^s2]", 1)], spot: { page: 85 }, date: "2026-12-21" }));
 });
 
 test("planFix moves markers to an identical source already in the file instead of adding one", () => {
   const same = NOTE_S2.replace("[^s2]:", "[^s7]:").replace("page=8 (provider locator, report pp.156–158)", "page=85");
   const text = `${NOTE}${same}\n`;
-  const plan = planFix({ text, label: "s2", moving: [s2Markers[0]!], spot: { page: 85 }, date: "2026-12-21" });
+  const plan = planFix({ text, label: "s2", failing: [s2Markers[0]!], moving: [s2Markers[0]!], spot: { page: 85 }, date: "2026-12-21" });
   assert.equal(plan.inPlace, false);
   assert.equal(plan.newLabel, "s7");
   assert.equal(applyChanges(text, plan.changes), text.replace("334,954.[^s2]", "334,954.[^s7]"));
   assert.deepEqual(plan.added, []);
+});
+
+/** The numbers of a text, outside markers and the locator keys a spot replaces. */
+const numbersOutsideLocators = (text: string): Array<string> =>
+  text
+    .replace(/\[\^[A-Za-z0-9_-]+\]/g, "")
+    .replace(/\b(?:page|page_end|char_start|char_end|chunk_id)=[^;\n]*/g, "")
+    .match(/\d[\d,.]*/g) ?? [];
+
+test("a fix never changes a number: every number outside the replaced locator keys stays, in place or split", () => {
+  const text = [
+    "# Figures 2025",
+    "",
+    "Banking made 334,954[^s2] of 617,636 (54.2%)[^s1] in FY2024 and 416,777.[^s2]",
+    "",
+    "| Banking | 1,234.5[^s2] | (2,345)[^s2][^s1] | -3.4% |",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=4; as_of=2026-01-01; redistribution=unknown; origin=as_filed",
+    NOTE_S2,
+    "",
+  ].join("\n");
+  const staying = [at(text, "[^s2]", 0), at(text, "[^s2]", 1)];
+  const moving = [at(text, "[^s2]", 2), at(text, "[^s2]", 3)];
+  const split = planFix({ text, label: "s2", failing: moving, moving, spot: { charStart: 120417, charEnd: 120731 }, date: "2026-12-21" });
+  const splitText = applyChanges(text, split.changes);
+  const added = split.added.slice(1, -1).join("\n");
+  assert.ok(splitText.includes(`${added}\n`));
+  assert.deepEqual(numbersOutsideLocators(splitText.replace(`${added}\n`, "")), numbersOutsideLocators(text));
+
+  const inPlace = planFix({ text, label: "s2", failing: [...staying, ...moving], moving, spot: { page: 85 }, date: "2026-12-21" });
+  assert.equal(inPlace.inPlace, true);
+  assert.deepEqual(numbersOutsideLocators(applyChanges(text, inPlace.changes)), numbersOutsideLocators(text));
+  assert.ok(numbersOutsideLocators(text).includes("334,954") && numbersOutsideLocators(text).includes("1,234.5"));
 });
 
 const input = (id: string, what: string, value: string, source: string) => `| ${id} | ${what} | ${value} | BGN k | 2024-01-01..2024-12-31 | ${source} |`;
@@ -169,7 +221,7 @@ test("inputMarkers finds a footnote's marker in the source cell of each input ro
 
 test("planFix in a calc file swaps the moving inputs' source cells and adds the footnote", () => {
   const moving = inputMarkers(CALC, "s2", ["i6", "i7"]);
-  const plan = planFix({ text: CALC, label: "s2", moving, spot: { charStart: 100, charEnd: 180 }, date: "2026-12-21" });
+  const plan = planFix({ text: CALC, label: "s2", failing: moving, moving, spot: { charStart: 100, charEnd: 180 }, date: "2026-12-21" });
   const added = CALC_S2.replace("[^s2]:", "[^s3]:").replace("page=8; chunk_id=e86a9e56-1c36-407e-90b2-2267bce5532a", "char_start=100; char_end=180");
   assert.equal(plan.newLabel, "s3");
   assert.equal(
@@ -202,16 +254,28 @@ test("reachOf lists the calcs resting on the moving inputs, transitively, and th
   });
 });
 
-test("on disk a split fix has its new footnote wrapped whole and the marker swap unwrapped, as `added` shows", () => {
-  const plan = planFix({ text: NOTE, label: "s2", moving: [s2Markers[2]!], spot: { page: 85 }, date: "2026-12-21" });
-  const fixed = applyChanges(NOTE, plan.changes);
+/** The file on disk after a fix: the text its changes insert is the analyst's. */
+const onDisk = (text: string, changes: ReadonlyArray<{ from: number; to: number; insert: string }>) => {
   let shift = 0;
-  const ranges = plan.changes.map((c) => {
+  const ranges = changes.map((c) => {
     const from = c.from + shift;
     shift += c.insert.length - (c.to - c.from);
     return { from, to: from + c.insert.length, author: { _tag: "Analyst" as const, device: "d" }, at: "2026-12-21T10:00:00.000Z", version: "v" };
   });
-  const disk = renderMarkers(fixed, ranges);
+  return renderMarkers(applyChanges(text, changes), ranges);
+};
+
+test("on disk a split fix has its new footnote wrapped whole and the marker swap unwrapped, as `added` shows", () => {
+  const plan = planFix({ text: NOTE, label: "s2", failing: [s2Markers[2]!], moving: [s2Markers[2]!], spot: { page: 85 }, date: "2026-12-21" });
+  const disk = onDisk(NOTE, plan.changes);
   assert.ok(disk.includes(`| 416,777[^s11] |`));
   assert.ok(disk.includes(`${NOTE_S2}\n${plan.added.join("\n")}\n`));
+});
+
+test("on disk a split of the footnote on the file's last line, with no line break after it, leaves the old footnote unwrapped", () => {
+  const text = NOTE.replace(/\n\[\^s10\]:.*\n$/, "");
+  assert.ok(text.endsWith(NOTE_S2));
+  const plan = planFix({ text, label: "s2", failing: [s2Markers[2]!], moving: [s2Markers[2]!], spot: { page: 85 }, date: "2026-12-21" });
+  const disk = onDisk(text, plan.changes);
+  assert.ok(disk.includes(`[^s1]: provider=ceewire; doc=d1; page=4; as_of=2026-01-01; redistribution=unknown; origin=as_filed\n${NOTE_S2}\n${plan.added.join("\n")}`));
 });

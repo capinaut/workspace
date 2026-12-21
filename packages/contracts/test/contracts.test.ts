@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import {
   HostStatusEvent,
   codeAt,
+  footnoteDefinitions,
   RequestId,
   commandPayload,
   sessionProtocols,
@@ -69,6 +70,15 @@ test("a one-line ```code``` at a line start is an inline span, not a fence that 
 test("a CRLF blank line ends a paragraph, so an inline code span doesn't run across it", () => {
   const text = "Write `this\r\n\r\nLoans 33,784.[^s1] and `that`.\r\n";
   assert.equal(codeAt(text)(text.indexOf("[^s1]")), false);
+});
+
+test("footnote definitions run over their four-space continuation lines, CRLF or not", () => {
+  const text = "Loans 33,784.[^s1]\r\n\r\n[^s1]: provider=sec; doc=d1;\r\n    page=4\r\n[^c2]:calc=calcs/x.md#c2\r\n\r\n    not a continuation\r\n";
+  assert.deepEqual(footnoteDefinitions(text), [
+    { label: "s1", from: text.indexOf("[^s1]:"), bodyFrom: text.indexOf("provider"), to: text.indexOf("page=4") + 6 },
+    { label: "c2", from: text.indexOf("[^c2]:"), bodyFrom: text.indexOf("calc="), to: text.indexOf("#c2") + 3 },
+  ]);
+  assert.deepEqual(footnoteDefinitions("no footnotes [^s1] here"), []);
 });
 
 test("a fix-citation command names the opened marker, how to fix it and the version of the file the preview showed", async () => {
