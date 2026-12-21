@@ -28,7 +28,8 @@ export type CitePick = typeof CitePick.Type;
 
 /**
  * Who asks, and for which figure: the one before the cursor in the editor
- * (`before`, the text before it on its line; the figure is the last one in it),
+ * (`before`, the text before it in its sentence, after any citation already
+ * there; the figure is the last one in it),
  * or a flagged citation being fixed (`fixing`, whose failing figures the Host
  * knows).
  */

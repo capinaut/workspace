@@ -8,7 +8,7 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import {
-  type BodyBuffer, citeOpenerBefore, lineBefore, makeBodyBuffer, makeNoteSync, marginMark, type NoteSaveState, type NoteSync,
+  type BodyBuffer, citeOpenerBefore, sentenceBefore, makeBodyBuffer, makeNoteSync, marginMark, type NoteSaveState, type NoteSync,
 } from "@capinaut/client-runtime";
 import type { AuthorshipRange, Citation, CitePick, NoteView } from "@capinaut/contracts";
 import { CitePicker } from "./CitePicker.tsx";
@@ -41,7 +41,7 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
     const head = view.state.selection.main.head;
     const from = typed ? head - 2 : head;
     citeAt.current = { from, to: head, typed };
-    setCite({ before: lineBefore(view.state.doc.toString(), from) });
+    setCite({ before: sentenceBefore(view.state.doc.toString(), from) });
   });
 
   useEffect(() => {

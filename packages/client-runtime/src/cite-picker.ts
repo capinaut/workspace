@@ -22,8 +22,18 @@ export const searchCandidates = <C extends Pick<CiteCandidate, "title" | "detail
   });
 };
 
-/** The text before `offset` on its line: the editor's figure is the last one in it. */
-export const lineBefore = (text: string, offset: number): string => text.slice(text.lastIndexOf("\n", offset - 1) + 1, offset);
+/**
+ * The text before `offset` in its sentence, after any citation already there:
+ * the editor's figure is the last one in it. A sentence the cursor ends
+ * (`617,636. [^`) is still its own; a decimal point ends none.
+ */
+export const sentenceBefore = (text: string, offset: number): string => {
+  const line = text.slice(text.lastIndexOf("\n", offset - 1) + 1, offset);
+  const ending = line.replace(/[.!?]?\s*$/, "");
+  let start = 0;
+  for (const m of ending.matchAll(/\[\^[^\]\s]+\]|[.!?](?=\s)/g)) start = m.index + m[0].length;
+  return line.slice(start);
+};
 
 /** `[^` is right before the cursor at `offset`, and isn't the start of a marker already written: the editor opens the picker. */
 export const citeOpenerBefore = (text: string, offset: number): boolean =>

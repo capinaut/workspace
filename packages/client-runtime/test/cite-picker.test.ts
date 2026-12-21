@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CiteCandidate } from "@capinaut/contracts";
-import { candidateNote, citeOpenerBefore, lineBefore, searchCandidates } from "../src/cite-picker.ts";
+import { candidateNote, citeOpenerBefore, searchCandidates, sentenceBefore } from "../src/cite-picker.ts";
 
 // The cite picker (docs/ui/slice-2.md#6-the-cite-picker): what each candidate
 // says, searching them, and where the editor opens it.
@@ -29,9 +29,17 @@ test("search keeps the ranking and matches every word, in the title or where it 
   assert.deepEqual(searchCandidates(all, "Report 107").map((c) => c.title), ["FY2025 annual report"]);
 });
 
-test("the editor asks with the text before the cursor on its line, and opens the picker on a typed [^", () => {
+test("the editor asks with the text before the cursor in its sentence, and opens the picker on a typed [^", () => {
   const text = "Revenue grew.\nDeposits were 617,636[^";
-  assert.equal(lineBefore(text, text.length - 2), "Deposits were 617,636");
+  assert.equal(sentenceBefore(text, text.length - 2), "Deposits were 617,636");
+  // A figure already cited, or in an earlier sentence, isn't the one being cited.
+  const cited = "Revenue 617,636.[^s1] Margin 12.5% [^";
+  assert.equal(sentenceBefore(cited, cited.length - 2), " Margin 12.5% ");
+  const earlier = "Revenue was 617,636. Margin was 12.5%.[^";
+  assert.equal(sentenceBefore(earlier, earlier.length - 2), " Margin was 12.5%.");
+  // The sentence the cursor ends, and a decimal point, keep the figure.
+  const ended = "Revenue was 617,636. [^";
+  assert.equal(sentenceBefore(ended, ended.length - 2), "Revenue was 617,636. ");
   assert.equal(citeOpenerBefore(text, text.length), true);
   assert.equal(citeOpenerBefore("617,636[^s1]", 9), false);
   assert.equal(citeOpenerBefore("[", 1), false);
