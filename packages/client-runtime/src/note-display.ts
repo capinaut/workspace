@@ -1,5 +1,5 @@
 import { describeLocator, locatorOf, quoteOf } from "@capinaut/contracts";
-import type { AuthorshipRange, Citation, CitationHealth, DocumentPage, FixReach, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
+import type { AuthorshipRange, Citation, CitationFixPreview, CitationHealth, DocumentPage, FixReach, FoundSpot, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
 import { health as healthTokens } from "@capinaut/tokens";
 
 // How a note reads: margin marks from the change record, and short labels
@@ -196,4 +196,58 @@ export const reachText = (reach: FixReach): string => {
   if (reach.calcs.length === 0) return "Fixing it changes no calc";
   const where = reach.notes.length === 0 ? ", cited in no note" : ` in ${plural(reach.notes.length, "note")}`;
   return `Fixing it changes ${plural(reach.calcs.length, "calc")}${where}`;
+};
+
+export interface FixDiffLine {
+  /** `marker`: the analyst markers the file on disk wraps the new line in, shown muted. */
+  readonly kind: "removed" | "added" | "marker";
+  readonly text: string;
+}
+
+/** The change a fix shows before it's applied: the footnote lines struck, and those put in. */
+export const fixDiffLines = (preview: Pick<CitationFixPreview, "removed" | "added">): Array<FixDiffLine> => [
+  ...preview.removed.map((line) => ({ kind: "removed" as const, text: `− ${line}` })),
+  ...preview.added.map((line) => ({ kind: line.startsWith("<!--") ? ("marker" as const) : ("added" as const), text: `+ ${line}` })),
+];
+
+const spotLabel = (spot: FoundSpot) =>
+  spot.page !== undefined
+    ? `p. ${spot.page}`
+    : `characters ${(spot.charStart ?? 0).toLocaleString("en-US")}–${(spot.charEnd ?? 0).toLocaleString("en-US")}`;
+
+/** What a fix does, over its change: where it re-anchors, and which marks (a calc file's inputs) move. */
+export const fixSummary = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot">): string => {
+  const what = preview.file.startsWith("calcs/") ? "input" : "mark";
+  const where = `Re-anchors the source to ${spotLabel(preview.spot)}.`;
+  if (preview.moves === undefined || preview.inPlace) return `${where} None of its ${what}s still verify there, so the footnote itself changes.`;
+  const { from, to, count } = preview.moves;
+  return `${where} ${plural(count, what)} ${count === 1 ? "moves" : "move"} from [^${from}] to the new [^${to}]; the others still verify and stay.`;
+};
+
+/** Why a fix's preview or the fix didn't go through, from the error the Host (or the connection) gave. */
+export const fixProblem = (error: { readonly _tag: string; readonly reason?: string }): string => {
+  switch (error._tag) {
+    case "Disconnected":
+      return "The Host isn’t connected.";
+    case "CitationNotFound":
+      return "The citation isn’t in the note any more.";
+    case "DossierNotFound":
+    case "NoteNotFound":
+      return "This note isn’t on the Host any more.";
+    case "CitationFixRefused":
+      switch (error.reason) {
+        case "stale":
+        case "unknownVersion":
+          return "It changed since the change was shown. Press ⏎ to see it again.";
+        case "notFlagged":
+          return "It isn’t flagged any more.";
+        case "noSpot":
+          return "The check has no spot to use any more.";
+        case "mismatch":
+          return "It doesn’t match its calc: a fix never changes a number, only your own edit does.";
+        case "removed":
+          return "The file was deleted on disk. Restore it first.";
+      }
+  }
+  return "The Host couldn’t fix it.";
 };

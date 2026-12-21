@@ -1,4 +1,4 @@
-import { codeAt, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
+import { codeAt, type AuthorshipRange, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
 
 // What the document viewer needs that isn't drawing: the URL of an opened
 // citation, provider text as blocks, highlights, and labels.
@@ -119,6 +119,48 @@ export const openedHealth = (order: ReadonlyArray<MarkInText>, citation: Citatio
 /** The mark J (1) or K (-1) goes to from the opened one at `index`, wrapping; from none, the first or the last. */
 export const stepFrom = (length: number, index: number, delta: 1 | -1): number =>
   index < 0 ? (delta > 0 ? 0 : length - 1) : (index + delta + length) % length;
+
+/**
+ * The marks with the purple dot: the analyst fixed their source
+ * (docs/ui/slice-2.md#5-fix-a-flagged-citation). Its `[^id]` was swapped by the
+ * analyst, or its footnote's definition (and continuation lines) has text the
+ * analyst wrote. By `MarkInText.at`. A calc mark whose calc file's source was
+ * fixed has none: the note didn't change, the calc file's History shows it.
+ */
+export const analystMarks = (
+  text: string,
+  authorship: ReadonlyArray<AuthorshipRange>,
+  order: ReadonlyArray<MarkInText>,
+): ReadonlySet<number> => {
+  const analyst = authorship.filter((r) => r.author._tag === "Analyst");
+  const touched = (from: number, to: number) => analyst.some((r) => r.from < to && r.to > from);
+  const definitions = definitionSpans(text);
+  const dotted = new Set<number>();
+  for (const mark of order) {
+    const span = definitions.get(mark.citation.id);
+    if (touched(mark.at, mark.at + mark.citation.id.length + 3) || (span !== undefined && touched(span[0], span[1]))) dotted.add(mark.at);
+  }
+  return dotted;
+};
+
+/** Each footnote definition's span in the text, its 4-space continuation lines included. */
+const definitionSpans = (text: string): Map<string, readonly [number, number]> => {
+  const spans = new Map<string, readonly [number, number]>();
+  let open: { id: string; from: number } | undefined;
+  let lineStart = 0;
+  for (const line of text.split("\n")) {
+    const start = lineStart;
+    lineStart += line.length + 1;
+    const id = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:/.exec(line)?.[1];
+    if (id !== undefined) open = { id, from: start };
+    else if (open === undefined || !line.startsWith("    ")) {
+      open = undefined;
+      continue;
+    }
+    spans.set(open.id, [open.from, start + line.length]);
+  }
+  return spans;
+};
 
 /** The flagged markers in reading order, for Review flagged: one failing figure flags only its own marker. */
 export const flaggedInOrder = (marks: ReadonlyArray<MarkInText>): Array<MarkInText> =>
