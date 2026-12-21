@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation } from "@capinaut/contracts";
-import { analystMarks, calcFixes, citedCalcFiles, documentBlocks, ownFootnote, flaggedInOrder, highlightRuns, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
+import { analystMarks, calcFixes, citedCalcFiles, documentBlocks, ownFootnote, flaggedInOrder, highlightRuns, nextFlagged, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
+import type { MarkInText } from "../src/document-display.ts";
 
 const note = "notes/2026-12-08-debt.md";
 
@@ -67,6 +68,17 @@ test("Review flagged steps through flagged markers in reading order, not whole f
     flaggedInOrder(marksInOrder(text, citations)).map((m) => [m.citation.id, m.ordinal]),
     [["s2", 0], ["s1", 1]],
   );
+});
+
+test("the next flagged marker is one after the opened one, wrapping, and never the opened one itself", () => {
+  const flagged = flaggedInOrder(marksInOrder(text, citations));
+  const [s2, s1b] = flagged as [MarkInText, MarkInText];
+  assert.equal(nextFlagged(flagged, undefined), s2);
+  assert.equal(nextFlagged(flagged, s2), s1b);
+  assert.equal(nextFlagged(flagged, s1b), s2);
+  // The last one flagged: there's no next.
+  assert.equal(nextFlagged([s2], s2), undefined);
+  assert.equal(nextFlagged([], undefined), undefined);
 });
 
 test("provider text becomes lines and tables; blank lines and the provider's page headings go", () => {

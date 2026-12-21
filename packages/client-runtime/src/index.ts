@@ -27,6 +27,7 @@ export {
   type CalcFixes,
   documentBlocks,
   flaggedInOrder,
+  nextFlagged,
   highlightRuns,
   languageName,
   marksInOrder,

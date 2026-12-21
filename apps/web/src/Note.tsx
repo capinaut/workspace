@@ -5,6 +5,7 @@ import {
   analystMarks,
   citedCalcFiles,
   flaggedInOrder,
+  nextFlagged,
   healthLabel,
   healthLine,
   healthText,
@@ -213,10 +214,11 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
 
   // Review flagged (⇧C): each press opens the next flagged marker.
   const flagged = useMemo(() => flaggedInOrder(order), [order]);
+  const following = nextFlagged(flagged, currentMark);
   const reviewNext = useCallback(() => {
-    if (flagged.length === 0 || past) return;
-    openMarker(flagged.find((m) => currentMark !== undefined && m.at > currentMark.at) ?? flagged[0]!);
-  }, [flagged, currentMark, openMarker, past]);
+    if (following === undefined || past) return;
+    openMarker(following);
+  }, [following, openMarker, past]);
   useShiftKey("c", reviewNext);
 
   // The paragraph the open citation is in stays tinted; it flashes when the viewer closes.
@@ -403,7 +405,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               onOpen={open}
               onStep={step}
               onClose={close}
-              onNextFlagged={flagged.length > 0 ? reviewNext : undefined}
+              onNextFlagged={following !== undefined ? reviewNext : undefined}
               calcFiles={calcFiles}
               passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
             />

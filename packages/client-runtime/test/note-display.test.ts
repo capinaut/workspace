@@ -214,6 +214,12 @@ test("what a fix does, in a line: where it re-anchors, and which marks or inputs
   );
 });
 
+test("a fix that moves marks to an identical footnote already in the note names it, not a new one, and shows no lines", () => {
+  const reused = { ...fixPreview, removed: [], added: [], inPlace: false, moves: { from: "s2", to: "s7", count: 1 } };
+  assert.equal(fixSummary(reused), "Re-anchors the source to p. 85. 1 mark moves from [^s2] to [^s7], the same source already in the note; the others stay on [^s2].");
+  assert.deepEqual(fixDiffLines(reused), []);
+});
+
 test("a fix applied says so in the analyst's purple, and that the check runs again", () => {
   assert.deepEqual(fixDone(fixPreview), {
     heading: "● Fixed as your change.",
