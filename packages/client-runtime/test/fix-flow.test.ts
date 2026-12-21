@@ -81,3 +81,15 @@ test("⏎ on a focused button other than the banner's own is that button's", () 
   const done = run(idleFix, { _tag: "Enter" }, { _tag: "Previewed", preview }, { _tag: "Enter" }, { _tag: "Applied", checkedAt: undefined });
   assert.deepEqual(fixFlow(done.state, { _tag: "Enter", onOtherControl: true }, "useSpot", true), { state: done.state, handled: false });
 });
+
+test("rechecked and still flagged while the fix was being applied, the banner says what's wrong once it's applied", () => {
+  const applying = run(idleFix, { _tag: "Enter" }, { _tag: "Previewed", preview }, { _tag: "Enter" });
+  // The fix was sent with the result checked at 10:00; the next one comes in before it's applied.
+  const rechecked = fixFlow(applying.state, { _tag: "Checked", checkedAt: "2026-12-21T10:05:00Z", flagged: true }, "useSpot");
+  assert.deepEqual(fixFlow(rechecked.state, { _tag: "Applied", checkedAt: "2026-12-21T10:00:00Z" }, "useSpot").state, idleFix);
+  // Verified by then, it stays fixed; a result already seen at the fix isn't a recheck.
+  const verified = fixFlow(rechecked.state, { _tag: "Checked", checkedAt: "2026-12-21T10:06:00Z", flagged: false }, "useSpot");
+  assert.equal(fixFlow(verified.state, { _tag: "Applied", checkedAt: "2026-12-21T10:00:00Z" }, "useSpot").state.step, "done");
+  const same = fixFlow(applying.state, { _tag: "Checked", checkedAt: "2026-12-21T10:00:00Z", flagged: true }, "useSpot");
+  assert.equal(fixFlow(same.state, { _tag: "Applied", checkedAt: "2026-12-21T10:00:00Z" }, "useSpot").state.step, "done");
+});

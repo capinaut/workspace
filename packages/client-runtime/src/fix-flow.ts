@@ -10,7 +10,12 @@ export type FixState =
   | { readonly step: "idle"; readonly problem?: string }
   | { readonly step: "previewing" }
   | { readonly step: "confirm"; readonly preview: CitationFixPreview }
-  | { readonly step: "applying"; readonly preview: CitationFixPreview }
+  | {
+      readonly step: "applying";
+      readonly preview: CitationFixPreview;
+      /** The citation's health as last checked while the fix was on its way. */
+      readonly checked?: { readonly checkedAt: string; readonly flagged: boolean };
+    }
   | {
       readonly step: "done";
       readonly preview: CitationFixPreview;
@@ -23,6 +28,7 @@ export type FixEvent =
   | { readonly _tag: "Enter"; readonly onOtherControl?: boolean }
   | { readonly _tag: "Escape" }
   | { readonly _tag: "Previewed"; readonly preview: CitationFixPreview }
+  /** `checkedAt`: when the citation's health shown at the fix, as it was sent, was checked. */
   | { readonly _tag: "Applied"; readonly checkedAt: string | undefined }
   /** The opened citation's health, as it is now. */
   | { readonly _tag: "Checked"; readonly checkedAt: string | undefined; readonly flagged: boolean }
@@ -66,9 +72,14 @@ export const fixFlow = (state: FixState, event: FixEvent, offer: FixOffer, nextF
     case "Previewed":
       return state.step === "previewing" ? { state: { step: "confirm", preview: event.preview }, handled: false } : stay(false);
     case "Applied":
-      return state.step === "applying" ? { state: { step: "done", preview: state.preview, checkedAt: event.checkedAt }, handled: false } : stay(false);
-    // Checked again since the fix and still flagged: the banner says what's wrong again.
+      if (state.step !== "applying") return stay(false);
+      // Checked again while it was on its way, and still flagged: the banner says what's wrong again.
+      if (state.checked?.flagged === true && state.checked.checkedAt !== event.checkedAt) return { state: idleFix, handled: false };
+      return { state: { step: "done", preview: state.preview, checkedAt: event.checkedAt }, handled: false };
+    // Checked again since the fix and still flagged: the banner says what's wrong again (once it's applied).
     case "Checked":
+      if (state.step === "applying" && event.checkedAt !== undefined)
+        return { state: { ...state, checked: { checkedAt: event.checkedAt, flagged: event.flagged } }, handled: false };
       return state.step === "done" && event.flagged && event.checkedAt !== undefined && event.checkedAt !== state.checkedAt
         ? { state: idleFix, handled: false }
         : stay(false);

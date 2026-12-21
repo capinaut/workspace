@@ -107,8 +107,8 @@ export interface Store {
   readonly createDossier: (record: DossierRecord, stamp: Stamp) => void;
   readonly setPinned: (id: string, pinned: boolean, stamp: Stamp) => void;
   readonly history: (id: string) => ReadonlyArray<ChangeRecord>;
-  /** Paths of the Dossier's files, relative to its folder, sorted. */
-  readonly files: (dossierId: string) => ReadonlyArray<string>;
+  /** Paths of the Dossier's files, relative to its folder, sorted; `removed`: with those deleted on disk. */
+  readonly files: (dossierId: string, options?: { readonly removed?: boolean }) => ReadonlyArray<string>;
   readonly fileText: (dossierId: string, path: string) => string | undefined;
   /** Records the file's new text as a change by `author`; false when the text is the same. */
   readonly writeFile: (dossierId: string, path: string, text: string, author: NoteAuthor, at?: Date) => boolean;
@@ -396,9 +396,9 @@ export const openStore = async (dataDir: string): Promise<Store> => {
         .filter(({ change }) => change.message)
         .map(({ change }) => ({ ...(JSON.parse(change.message!) as Omit<ChangeRecord, "time">), time: change.time }));
     },
-    files: (dossierId) =>
+    files: (dossierId, options) =>
       [...fileHandles.entries()]
-        .filter(([key, handle]) => key.startsWith(`${dossierId}/`) && !handle.doc().removed)
+        .filter(([key, handle]) => key.startsWith(`${dossierId}/`) && (options?.removed === true || !handle.doc().removed))
         .map(([key]) => key.slice(dossierId.length + 1))
         .sort(),
     fileText: (dossierId, path) => {

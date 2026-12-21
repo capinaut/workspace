@@ -100,13 +100,16 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
         );
       } else if (next.run === "apply" && next.state.step === "applying") {
         const preview = next.state.preview;
+        // The health shown at the fix: a result after it, while it's on its way, is the recheck.
+        const checkedAt = context.health?.checkedAt;
         connection.fixCitation({ ...subject, base: preview.base, fingerprint: preview.fingerprint }).then(
           (result) => {
             if (!result.ok) return failed(result.error);
             context.onFixed();
-            send({ _tag: "Applied", checkedAt: latest.current.context.health?.checkedAt }, forKey);
-            // Markers that moved now cite the new footnote: open it, still saying it's fixed.
-            if (preview.moves !== undefined && !preview.inPlace && preview.file === notePath) {
+            send({ _tag: "Applied", checkedAt }, forKey);
+            // Markers that moved now cite the new footnote: open it, still saying it's fixed, if the analyst is still on this citation.
+            const stillOpen = forKey === keyOf(latest.current.context.target);
+            if (stillOpen && preview.moves !== undefined && !preview.inPlace && preview.file === notePath) {
               const moved = { path: notePath, citationId: preview.moves.to };
               const done = { key: keyOf(moved), state: { step: "done", preview, checkedAt: undefined } as const };
               latest.current = { ...latest.current, held: done };
