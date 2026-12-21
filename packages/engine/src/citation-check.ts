@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type CalcMismatch, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, quoteOf } from "@capinaut/contracts";
+import { type CalcMismatch, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, quoteOf, quotePlaces } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 
@@ -353,50 +353,14 @@ const withinRange = (low: string, high: string, token: string): boolean =>
       }),
     ),
   );
-/**
- * A text read loosely (lower case; combining marks dropped; spacing and
- * punctuation one space), with where each of its UTF-16 units came from in the text.
- */
-const looseWithOffsets = (text: string): { readonly loose: string; readonly from: ReadonlyArray<number> } => {
-  let loose = "";
-  const from: Array<number> = [];
-  let offset = 0;
-  for (const char of text) {
-    const lower = char.toLowerCase();
-    // Lower-casing can add a mark (İ → i̇): each of its characters is read on its own, and marks are dropped.
-    for (const part of lower) {
-      if (/\p{M}/u.test(part)) continue;
-      if (/[\p{L}\p{N}]/u.test(part)) {
-        loose += part;
-        // A character outside the BMP is two UTF-16 units: one entry each.
-        for (let unit = 0; unit < part.length; unit++) from.push(offset);
-      } else if (loose !== "" && !loose.endsWith(" ")) {
-        loose += " ";
-        from.push(offset);
-      }
-    }
-    offset += char.length;
-  }
-  if (loose.endsWith(" ")) {
-    loose = loose.slice(0, -1);
-    from.pop();
-  }
-  return { loose, from };
-};
+/** CEEWire-style `<!-- PAGE:n -->` markers: not the document's words. */
+const PAGE_MARK = /<!--\s*PAGE:(\d+)\s*-->/g;
 
-/** Where a quote is in a text, matched loosely (case, spacing and punctuation ignored). */
-export const placeQuote = (text: string, quote: string): { from: number; to: number } | undefined => {
-  const needle = looseWithOffsets(quote).loose;
-  if (needle === "") return undefined;
-  const haystack = looseWithOffsets(text);
-  const at = haystack.loose.indexOf(needle);
-  if (at < 0) return undefined;
-  const last = haystack.from[at + needle.length - 1]!;
-  let to = last + String.fromCodePoint(text.codePointAt(last)!).length;
-  // The marks on its last letter are part of it.
-  while (to < text.length && /\p{M}/u.test(String.fromCodePoint(text.codePointAt(to)!))) to += String.fromCodePoint(text.codePointAt(to)!).length;
-  return { from: haystack.from[at]!, to };
-};
+/** Where a quote is in a text, matched loosely (case, spacing and punctuation ignored), across a page break too. */
+export const placeQuote = (text: string, quote: string): { from: number; to: number } | undefined => quotePlaces(withoutPageMarks(text), quote)[0];
+
+/** The text with its page markers blanked, every offset kept. */
+export const withoutPageMarks = (text: string): string => text.replace(PAGE_MARK, (mark) => " ".repeat(mark.length));
 
 /**
  * The strings in a text a viewer should mark for a citation: the numbers that
@@ -413,7 +377,7 @@ export const highlightsIn = (text: string, figures: ReadonlyArray<string>, quote
 /** The document split at CEEWire-style `<!-- PAGE:n -->` markers; one unnumbered page when there are none. */
 export const pagesOf = (text: string): Array<{ page?: number; text: string; start: number }> => {
   const pages: Array<{ page?: number; text: string; start: number }> = [];
-  const marks = [...text.matchAll(/<!--\s*PAGE:(\d+)\s*-->/g)];
+  const marks = [...text.matchAll(PAGE_MARK)];
   if (marks.length === 0) return [{ text, start: 0 }];
   const before = text.slice(0, marks[0]!.index);
   if (before.trim() !== "") pages.push({ text: before, start: 0 });

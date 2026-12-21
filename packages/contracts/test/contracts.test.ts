@@ -209,6 +209,11 @@ test("citing from a document: a passage of a recorded source's document, at most
   assert.deepEqual(Schema.encodeSync(AddCitationPayload)(Schema.decodeUnknownSync(AddCitationPayload)(add)), add);
   const { page: _, ...noPage } = add.pick;
   assert.deepEqual(Schema.decodeUnknownSync(AddCitationPayload)({ ...add, pick: noPage }).pick, noPage);
+  // Running onto the next page; or, without pages, which repeat of the quote from where the viewer showed the text.
+  const range = { ...add.pick, pageEnd: 108 };
+  assert.deepEqual(Schema.decodeUnknownSync(AddCitationPayload)({ ...add, pick: range }).pick, range);
+  const repeat = { ...noPage, shownFrom: 120, occurrence: 1 };
+  assert.deepEqual(Schema.decodeUnknownSync(AddCitationPayload)({ ...add, pick: repeat }).pick, repeat);
   // A fix by a pick still names only what the picker offers: a passage is cited, not picked.
   const { PreviewFixPayload } = await import("../src/index.ts");
   assert.throws(() => Schema.decodeUnknownSync(PreviewFixPayload)({ dossierId: "d1", path: "notes/a.md", citationId: "s2", how: { _tag: "Pick", pick: add.pick } }));

@@ -25,12 +25,18 @@ const notePath = "notes/2026-12-08-business-model.md";
 const paged: Record<string, Record<number, string>> = {
   d1: {
     4: "Общо пасиви 2 028 569 хил. лв.",
-    107: "Банката отчита депозити от клиенти в размер на 617 636 хил. лв.\n\nКредитите нарастват.",
+    107: "Банката отчита депозити от клиенти в размер на 617 636 хил. лв.\n\nКредитите нарастват",
+    108: "с 12% през годината.\n\nЛиквидността е висока.",
   },
+  d5: { 3: "Нетна печалба 41 200 хил. лв." },
 };
 const unpaged: Record<string, string> = {
   d4: "Съобщение за медиите.\n\nДружеството обяви дивидент от 0,42 лв. на акция.\n\nКрай.",
+  // The same words twice: the analyst selects the second.
+  d6: "Дивидентът е 0,42 лв. на акция за 2024.\n\nЗа 2025 дивидентът е 0,42 лв. на акция отново.",
 };
+/** Documents whose provider says nothing of how the text was produced. */
+const noOrigin = new Set(["d5"]);
 const reads: Array<{ doc: string; locator: Record<string, string | number> | undefined }> = [];
 const reader: DocumentReader = {
   read: async (_provider, doc, locator) => {
@@ -43,8 +49,10 @@ const reader: DocumentReader = {
     }
     const pages = paged[doc];
     if (pages === undefined) return { ok: false, reason: "not-found", message: "unknown" };
-    const chosen = locator === undefined ? Object.keys(pages).map(Number) : [Number(locator["page"])];
+    const from = Number(locator?.["page"]);
+    const chosen = locator === undefined ? Object.keys(pages).map(Number) : Object.keys(pages).map(Number).filter((p) => from <= p && p <= Number(locator["page_end"] ?? from));
     const original = chosen.map((p) => `<!-- PAGE:${p} -->\n${pages[p] ?? ""}`).join("\n");
+    if (noOrigin.has(doc)) return { ok: true, text: original };
     return { ok: true, text: original, origin: { kind: "as_filed" }, translation: { text: "Customer deposits of BGN 617,636 thousand.", origin: { kind: "translated", method: "machine" } } };
   },
 };
@@ -118,7 +126,7 @@ test("citing the same passage again reuses its footnote; another passage of the 
   const quote = "депозити от клиенти в размер на 617 636 хил. лв.";
   assert.equal(ok(await cite({ citationId: "s1", quote, page: 107 })).label, "s2");
   assert.equal(ok(await cite({ citationId: "s1", quote, page: 107 })).label, "s2");
-  assert.equal(ok(await cite({ citationId: "s1", quote: "Кредитите нарастват.", page: 107 })).label, "s3");
+  assert.equal(ok(await cite({ citationId: "s1", quote: "Кредитите нарастват", page: 107 })).label, "s3");
 });
 
 test("a passage of a document without pages is cited at its character offsets from the start of the whole document", async () => {
@@ -168,4 +176,51 @@ test("exactly 500 characters is still a passage to cite", async () => {
   const { cite } = await setUp(BODY);
   assert.equal(refusal(await cite({ citationId: "s1", quote: long, page: 200 })), "tooLong");
   assert.equal(ok(await cite({ citationId: "s1", quote: long.slice(0, 500), page: 200 })).label, "s2");
+});
+
+test("a passage running onto the next page is cited at the two pages, page and page_end, and verifies", async () => {
+  const { cite, line, check } = await setUp(BODY);
+  const quote = "Кредитите нарастват с 12% през годината.";
+  assert.equal(ok(await cite({ citationId: "s1", quote, page: 107, pageEnd: 108 })).label, "s2");
+  assert.equal(
+    line("s2"),
+    `[^s2]: provider=ceewire; doc=d1; title="Годишен доклад 2025"; page=107; page_end=108; as_of=2026-03-31; redistribution=allowed; origin=as_filed; x_quote="${quote}"`,
+  );
+  assert.equal((await check("s2")).state, "verified");
+});
+
+test("a passage of a document whose provider reports no origin records none", async () => {
+  const { cite, line } = await setUp(
+    [
+      "Profit 41,200.[^s1]",
+      "",
+      '[^s1]: provider=ceewire; doc=d5; title="Отчет"; page=3; as_of=2026-03-31; origin=translated; method=machine; from_lang=bg; to_lang=en; x_quote="Net profit"',
+      "",
+    ].join("\n"),
+  );
+  assert.equal(ok(await cite({ citationId: "s1", quote: "Нетна печалба 41 200 хил. лв.", page: 3 })).label, "s2");
+  // The translation's origin isn't the original's, and nobody reported the original's.
+  assert.equal(line("s2"), '[^s2]: provider=ceewire; doc=d5; title=Отчет; page=3; as_of=2026-03-31; x_quote="Нетна печалба 41 200 хил. лв."');
+});
+
+test("a quote that appears more than once in a document without pages is cited where the analyst selected it", async () => {
+  const { cite, line, check } = await setUp(
+    [
+      "Dividend 0.42.[^s1]",
+      "",
+      '[^s1]: provider=ceewire; doc=d6; title="Press release"; as_of=2026-04-02; redistribution=allowed; origin=as_filed',
+      "",
+    ].join("\n"),
+  );
+  const text = unpaged["d6"]!;
+  const quote = "0,42 лв. на акция";
+  // The viewer showed the whole document from its start, and the analyst selected the quote after one more like it.
+  assert.equal(ok(await cite({ citationId: "s1", quote, shownFrom: 0, occurrence: 1 })).label, "s2");
+  const second = text.lastIndexOf(quote);
+  assert.match(line("s2")!, new RegExp(`char_start=${second}; char_end=${second + quote.length};`));
+  assert.equal((await check("s2")).state, "verified");
+  // Shown from further in, the first it shows is the one after that point.
+  assert.equal(ok(await cite({ citationId: "s1", quote: "лв. на акция", shownFrom: text.indexOf("За 2025"), occurrence: 0 })).label, "s3");
+  const third = text.lastIndexOf("лв. на акция");
+  assert.match(line("s3")!, new RegExp(`char_start=${third}; char_end=${third + "лв. на акция".length};`));
 });

@@ -95,9 +95,9 @@ export const quoteLength = (quote: string): number => [...quote.normalize("NFC")
  * A passage selected in the document viewer's original column, in the
  * document a recorded source points to (`path`, `citationId`: the footnote the
  * viewer opened). The Host writes that source with its locator replaced by
- * where the passage is (`page`, the provider's page it was selected on; else
- * the character offsets the Host finds it at, from the start of the whole
- * document) and the passage as `x_quote`.
+ * where the passage is (`page`, the provider's page it was selected on, with
+ * `page_end` when it runs onto the next; else the character offsets the Host
+ * finds it at, from the start of the whole document) and the passage as `x_quote`.
  */
 export const CitedPassage = Schema.TaggedStruct("Passage", {
   /** The note or calc file the opened source is recorded in, from the Dossier's folder. */
@@ -107,8 +107,21 @@ export const CitedPassage = Schema.TaggedStruct("Passage", {
   quote: Schema.String,
   /** Absent when the document has no pages. */
   page: Schema.optional(Schema.Number),
+  /** The last page, when the passage runs past `page`. */
+  pageEnd: Schema.optional(Schema.Number),
+  /**
+   * In a document without pages: where the text the passage was selected in
+   * starts (`DocumentPage.start`), and how many times the quote is in that
+   * text before the selection. The Host cites the next one from there.
+   */
+  shownFrom: Schema.optional(Schema.Number),
+  occurrence: Schema.optional(Schema.Number),
 });
 export type CitedPassage = typeof CitedPassage.Type;
+
+/** What Add citation adds: a source the cite picker offers, or a passage cited from a document. */
+export const CitationPick = Schema.Union([CitePick, CitedPassage]);
+export type CitationPick = typeof CitationPick.Type;
 
 /**
  * Adds a footnote to a note holding the picked source block (or naming the
@@ -116,7 +129,7 @@ export type CitedPassage = typeof CitedPassage.Type;
  * rules: the next label of its kind, a calc row's id, an identical one
  * reused. The Client puts the citation `[^label]` at its cursor.
  */
-export const AddCitationPayload = commandPayload({ dossierId: Schema.String, path: Schema.String, pick: Schema.Union([CitePick, CitedPassage]) });
+export const AddCitationPayload = commandPayload({ dossierId: Schema.String, path: Schema.String, pick: CitationPick });
 export type AddCitationPayload = typeof AddCitationPayload.Type;
 
 /** The label to cite it by, and the note's version once its footnote is in (unchanged when an identical one was reused). */

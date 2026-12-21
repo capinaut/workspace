@@ -21,6 +21,8 @@ export type TextOrigin = typeof TextOrigin.Type;
 export const DocumentPage = Schema.Struct({
   /** Absent when the provider doesn't mark pages. */
   page: Schema.optional(Schema.Number),
+  /** Without a page: where `text` starts, in characters from the start of the whole document, when the Host knows. */
+  start: Schema.optional(Schema.Number),
   text: Schema.String,
   highlights: Schema.Array(Schema.String),
   /** The provider's translation of this page, when it returns one. */
