@@ -180,8 +180,14 @@ export const foundDivider = (found: Pick<DocumentPage, "page">): string =>
   found.page !== undefined ? `found on p. ${found.page}` : "found elsewhere in the document";
 
 /** The label over a passage the viewer shows: its page, or what the passage is, the cited text or where the figure was found. */
-export const passageLabel = (passage: Pick<DocumentPage, "page">, kind: "cited" | "found"): string =>
-  passage.page !== undefined ? `p. ${passage.page}` : kind === "found" ? "the passage where it was found" : "the cited text";
+export const passageLabel = (passage: Pick<DocumentPage, "page" | "pageEnd">, kind: "cited" | "found"): string =>
+  passage.page !== undefined
+    ? passage.pageEnd !== undefined
+      ? `pp. ${passage.page}–${passage.pageEnd}`
+      : `p. ${passage.page}`
+    : kind === "found"
+      ? "the passage where it was found"
+      : "the cited text";
 
 /**
  * What the viewer's flagged banner offers (docs/ui/slice-2.md#5-fix-a-flagged-citation):

@@ -12,13 +12,16 @@ export interface SelectedColumn {
   readonly column: "original" | "translation";
   /** The provider's page; undefined in a document without pages. */
   readonly page: number | undefined;
+  /** The last page of pages read without page marks (`DocumentPage.pageEnd`): the column's text is on `page` to it. */
+  readonly pageEnd?: number;
   /** The text selected in the column, a line for each of its paragraphs and table cells. */
   readonly text: string;
   /**
-   * In a document without pages, when the Host said where the column's text
-   * starts (`DocumentPage.start`): that, and its text before the selection.
+   * In a document without pages: where the column's text starts, when the
+   * Host said (`DocumentPage.start`), else where it was read (`DocumentPage.at`);
+   * and its text before the selection.
    */
-  readonly shown?: { readonly from: number; readonly before: string };
+  readonly shown?: ({ readonly from: number } | { readonly at: Readonly<Record<string, string | number>> }) & { readonly before: string };
 }
 
 /** A selection in the viewer: the columns it runs through, in the document's order. */
@@ -74,7 +77,8 @@ export const passageCard = (selection: ViewerSelection): PassageCard | undefined
   const refused = (why: string): PassageCard => ({ kind: "refused", count, why });
   if (inTranslation) return refused("Select in the original column: a citation quotes the document as filed, not its translation.");
   if (length > QUOTE_LIMIT) return refused(TOO_LONG);
-  const pages = [...new Set(columns.map((c) => c.page))];
+  // A column read over pages without their marks is on any of them.
+  const pages = [...new Set(columns.flatMap((c) => (c.page !== undefined && c.pageEnd !== undefined ? Array.from({ length: c.pageEnd - c.page + 1 }, (_, i) => c.page! + i) : [c.page])))];
   const numbered = pages.filter((p): p is number => p !== undefined).sort((a, b) => a - b);
   // One page, or pages next to each other: a range, `page` to `page_end`.
   if (pages.length > 1 && (numbered.length < pages.length || numbered.at(-1)! - numbered[0]! !== numbered.length - 1))
@@ -85,7 +89,10 @@ export const passageCard = (selection: ViewerSelection): PassageCard | undefined
   }
   // No pages: which of the quote's repeats in the shown text was selected, so the Host cites that one.
   const shown = columns.length === 1 ? columns[0]!.shown : undefined;
-  const at = shown === undefined ? {} : { shownFrom: shown.from, occurrence: quotePlaces(shown.before, quote).length };
+  const at =
+    shown === undefined
+      ? {}
+      : { ...("from" in shown ? { shownFrom: shown.from } : { shownAt: shown.at }), occurrence: quotePlaces(shown.before, quote).length };
   return { kind: "cite", passage: { quote, ...at }, count };
 };
 

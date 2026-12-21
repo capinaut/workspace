@@ -292,8 +292,16 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     }
   };
 
+  /** Where the text read at `locator` (a chunk, a section) starts in the document's text `whole`: known only when it's there once. */
+  const startIn = async (whole: string, provider: string, doc: string, locator: Record<string, string | number>): Promise<number | undefined> => {
+    const shown = await reader.read(provider, doc, locator, { urgent: true });
+    if (!shown.ok || shown.text === "") return undefined;
+    const first = whole.indexOf(shown.text);
+    return first >= 0 && whole.indexOf(shown.text, first + 1) < 0 ? first : undefined;
+  };
+
   /** The source block quoting a passage of a recorded source's document, or why it can't be cited. */
-  const passage = async (dossierId: string, { path, citationId, quote: selected, page, pageEnd, shownFrom, occurrence }: CitedPassage): Promise<Picked> => {
+  const passage = async (dossierId: string, { path, citationId, quote: selected, page, pageEnd, shownFrom, shownAt, occurrence }: CitedPassage): Promise<Picked> => {
     const refused = (reason: PickRefused): Picked => ({ ok: false, reason });
     const quote = quoteOfSelection(selected);
     if (quoteLength(quote) > QUOTE_LIMIT) return refused("tooLong");
@@ -328,9 +336,11 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     } else {
       // The repeat the analyst selected: counted from where the viewer's text starts. Where that is unknown,
       // only a quote that's in the document once says which it is.
-      const from = Math.max(0, shownFrom ?? 0);
-      const places = quotePlaces(withoutPageMarks(read.text).slice(from), quote);
-      if (shownFrom === undefined && places.length > 1) return refused("repeated");
+      const whole = withoutPageMarks(read.text);
+      const shown = shownFrom ?? (shownAt === undefined ? undefined : await startIn(whole, provider, doc, shownAt));
+      const from = Math.max(0, shown ?? 0);
+      const places = quotePlaces(whole.slice(from), quote);
+      if (shown === undefined && places.length > 1) return refused("repeated");
       const at = places[occurrence ?? 0];
       if (at === undefined) return refused("notInDocument");
       spot = pagesHolding(from + at.from, from + at.to) ?? { charStart: from + at.from, charEnd: from + at.to };

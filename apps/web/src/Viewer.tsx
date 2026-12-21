@@ -410,9 +410,14 @@ function PageBlock({
   labels: [string, string];
 }) {
   const both = columns === "both" && page.translation !== undefined;
-  // Which column, and the provider's page (or, without one, where the text starts in the document), a
-  // selection is in: Cite this passage quotes only the original.
-  const selectionAttributes = { "data-page": page.page ?? "", "data-start": page.start ?? "" };
+  // Which column, and the provider's page or pages (or, without one, where the text starts in the document, or
+  // where it was read), a selection is in: Cite this passage quotes only the original.
+  const selectionAttributes = {
+    "data-page": page.page ?? "",
+    "data-page-end": page.pageEnd ?? "",
+    "data-start": page.start ?? "",
+    "data-at": page.at !== undefined ? JSON.stringify(page.at) : "",
+  };
   const original = (
     <div data-column="original" {...selectionAttributes}>
       <Blocks text={page.text} highlights={page.highlights} />

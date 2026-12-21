@@ -21,8 +21,16 @@ export type TextOrigin = typeof TextOrigin.Type;
 export const DocumentPage = Schema.Struct({
   /** Absent when the provider doesn't mark pages. */
   page: Schema.optional(Schema.Number),
+  /** A read of pages `page` to `pageEnd` whose text has no page marks: the text is somewhere on them. */
+  pageEnd: Schema.optional(Schema.Number),
   /** Without a page: where `text` starts, in characters from the start of the whole document, when the Host knows. */
   start: Schema.optional(Schema.Number),
+  /**
+   * Without a page or a start: the locator `text` was read at (a chunk, a
+   * section). A passage cited from it says so (`CitedPassage.shownAt`), and
+   * the Host finds where the text starts then.
+   */
+  at: Schema.optional(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))),
   text: Schema.String,
   highlights: Schema.Array(Schema.String),
   /** The provider's translation of this page, when it returns one. */

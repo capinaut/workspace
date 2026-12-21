@@ -35,6 +35,10 @@ const unpaged: Record<string, string> = {
   // The same words twice: the analyst selects the second.
   d6: "Дивидентът е 0,42 лв. на акция за 2024.\n\nЗа 2025 дивидентът е 0,42 лв. на акция отново.",
 };
+/** Chunks of the unpaged documents, by `chunk_id`: the second sentence of d6, and a stretch it holds twice. */
+const chunks: Record<string, Record<string, string>> = { d6: { c2: "За 2025 дивидентът е 0,42 лв. на акция отново.", twice: "0,42 лв. на акция" } };
+/** A document whose provider doesn't mark its pages. */
+const unmarked: Record<string, Record<number, string>> = { d8: { 9: "Дивидент 0,42 лв.", 10: "Изплаща се през май." } };
 /** Documents whose provider says nothing of how the text was produced. */
 const noOrigin = new Set(["d5"]);
 const reads: Array<{ doc: string; locator: Record<string, string | number> | undefined }> = [];
@@ -42,6 +46,12 @@ const reader: DocumentReader = {
   read: async (_provider, doc, locator) => {
     reads.push({ doc, locator });
     if (doc === "gone") return { ok: false, reason: "unreachable", message: "timed out" };
+    const chunk = locator?.["chunk_id"];
+    if (chunk !== undefined) return { ok: true, text: chunks[doc]?.[chunk]! };
+    if (unmarked[doc] !== undefined) {
+      const from = Number(locator?.["page"]);
+      return { ok: true, text: Object.entries(unmarked[doc]).filter(([p]) => from <= Number(p) && Number(p) <= Number(locator?.["page_end"] ?? from)).map(([, t]) => t).join("\n\n") };
+    }
     const text = unpaged[doc];
     if (text !== undefined) {
       const start = Number(locator?.["char_start"] ?? 0);
@@ -258,4 +268,31 @@ test("a quote that appears more than once, selected where the Host doesn't know 
   assert.equal(store.fileText("DUH", notePath), before);
   // Once in the document: no guess to make.
   assert.equal(ok(await cite({ citationId: "s1", quote: "отново" })).label, "s2");
+});
+
+test("a passage of a chunk is cited where the analyst selected it, the chunk found in the document on citing", async () => {
+  const { cite, line } = await setUp(
+    [
+      "Dividend 0.42.[^s1]",
+      "",
+      '[^s1]: provider=ceewire; doc=d6; title="Press release"; chunk_id=c2; as_of=2026-04-02; redistribution=allowed; origin=as_filed',
+      "",
+    ].join("\n"),
+  );
+  const text = unpaged["d6"]!;
+  const quote = "0,42 лв. на акция";
+  assert.equal(ok(await cite({ citationId: "s1", quote, shownAt: { chunk_id: "c2" }, occurrence: 0 })).label, "s2");
+  const second = text.lastIndexOf(quote);
+  assert.match(line("s2")!, new RegExp(`char_start=${second}; char_end=${second + quote.length};`));
+  // A chunk whose text is in the document twice: which one was shown, and so which quote, is a guess.
+  assert.equal(refusal(await cite({ citationId: "s1", quote: "лв. на акция", shownAt: { chunk_id: "twice" }, occurrence: 0 })), "repeated");
+});
+
+test("a passage selected in pages read without page marks is cited at those pages", async () => {
+  const { cite, line, check } = await setUp(
+    ["Paid in May.[^s1]", "", '[^s1]: provider=ceewire; doc=d8; title="Отчет"; page=9; page_end=10; as_of=2026-04-02; origin=as_filed', ""].join("\n"),
+  );
+  assert.equal(ok(await cite({ citationId: "s1", quote: "Изплаща се през май.", page: 9, pageEnd: 10 })).label, "s2");
+  assert.match(line("s2")!, /; page=9; page_end=10; /);
+  assert.equal((await check("s2")).state, "verified");
 });

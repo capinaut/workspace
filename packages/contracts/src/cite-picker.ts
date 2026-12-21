@@ -115,6 +115,8 @@ export const CitedPassage = Schema.TaggedStruct("Passage", {
    * text before the selection. The Host cites the next one from there.
    */
   shownFrom: Schema.optional(Schema.Number),
+  /** Instead of `shownFrom`, when the viewer didn't know it: the locator the text was read at (`DocumentPage.at`). */
+  shownAt: Schema.optional(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))),
   occurrence: Schema.optional(Schema.Number),
 });
 export type CitedPassage = typeof CitedPassage.Type;

@@ -133,6 +133,7 @@ test("the viewer says where it found a figure: on a page, or for a character ran
   assert.equal(foundDivider({ page: 152 }), "found on p. 152");
   assert.equal(foundDivider({}), "found elsewhere in the document");
   assert.equal(passageLabel({ page: 107 }, "cited"), "p. 107");
+  assert.equal(passageLabel({ page: 107, pageEnd: 108 }, "cited"), "pp. 107–108");
   assert.equal(passageLabel({}, "cited"), "the cited text");
   assert.equal(passageLabel({ page: 152 }, "found"), "p. 152");
   assert.equal(passageLabel({}, "found"), "the passage where it was found");

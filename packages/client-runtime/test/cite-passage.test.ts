@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { addCitationProblem } from "../src/cite-picker.ts";
 import type { Citation } from "@capinaut/contracts";
 import { marksInOrder } from "../src/document-display.ts";
-import { editorCursorAt, markCitedFrom, markerGoes, markerPlace, markerProblem, passageCard } from "../src/cite-passage.ts";
+import { editorCursorAt, markCitedFrom, markerGoes, markerPlace, markerProblem, passageCard, type SelectedColumn } from "../src/cite-passage.ts";
 
 // Cite from a document (docs/ui/slice-2.md#7-cite-from-a-document): what the
 // Cite this passage card says about a selection, and where Into this note puts
 // the marker when the note isn't being edited.
 
 /** What's selected in a column: the original or the translation of a page (undefined: a document without pages). */
-const original = (text: string, page: number | undefined, shown?: { from: number; before: string }) =>
+const original = (text: string, page: number | undefined, shown?: SelectedColumn["shown"]) =>
   ({ column: "original", page, text, ...(shown ? { shown } : {}) }) as const;
 const translation = (text: string, page: number | undefined) => ({ column: "translation", page, text }) as const;
 
@@ -71,6 +71,22 @@ test("in a document without pages, the card says which of the quote's repeats wa
     kind: "cite",
     passage: { quote: "0,42 лв.", shownFrom: 0, occurrence: 0 },
     count: "8 of 500 characters",
+  });
+});
+
+test("in a chunk the Host doesn't know the start of, the card says where it was read, for the Host to find on citing", () => {
+  const card = passageCard({ columns: [original("0,42 лв. на акция", undefined, { at: { chunk_id: "c2" }, before: "Дивидентът е 0,42 лв. на акция за 2024.\n" })] });
+  assert.deepEqual(card, { kind: "cite", passage: { quote: "0,42 лв. на акция", shownAt: { chunk_id: "c2" }, occurrence: 1 }, count: "17 of 500 characters" });
+});
+
+test("a selection in pages read without page marks is cited at all of them, for the Host to narrow", () => {
+  const card = passageCard({ columns: [{ column: "original", page: 107, pageEnd: 108, text: "с 12% през годината." }] });
+  assert.deepEqual(card, { kind: "cite", passage: { quote: "с 12% през годината.", page: 107, pageEnd: 108 }, count: "20 of 500 characters" });
+  // Running on into the next page's text: the pages from the first to the last.
+  assert.deepEqual(passageCard({ columns: [{ column: "original", page: 107, pageEnd: 108, text: "годината." }, original("Ликвидността", 109)] }), {
+    kind: "cite",
+    passage: { quote: "годината. Ликвидността", page: 107, pageEnd: 109 },
+    count: "22 of 500 characters",
   });
 });
 

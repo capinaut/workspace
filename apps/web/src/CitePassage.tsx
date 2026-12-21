@@ -58,15 +58,20 @@ const textBefore = (column: HTMLElement, range: Range): string => {
   return parts.join("\n");
 };
 
-/** What a selection holds of a column (`data-column`, with `data-page`, or `data-start` for a page without a number). */
+/**
+ * What a selection holds of a column (`data-column`, with `data-page` and `data-page-end`, or for a page
+ * without a number `data-start`, else `data-at`).
+ */
 const selectedColumn = (column: HTMLElement, range: Range): SelectedColumn => {
   const inColumn = clipped(range, column);
-  const start = column.dataset["start"];
+  const { start, at, pageEnd } = column.dataset;
+  const shown = start ? { from: Number(start) } : at ? { at: JSON.parse(at) as Record<string, string | number> } : undefined;
   return {
     column: column.dataset["column"] === "translation" ? "translation" : "original",
     page: column.dataset["page"] ? Number(column.dataset["page"]) : undefined,
+    ...(pageEnd ? { pageEnd: Number(pageEnd) } : {}),
     text: selectedText(column, inColumn),
-    ...(start ? { shown: { from: Number(start), before: textBefore(column, inColumn) } } : {}),
+    ...(shown ? { shown: { ...shown, before: textBefore(column, inColumn) } } : {}),
   };
 };
 
