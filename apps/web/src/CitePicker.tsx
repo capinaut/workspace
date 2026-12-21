@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { candidateNote, searchCandidates } from "@capinaut/client-runtime";
+import { candidateNote, candidatesProblem, rankedBy, searchCandidates } from "@capinaut/client-runtime";
 import type { CiteCandidate, CiteCandidates, CiteCandidatesPayload, CitePick } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
@@ -41,13 +41,9 @@ export function CitePicker(props: {
       .then(
         (result) => {
           if (!current) return;
-          setLoaded(
-            result.ok
-              ? { kind: "loaded", found: result.value }
-              : { kind: "failed", message: result.error._tag === "Disconnected" ? "The Host isn’t connected." : "The Host couldn’t list the sources." },
-          );
+          setLoaded(result.ok ? { kind: "loaded", found: result.value } : { kind: "failed", message: candidatesProblem(result.error) });
         },
-        () => current && setLoaded({ kind: "failed", message: "The Host couldn’t list the sources." }),
+        () => current && setLoaded({ kind: "failed", message: candidatesProblem({ _tag: "Defect" }) }),
       );
     return () => {
       current = false;
@@ -84,7 +80,7 @@ export function CitePicker(props: {
     }
   };
 
-  const figures = found?.figures ?? [];
+  const ranking = rankedBy(found?.figures ?? []);
   return (
     <div className="rounded border border-line bg-bg text-[12.5px]" onKeyDown={onKeyDown} role="dialog" aria-label="Cite picker">
       <div className="flex items-center gap-2 border-b border-line px-2">
@@ -101,12 +97,7 @@ export function CitePicker(props: {
         />
         <Kbd>Esc</Kbd>
       </div>
-      {figures.length > 0 && (
-        <p className="border-b border-line px-2 py-1 text-[11.5px] text-muted">
-          Ranked by {figures.length === 1 ? "the figure" : "the figures"} {figures.slice(0, 3).join(", ")}
-          {figures.length > 3 ? ` and ${figures.length - 3} more` : ""}: those containing it first, then the rest, verified first.
-        </p>
-      )}
+      {ranking !== undefined && <p className="border-b border-line px-2 py-1 text-[11.5px] text-muted">{ranking}</p>}
       <div className="max-h-72 overflow-auto py-1" aria-busy={loaded.kind === "loading" || props.busy === true}>
         {loaded.kind === "loading" && <p className="px-2 py-1 text-muted">Checking the Dossier’s sources for the figure…</p>}
         {loaded.kind === "failed" && <p className="px-2 py-1 text-broken">{loaded.message}</p>}

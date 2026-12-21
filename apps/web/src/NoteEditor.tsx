@@ -8,7 +8,7 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import {
-  type BodyBuffer, citeOpenerBefore, sentenceBefore, makeBodyBuffer, makeNoteSync, marginMark, type NoteSaveState, type NoteSync,
+  addCitationProblem, type BodyBuffer, citeOpenerBefore, sentenceBefore, makeBodyBuffer, makeNoteSync, marginMark, type NoteSaveState, type NoteSync,
 } from "@capinaut/client-runtime";
 import type { AuthorshipRange, Citation, CitePick, NoteView } from "@capinaut/contracts";
 import { CitePicker } from "./CitePicker.tsx";
@@ -126,13 +126,11 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
   /** The Host writes the picked source's footnote; the marker goes where the picker was opened. */
   const picked = (pick: CitePick) => {
     setCite((c) => c && { ...c, busy: true, problem: undefined });
+    const refused = (problem: string) => setCite((c) => c && { ...c, busy: false, problem });
     void connection.addCitation({ dossierId: note.dossierId, path: note.path, pick }).then((result) => {
       const view = editor.current?.view;
       const at = citeAt.current;
-      if (!result.ok) {
-        setCite((c) => c && { ...c, busy: false, problem: citeProblem(result.error._tag, "reason" in result.error ? result.error.reason : undefined) });
-        return;
-      }
+      if (!result.ok) return refused(addCitationProblem(result.error));
       if (view !== undefined && at !== undefined) {
         // The typed `[^` gives way to the marker, if it's still there.
         const from = at.typed && view.state.doc.sliceString(at.from, at.to) === "[^" ? at.from : at.to;
@@ -140,7 +138,7 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
         view.dispatch({ changes: { from, to: at.to, insert }, selection: { anchor: from + insert.length }, userEvent: "input.cite" });
       }
       closeCite();
-    });
+    }, () => refused(addCitationProblem({ _tag: "Defect" })));
   };
   const mod = isMac ? "⌘" : "Ctrl ";
   return (
@@ -212,16 +210,6 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
     </div>
   );
 }
-
-/** Why a citation couldn't be added. */
-const citeProblem = (tag: string, reason: string | undefined): string =>
-  tag === "Disconnected"
-    ? "The Host isn’t connected."
-    : reason === "notRecorded"
-      ? "That source isn’t recorded any more. Pick another."
-      : reason === "removed"
-        ? "The note was deleted on disk. Restore it first."
-        : "The Host couldn’t add the citation.";
 
 // ---- Editor extensions -------------------------------------------------------
 

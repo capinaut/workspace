@@ -1,15 +1,42 @@
-import type { CiteCandidate } from "@capinaut/contracts";
+import type { AddCitationRefused, CiteCandidate } from "@capinaut/contracts";
+import { type CitationsError, citationsProblem, FILE_DELETED, PICK_NOT_RECORDED } from "./note-display.ts";
 
 // The cite picker (docs/ui/slice-2.md#6-the-cite-picker), in the editor and in
 // the flagged banner: what each candidate says, and searching them. The Host
 // ranks them by a figure; search keeps that order.
 
+/** Figures in a line: three, or two and how many more. */
+const listed = (figures: ReadonlyArray<string>) =>
+  figures.length <= 3 ? figures.join(", ") : `${figures.slice(0, 2).join(", ")} and ${figures.length - 2} more`;
+
 /** What a candidate says next to its title: the figures it contains ("contains 617,636"), else that it's verified. */
 export const candidateNote = (candidate: Pick<CiteCandidate, "contains" | "verified">): string => {
   const { contains } = candidate;
   if (contains.length === 0) return candidate.verified ? "verified" : "";
-  if (contains.length <= 3) return `contains ${contains.join(", ")}`;
-  return `contains ${contains.slice(0, 2).join(", ")} and ${contains.length - 2} more`;
+  return `contains ${listed(contains)}`;
+};
+
+/** Over the candidates: the figures they're ranked by; none when there's no figure. */
+export const rankedBy = (figures: ReadonlyArray<string>): string | undefined => {
+  if (figures.length === 0) return undefined;
+  const one = figures.length === 1;
+  return `Ranked by ${one ? "the figure" : "the figures"} ${listed(figures)}: those containing ${one ? "it" : "them"} first, then the rest, verified first.`;
+};
+
+/** Why the picker couldn't list the candidates. */
+export const candidatesProblem = (error: CitationsError): string => citationsProblem(error, "list the sources");
+
+/** Why a picked source's citation wasn't added in the editor. */
+export const addCitationProblem = (error: Pick<AddCitationRefused, "_tag" | "reason"> | CitationsError): string => {
+  if (error._tag !== "AddCitationRefused") return citationsProblem(error, "add the citation");
+  switch (error.reason) {
+    case "notRecorded":
+      return PICK_NOT_RECORDED;
+    case "removed":
+      return FILE_DELETED;
+    case "notEditable":
+      return "Citations are added only to a note you edit.";
+  }
 };
 
 /** The candidates whose title or detail has every word of the query, in the Host's order. */

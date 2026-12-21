@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CiteCandidate } from "@capinaut/contracts";
-import { candidateNote, citeOpenerBefore, searchCandidates, sentenceBefore } from "../src/cite-picker.ts";
+import { addCitationProblem, candidateNote, candidatesProblem, citeOpenerBefore, rankedBy, searchCandidates, sentenceBefore } from "../src/cite-picker.ts";
 
 // The cite picker (docs/ui/slice-2.md#6-the-cite-picker): what each candidate
 // says, searching them, and where the editor opens it.
@@ -20,6 +20,29 @@ test("a candidate says which figures it contains, else whether it's verified", (
   assert.equal(candidateNote(source("FY2025 report", "p. 107", ["33,784", "617,636", "9,876", "1,234"])), "contains 33,784, 617,636 and 2 more");
   assert.equal(candidateNote(source("FY2025 report", "p. 107", [], true)), "verified");
   assert.equal(candidateNote(source("FY2025 report", "p. 107")), "");
+});
+
+test("the picker says which figures it ranks by, cut off as a candidate's are", () => {
+  assert.equal(rankedBy([]), undefined);
+  assert.equal(rankedBy(["617,636"]), "Ranked by the figure 617,636: those containing it first, then the rest, verified first.");
+  assert.equal(
+    rankedBy(["33,784", "617,636", "9,876", "1,234"]),
+    "Ranked by the figures 33,784, 617,636 and 2 more: those containing them first, then the rest, verified first.",
+  );
+});
+
+test("why the picker couldn't list the sources, or add the one picked", () => {
+  assert.equal(candidatesProblem({ _tag: "Disconnected" }), "The Host isn’t connected.");
+  assert.equal(candidatesProblem({ _tag: "CitationNotFound" }), "The citation isn’t in the note any more.");
+  assert.equal(candidatesProblem({ _tag: "NoteNotFound" }), "This note isn’t on the Host any more.");
+  assert.equal(candidatesProblem({ _tag: "Defect" }), "The Host couldn’t list the sources.");
+  assert.equal(addCitationProblem({ _tag: "Disconnected" }), "The Host isn’t connected.");
+  // The same words as a fix's pick refused.
+  assert.equal(addCitationProblem({ _tag: "AddCitationRefused", reason: "notRecorded" }), "That source isn’t recorded any more, or can’t go there. Pick another.");
+  assert.equal(addCitationProblem({ _tag: "AddCitationRefused", reason: "removed" }), "The file was deleted on disk. Restore it first.");
+  assert.equal(addCitationProblem({ _tag: "AddCitationRefused", reason: "notEditable" }), "Citations are added only to a note you edit.");
+  assert.equal(addCitationProblem({ _tag: "NoteNotFound" }), "This note isn’t on the Host any more.");
+  assert.equal(addCitationProblem({ _tag: "Defect" }), "The Host couldn’t add the citation.");
 });
 
 test("search keeps the ranking and matches every word, in the title or where it is", () => {

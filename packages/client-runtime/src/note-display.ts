@@ -261,14 +261,13 @@ export const fixDone = (preview: FixShown): { readonly heading: string; readonly
 });
 
 /** What a fix's preview or the fix can fail with: the Host's errors, no connection, or a defect. */
-export type FixError =
-  | Pick<CitationFixRefused, "_tag" | "reason">
-  | Pick<DossierNotFound | NoteNotFound | CitationNotFound, "_tag">
-  | Disconnected
-  | { readonly _tag: "Defect" };
+export type FixError = Pick<CitationFixRefused, "_tag" | "reason"> | CitationsError;
 
-/** Why a fix's preview or the fix didn't go through, from the error the Host (or the connection) gave. */
-export const fixProblem = (error: FixError): string => {
+/** The errors any read or command on a note's citations can end with, and none of its own: no connection, a defect. */
+export type CitationsError = Pick<DossierNotFound | NoteNotFound | CitationNotFound, "_tag"> | Disconnected | { readonly _tag: "Defect" };
+
+/** What a citations error says, the same for every read and command; a defect says what couldn't be done (`couldnt`). */
+export const citationsProblem = (error: CitationsError, couldnt: string): string => {
   switch (error._tag) {
     case "Disconnected":
       return "The Host isn’t connected.";
@@ -278,7 +277,24 @@ export const fixProblem = (error: FixError): string => {
     case "NoteNotFound":
       return "This note isn’t on the Host any more.";
     case "Defect":
-      return "The Host couldn’t fix it.";
+      return `The Host couldn’t ${couldnt}.`;
+  }
+};
+
+/** A pick that names nothing recorded (any more), or can't go in that file: in the banner and in the editor. */
+export const PICK_NOT_RECORDED = "That source isn’t recorded any more, or can’t go there. Pick another.";
+/** The file a fix or a citation goes into was deleted on disk. */
+export const FILE_DELETED = "The file was deleted on disk. Restore it first.";
+
+/** Why a fix's preview or the fix didn't go through, from the error the Host (or the connection) gave. */
+export const fixProblem = (error: FixError): string => {
+  switch (error._tag) {
+    case "Disconnected":
+    case "CitationNotFound":
+    case "DossierNotFound":
+    case "NoteNotFound":
+    case "Defect":
+      return citationsProblem(error, "fix it");
     case "CitationFixRefused":
       switch (error.reason) {
         case "stale":
@@ -289,11 +305,11 @@ export const fixProblem = (error: FixError): string => {
         case "noSpot":
           return "The check has no spot to use any more.";
         case "notRecorded":
-          return "That source isn’t recorded any more, or can’t go there. Pick another.";
+          return PICK_NOT_RECORDED;
         case "mismatch":
           return "It doesn’t match its calc: a fix never changes a number, only your own edit does.";
         case "removed":
-          return "The file was deleted on disk. Restore it first.";
+          return FILE_DELETED;
       }
   }
 };
