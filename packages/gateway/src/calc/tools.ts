@@ -4,7 +4,7 @@
 import type { WorkspaceTool } from "../gateway.ts";
 import { errorResult, okResult, protocolError, type Json, type ToolDef } from "../protocol.ts";
 import { CalcError } from "./engine.ts";
-import { Ledger, LedgerError, PartialWriteError, type CalcArgs, type RecalcArgs } from "./ledger.ts";
+import { Ledger, LedgerError, PartialWriteError, type CalcArgs, type CalcBatchArgs, type RecalcArgs } from "./ledger.ts";
 import { UnitError } from "./units.ts";
 
 const unitFields = {
@@ -46,11 +46,26 @@ const inputSchema = {
   additionalProperties: false,
 };
 
+const batchSourceSchema = {
+  type: "object",
+  description:
+    'Where the value comes from. One of: a `source` block from a tool result; {"ref": "<key>", ...overrides} referencing an entry in top-level `sources` (nested objects like `locator: {"row": "…"}` merge with the referenced source); {"calc": "c3"} or {"calc": "calcs/<file>.md#c3"} for another calc; {"citation": "<footnote body>"}; {"assumption": "<reason>"}.',
+};
+
+const batchInputSchema = {
+  ...inputSchema,
+  properties: {
+    ...inputSchema.properties,
+    source: batchSourceSchema,
+  },
+};
+
 export const CALC_TOOL: ToolDef = {
   name: "calc",
   description: [
-    "Compute a figure deterministically and record it in the Dossier's calculation ledger (dossiers/<D>/calcs/<file>.md).",
-    "Every computed figure in a note must come from calc and cite the returned `cite` as a footnote.",
+    "Compute a single figure deterministically and record it in the Dossier's calculation ledger (dossiers/<D>/calcs/<file>.md).",
+    "For multiple calculations in one file, prefer calc_batch to compute them in a single call with shared sources and inputs.",
+    "Every computed figure in a note must come from calc/calc_batch and cite the returned `cite` as a footnote.",
     "formula: decimal numbers, input names, existing row ids (i3, c1), + - * / ^ ( ), and min max abs avg sum sqrt ln exp. Arithmetic is exact decimal (34 significant digits); results are never rounded except for display.",
     "Units are checked: values with different currencies or units cannot be added; convert with an explicit FX input (fx: {base, quote}). Scale is applied from each input's unit (EUR m, %), so never multiply by 1000000 or 100 by hand; choose the result's display unit with `unit` (e.g. \"%\", \"EUR m\").",
     "Passing an existing id replaces that calc and recomputes every calc that depends on it.",
@@ -69,6 +84,56 @@ export const CALC_TOOL: ToolDef = {
       decimals: { type: "integer", minimum: 0, maximum: 20, description: "Decimals shown in the result column (default 2). The exact value is kept too." },
     },
     required: ["dossier", "formula"],
+    additionalProperties: false,
+  },
+};
+
+export const CALC_BATCH_TOOL: ToolDef = {
+  name: "calc_batch",
+  description: [
+    "Compute multiple figures in one deterministic call and record them atomically in one calculation ledger file (dossiers/<D>/calcs/<file>.md).",
+    "Use this instead of repeated single calc calls whenever a Playbook or table needs several calculations.",
+    "Declare shared `sources` once (referenced via `source: {\"ref\": \"<key>\", ...optional overrides}`) and shared `inputs` once for reuse across every formula.",
+    "Calculations run in order: give an item an optional `name` (e.g. \"tce\") so later items in the same batch can reference it directly in their formulas (or by its assigned c<N> id).",
+    "All-or-nothing: if any calculation fails validation, unit checking or breaks an existing dependent, nothing is written.",
+  ].join(" "),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  inputSchema: {
+    type: "object",
+    properties: {
+      dossier: { type: "string", description: "Dossier id (folder name under dossiers/), e.g. MICB." },
+      file: { type: "string", description: "Calc file <YYYY-MM-DD>-<slug>, the same name as the note it supports. Default: <today>-calcs." },
+      sources: {
+        type: "object",
+        additionalProperties: { type: "object" },
+        description: 'Named source blocks shared by inputs in this batch, referenced as {"ref": "<key>", ...overrides}.',
+      },
+      inputs: {
+        type: "object",
+        additionalProperties: batchInputSchema,
+        description: "Named inputs shared across all calculations in this batch.",
+      },
+      calcs: {
+        type: "array",
+        minItems: 1,
+        description: "Ordered calculations to evaluate and record.",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", pattern: "^c\\d+[a-z]?$", description: "Calc id to create or replace; default: the next free c<N>." },
+            name: { type: "string", description: "Optional local alias so later formulas in this batch can refer to this calc by name." },
+            what: { type: "string", description: "What is computed, e.g. 'TCE/TA, 30.06.2026'." },
+            formula: { type: "string", minLength: 1, maxLength: 2000 },
+            inputs: { type: "object", additionalProperties: batchInputSchema, description: "Additional inputs scoped to this calculation (overrides shared inputs of the same name)." },
+            unit: { type: "string", description: 'Display unit of the result, e.g. "%", "EUR m", "EUR per share", "x". Must match the formula\'s unit.' },
+            decimals: { type: "integer", minimum: 0, maximum: 20, description: "Decimals shown in the result column (default 2). The exact value is kept too." },
+          },
+          required: ["formula"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["dossier", "calcs"],
     additionalProperties: false,
   },
 };
@@ -125,6 +190,22 @@ export function calcTools(ledger: Ledger): WorkspaceTool[] {
           };
         } catch (e) {
           return failure("calc", e);
+        }
+      },
+    },
+    {
+      def: CALC_BATCH_TOOL,
+      async handle(args: Json) {
+        try {
+          const out = await ledger.calcBatch(args as CalcBatchArgs);
+          const calcIds = (out.calcs as Array<{ id: string }>).map((c) => c.id);
+          return {
+            result: okResult(out),
+            extra: { dossier: out.dossier, file: out.file, count: calcIds.length, calc_ids: calcIds, recomputed: out.recomputed.length },
+            written: [...calcIds.map((id) => `${out.file}#${id}`), ...out.recomputed.map((c: { file: string; id: string }) => `${c.file}#${c.id}`)],
+          };
+        } catch (e) {
+          return failure("calc_batch", e);
         }
       },
     },

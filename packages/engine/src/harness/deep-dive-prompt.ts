@@ -27,6 +27,10 @@ export const deepDivePrompt = (options: {
     options.dataProviderServer === undefined
       ? "No Data Providers are set up on this Host, so say which figures you couldn't source rather than guessing."
       : `Use the Data Provider tools (mcp__${options.dataProviderServer}__resolve, get_issuer, list_concepts, get_facts, list_filings, search_documents, read_document, get_prices, get_fx, get_estimates) first; the web only for gaps, labelled provider=web.`;
+  const calcGuidance =
+    options.dataProviderServer === undefined
+      ? `record every calculation in ${dossier}/calcs/${cutoff}-<playbook-slug>.md (Inputs table, Calculations table, footnotes);`
+      : `record every calculation in ${dossier}/calcs/${cutoff}-<playbook-slug>.md using mcp__${options.dataProviderServer}__calc_batch (batch a Playbook's calculations into 1–2 calls with shared sources and inputs; use mcp__${options.dataProviderServer}__calc only for a single follow-up);`;
   return [
     `Run the Method "${method.name}" (${method.path}) on ${target.name}${listing ? ` (${listing})` : ""}. Its Dossier is ${dossier}/. Research cutoff: ${cutoff}.`,
     "",
@@ -35,7 +39,7 @@ export const deepDivePrompt = (options: {
     `2. Read ${dossier}/dossier.md for the company's identifiers, and the notes already in ${dossier}/notes/ as dated evidence.`,
     `3. ${tools} Keep the reported currency and scale; never convert, annualise or restate silently.`,
     "4. For each Playbook, in order (you may run them in parallel with one subagent each):",
-    `   - record every calculation in ${dossier}/calcs/${cutoff}-<playbook-slug>.md (Inputs table, Calculations table, footnotes);`,
+    `   - ${calcGuidance}`,
     `   - write ${dossier}/notes/${cutoff}-<playbook-slug>.md with front matter: kind: note, company: ${target.dossierId}, method: "${method.name}", playbook: "<the Playbook's name exactly as above>", research_cutoff: ${cutoff}, written_by: agent, harness: claude-code, model, status: draft;`,
     "   - follow the Playbook's structure, label every figure reported, computed or estimated, and cite it: a footnote with the full source block ([^s1]: provider=…; doc=…; title=…; page=…; period=…; as_of=…; redistribution=…; origin=…) or, for a computed figure, its calc row ([^c1]: calc=calcs/<file>.md#c1);",
     '   - end the note with "## Open questions", then "## Contradictions" ("None found." when empty), then the footnote definitions.',
