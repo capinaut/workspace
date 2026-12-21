@@ -520,3 +520,63 @@ test("in a calc file, a [^s2] outside the inputs' source cells isn't a marker: e
   assert.deepEqual([shown.inPlace, shown.moves, shown.removed], [true, undefined, [s2]]);
   await store.close();
 });
+
+test("a split fix whose old footnote already points at the spot is refused: it would add a [^sN] identical to it", async () => {
+  // Shown while [^s1] pointed at p. 8; edited since, before the recheck, to p. 85 itself.
+  const { store, workspace, health, keyOf, preview, fix, stamp } = await setUp(`Loans 33,784.[^s1] Equity 9,876.[^s1]\n\n${s1}\n`);
+  health.set(path, { s1: [toCheck(85), verified] });
+  const shown = ok(await preview("s1", keyOf("s1")));
+  assert.deepEqual([shown.inPlace, shown.moves], [false, { from: "s1", to: "s2", count: 1 }]);
+  const old = "page=8 (provider locator, report pp.156–158)";
+  const at = store.fileText("EXB", path)!.indexOf(old);
+  await Effect.runPromise(workspace.editNote({ dossierId: "EXB", path, base: shown.base, changes: [{ from: at, to: at + old.length, insert: "page=85" }] }, stamp()));
+  const edited = store.fileText("EXB", path);
+
+  assert.equal(refusal(await fix("s1", keyOf("s1"), shown)), "notFlagged");
+  assert.equal(refusal(await preview("s1", keyOf("s1"))), "notFlagged");
+  assert.equal(store.fileText("EXB", path), edited);
+  await store.close();
+});
+
+test("a split fix is stale when other markers move than the preview showed, though as many", async () => {
+  const { store, health, keyOf, preview, fix } = await setUp(`Loans 33,784.[^s1] Deposits 12,345.[^s1] Equity 9,876.[^s1]\n\n${s1}\n`);
+  health.set(path, { s1: [toCheck(85), toCheck(85), verified] });
+  const shown = ok(await preview("s1", keyOf("s1")));
+  assert.deepEqual(shown.moves, { from: "s1", to: "s2", count: 2 });
+
+  // Rechecked since: Deposits verifies where s1 points, Equity doesn't. Two move still, but not the two shown.
+  health.set(path, { s1: [toCheck(85), verified, toCheck(85)] });
+  assert.equal(refusal(await fix("s1", keyOf("s1"), shown)), "stale");
+  assert.equal(store.fileText("EXB", path), note(`Loans 33,784.[^s1] Deposits 12,345.[^s1] Equity 9,876.[^s1]\n\n${s1}\n`));
+  await store.close();
+});
+
+test("a calc file's fix is stale when its reach changed since the preview", async () => {
+  const s2 = "[^s2]: provider=ceewire; doc=d1; title=\"FY2025 report\"; page=8; as_of=2026-12-03; origin=extracted";
+  const { store, health, keyOf, preview, fix } = await setUp(`Loans are 5.5% of income.[^c1]\n\n[^c1]: calc=${calcPath}#c1\n`);
+  store.writeFile("EXB", calcPath, calcs(s2), session);
+  health.set(path, { c1: [{ state: "toCheck", found: { page: 85 }, source: { path: calcPath, citationId: "s2" } }] });
+  const shown = ok(await preview("c1", keyOf("c1")));
+  assert.deepEqual(shown.reach?.notes.map((n) => n.path), [path]);
+
+  // Another note starts citing c2 after the preview: the fix now changes more than the banner said.
+  store.writeFile("EXB", "notes/2026-12-09-funding.md", `# Funding\n\n547 bp.[^c2]\n\n[^c2]: calc=${calcPath}#c2\n`, session);
+  assert.equal(refusal(await fix("c1", keyOf("c1"), shown)), "stale");
+  assert.equal(store.fileText("EXB", calcPath), calcs(s2));
+  await store.close();
+});
+
+test("a calc file deleted since the preview is refused as removed, and a retry of a fix made before still finds it", async () => {
+  const s2 = "[^s2]: provider=ceewire; doc=d1; title=\"FY2025 report\"; page=8; as_of=2026-12-03; origin=extracted";
+  const { store, health, keyOf, preview, fix, stamp } = await setUp(`Loans are 5.5% of income.[^c1]\n\n[^c1]: calc=${calcPath}#c1\n`);
+  store.writeFile("EXB", calcPath, calcs(s2), session);
+  health.set(path, { c1: [{ state: "toCheck", found: { page: 85 }, source: { path: calcPath, citationId: "s2" } }] });
+  const shown = ok(await preview("c1", keyOf("c1")));
+  const request = stamp();
+  const result = ok(await fix("c1", keyOf("c1"), shown, request));
+
+  store.removeFile("EXB", calcPath, { _tag: "Disk" });
+  assert.deepEqual(ok(await fix("c1", keyOf("c1"), shown, request)), result);
+  assert.equal(refusal(await fix("c1", keyOf("c1"), shown)), "removed");
+  await store.close();
+});

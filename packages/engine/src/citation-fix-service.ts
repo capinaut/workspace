@@ -10,7 +10,7 @@ import {
   noProviders,
   numbersIn,
 } from "./citation-check.ts";
-import { applyChanges, inputMarkers, planFix, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
+import { inputMarkers, planFix, reachOf, relocate, sourceBlocks } from "./citation-fix.ts";
 import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
@@ -34,6 +34,10 @@ export interface PlannedFix {
   readonly changes: ReadonlyArray<TextChange>;
   /** The file's version it was planned on: read before any live read, so an edit while they run comes after it. */
   readonly heads: ReadonlyArray<string>;
+  /** The old footnote definition, as written. */
+  readonly footnote: string;
+  /** Which markers move to the new footnote: a note's by key, a calc file's by input id. */
+  readonly moving: ReadonlyArray<string>;
 }
 
 /** Why there's no fix: a refusal, or no such footnote in the note. */
@@ -100,7 +104,11 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     const block = sourceBlocks(text).find((b) => b.label === label);
     const before = footnotes(text).get(label);
     if (block === undefined || before === undefined) return refused("stale");
-    const after = footnotes(relocate(text.slice(block.from, block.to), spot)).get(label)!;
+    const footnote = text.slice(block.from, block.to);
+    const relocated = relocate(footnote, spot);
+    // Already at the spot: the recheck hasn't caught up with an applied fix, or an edit. A split would add a copy of it.
+    if (relocated === footnote) return refused("notFlagged");
+    const after = footnotes(relocated).get(label)!;
     const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
     const verifiesThere = async (figures: ReadonlyArray<string>) => (await checker.checkSource(after, figures)).state === "verified";
 
@@ -111,6 +119,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     let markers: Array<number> | undefined;
     let failingInputs: Array<string> | undefined;
     let movingInputs: Array<string> | undefined;
+    let movingKeys: Array<string>;
     if (subject.kind === "note") {
       // A marker fails by its stored health; one still checking, or that couldn't be checked, may still verify.
       const markers = markersIn(text, label);
@@ -121,6 +130,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
       const moves = await Promise.all(markers.map(async (m, i) => fails[i]! && (m.key === opened?.key || (await verifiesThere(m.figures)))));
       failing = markers.filter((_, i) => fails[i]).map((m) => m.at);
       moving = markers.filter((_, i) => moves[i]).map((m) => m.at);
+      movingKeys = markers.filter((_, i) => moves[i]).map((m) => m.key);
       if (markers.length > 0 && moving.length === 0) return refused("noSpot");
     } else {
       // A calc file's inputs on that footnote, checked now: failing where it points, and shown at the new spot.
@@ -140,11 +150,10 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
       markers = inputMarkers(text, label, rows.map(([id]) => id));
       failing = inputMarkers(text, label, failingInputs);
       moving = inputMarkers(text, label, movingInputs);
+      movingKeys = movingInputs;
     }
 
     const planned = planFix({ text, label, ...(markers ? { markers } : {}), failing, moving, spot, date: now().toISOString().slice(0, 10) });
-    // Already at the spot: the recheck hasn't caught up with an applied fix.
-    if (planned.inPlace && applyChanges(text, planned.changes) === text) return refused("notFlagged");
     // The inputs whose source changes: every failing one when the footnote changes itself.
     const inputs = planned.inPlace ? failingInputs : movingInputs;
     const reach =
@@ -167,6 +176,8 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
       fix: {
         changes: planned.changes,
         heads: [...heads],
+        footnote,
+        moving: planned.inPlace ? [] : movingKeys,
         preview: {
           file,
           removed: [...planned.removed],

@@ -40,7 +40,7 @@ import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
 import { type Marker, markersIn } from "./citation-check.ts";
 import { type CitationHealthService, FLAGGED, healthOf, markerResult } from "./citation-health.ts";
-import { type CitationFixer, type FixPlanned, makeCitationFixer } from "./citation-fix-service.ts";
+import { type CitationFixer, type FixPlanned, makeCitationFixer, type PlannedFix } from "./citation-fix-service.ts";
 import type { CitationViewer } from "./citation-view.ts";
 import type { NoteNotices } from "./note-notices.ts";
 import { countPassages, type FileVersion } from "./file-versions.ts";
@@ -660,12 +660,18 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       });
 
     /**
-     * The fix a preview shows, as the fix command echoes it: the same lines out
-     * and in (the analyst markers' day aside), the same markers moving, to the same spot.
+     * The fix a preview shows, as the fix command echoes it: the same footnote,
+     * the same lines out and in (the analyst markers' day aside), the same
+     * markers moving, to the same spot, reaching the same calcs and notes.
      */
-    const fingerprintOf = (fix: Omit<CitationFixPreview, "base" | "fingerprint">) =>
+    const fingerprintOf = ({ preview: fix, footnote, moving }: PlannedFix) =>
       createHash("sha256")
-        .update(JSON.stringify([fix.file, fix.removed, fix.added.filter((line) => !/^<!-- \/?analyst\b/.test(line)), fix.moves ?? null, fix.inPlace, fix.spot]))
+        .update(
+          JSON.stringify([
+            fix.file, footnote, fix.removed, fix.added.filter((line) => !/^<!-- \/?analyst\b/.test(line)),
+            fix.moves ?? null, moving, fix.inPlace, fix.spot, fix.reach ?? null,
+          ]),
+        )
         .digest("hex")
         .slice(0, 32);
 
@@ -752,10 +758,11 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         Effect.gen(function* () {
           yield* fixable(target);
           // Planned at the version read before the live reads: `base` is the text it shows.
-          const { preview, heads } = yield* planned(target);
+          const fix = yield* planned(target);
+          const { preview, heads } = fix;
           if (store.fileText(target.dossierId, preview.file) === undefined)
             return yield* new CitationFixRefused({ dossierId: target.dossierId, path: target.path, citationId: target.citationId, reason: "removed" });
-          return { ...preview, base: [...heads], fingerprint: fingerprintOf(preview) };
+          return { ...preview, base: [...heads], fingerprint: fingerprintOf(fix) };
         }),
 
       fixCitation: ({ base, fingerprint, ...target }, stamp) =>
@@ -763,8 +770,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const { dossierId, path } = target;
           yield* fixable(target);
           const refuse = (reason: CitationFixRefused["reason"]) => new CitationFixRefused({ dossierId, path, citationId: target.citationId, reason });
-          // `base` is a version of the file the fix changes: the note, or one of the Dossier's calc files.
-          const file = [path, ...store.files(dossierId).filter((p) => p.startsWith("calcs/"))].find(
+          // `base` is a version of the file the fix changes: the note, or one of the Dossier's calc files (deleted since, too).
+          const file = [path, ...store.files(dossierId, { removed: true }).filter((p) => p.startsWith("calcs/"))].find(
             (p) => store.fileTextAt(dossierId, p, base) !== undefined,
           );
           if (file === undefined) return yield* refuse("unknownVersion");
@@ -773,7 +780,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           if (made !== undefined) return { path: file, version: [...made] };
           // Planned now: an edit elsewhere since the preview still lets it apply, a different fix is stale.
           const current = yield* planned(target);
-          if (current.preview.file !== file || fingerprintOf(current.preview) !== fingerprint) return yield* refuse("stale");
+          if (current.preview.file !== file || fingerprintOf(current) !== fingerprint) return yield* refuse("stale");
           // Nothing changed the file while it read (an edit, another tab's fix): applied to the text it was planned on.
           if (store.fileText(dossierId, file) === undefined) return yield* refuse("removed");
           if (store.fileHeads(dossierId, file)?.join() !== current.heads.join()) return yield* refuse("stale");
