@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
+  addCitationProblem,
   analystMarks,
   citedCalcFiles,
   flaggedInOrder,
@@ -10,6 +11,8 @@ import {
   healthLine,
   healthText,
   marginMark,
+  markerPlace,
+  markerProblem,
   marksInOrder,
   openedHealth,
   openedIndex,
@@ -29,6 +32,7 @@ import type {
   AuthorshipRange,
   Citation,
   CitationHealth,
+  CitedPassage,
   HealthCounts,
   NoteAtVersion,
   NoteAuthor,
@@ -39,7 +43,7 @@ import type {
 import { health as healthTokens } from "@capinaut/tokens";
 import { useCalcFixes } from "./CalcFixes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
-import { useWatch, useWatchIf } from "./connection.tsx";
+import { useConnection, useWatch, useWatchIf } from "./connection.tsx";
 import { formatDay, formatTime, harnessName } from "./format.ts";
 import { HistoryPanel, historyQuery, parseHistoryQuery, SourcesChanged, VersionBar } from "./History.tsx";
 import { useKey, useShiftKey } from "./keys.ts";
@@ -332,6 +336,24 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
     () => [marginMarks(note.authorship, note.bodyStart, note.devices)],
     [note.authorship, note.bodyStart, note.devices],
   );
+  // Cite this passage's Into this note (docs/ui/slice-2.md#7-cite-from-a-document): the note isn't being edited, so
+  // the marker goes at the end of the paragraph the analyst came from, in the note as they saw it.
+  const connection = useConnection();
+  const citeFrom = currentMark?.at;
+  const citePassage = useCallback(
+    async (passage: CitedPassage): Promise<string | undefined> => {
+      const seen = note;
+      const added = await connection.addCitation({ dossierId: seen.dossierId, path: seen.path, pick: passage });
+      if (!added.ok) return addCitationProblem(added.error);
+      const at = markerPlace(seen.text, citeFrom);
+      const marker = `[^${added.value.label}]`;
+      // Cited there already: nothing more to put in.
+      if (seen.text.slice(at - marker.length, at) === marker) return undefined;
+      const marked = await connection.editNote({ dossierId: seen.dossierId, path: seen.path, base: seen.version, changes: [{ from: at, to: at, insert: marker }] });
+      return marked.ok ? undefined : markerProblem(marked.error);
+    },
+    [connection, note, citeFrom],
+  );
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
   const openSource = (id: string) => open({ path: note.path, citationId: id });
 
@@ -407,6 +429,7 @@ function Reading({ note, onEdit }: { note: NoteView; onEdit: (() => void) | unde
               onClose={close}
               onNextFlagged={following !== undefined ? reviewNext : undefined}
               calcFiles={calcFiles}
+              onCitePassage={onEdit !== undefined && !past ? citePassage : undefined}
               passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
             />
           </div>

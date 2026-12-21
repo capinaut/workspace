@@ -12,7 +12,8 @@ import {
   type CalcFixes,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
-import type { CalcView, Citation, CitationHealth, CitationView, DocumentPage } from "@capinaut/contracts";
+import type { CalcView, Citation, CitationHealth, CitationView, CitedPassage, DocumentPage } from "@capinaut/contracts";
+import { CitePassageCard, type CitePassage } from "./CitePassage.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { Banner, useCitationFix, type CitationFix } from "./FixBanner.tsx";
 import { useConnection } from "./connection.tsx";
@@ -45,6 +46,11 @@ export interface ViewerProps {
   readonly passage: string | undefined;
   /** What the analyst fixed in the calc files the note cites, by path: a fixed input's source gets the purple dot. */
   readonly calcFiles: ReadonlyMap<string, CalcFixes>;
+  /**
+   * Cite this passage's Into this note: a passage of the open document cited into the note. Undefined
+   * when the note takes no citation from here (a calc file).
+   */
+  readonly onCitePassage: ((passage: CitedPassage) => Promise<string | undefined>) | undefined;
 }
 
 // Reads are kept for the page's life, so stepping back and forth is instant.
@@ -114,13 +120,26 @@ export function Viewer(props: ViewerProps) {
   }, [view]);
 
   const nested = !ownFootnote(target, props.notePath);
+  // A passage of the open document, quoting the source the viewer opened.
+  const citeInto = props.onCitePassage;
+  const onCitePassage: CitePassage | undefined =
+    citeInto === undefined ? undefined : (passage) => citeInto({ _tag: "Passage", path: target.path, citationId: target.citationId, ...passage });
   const content =
     error !== undefined ? (
       <p className="px-5 py-6 text-muted">{error}</p>
     ) : view === undefined ? (
       <p className="px-5 py-6 text-muted">Reading the cited page…</p>
     ) : (
-      <ViewBody view={view} citation={citation} fix={fix} target={target} onOpen={props.onOpen} dossierId={props.dossierId} calcFiles={props.calcFiles} />
+      <ViewBody
+        view={view}
+        citation={citation}
+        fix={fix}
+        target={target}
+        onOpen={props.onOpen}
+        dossierId={props.dossierId}
+        calcFiles={props.calcFiles}
+        onCite={onCitePassage}
+      />
     );
 
   return (
@@ -243,6 +262,7 @@ function ViewBody({
   onOpen,
   dossierId,
   calcFiles,
+  onCite,
 }: {
   view: CitationView;
   citation: Citation | undefined;
@@ -251,6 +271,7 @@ function ViewBody({
   onOpen: (target: ViewerTarget) => void;
   dossierId: string;
   calcFiles: ReadonlyMap<string, CalcFixes>;
+  onCite: CitePassage | undefined;
 }) {
   const health = citation?.health;
   // A banner for any health but verified or still checking: flagged, or couldn't be checked. A fixed
@@ -262,7 +283,7 @@ function ViewBody({
       return (
         <>
           {banner}
-          <DocumentText view={view} />
+          <DocumentText view={view} onCite={onCite} />
         </>
       );
     case "Calc":
@@ -314,14 +335,16 @@ function ViewBody({
   }
 }
 
-function DocumentText({ view }: { view: Extract<CitationView, { _tag: "Document" }> }) {
+function DocumentText({ view, onCite }: { view: Extract<CitationView, { _tag: "Document" }>; onCite: CitePassage | undefined }) {
+  const text = useRef<HTMLDivElement>(null);
   const translated = view.pages.some((p) => p.translation !== undefined) || view.found?.translation !== undefined;
   const [show, setShow] = useState<"both" | "original" | "translation">("both");
   const original = languageName(view.language) ?? "Original";
   const into = languageName(view.translationOrigin?.toLanguage) ?? "Translation";
   const columns = translated ? show : "original";
   return (
-    <div className="px-6 pb-16">
+    <div ref={text} className="relative px-6 pb-16">
+      <CitePassageCard container={text} onCite={onCite} />
       {translated && (
         <div className="sticky top-0 z-10 -mx-6 mb-2 flex justify-end gap-1 bg-bg px-6 py-2 text-[11.5px]">
           {(
@@ -371,8 +394,19 @@ function PageBlock({
   labels: [string, string];
 }) {
   const both = columns === "both" && page.translation !== undefined;
-  const original = <Blocks text={page.text} highlights={page.highlights} />;
-  const translation = page.translation !== undefined ? <Blocks text={page.translation} highlights={page.translationHighlights ?? []} /> : undefined;
+  // Which column, and the provider's page, a selection is in: Cite this passage quotes only the original.
+  const at = { "data-page": page.page ?? "" };
+  const original = (
+    <div data-column="original" {...at}>
+      <Blocks text={page.text} highlights={page.highlights} />
+    </div>
+  );
+  const translation =
+    page.translation !== undefined ? (
+      <div data-column="translation" {...at}>
+        <Blocks text={page.translation} highlights={page.translationHighlights ?? []} />
+      </div>
+    ) : undefined;
   return (
     <div className="mt-5">
       <p className="mb-2 border-b border-dashed border-line pb-1 font-mono text-[11px] text-muted">{passageLabel(page, kind)}</p>
