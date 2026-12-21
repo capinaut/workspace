@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CiteCandidate, CiteCandidates, CiteCandidatesPayload, CitePick, TextChange } from "@capinaut/contracts";
+import { type CiteCandidate, type CiteCandidates, type CiteCandidatesPayload, type CitePick, describeLocator, locatorOf, type TextChange } from "@capinaut/contracts";
 import { formatFields } from "@capinaut/gateway";
 import { analystNameOf } from "./analyst-name.ts";
 import {
@@ -62,15 +62,11 @@ const GROUPS = ["source", "calc", "note"] as const;
 /** `calcs/2026-12-08-business-model.md` → `2026-12-08-business-model`. */
 const fileName = (path: string) => path.replace(/^(notes|calcs)\//, "").replace(/\.md$/, "");
 
-const whereOf = (fields: Map<string, string>) =>
-  [
-    fields.get("page") !== undefined ? `p. ${fields.get("page")}` : undefined,
-    fields.get("table"),
-    fields.get("section"),
-    fields.get("chunk_id") !== undefined && fields.get("page") === undefined ? "chunk" : undefined,
-  ]
-    .filter((part) => part !== undefined)
-    .join(" · ");
+/** Where in its document a source points (`describeLocator`, "p. 107"); nothing for no locator. */
+const whereOf = (fields: ReadonlyMap<string, string>) => {
+  const locator = locatorOf(fields);
+  return locator === undefined ? "" : describeLocator(locator);
+};
 
 /** What the picker calls a recorded source: its title, else its document, dataset or web page, else its label. */
 const titleOf = (fields: ReadonlyMap<string, string>, label: string) =>
