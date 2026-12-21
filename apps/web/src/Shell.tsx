@@ -63,7 +63,7 @@ function Sidebar({ snapshot, route, onFind }: { snapshot: ConnectionSnapshot; ro
           onClick={onFind}
           className="flex h-7 w-full items-center gap-2 rounded border border-line bg-bg px-2 text-muted hover:text-fg"
         >
-          <span className="flex-1 text-left">Find a company or note…</span>
+          <span className="flex-1 text-left">Find…</span>
           <Kbd>{paletteKey}</Kbd>
         </button>
       </div>
