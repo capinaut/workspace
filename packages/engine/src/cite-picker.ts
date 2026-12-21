@@ -82,7 +82,7 @@ export interface CitePicker {
 }
 
 /** Why a pick or a passage can't be cited (`AddCitationRefused.reason`). */
-export type PickRefused = Extract<AddCitationRefused["reason"], "notRecorded" | "tooLong" | "notInDocument" | "unreachable">;
+export type PickRefused = Extract<AddCitationRefused["reason"], "notRecorded" | "tooLong" | "notInDocument" | "unreachable" | "repeated">;
 
 /** What Add citation writes, or why it won't. */
 export type Picked = { readonly ok: true; readonly source: PickedSource } | { readonly ok: false; readonly reason: PickRefused };
@@ -311,17 +311,29 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     const pages: Record<string, number> | undefined = page === undefined ? undefined : pageEnd !== undefined && pageEnd > page ? { page, page_end: pageEnd } : { page };
     const read = await reader.read(provider, doc, pages, { urgent: true });
     if (!read.ok) return refused(read.reason === "unreachable" ? "unreachable" : "notInDocument");
+    /** The provider's page `offset` of the read is on, by its page marks. */
+    const pageAt = (offset: number) => pagesOf(read.text).find((p) => p.page !== undefined && p.start <= offset && offset < p.start + p.text.length)?.page;
+    /** The pages holding the quote at `from`–`to` of the read: the one, or the first and the last. */
+    const pagesHolding = (from: number, to: number): Spot | undefined => {
+      const [first, last] = [pageAt(from), pageAt(to - 1)];
+      if (first === undefined) return undefined;
+      return { page: first, ...(last !== undefined && last > first ? { pageEnd: last } : {}) };
+    };
     let spot: Spot;
     if (page !== undefined) {
-      if (placeQuote(read.text, quote) === undefined) return refused("notInDocument");
-      spot = { page, ...(pageEnd !== undefined ? { pageEnd } : {}) };
-    } else {
-      // The repeat the analyst selected: counted from where the viewer's text starts.
-      const from = Math.max(0, shownFrom ?? 0);
-      const at = quotePlaces(withoutPageMarks(read.text).slice(from), quote)[occurrence ?? 0];
+      const at = placeQuote(read.text, quote);
       if (at === undefined) return refused("notInDocument");
-      const onPage = pagesOf(read.text).find((p) => p.page !== undefined && p.start <= from + at.from && from + at.from < p.start + p.text.length)?.page;
-      spot = onPage !== undefined ? { page: onPage } : { charStart: from + at.from, charEnd: from + at.to };
+      // Selected over more pages than it's on: the pages that hold it.
+      spot = pagesHolding(at.from, at.to) ?? { page, ...(pageEnd !== undefined ? { pageEnd } : {}) };
+    } else {
+      // The repeat the analyst selected: counted from where the viewer's text starts. Where that is unknown,
+      // only a quote that's in the document once says which it is.
+      const from = Math.max(0, shownFrom ?? 0);
+      const places = quotePlaces(withoutPageMarks(read.text).slice(from), quote);
+      if (shownFrom === undefined && places.length > 1) return refused("repeated");
+      const at = places[occurrence ?? 0];
+      if (at === undefined) return refused("notInDocument");
+      spot = pagesHolding(from + at.from, from + at.to) ?? { charStart: from + at.from, charEnd: from + at.to };
     }
 
     // The document's identity is the source's; where in it, the quote and its origin are the passage's. A

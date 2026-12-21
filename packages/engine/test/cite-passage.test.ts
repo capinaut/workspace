@@ -225,3 +225,37 @@ test("a quote that appears more than once in a document without pages is cited w
   const third = text.lastIndexOf("лв. на акция");
   assert.match(line("s3")!, new RegExp(`char_start=${third}; char_end=${third + "лв. на акция".length};`));
 });
+
+test("a passage selected over more pages than it's on is cited at the pages that hold it", async () => {
+  const { cite, line } = await setUp(BODY);
+  // A triple-click at the end of p. 107 ends the selection at the start of p. 108.
+  const quote = "депозити от клиенти в размер на 617 636 хил. лв.";
+  assert.equal(ok(await cite({ citationId: "s1", quote, page: 107, pageEnd: 108 })).label, "s2");
+  assert.match(line("s2")!, /; page=107; as_of=/);
+  assert.equal(ok(await cite({ citationId: "s1", quote: "Ликвидността е висока.", page: 107, pageEnd: 108 })).label, "s3");
+  assert.match(line("s3")!, /; page=108; as_of=/);
+});
+
+test("a passage selected where the viewer showed no page, running onto the next page, is cited at both", async () => {
+  const { cite, line, check } = await setUp(BODY);
+  const quote = "Кредитите нарастват с 12% през годината.";
+  assert.equal(ok(await cite({ citationId: "s1", quote })).label, "s2");
+  assert.match(line("s2")!, /; page=107; page_end=108; as_of=/);
+  assert.equal((await check("s2")).state, "verified");
+});
+
+test("a quote that appears more than once, selected where the Host doesn't know the shown text starts, isn't cited at a guess", async () => {
+  const { cite, store } = await setUp(
+    [
+      "Dividend 0.42.[^s1]",
+      "",
+      '[^s1]: provider=ceewire; doc=d6; title="Press release"; chunk_id=c2; as_of=2026-04-02; redistribution=allowed; origin=as_filed',
+      "",
+    ].join("\n"),
+  );
+  const before = store.fileText("DUH", notePath);
+  assert.equal(refusal(await cite({ citationId: "s1", quote: "0,42 лв. на акция" })), "repeated");
+  assert.equal(store.fileText("DUH", notePath), before);
+  // Once in the document: no guess to make.
+  assert.equal(ok(await cite({ citationId: "s1", quote: "отново" })).label, "s2");
+});

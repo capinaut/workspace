@@ -76,6 +76,10 @@ test("why the Host didn't cite the passage", () => {
     "The passage isn’t in the document where it was selected. Select it again in the original column.",
   );
   assert.equal(addCitationProblem({ _tag: "AddCitationRefused", reason: "unreachable" }), "Couldn’t reach the provider to find the passage. Try again.");
+  assert.equal(
+    addCitationProblem({ _tag: "AddCitationRefused", reason: "repeated" }),
+    "The passage is in the document more than once, and the Host can’t tell which you selected. Select a longer passage.",
+  );
 });
 
 const NOTE = [

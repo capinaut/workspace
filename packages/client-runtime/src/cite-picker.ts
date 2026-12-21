@@ -42,6 +42,8 @@ export const addCitationProblem = (error: Pick<AddCitationRefused, "_tag" | "rea
       return "The passage isn’t in the document where it was selected. Select it again in the original column.";
     case "unreachable":
       return "Couldn’t reach the provider to find the passage. Try again.";
+    case "repeated":
+      return "The passage is in the document more than once, and the Host can’t tell which you selected. Select a longer passage.";
   }
 };
 

@@ -142,10 +142,11 @@ export type AddCitationResult = typeof AddCitationResult.Type;
  * - `removed`: the note was deleted on disk;
  * - `tooLong`: a passage over `QUOTE_LIMIT` characters;
  * - `notInDocument`: the passage isn't in the document where it was selected;
- * - `unreachable`: the Host couldn't read the document to find the passage.
+ * - `unreachable`: the Host couldn't read the document to find the passage;
+ * - `repeated`: the passage is in the document more than once, and the Host can't tell which was selected.
  */
 export class AddCitationRefused extends Schema.TaggedError<AddCitationRefused>()("AddCitationRefused", {
   dossierId: Schema.String,
   path: Schema.String,
-  reason: Schema.Literals(["notRecorded", "notEditable", "removed", "tooLong", "notInDocument", "unreachable"]),
+  reason: Schema.Literals(["notRecorded", "notEditable", "removed", "tooLong", "notInDocument", "unreachable", "repeated"]),
 }) {}

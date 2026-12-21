@@ -225,7 +225,7 @@ test("citing from a document: a passage of a recorded source's document, at most
   assert.equal(quoteLength("йо"), 2);
   assert.equal(quoteLength("и\u0306о"), 2);
   const decode = Schema.decodeUnknownSync(AddCitationRefused);
-  for (const reason of ["notRecorded", "notEditable", "removed", "tooLong", "notInDocument", "unreachable"]) {
+  for (const reason of ["notRecorded", "notEditable", "removed", "tooLong", "notInDocument", "unreachable", "repeated"]) {
     assert.equal(decode({ _tag: "AddCitationRefused", dossierId: "d1", path: "notes/a.md", reason }).reason, reason);
   }
 });
