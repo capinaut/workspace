@@ -192,7 +192,9 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     }
     for (const p of notesOf(dossierId)) {
       const noteText = readFileSync(join(researchFolder, p), "utf8");
-      ranked.push({ pick: { _tag: "Note", path: p }, group: "note", title: noteTitle(p, noteText), detail: p, contains: [], verified: false, elsewhere: false });
+      // A note has no citation health of its own: it ranks by the figures it states.
+      const contains = figures.filter((f) => showsFigure(f, noteText));
+      ranked.push({ pick: { _tag: "Note", path: p }, group: "note", title: noteTitle(p, noteText), detail: p, contains, verified: false, elsewhere: false });
     }
 
     const order = new Map(ranked.map((c, i) => [c, i]));

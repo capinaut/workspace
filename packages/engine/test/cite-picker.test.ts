@@ -189,6 +189,26 @@ test("the picker ranks the Dossier's recorded sources and calcs by the figure be
   await store.close();
 });
 
+test("an Analyst note or a Field Note that states the figure ranks with the sources that contain it", async () => {
+  const { store, researchFolder, candidates } = await setUp({
+    body: 'Loans 33,784.[^s1]\n\n[^s1]: provider=ceewire; doc=d3; title="Press release"; page=1; as_of=x\n',
+  });
+  mkdirSync(join(researchFolder, "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "notes", "doverie-dividends.md"), "---\ntitle: Doverie dividends\n---\n\nNo deposits here.\n");
+  mkdirSync(join(researchFolder, "dossiers", "DUH", "field-notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers", "DUH", "field-notes", "2026-12-01-call.md"), "# Call with the CFO\n\nDeposits were 617.6 million.\n");
+  const found = await candidates({ before: "Deposits were 617,636" });
+  assert.deepEqual(
+    found.candidates.map((c) => [c.group, c.title, c.contains]),
+    [
+      ["note", "Call with the CFO", ["617,636"]],
+      ["source", "Press release", []],
+      ["note", "Doverie dividends", []],
+    ],
+  );
+  await store.close();
+});
+
 const refusal = <A, E>(exit: Exit.Exit<A, E>) => {
   if (Exit.isSuccess(exit)) throw new Error("Expected a refusal");
   return JSON.stringify(exit.cause);
