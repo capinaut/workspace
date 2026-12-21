@@ -14,6 +14,7 @@ import {
   WatchDossierPayload,
 } from "./dossier.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
+import { CitationFixPreview, CitationFixRefused, FixCitationPayload, FixCitationResult, PreviewFixPayload } from "./citation-fix.ts";
 import { CitationNotFound, CitationView, ReadCitationPayload } from "./citation-view.ts";
 import {
   EditNotePayload,
@@ -62,6 +63,12 @@ export const ReadCitationRpc = Rpc.make("citation.read", {
   payload: ReadCitationPayload,
   success: CitationView,
   error: Schema.Union([DossierNotFound, NoteNotFound, CitationNotFound]),
+});
+/** What fixing a flagged citation would change, before it's applied. */
+export const PreviewFixRpc = Rpc.make("citation.previewFix", {
+  payload: PreviewFixPayload,
+  success: CitationFixPreview,
+  error: Schema.Union([DossierNotFound, NoteNotFound, CitationNotFound, CitationFixRefused]),
 });
 
 // Subscriptions: a snapshot, then numbered updates
@@ -137,6 +144,12 @@ export const SetReviewRpc = Rpc.make("note.setReview", {
   error: Schema.Union([DossierNotFound, NoteNotFound, NoteEditRefused]),
 });
 
+export const FixCitationRpc = Rpc.make("citation.fix", {
+  payload: FixCitationPayload,
+  success: FixCitationResult,
+  error: Schema.Union([DossierNotFound, NoteNotFound, CitationNotFound, CitationFixRefused]),
+});
+
 // Harness sessions
 export const SessionOptionsRpc = Rpc.make("session.options", {
   payload: SessionOptionsPayload,
@@ -185,6 +198,7 @@ export class HostRpcs extends RpcGroup.make(
   HostInfoRpc,
   FindCompanyRpc,
   ReadCitationRpc,
+  PreviewFixRpc,
   HostStatusRpc,
   SidebarRpc,
   DossierRpc,
@@ -197,6 +211,7 @@ export class HostRpcs extends RpcGroup.make(
   RestoreNoteRpc,
   RestoreVersionRpc,
   SetReviewRpc,
+  FixCitationRpc,
   SessionOptionsRpc,
   SessionListRpc,
   SessionRpc,
