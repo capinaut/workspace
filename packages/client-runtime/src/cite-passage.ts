@@ -1,21 +1,29 @@
 import { type CitedPassage, codeAt, footnoteDefinitions, type NoteEditRefused, QUOTE_LIMIT, quoteLength, quoteOfSelection, quotePlaces } from "@capinaut/contracts";
 import { definitionLine } from "./document-display.ts";
+import { bodyStartOf, editorRanges } from "./note-editing.ts";
 import { type CitationsError, citationsProblem, FILE_DELETED, TOO_LONG } from "./note-display.ts";
 
 // Cite from a document (docs/ui/slice-2.md#7-cite-from-a-document): what the
 // Cite this passage card says about a selection in the document viewer, and
 // where Into this note puts the marker when the note isn't being edited.
 
-/** A selection in the viewer: its text, the columns it's in, and the provider's page of each passage it touches (none for a document without pages). */
-export interface ViewerSelection {
+/** What a selection holds of one column of the viewer: a page's original or its translation. */
+export interface SelectedColumn {
+  readonly column: "original" | "translation";
+  /** The provider's page; undefined in a document without pages. */
+  readonly page: number | undefined;
+  /** The text selected in the column, a line for each of its paragraphs and table cells. */
   readonly text: string;
-  readonly columns: ReadonlyArray<"original" | "translation">;
-  readonly pages: ReadonlyArray<number | undefined>;
   /**
-   * In a document without pages, when the Host said where the shown text starts
-   * (`DocumentPage.start`): that, and the shown text before the selection.
+   * In a document without pages, when the Host said where the column's text
+   * starts (`DocumentPage.start`): that, and its text before the selection.
    */
   readonly shown?: { readonly from: number; readonly before: string };
+}
+
+/** A selection in the viewer: the columns it runs through, in the document's order. */
+export interface ViewerSelection {
+  readonly columns: ReadonlyArray<SelectedColumn>;
 }
 
 /** A passage to cite, as the card has it: the opened source and the note come from the viewer. */
@@ -29,16 +37,24 @@ export type PassageCard =
 export const markerGoes = (editing: boolean): string =>
   editing ? "The marker goes at your cursor in the note" : "The marker goes at the end of the paragraph you came from";
 
-/** The card for a selection: the passage to cite, or why it can't be; undefined when nothing is selected. */
+/**
+ * The card for a selection: the passage to cite, or why it can't be;
+ * undefined when nothing is selected. A column the selection only touches
+ * counts for nothing; side by side, a translation between two originals is
+ * passed over, but one the selection starts or ends in isn't the document.
+ */
 export const passageCard = (selection: ViewerSelection): PassageCard | undefined => {
-  const quote = quoteOfSelection(selection.text);
-  if (quote === "") return undefined;
+  const held = selection.columns.filter((c) => /\S/.test(c.text));
+  if (held.length === 0) return undefined;
+  const inTranslation = held[0]!.column === "translation" || held.at(-1)!.column === "translation";
+  const columns = inTranslation ? held : held.filter((c) => c.column === "original");
+  const quote = quoteOfSelection(columns.map((c) => c.text).join("\n"));
   const length = quoteLength(quote);
   const count = `${length} of ${QUOTE_LIMIT} characters`;
   const refused = (why: string): PassageCard => ({ kind: "refused", count, why });
-  if (selection.columns.includes("translation")) return refused("Select in the original column: a citation quotes the document as filed, not its translation.");
+  if (inTranslation) return refused("Select in the original column: a citation quotes the document as filed, not its translation.");
   if (length > QUOTE_LIMIT) return refused(TOO_LONG);
-  const pages = [...new Set(selection.pages)];
+  const pages = [...new Set(columns.map((c) => c.page))];
   const numbered = pages.filter((p): p is number => p !== undefined).sort((a, b) => a - b);
   // One page, or pages next to each other: a range, `page` to `page_end`.
   if (pages.length > 1 && (numbered.length < pages.length || numbered.at(-1)! - numbered[0]! !== numbered.length - 1))
@@ -48,7 +64,7 @@ export const passageCard = (selection: ViewerSelection): PassageCard | undefined
     return { kind: "cite", passage: { quote, page, ...(last > page ? { pageEnd: last } : {}) }, count };
   }
   // No pages: which of the quote's repeats in the shown text was selected, so the Host cites that one.
-  const shown = selection.shown;
+  const shown = columns.length === 1 ? columns[0]!.shown : undefined;
   const at = shown === undefined ? {} : { shownFrom: shown.from, occurrence: quotePlaces(shown.before, quote).length };
   return { kind: "cite", passage: { quote, ...at }, count };
 };
@@ -67,9 +83,9 @@ const trimmedEnd = (text: string, from: number, to: number) => {
 
 /**
  * Where Into this note puts the marker when the note isn't being edited: at
- * the end of the paragraph (list item, or table cell) of the mark at `at`, the
- * one the analyst opened the viewer from. From no mark, the end of the note's
- * last paragraph before its sources.
+ * the end of the paragraph (list item, heading, or table cell) of the mark at
+ * `at`, the one the analyst opened the viewer from. From no mark, the end of
+ * the note's last paragraph before its sources, never in its front matter.
  */
 export const markerPlace = (text: string, at: number | undefined): number => {
   const lines: Array<{ from: number; to: number; text: string }> = [];
@@ -82,18 +98,24 @@ export const markerPlace = (text: string, at: number | undefined): number => {
   }
 
   if (at === undefined) {
+    const body = bodyStartOf(text);
     const inCode = codeAt(text);
-    const firstSource = footnoteDefinitions(text).find((d) => !inCode(d.from))?.from ?? text.length;
-    return trimmedEnd(text, 0, firstSource);
+    const firstSource = footnoteDefinitions(text).find((d) => !inCode(d.from) && d.from >= body)?.from ?? text.length;
+    return trimmedEnd(text, body, Math.max(body, firstSource));
   }
 
   const index = Math.max(0, lines.findIndex((l) => l.from <= at && at <= l.to));
   const line = lines[index]!;
   if (TABLE_ROW.test(line.text)) {
-    const pipe = text.indexOf("|", at);
-    return trimmedEnd(text, line.from, pipe < 0 || pipe > line.to ? line.to : pipe);
+    const pipes = [...line.text.matchAll(/(?<!\\)\|/g)].map((m) => line.from + m.index);
+    const next = pipes.find((p) => p >= at);
+    if (next !== undefined) return trimmedEnd(text, line.from, next);
+    // A mark right after the row's closing pipe: inside the last cell.
+    const closing = pipes.at(-1);
+    return closing !== undefined && BLANK.test(text.slice(closing + 1, at)) ? trimmedEnd(text, line.from, closing) : trimmedEnd(text, line.from, line.to);
   }
-  if (LIST_ITEM.test(line.text)) return trimmedEnd(text, line.from, line.to);
+  // A heading is its own paragraph; a list item runs on over its wrapped lines, as a paragraph does.
+  if (HEADING.test(line.text)) return trimmedEnd(text, line.from, line.to);
   let last = index;
   while (true) {
     const next = lines[last + 1];
@@ -101,6 +123,17 @@ export const markerPlace = (text: string, at: number | undefined): number => {
     last++;
   }
   return trimmedEnd(text, line.from, lines[last]!.to);
+};
+
+/**
+ * Where the editor's cursor starts while the viewer is open beside it, in the
+ * editor's text (the body, line breaks as LF): where Into this note would put
+ * the marker from the mark at `at`, until the analyst puts the cursor elsewhere.
+ */
+export const editorCursorAt = (text: string, at: number | undefined): number => {
+  const start = bodyStartOf(text);
+  const place = Math.max(start, markerPlace(text, at)) - start;
+  return editorRanges(text.slice(start), [{ from: place, to: place }])[0]!.from;
 };
 
 /** Why the marker didn't go in, once the passage's source was added to the note. */
