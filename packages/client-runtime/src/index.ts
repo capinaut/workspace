@@ -19,7 +19,7 @@ export {
   nextReviewStatus, noSpotReason, passageLabel, reachNoteLine, reachText, reviewLine, sourceLabel,
   type FixDiffLine, type FixError, type FixOffer, type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
 } from "./note-display.ts";
-export { candidateNote, citeOpenerBefore, lineBefore, searchCandidates } from "./cite-picker.ts";
+export { addCitationProblem, candidateNote, candidatesProblem, citeOpenerBefore, rankedBy, searchCandidates, sentenceBefore } from "./cite-picker.ts";
 export { fixFlow, fixFlowAway, idleFix, type FixEvent, type FixState, type FixTransition } from "./fix-flow.ts";
 export {
   analystMarks,

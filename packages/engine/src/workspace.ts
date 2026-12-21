@@ -34,6 +34,7 @@ import {
   type NoteSummary,
   type NoteView,
   type FindCompanyResult,
+  lineBreakOf,
   type Price,
   ProvidersFailed,
   type Resume,
@@ -117,8 +118,9 @@ export interface Workspace {
   /** The cite picker's candidates for a note, ranked by the figure before the cursor or the one a fix fails on. */
   readonly citeCandidates: (input: CiteCandidatesPayload) => Effect.Effect<CiteCandidates, DossierNotFound | NoteNotFound | CitationNotFound>;
   /**
-   * Adds a picked source's footnote to a note as the analyst's change, by the naming rules; an
-   * identical source already there is reused, and nothing is written.
+   * Adds a footnote holding the picked source block (or naming the picked calc or note) to a note
+   * as the analyst's change, by the naming rules; an identical one already there is reused, and
+   * nothing is written.
    */
   readonly addCitation: (
     input: { readonly dossierId: string; readonly path: string; readonly pick: CitePick },
@@ -213,7 +215,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const notSetUp = new DataProvidersNotSetUp({ configPath: options.gatewayConfigPath });
 
     const picker =
-      options.picker ?? makeCitePicker({ store, reader: undefined, health: options.health, researchFolder: options.researchFolder, analyst: "analyst", now });
+      options.picker ?? makeCitePicker({ store, reader: undefined, health: options.health, researchFolder: options.researchFolder, now });
     const fixer = options.fixer ?? makeCitationFixer({ store, reader: undefined, health: options.health, now, picker });
     const prices = new Map<string, { readonly price: Price | null; readonly at: number }>();
     const fetching = new Set<string>();
@@ -831,6 +833,11 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           if (!READABLE.test(path) || textOf(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
           const refuse = (reason: AddCitationRefused["reason"]) => new AddCitationRefused({ dossierId, path, reason });
           if (!path.startsWith("notes/")) return yield* refuse("notEditable");
+          // No base version from the Client, unlike citation.fix and note.edit (ADRs 0009, 0010): this change
+          // rests on nothing the analyst saw. It only puts a line in after the last footnote, worked out here
+          // from the note as it is now, and the label is numbered from that same text; the editor's unsent
+          // typing rebases over it like any other change from the Host. A base would only refuse the pick
+          // whenever the analyst had typed since the last save.
           const text = store.fileText(dossierId, path);
           const heads = store.fileHeads(dossierId, path);
           if (text === undefined || heads === undefined) return yield* refuse("removed");
@@ -925,7 +932,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const head = current.slice(0, describeNote(path, current).bodyStart);
           const body = diff.text.slice(describeNote(path, diff.text).bodyStart);
           // Front matter ending at the end of the file has no line break after it yet.
-          const text = head + (head !== "" && body !== "" && !head.endsWith("\n") ? (current.includes("\r\n") ? "\r\n" : "\n") : "") + body;
+          const text = head + (head !== "" && body !== "" && !head.endsWith("\n") ? lineBreakOf(current) : "") + body;
           if (text === current) return;
           store.writeFileAt(
             dossierId, path, store.fileHeads(dossierId, path)!, text,

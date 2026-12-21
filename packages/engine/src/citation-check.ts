@@ -483,6 +483,15 @@ export const calcRowsOf = (file: string): Map<string, CalcRow> =>
 /** The labels a cell cites, e.g. `[^s1] [^s2]` → `s1`, `s2`. */
 export const marksIn = (cell: string) => [...cell.matchAll(marker)].map((m) => m[1]!);
 
+/** A calc file's inputs whose source cell cites `label`, with the figure each is checked for (none when its value has no number). */
+export const inputsCiting = (calcText: string, label: string): Array<{ readonly id: string; readonly figures: ReadonlyArray<string> }> =>
+  [...calcRowsOf(calcText)]
+    .filter(([, row]) => row.kind === "input" && marksIn(row.cells[5] ?? "").includes(label))
+    .map(([id, row]) => {
+      const value = row.cells[2] ?? "";
+      return { id, figures: numbersIn(value).length > 0 ? [value] : [] };
+    });
+
 // ---- Checking --------------------------------------------------------------------
 
 const DATASET_TOOLS = /^get_(prices|fx|estimates|events)$/;

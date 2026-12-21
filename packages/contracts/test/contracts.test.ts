@@ -189,7 +189,7 @@ test("the cite picker: candidates ranked by a figure, and adding a pick, which n
     candidates: [
       { pick: { _tag: "Source", path: "notes/a.md", citationId: "s1" }, group: "source", title: "FY2025 report", detail: "p. 107", contains: ["617,636"], verified: true },
       { pick: { _tag: "Calc", path: "calcs/a.md", id: "i7" }, group: "calc", title: "Deposits", detail: "i7 · 617,636 BGN k", contains: ["617,636"], verified: false },
-      { pick: { _tag: "Note", path: "notes/doverie.md" }, group: "note", title: "Doverie", detail: "notes/doverie.md", contains: [], verified: false },
+      { pick: { _tag: "Note", researchPath: "notes/doverie.md" }, group: "note", title: "Doverie", detail: "notes/doverie.md", contains: [], verified: false },
     ],
     ownStatement: { analyst: "Niki", asOf: "2026-12-21" },
   };

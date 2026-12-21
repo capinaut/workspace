@@ -1,21 +1,23 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CiteCandidate, CiteCandidates, CiteCandidatesPayload, CitePick, TextChange } from "@capinaut/contracts";
+import { type CiteCandidate, type CiteCandidates, type CiteCandidatesPayload, type CitePick, describeLocator, lineBreakOf, locatorOf, type TextChange } from "@capinaut/contracts";
 import { formatFields } from "@capinaut/gateway";
+import { analystNameOf } from "./analyst-name.ts";
 import {
+  type Checker,
   type DocumentReader,
   calcRowsOf,
   footnotes,
+  inputsCiting,
   isDataset,
   makeChecker,
   markersIn,
-  marksIn,
   noProviders,
   numbersIn,
   rowValue,
   showsFigure,
 } from "./citation-check.ts";
-import { nextLabel, relocate, sourceBlocks, type SourceField } from "./citation-fix.ts";
+import { nextLabel, type PickedLabel, relocate, sameFields, sourceBlocks, type SourceField } from "./citation-fix.ts";
 import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
 import { readFrontMatter, stringField } from "./front-matter.ts";
 import { describeNote, parseCitations } from "./notes.ts";
@@ -33,8 +35,8 @@ export interface CitePickerOptions {
   readonly health: CitationHealthService | undefined;
   /** Where Analyst notes (`notes/`) and the Dossiers' Field Notes are. */
   readonly researchFolder: string;
-  /** Who My own statement names. */
-  readonly analyst: string;
+  /** Who My own statement names: the Host's setting; without one, `analystNameOf` finds a name. */
+  readonly analyst?: string | undefined;
   readonly now?: () => Date;
 }
 
@@ -53,22 +55,24 @@ export interface CitePicker {
   readonly source: (dossierId: string, pick: CitePick, file: string) => PickedSource | undefined;
 }
 
-/** Keys a copied source leaves behind: the quote is of another passage. */
+/** Keys a copied source leaves behind: the quote is of another passage, and two copies quoting differently are the same source. */
 const QUOTES = new Set(["x_quote", "quote"]);
+const unquoted = <F extends { readonly key: string }>(fields: ReadonlyArray<F>): Array<F> => fields.filter((f) => !QUOTES.has(f.key));
+const unquotedMap = (fields: Iterable<readonly [string, string]>): Map<string, string> => new Map([...fields].filter(([key]) => !QUOTES.has(key)));
 const GROUPS = ["source", "calc", "note"] as const;
 
 /** `calcs/2026-12-08-business-model.md` → `2026-12-08-business-model`. */
 const fileName = (path: string) => path.replace(/^(notes|calcs)\//, "").replace(/\.md$/, "");
 
-const whereOf = (fields: Map<string, string>) =>
-  [
-    fields.get("page") !== undefined ? `p. ${fields.get("page")}` : undefined,
-    fields.get("table"),
-    fields.get("section"),
-    fields.get("chunk_id") !== undefined && fields.get("page") === undefined ? "chunk" : undefined,
-  ]
-    .filter((part) => part !== undefined)
-    .join(" · ");
+/** Where in its document a source points (`describeLocator`, "p. 107"); nothing for no locator. */
+const whereOf = (fields: ReadonlyMap<string, string>) => {
+  const locator = locatorOf(fields);
+  return locator === undefined ? "" : describeLocator(locator);
+};
+
+/** What the picker calls a recorded source: its title, else its document, dataset or web page, else its label. */
+const titleOf = (fields: ReadonlyMap<string, string>, label: string) =>
+  fields.get("title") ?? fields.get("doc") ?? fields.get("dataset") ?? fields.get("url") ?? label;
 
 const bodyOf = (text: string, fields: ReadonlyArray<SourceField>) => fields.map((f) => text.slice(f.from, f.to)).join("; ");
 
@@ -80,6 +84,8 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
   const now = options.now ?? (() => new Date());
   const reader = options.reader ?? noProviders;
   const today = () => now().toISOString().slice(0, 10);
+  let named: string | undefined;
+  const analyst = () => (named ??= analystNameOf(options.analyst));
 
   const stored = (dossierId: string, path: string, label: string) => options.health?.results(dossierId, path)?.byId.get(label);
 
@@ -99,7 +105,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
   const noteTitle = (path: string, text: string) => stringField(readFrontMatter(text), "title") ?? describeNote(path, text).title;
 
   /** The figures a flagged citation fails on, and the file its fix goes to. */
-  const fixingOf = (dossierId: string, text: string, fixing: NonNullable<CiteCandidatesPayload["fixing"]>, path: string) => {
+  const fixingOf = async (dossierId: string, text: string, fixing: NonNullable<CiteCandidatesPayload["fixing"]>, path: string, checker: Checker) => {
     const fields = footnotes(text).get(fixing.citationId);
     if (fields === undefined) return undefined;
     const markers = markersIn(text, fixing.citationId);
@@ -107,30 +113,30 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     const footnote = stored(dossierId, path, fixing.citationId);
     const source = (opened === undefined ? footnote : markerResult(footnote, opened.key))?.source;
     if (fields.has("calc") && source !== undefined) {
-      // A calc mark: its fix goes to the calc file's footnote, whose inputs' values fail.
+      // A calc mark: its fix goes to the calc file's footnote, whose inputs fail, checked now (a calc file has no stored health).
       const calcText = store.fileText(dossierId, source.path) ?? "";
-      const values = [...calcRowsOf(calcText).values()]
-        .filter((row) => row.kind === "input" && marksIn(row.cells[5] ?? "").includes(source.citationId))
-        .map((row) => row.cells[2] ?? "")
-        .filter((value) => numbersIn(value).length > 0);
-      return { figures: unique(values), file: source.path, label: source.citationId };
+      const cited = footnotes(calcText).get(source.citationId);
+      const inputs = cited === undefined ? [] : inputsCiting(calcText, source.citationId);
+      const fails = await Promise.all(inputs.map(async ({ figures }) => FLAGGED.has((await checker.checkSource(cited!, figures)).state)));
+      const values = inputs.filter((_, i) => fails[i]).flatMap(({ figures }) => figures);
+      return { figures: unique(values), file: source.path, label: source.citationId, key: cited === undefined ? undefined : sourceKey(cited) };
     }
     const flagged = markers.filter((m) => FLAGGED.has(markerResult(footnote, m.key)?.state ?? ""));
     const figures = (opened ? [opened] : flagged.length > 0 ? flagged : markers).flatMap((m) => m.figures);
-    return { figures: unique(figures), file: path, label: fixing.citationId };
+    return { figures: unique(figures), file: path, label: fixing.citationId, key: sourceKey(fields) };
   };
 
   const candidates: CitePicker["candidates"] = async ({ dossierId, path, before, fixing }) => {
     const text = store.fileText(dossierId, path);
     if (text === undefined) return undefined;
-    const fix = fixing === undefined ? undefined : fixingOf(dossierId, text, fixing, path);
+    const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
+    const fix = fixing === undefined ? undefined : await fixingOf(dossierId, text, fixing, path, checker);
     if (fixing !== undefined && fix === undefined) return undefined;
     const last = before === undefined ? undefined : numbersIn(before).at(-1);
     const figures = fix?.figures ?? (last === undefined ? [] : [last]);
     const files = store.files(dossierId);
     const notes = files.filter((p) => p.startsWith("notes/")).sort();
     const calcFiles = files.filter((p) => p.startsWith("calcs/")).sort();
-    const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
 
     // Each recorded provider source once (its quote aside), a note's first; verified where any copy of it is.
     type Source = { path: string; citationId: string; fields: Map<string, string>; verified: boolean };
@@ -140,9 +146,11 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       for (const citation of parseCitations(store.fileText(dossierId, p) ?? "")) {
         const verified = stored(dossierId, p, citation.id)?.state === "verified";
         if (citation.kind === "calc" && verified) calcVerified.add(citation.fields["calc"] ?? "");
-        if (citation.kind !== "provider" || (p === fix?.file && citation.id === fix.label)) continue;
-        const fields = new Map(Object.entries(citation.fields).filter(([key]) => !QUOTES.has(key)));
-        const key = JSON.stringify([...fields]);
+        if (citation.kind !== "provider") continue;
+        const fields = unquotedMap(Object.entries(citation.fields));
+        const key = sourceKey(fields);
+        // The footnote being fixed, wherever it's recorded: picking it would change nothing.
+        if (key === fix?.key || (p === fix?.file && citation.id === fix.label)) continue;
         const seen = sources.get(key);
         if (seen === undefined) sources.set(key, { path: p, citationId: citation.id, fields, verified });
         else if (verified) seen.verified = true;
@@ -161,7 +169,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         return {
           pick: { _tag: "Source" as const, path: s.path, citationId: s.citationId, ...(spot ? { spot } : {}) },
           group: "source" as const,
-          title: s.fields.get("title") ?? s.fields.get("doc") ?? s.fields.get("dataset") ?? s.fields.get("url") ?? s.citationId,
+          title: titleOf(s.fields, s.citationId),
           detail: [where, `[^${s.citationId}] in ${fileName(s.path)}`].filter((part) => part !== "").join(" · "),
           contains,
           verified: s.verified,
@@ -188,7 +196,9 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     }
     for (const p of notesOf(dossierId)) {
       const noteText = readFileSync(join(researchFolder, p), "utf8");
-      ranked.push({ pick: { _tag: "Note", path: p }, group: "note", title: noteTitle(p, noteText), detail: p, contains: [], verified: false, elsewhere: false });
+      // A note has no citation health of its own: it ranks by the figures it states.
+      const contains = figures.filter((f) => showsFigure(f, noteText));
+      ranked.push({ pick: { _tag: "Note", researchPath: p }, group: "note", title: noteTitle(p, noteText), detail: p, contains, verified: false, elsewhere: false });
     }
 
     const order = new Map(ranked.map((c, i) => [c, i]));
@@ -203,7 +213,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     return {
       figures,
       candidates: ranked.map(({ elsewhere: _, ...c }) => c),
-      ownStatement: { analyst: options.analyst, asOf: today() },
+      ownStatement: { analyst: analyst(), asOf: today() },
     };
   };
 
@@ -214,9 +224,9 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         const text = store.fileText(dossierId, pick.path);
         const block = text === undefined ? undefined : sourceBlocks(text).find((b) => b.label === pick.citationId);
         if (text === undefined || block === undefined || block.fields[0]?.key !== "provider") return undefined;
-        const kept = block.fields.filter((f) => !QUOTES.has(f.key));
+        const kept = unquoted(block.fields);
         const body = bodyOf(text, kept);
-        const title = kept.find((f) => f.key === "title")?.value ?? kept.find((f) => f.key === "doc")?.value ?? pick.citationId;
+        const title = titleOf(new Map(kept.map((f) => [f.key, f.value])), pick.citationId);
         if (pick.spot === undefined) return { kind: "provider", body, title };
         const moved = relocate(`[^${pick.citationId}]: ${body}`, pick.spot);
         return { kind: "provider", body: moved.slice(`[^${pick.citationId}]: `.length), title };
@@ -229,19 +239,19 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         return { kind: "calc", body: formatFields([["calc", `${pick.path}#${pick.id}`]]), title: row.cells[1] ?? pick.id };
       }
       case "Note": {
-        const match = NOTE_PATH.exec(pick.path);
+        const match = NOTE_PATH.exec(pick.researchPath);
         if (match === null || (match[1] !== undefined && match[1] !== dossierId)) return undefined;
-        const full = join(researchFolder, pick.path);
+        const full = join(researchFolder, pick.researchPath);
         if (!existsSync(full)) return undefined;
         const noteText = readFileSync(full, "utf8");
         const fm = readFrontMatter(noteText);
-        const title = noteTitle(pick.path, noteText);
+        const title = noteTitle(pick.researchPath, noteText);
         const updated = stringField(fm, "updated") ?? stringField(fm, "date");
-        const fields: Array<[string, string]> = [["note", pick.path], ["title", title], ...(updated ? [["updated", updated] as [string, string]] : []), ["origin", "as_filed"]];
+        const fields: Array<[string, string]> = [["note", pick.researchPath], ["title", title], ...(updated ? [["updated", updated] as [string, string]] : []), ["origin", "as_filed"]];
         return { kind: "note", body: formatFields(fields), title };
       }
       case "OwnStatement":
-        return { kind: "analyst", body: formatFields([["analyst", options.analyst], ["as_of", today()]]), title: "your own statement" };
+        return { kind: "analyst", body: formatFields([["analyst", analyst()], ["as_of", today()]]), title: "your own statement" };
     }
   };
 
@@ -250,6 +260,9 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
 
 const unique = <A>(values: ReadonlyArray<A>) => [...new Set(values)];
 
+/** A provider source, its quote aside: the same key is the same source. */
+const sourceKey = (fields: ReadonlyMap<string, string>) => JSON.stringify([...unquotedMap(fields)]);
+
 // ---- Naming and writing a picked source --------------------------------------------
 
 /** A kind's label prefix (FORMAT.md §4.1). */
@@ -257,10 +270,10 @@ export const PREFIX = { provider: "s", note: "n", analyst: "a" } as const;
 
 /** The same source: the same fields, quotes aside; a calc row or a note by the row or note it names. */
 export const sameSource = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<SourceField>): boolean => {
-  const [x, y] = [a.filter((f) => !QUOTES.has(f.key)), b.filter((f) => !QUOTES.has(f.key))];
+  const [x, y] = [unquoted(a), unquoted(b)];
   if (x[0] === undefined || y[0] === undefined || x[0].key !== y[0].key) return false;
   if (x[0].key === "calc" || x[0].key === "note") return x[0].value === y[0].value;
-  return x.length === y.length && x.every((f, i) => f.key === y[i]!.key && f.value === y[i]!.value);
+  return sameFields(x, y);
 };
 
 /**
@@ -269,7 +282,7 @@ export const sameSource = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<Sourc
  * `n` or `a`; a calc row of the file's own calc file (`ownCalcs`) its row id,
  * of another calc file the next `cf<N>`.
  */
-export const labelFor = (text: string, source: PickedSource, ownCalcs: ReadonlyArray<string>): { readonly label: string; readonly reused: boolean } => {
+export const labelFor = (text: string, source: PickedSource, ownCalcs: ReadonlyArray<string>): PickedLabel => {
   const fields = sourceBlocks(`[^x]: ${source.body}`)[0]!.fields;
   const same = sourceBlocks(text).find((b) => sameSource(b.fields, fields));
   if (same !== undefined) return { label: same.label, reused: true };
@@ -288,7 +301,7 @@ export const ownCalcsOf = (store: Store, dossierId: string, notePath: string): A
 /** Puts a footnote definition in: after the last one, else at the end after a blank line. */
 export const addDefinition = (text: string, label: string, body: string): TextChange => {
   const line = `[^${label}]: ${body}`;
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = lineBreakOf(text);
   const last = sourceBlocks(text).at(-1);
   if (last !== undefined) return { from: last.to, to: last.to, insert: `${eol}${line}` };
   // Nothing the analyst wrote changes: the blank line before it is added only when it's missing.

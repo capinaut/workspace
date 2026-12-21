@@ -1,4 +1,4 @@
-import { calcRows, codeAt, footnoteDefinitions, type FoundSpot, restingOn, type TextChange } from "@capinaut/contracts";
+import { calcRows, codeAt, footnoteDefinitions, type FoundSpot, lineBreakOf, restingOn, type TextChange } from "@capinaut/contracts";
 import { KEY_ORDER } from "@capinaut/gateway";
 
 // What fixing a flagged citation writes (docs/ui/slice-2.md §5, rules of
@@ -245,12 +245,18 @@ export const planFix = (input: {
   if (same) return { changes: swaps.sort((a, b) => a.from - b.from), removed: [], added: [], inPlace: false, newLabel };
   const line = `[^${newLabel}]:${after.slice(mark.length + 1)}`;
   // On the line after the old footnote, so the new line alone is the analyst's (and wrapped on disk).
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = lineBreakOf(text);
   const next = text.indexOf("\n", block.to);
   const add = next < 0 ? { from: text.length, to: text.length, insert: `${eol}${line}` } : { from: next + 1, to: next + 1, insert: `${line}${eol}` };
   const changes = [...swaps, add].sort((a, b) => a.from - b.from);
   return { changes, removed: [], added: wrapped(linesIn(line), date), inPlace: false, newLabel };
 };
+
+/** The label a picked source takes in a file: `reused` when an identical source is already there. */
+export interface PickedLabel {
+  readonly label: string;
+  readonly reused: boolean;
+}
 
 /**
  * What a pick from the cite picker writes into a file (a note, or a calc
@@ -269,8 +275,8 @@ export const planPick = (input: {
   readonly moving: ReadonlyArray<number>;
   /** The picked source's body, `key=value; …`. */
   readonly body: string;
-  /** Its label in the file (`labelFor`): `reused` when an identical source is already there. */
-  readonly to: { readonly label: string; readonly reused: boolean };
+  /** Its label in the file (`labelFor`). */
+  readonly to: PickedLabel;
   /** Whether the old label names the picked source's kind (`s` for a provider…): it may be changed in place. */
   readonly keepsLabel: boolean;
   readonly date: string;
@@ -292,7 +298,7 @@ export const planPick = (input: {
   }
   const swaps = [...new Set(input.moving)].map((at) => ({ from: at, to: at + mark.length, insert: `[^${to.label}]` }));
   const line = `[^${to.label}]: ${body}`;
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = lineBreakOf(text);
   const next = text.indexOf("\n", block.to);
   let put: TextChange | undefined;
   if (all) {
@@ -313,7 +319,7 @@ export const planPick = (input: {
 };
 
 /** The same source: the same keys with the same values, in the same order. */
-const sameFields = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<SourceField>) =>
+export const sameFields = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<SourceField>) =>
   a.length === b.length && a.every((f, i) => f.key === b[i]!.key && f.value === b[i]!.value);
 
 /** Where each marker `[^label]` starts, outside footnote definitions and code (as the check reads them). */

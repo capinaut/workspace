@@ -12,23 +12,36 @@ import { FoundSpot, NoteVersion } from "./note.ts";
 
 /**
  * What the analyst picked:
- * - `Source`: a footnote recorded in one of the Dossier's notes or calc files,
- *   copied without its quote; `spot` when the figure is elsewhere in its document;
+ * - `Source`: a source block recorded in one of the Dossier's notes or calc
+ *   files, copied without its quote; `spot` when the figure is elsewhere in its document;
  * - `Calc`: a row of one of the Dossier's calc files;
- * - `Note`: an Analyst note or a Field Note, by its path from the research folder;
+ * - `Note`: an Analyst note or a Field Note;
  * - `OwnStatement`: an `analyst=` source with the analyst's name and the date.
  */
 export const CitePick = Schema.Union([
-  Schema.TaggedStruct("Source", { path: Schema.String, citationId: Schema.String, spot: Schema.optional(FoundSpot) }),
-  Schema.TaggedStruct("Calc", { path: Schema.String, id: Schema.String }),
-  Schema.TaggedStruct("Note", { path: Schema.String }),
+  Schema.TaggedStruct("Source", {
+    /** The note or calc file it's recorded in, from the Dossier's folder (`notes/…`, `calcs/…`). */
+    path: Schema.String,
+    citationId: Schema.String,
+    spot: Schema.optional(FoundSpot),
+  }),
+  Schema.TaggedStruct("Calc", {
+    /** The calc file, from the Dossier's folder (`calcs/…`). */
+    path: Schema.String,
+    id: Schema.String,
+  }),
+  Schema.TaggedStruct("Note", {
+    /** From the research folder, not the Dossier's: `notes/…`, or `dossiers/<id>/field-notes/…`. */
+    researchPath: Schema.String,
+  }),
   Schema.TaggedStruct("OwnStatement", {}),
 ]);
 export type CitePick = typeof CitePick.Type;
 
 /**
  * Who asks, and for which figure: the one before the cursor in the editor
- * (`before`, the text before it on its line; the figure is the last one in it),
+ * (`before`, the text before it in its sentence, after any citation already
+ * there; the figure is the last one in it),
  * or a flagged citation being fixed (`fixing`, whose failing figures the Host
  * knows).
  */
@@ -48,7 +61,7 @@ export const CiteCandidate = Schema.Struct({
   title: Schema.String,
   /** Where: the locator and the file it's recorded in, the calc row and value, the note's path. */
   detail: Schema.String,
-  /** The figures ranked by that it shows ("contains 617,636"). */
+  /** Which of the figures the candidates are ranked by it shows ("contains 617,636"). */
   contains: Schema.Array(Schema.String),
   /** Its citation health is verified where it's recorded. */
   verified: Schema.Boolean,
@@ -66,14 +79,15 @@ export const CiteCandidates = Schema.Struct({
 export type CiteCandidates = typeof CiteCandidates.Type;
 
 /**
- * Adds a picked source's footnote to a note, by the naming rules: the next
- * label of its kind, a calc row's id, an identical source reused. The Client
- * puts the marker `[^label]` at its cursor.
+ * Adds a footnote to a note holding the picked source block (or naming the
+ * picked calc or note), by the naming rules: the next label of its kind, a
+ * calc row's id, an identical one reused. The Client puts the citation
+ * `[^label]` at its cursor.
  */
 export const AddCitationPayload = commandPayload({ dossierId: Schema.String, path: Schema.String, pick: CitePick });
 export type AddCitationPayload = typeof AddCitationPayload.Type;
 
-/** The label to mark with, and the note's version once its footnote is in (unchanged when an identical one was reused). */
+/** The label to cite it by, and the note's version once its footnote is in (unchanged when an identical one was reused). */
 export const AddCitationResult = Schema.Struct({ label: Schema.String, version: NoteVersion });
 export type AddCitationResult = typeof AddCitationResult.Type;
 

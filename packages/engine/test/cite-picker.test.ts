@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,7 +10,7 @@ import { type CheckResult, type DocumentReader, markersIn } from "../src/citatio
 import type { CitationHealthService, FootnoteResult } from "../src/citation-health.ts";
 import { makeCitationFixer } from "../src/citation-fix-service.ts";
 import { makeCitePicker } from "../src/cite-picker.ts";
-import { analystNameOf } from "../src/host.ts";
+import { analystNameOf } from "../src/analyst-name.ts";
 import { openStore, type Store } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 
@@ -174,8 +174,8 @@ test("the picker ranks the Dossier's recorded sources and calcs by the figure be
       ["source", { _tag: "Source", path: notePath, citationId: "s2" }, [], false],
       ["source", { _tag: "Source", path: notePath, citationId: "s4" }, [], false],
       ["calc", { _tag: "Calc", path: ownCalcs, id: "c1" }, [], false],
-      ["note", { _tag: "Note", path: "dossiers/DUH/field-notes/2026-12-01-call.md" }, [], false],
-      ["note", { _tag: "Note", path: "notes/doverie-dividends.md" }, [], false],
+      ["note", { _tag: "Note", researchPath: "dossiers/DUH/field-notes/2026-12-01-call.md" }, [], false],
+      ["note", { _tag: "Note", researchPath: "notes/doverie-dividends.md" }, [], false],
     ],
   );
   const [top, calc] = found.candidates;
@@ -186,6 +186,26 @@ test("the picker ranks the Dossier's recorded sources and calcs by the figure be
     ["Call with the CFO", "Doverie dividends"],
   );
   assert.deepEqual(found.ownStatement, { analyst: "Niki", asOf: "2026-12-21" });
+  await store.close();
+});
+
+test("an Analyst note or a Field Note that states the figure ranks with the sources that contain it", async () => {
+  const { store, researchFolder, candidates } = await setUp({
+    body: 'Loans 33,784.[^s1]\n\n[^s1]: provider=ceewire; doc=d3; title="Press release"; page=1; as_of=x\n',
+  });
+  mkdirSync(join(researchFolder, "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "notes", "doverie-dividends.md"), "---\ntitle: Doverie dividends\n---\n\nNo deposits here.\n");
+  mkdirSync(join(researchFolder, "dossiers", "DUH", "field-notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers", "DUH", "field-notes", "2026-12-01-call.md"), "# Call with the CFO\n\nDeposits were 617.6 million.\n");
+  const found = await candidates({ before: "Deposits were 617,636" });
+  assert.deepEqual(
+    found.candidates.map((c) => [c.group, c.title, c.contains]),
+    [
+      ["note", "Call with the CFO", ["617,636"]],
+      ["source", "Press release", []],
+      ["note", "Doverie dividends", []],
+    ],
+  );
   await store.close();
 });
 
@@ -226,7 +246,7 @@ test("adding a picked source writes its footnote by the naming rules, reuses an 
     { _tag: "Calc", path: ownCalcs, id: "i7" },
     { _tag: "Calc", path: otherCalcs, id: "c2" },
     { _tag: "Calc", path: otherCalcs, id: "c3" },
-    { _tag: "Note", path: "notes/doverie-dividends.md" },
+    { _tag: "Note", researchPath: "notes/doverie-dividends.md" },
     { _tag: "OwnStatement" },
   ] as const) {
     labels.push(ok(await add(pick)).label);
@@ -258,7 +278,7 @@ test("a note with no footnotes gets its first after a blank line; a pick that na
   assert.equal(ok(await add({ _tag: "OwnStatement" })).label, "a1");
   assert.equal(store.fileText("DUH", notePath), note("Deposits 617,636.\n\n[^a1]: analyst=Niki; as_of=2026-12-21\n"));
   assert.match(refusal(await add({ _tag: "Source", path: notePath, citationId: "s9" })), /notRecorded/);
-  assert.match(refusal(await add({ _tag: "Note", path: "dossiers/DUH/field-notes/private/secret.md" })), /notRecorded/);
+  assert.match(refusal(await add({ _tag: "Note", researchPath: "dossiers/DUH/field-notes/private/secret.md" })), /notRecorded/);
   assert.match(refusal(await add({ _tag: "OwnStatement" }, ownCalcs)), /NoteNotFound|notEditable/);
   await store.close();
 });
@@ -298,6 +318,47 @@ test("a picked source takes only the failing markers it shows; the others stay o
   });
   assert.equal(ok(await fix(shown)).path, notePath);
   assert.equal(store.fileText("DUH", notePath), note(`Income 617,636.[^s2] Nothing.[^s1]\n\n${s1}\n${s2}\n`));
+  await store.close();
+});
+
+test("a pick is called what the picker called it: a dataset or a web page by its name when it has no title", async () => {
+  const s1 = '[^s1]: provider=ceewire; doc=d3; title="Press release"; page=1; as_of=x';
+  const setup = await setUp({
+    body: `Price 12.40.[^s1]\n\n${s1}\n`,
+    calcs: {
+      [ownCalcs]: calcFile(notePath, [], [], ["[^s1]: provider=ceewire; dataset=prices; as_of=x", "[^s2]: provider=web; url=https://example.com/duh; as_of=x"]),
+    },
+  });
+  const { store, health, candidates } = setup;
+  health.set(notePath, { s1: { state: "broken" } });
+  const key = markersIn(store.fileText("DUH", notePath)!, "s1")[0]!.key;
+  const offered = await candidates({ fixing: { citationId: "s1", marker: key } });
+  for (const citationId of ["s1", "s2"]) {
+    const candidate = offered.candidates.find((c) => c.pick._tag === "Source" && c.pick.path === ownCalcs && c.pick.citationId === citationId)!;
+    const shown = ok(await pickFix(setup, "s1", candidate.pick, key).preview());
+    assert.equal(shown.picked, candidate.title);
+  }
+  assert.deepEqual(
+    offered.candidates.filter((c) => c.pick._tag === "Source" && c.pick.path === ownCalcs).map((c) => c.title),
+    ["prices", "https://example.com/duh"],
+  );
+  await store.close();
+});
+
+test("the footnote being fixed isn't offered, nor a copy of it recorded in another file", async () => {
+  const s1 = '[^s1]: provider=ceewire; doc=d3; title="Press release"; page=1; as_of=x';
+  const setup = await setUp({
+    body: `Income 617,636.[^s1]\n\n${s1}\n`,
+    calcs: { [ownCalcs]: calcFile(notePath, [], [], [`${s1}; x_quote="Nothing"`, '[^s2]: provider=ceewire; doc=d1; title="FY2025 report"; page=107; as_of=x']) },
+  });
+  const { store, health, candidates } = setup;
+  health.set(notePath, { s1: { state: "broken" } });
+  const key = markersIn(store.fileText("DUH", notePath)!, "s1")[0]!.key;
+  const offered = await candidates({ fixing: { citationId: "s1", marker: key } });
+  assert.deepEqual(
+    offered.candidates.filter((c) => c.group === "source").map((c) => c.title),
+    ["FY2025 report"],
+  );
   await store.close();
 });
 
@@ -360,8 +421,36 @@ test("DUH's business-model s2: one pick changes the calc file's footnote itself,
   await store.close();
 });
 
-test("My own statement names the analyst by the Host's setting, else the OS account's name", () => {
-  assert.equal(analystNameOf(" Niki Vasilev "), "Niki Vasilev");
-  assert.equal(analystNameOf(undefined), userInfo().username || "analyst");
-  assert.equal(analystNameOf("  "), userInfo().username || "analyst");
+test("fixing a calc mark ranks by the calc file's inputs that fail, not those still verifying", async () => {
+  const s2 = '[^s2]: provider=ceewire; doc=d2; title="H1 report"; page=2; as_of=x';
+  const setup = await setUp({
+    body: `Loans to income 0.05.[^c5]\n\n[^c5]: calc=${ownCalcs}#c5\n`,
+    calcs: {
+      [ownCalcs]: calcFile(
+        notePath,
+        ["| i6 | Loans | 33,784 | BGN k | FY2025 | [^s2] |", "| i7 | Deposits | 617,636 | BGN k | FY2025 | [^s2] |"],
+        ["| c5 | Loans to deposits | i6 / i7 | 0.05 | x |"],
+        [s2],
+      ),
+    },
+  });
+  const { store, health, candidates } = setup;
+  health.set(notePath, { c5: { state: "broken", source: { path: ownCalcs, citationId: "s2" } } });
+  const c5 = markersIn(store.fileText("DUH", notePath)!, "c5")[0]!.key;
+  const offered = await candidates({ fixing: { citationId: "c5", marker: c5 } });
+  assert.deepEqual(offered.figures, ["33,784"]);
+  await store.close();
+});
+
+test("My own statement names the analyst by the Host's setting, else their git name, else their account, not a system one", () => {
+  const found = (gitName: string | undefined, account: string | undefined) => ({ gitName: () => gitName, account: () => account });
+  assert.equal(analystNameOf(" Niki Vasilev ", found("Someone Else", "niki")), "Niki Vasilev");
+  assert.equal(analystNameOf(undefined, found(" Niki Vasilev\n", "niki")), "Niki Vasilev");
+  assert.equal(analystNameOf("  ", found(undefined, "niki")), "niki");
+  assert.equal(analystNameOf(undefined, found(undefined, "root")), "root");
+  assert.equal(analystNameOf(undefined, found("", "root")), "root");
+  assert.equal(analystNameOf(undefined, found(undefined, undefined)), "analyst");
+  // A system account's name names nobody, when there's a better one.
+  assert.equal(analystNameOf(undefined, found("root", "niki")), "niki");
+  assert.equal(analystNameOf(undefined, found("Administrator", "root")), "Administrator");
 });
