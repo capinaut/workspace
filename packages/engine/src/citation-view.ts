@@ -5,6 +5,7 @@ import {
   type CitationHealth,
   type CitationView,
   type DocumentPage,
+  calcRefOf,
   describeLocator,
   locatorOf,
   quoteOf,
@@ -120,7 +121,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
         return { _tag: "Analyst", citation: described, ...(note ? { notePath: note } : {}) };
       }
 
-      const calcRef = fields.get("calc");
+      const calcRef = calcRefOf((key) => fields.get(key));
       if (calcRef !== undefined) {
         const [calcPath = "", rowId = ""] = calcRef.split("#");
         const calc = calcView(store, dossierId, calcPath, rowId);

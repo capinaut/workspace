@@ -38,6 +38,9 @@ export const isReadablePath = (dossierId: string, path: string): boolean => {
   return place.dossierId === ANALYST_NOTES ? ANALYST_NOTE.test(path) : DOSSIER_FILE.test(place.path);
 };
 
+/** Whether a path, from a Dossier's folder or the research folder, is a calc file. */
+export const isCalcFile = (path: string) => placeOf(path).path.startsWith("calcs/");
+
 /** The Dossier ids a note's front matter names, each once: a list, `[DUH, MICB]` or a single one. */
 export const companiesIn = (text: string): ReadonlyArray<string> => {
   const fm = readFrontMatter(text);
