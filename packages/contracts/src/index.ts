@@ -1,6 +1,7 @@
 export * from "./auth.ts";
 export * from "./citation-source.ts";
 export * from "./citation-fix.ts";
+export * from "./cite-picker.ts";
 export * from "./citation-view.ts";
 export * from "./command.ts";
 export * from "./dossier.ts";
