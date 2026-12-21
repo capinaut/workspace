@@ -198,6 +198,33 @@ test("the cite picker: candidates ranked by a figure, and adding a pick, which n
   assert.deepEqual(Schema.encodeSync(AddCitationPayload)(Schema.decodeUnknownSync(AddCitationPayload)(add)), add);
 });
 
+test("citing from a document: a passage of a recorded source's document, at most 500 characters, and why the Host won't add it", async () => {
+  const { AddCitationPayload, AddCitationRefused, QUOTE_LIMIT, quoteLength, quoteOfSelection } = await import("../src/index.ts");
+  const add = {
+    requestId: "r_0000000000000002",
+    dossierId: "d1",
+    path: "notes/a.md",
+    pick: { _tag: "Passage", path: "notes/a.md", citationId: "s1", quote: "Депозити 617 636 хил. лв.", page: 107 },
+  };
+  assert.deepEqual(Schema.encodeSync(AddCitationPayload)(Schema.decodeUnknownSync(AddCitationPayload)(add)), add);
+  const { page: _, ...noPage } = add.pick;
+  assert.deepEqual(Schema.decodeUnknownSync(AddCitationPayload)({ ...add, pick: noPage }).pick, noPage);
+  // A fix by a pick still names only what the picker offers: a passage is cited, not picked.
+  const { PreviewFixPayload } = await import("../src/index.ts");
+  assert.throws(() => Schema.decodeUnknownSync(PreviewFixPayload)({ dossierId: "d1", path: "notes/a.md", citationId: "s2", how: { _tag: "Pick", pick: add.pick } }));
+
+  assert.equal(QUOTE_LIMIT, 500);
+  // As the selection reads, its spacing and line breaks made one space.
+  assert.equal(quoteOfSelection("  Депозити\n\t617 636   хил. лв.\n"), "Депозити 617 636 хил. лв.");
+  // A letter with its accent counts once, written as one character or two.
+  assert.equal(quoteLength("йо"), 2);
+  assert.equal(quoteLength("и\u0306о"), 2);
+  const decode = Schema.decodeUnknownSync(AddCitationRefused);
+  for (const reason of ["notRecorded", "notEditable", "removed", "tooLong", "notInDocument", "unreachable"]) {
+    assert.equal(decode({ _tag: "AddCitationRefused", dossierId: "d1", path: "notes/a.md", reason }).reason, reason);
+  }
+});
+
 test("a fix the Host won't make says why", async () => {
   const { CitationFixRefused } = await import("../src/index.ts");
   const decode = Schema.decodeUnknownSync(CitationFixRefused);
