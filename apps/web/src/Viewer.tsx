@@ -2,17 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import {
   documentBlocks,
   foundDivider,
-  healthHeading,
   healthLabel,
   highlightRuns,
   languageName,
   originLabel,
+  ownFootnote,
   passageLabel,
   sourceLabel,
+  type CalcFixes,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
 import type { CalcView, Citation, CitationHealth, CitationView, DocumentPage } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
+import { Banner, useCitationFix, type CitationFix } from "./FixBanner.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay, formatTime } from "./format.ts";
 import { navigate, notePath } from "./router.ts";
@@ -37,8 +39,12 @@ export interface ViewerProps {
   readonly onOpen: (target: ViewerTarget) => void;
   readonly onStep: (delta: 1 | -1) => void;
   readonly onClose: () => void;
+  /** Opens the next flagged citation in the note: ⏎ after a fix is applied. Undefined when nothing is flagged. */
+  readonly onNextFlagged: (() => void) | undefined;
   /** What the note says where the mark is, for the document page's rail. */
   readonly passage: string | undefined;
+  /** What the analyst fixed in the calc files the note cites, by path: a fixed input's source gets the purple dot. */
+  readonly calcFiles: ReadonlyMap<string, CalcFixes>;
 }
 
 // Reads are kept for the page's life, so stepping back and forth is instant.
@@ -91,19 +97,30 @@ export function Viewer(props: ViewerProps) {
   // The note's live health wins over the one read with the text.
   const citation = view === undefined ? noteCitation : { ...view.citation, ...(noteCitation?.health ? { health: noteCitation.health } : {}) };
 
+  const fix = useCitationFix({
+    dossierId: props.dossierId,
+    notePath: props.notePath,
+    target,
+    health: citation?.health,
+    onNextFlagged: props.onNextFlagged,
+    onOpen: props.onOpen,
+    // What was read before the fix is stale; the note's health changing reads the opened one again.
+    onFixed: () => reads.clear(),
+  });
+
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     body.current?.querySelector(".doc-hit")?.scrollIntoView({ block: "center" });
   }, [view]);
 
-  const nested = target.path !== props.notePath || target.citationId.startsWith("#");
+  const nested = !ownFootnote(target, props.notePath);
   const content =
     error !== undefined ? (
       <p className="px-5 py-6 text-muted">{error}</p>
     ) : view === undefined ? (
       <p className="px-5 py-6 text-muted">Reading the cited page…</p>
     ) : (
-      <ViewBody view={view} citation={citation} target={target} onOpen={props.onOpen} dossierId={props.dossierId} />
+      <ViewBody view={view} citation={citation} fix={fix} target={target} onOpen={props.onOpen} dossierId={props.dossierId} calcFiles={props.calcFiles} />
     );
 
   return (
@@ -221,18 +238,25 @@ function SourceStrip({ view, citation }: { view: Extract<CitationView, { _tag: "
 function ViewBody({
   view,
   citation,
+  fix,
   target,
   onOpen,
   dossierId,
+  calcFiles,
 }: {
   view: CitationView;
   citation: Citation | undefined;
+  fix: CitationFix;
   target: ViewerTarget;
   onOpen: (target: ViewerTarget) => void;
   dossierId: string;
+  calcFiles: ReadonlyMap<string, CalcFixes>;
 }) {
   const health = citation?.health;
-  const banner = health && health.state !== "verified" && health.state !== "checking" && <Banner health={health} />;
+  // A banner for any health but verified or still checking: flagged, or couldn't be checked. A fixed
+  // citation keeps its banner, saying so, while it's checked again.
+  const healthToSay = health !== undefined && health.state !== "verified" && health.state !== "checking";
+  const banner = (healthToSay || fix.state.step !== "idle") && <Banner health={health} fix={fix} />;
   switch (view._tag) {
     case "Document":
       return (
@@ -245,7 +269,7 @@ function ViewBody({
       return (
         <>
           {banner}
-          <CalcBody calc={view.calc} from={target.from ?? target.citationId} onOpen={onOpen} dossierId={dossierId} />
+          <CalcBody calc={view.calc} fixes={calcFiles.get(view.calc.path)} from={target.from ?? target.citationId} onOpen={onOpen} dossierId={dossierId} />
         </>
       );
     case "Unavailable":
@@ -288,16 +312,6 @@ function ViewBody({
         </div>
       );
   }
-}
-
-function Banner({ health }: { health: CitationHealth }) {
-  const tone = health.state === "toCheck" ? "to-check" : health.state === "broken" ? "broken" : "muted";
-  return (
-    <div className={`viewer-banner mx-4 mt-4 rounded border px-3 py-2 text-[12.5px]`} data-tone={tone}>
-      <p className="font-semibold">{healthHeading(health)}</p>
-      {health.detail && <p className="mt-0.5 text-muted">{health.detail}</p>}
-    </div>
-  );
 }
 
 function DocumentText({ view }: { view: Extract<CitationView, { _tag: "Document" }> }) {
@@ -437,7 +451,20 @@ function Runs({ runs }: { runs: ReadonlyArray<{ text: string; hit: boolean }> })
   );
 }
 
-function CalcBody({ calc, from, onOpen, dossierId }: { calc: CalcView; from: string; onOpen: (target: ViewerTarget) => void; dossierId: string }) {
+function CalcBody({
+  calc,
+  fixes,
+  from,
+  onOpen,
+  dossierId,
+}: {
+  calc: CalcView;
+  /** What the analyst fixed in its calc file. */
+  fixes: CalcFixes | undefined;
+  from: string;
+  onOpen: (target: ViewerTarget) => void;
+  dossierId: string;
+}) {
   return (
     <div className="px-6 py-5 text-[13px]">
       <p className="font-read text-[16px] leading-snug">{calc.what}</p>
@@ -476,6 +503,8 @@ function CalcBody({ calc, from, onOpen, dossierId }: { calc: CalcView; from: str
                       key={source.id}
                       type="button"
                       className="viewer-link block text-left"
+                      data-fixed={fixes?.sources.get(input.id)?.has(source.id) || undefined}
+                      title={fixes?.sources.get(input.id)?.has(source.id) ? "Its source is your change" : undefined}
                       onClick={() => onOpen({ path: calc.path, citationId: source.id, figure: input.value, from })}
                     >
                       {source.title}

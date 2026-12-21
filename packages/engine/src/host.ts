@@ -23,6 +23,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { makeCitationHealth } from "./citation-health.ts";
 import { makeCommandLog } from "./command-log.ts";
 import { makeCitationViewer } from "./citation-view.ts";
+import { makeCitationFixer } from "./citation-fix-service.ts";
 import { providerReader } from "./document-reader.ts";
 import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
@@ -149,6 +150,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const reader = dataProviders === undefined ? undefined : providerReader(dataProviders);
   const health = makeCitationHealth({ store, reader, dataDir: options.dataDir });
   const citations = makeCitationViewer({ store, reader, health });
+  const fixer = makeCitationFixer({ store, reader, health });
 
   const program = Effect.gen(function* () {
     const status = yield* makeSubscriptionHub<HostStatus>({
@@ -162,6 +164,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       researchFolder: options.researchFolder,
       health,
       citations,
+      fixer,
       onNoteEdited: (dossierId, path) => researchFiles.edited(dossierId, path),
       restoreFile: (dossierId, path, author) => researchFiles.restore(dossierId, path, author),
       deviceLabel: (deviceId) => auth.label(deviceId),
@@ -241,6 +244,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "company.find": ({ query }) => workspace.findCompany(query),
             "citation.read": ({ dossierId, path, citationId, figure, marker }) =>
               workspace.readCitation({ dossierId, path, citationId, figure, marker }),
+            "citation.previewFix": (payload) => workspace.previewFix(payload),
             "sidebar.watch": ({ resume }) => workspace.watchSidebar(resume),
             "dossier.watch": ({ dossierId, resume }) => workspace.watchDossier(dossierId, resume),
             "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume, device.id),
@@ -258,6 +262,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               once(requestId, workspace.restoreVersion({ dossierId, path, version }, stamp(requestId))),
             "note.setReview": ({ requestId, dossierId, path, base, status }) =>
               once(requestId, workspace.setReview({ dossierId, path, base, status }, stamp(requestId))),
+            "citation.fix": ({ requestId, ...fix }) => once(requestId, workspace.fixCitation(fix, stamp(requestId))),
             "session.options": ({ dossierId }) => sessions.options(dossierId),
             "session.list": ({ resume }) => sessions.watchList(resume),
             "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),

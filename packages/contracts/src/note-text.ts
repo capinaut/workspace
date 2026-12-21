@@ -1,7 +1,8 @@
 /**
  * How a note's Markdown reads where it matters to both the Host and every
  * Client: a `[^id]` inside code isn't a footnote reference, as the renderer
- * (remark) doesn't make it one.
+ * (remark) doesn't make it one; a footnote definition runs over its
+ * four-space continuation lines.
  */
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
@@ -38,4 +39,53 @@ export const codeAt = (text: string): ((offset: number) => boolean) => {
   if (open !== undefined) ranges.push([open.from, text.length]);
   for (const span of outside.matchAll(SPAN)) ranges.push([span.index, span.index + span[0].length]);
   return (offset) => ranges.some(([from, to]) => from <= offset && offset < to);
+};
+
+/** A footnote definition `[^label]: …` in a text (format v0 §4.2), with its four-space continuation lines. */
+export interface FootnoteDefinition {
+  readonly label: string;
+  /** Start of the definition line. */
+  readonly from: number;
+  /** Start of the source block: after `]:` and one space. */
+  readonly bodyFrom: number;
+  /** End of its last line, before the line break. */
+  readonly to: number;
+}
+
+const DEFINITION = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:[ \t]?/;
+const CONTINUATION = /^ {4}\S/;
+
+/** A line of a text: where it starts and ends, without its line break (LF or CRLF). */
+export interface TextLine {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+/** The lines of a text with their offsets. */
+export const textLines = (text: string): Array<TextLine> => {
+  const lines: Array<TextLine> = [];
+  for (let start = 0; start <= text.length; ) {
+    const nl = text.indexOf("\n", start);
+    let end = nl < 0 ? text.length : nl;
+    if (end > start && text[end - 1] === "\r") end--;
+    lines.push({ start, end, text: text.slice(start, end) });
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return lines;
+};
+
+/** Every footnote definition in a text, in order, LF or CRLF. */
+export const footnoteDefinitions = (text: string): Array<FootnoteDefinition> => {
+  const lines = textLines(text);
+  const out: Array<FootnoteDefinition> = [];
+  for (let i = 0; i < lines.length; i++) {
+    const def = DEFINITION.exec(lines[i]!.text);
+    if (!def) continue;
+    const from = lines[i]!.start;
+    while (i + 1 < lines.length && CONTINUATION.test(lines[i + 1]!.text)) i++;
+    out.push({ label: def[1]!, from, bodyFrom: from + def[0].length, to: lines[i]!.end });
+  }
+  return out;
 };

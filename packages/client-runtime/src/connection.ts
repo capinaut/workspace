@@ -10,11 +10,15 @@ import {
   type DossierNotFound,
   type CitationNotFound,
   type CitationView,
+  type CitationFixPreview,
+  type CitationFixRefused,
+  type FixCitationResult,
   type EditNoteResult,
   type NoteEditRefused,
   type NoteNotFound,
   type NoteStatus,
   type NoteVersion,
+  type PreviewFixPayload,
   type NoteAtVersion,
   type NoteHistory,
   type NoteVersionNotFound,
@@ -97,6 +101,17 @@ export interface HostConnection {
     /** The marker opened, by its key (`MarkerHealth.key`): the view carries its own health and found spot. */
     readonly marker?: string | undefined;
   }) => Promise<Result<CitationView, DossierNotFound | NoteNotFound | CitationNotFound | Disconnected>>;
+  /** What fixing the opened flagged citation would change (the footnote lines, and a calc file's reach), before it's applied. */
+  readonly previewFix: (input: PreviewFixPayload) => Promise<Result<CitationFixPreview, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
+  /** Applies the fix a preview showed, at its `base`, as the analyst's change to the note or calc file. */
+  readonly fixCitation: (
+    input: PreviewFixPayload & {
+      /** `CitationFixPreview.base`: the version of the file the preview showed. */
+      readonly base: NoteVersion;
+      /** `CitationFixPreview.fingerprint`: the fix it showed. */
+      readonly fingerprint: string;
+    },
+  ) => Promise<Result<FixCitationResult, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
   readonly createDossier: (input: {
     readonly issuerId: string;
     readonly listingId?: string | undefined;
@@ -376,6 +391,18 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       read((client) =>
         client["citation.read"]({ dossierId, path, citationId, ...(figure !== undefined ? { figure } : {}), ...(marker !== undefined ? { marker } : {}) }),
       ),
+    previewFix: ({ dossierId, path, citationId, marker, how }) =>
+      read((client) => client["citation.previewFix"]({ dossierId, path, citationId, how, ...(marker !== undefined ? { marker } : {}) })),
+    fixCitation: ({ dossierId, path, citationId, marker, how, base, fingerprint }) =>
+      command((client, payload) => client["citation.fix"](payload), {
+        dossierId,
+        path,
+        citationId,
+        how,
+        base: [...base],
+        fingerprint,
+        ...(marker !== undefined ? { marker } : {}),
+      }),
     createDossier: (input) =>
       command((client, payload) => client["dossier.create"](payload), {
         issuerId: input.issuerId,

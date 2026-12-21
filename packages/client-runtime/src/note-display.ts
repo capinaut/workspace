@@ -1,8 +1,26 @@
 import { describeLocator, locatorOf, quoteOf } from "@capinaut/contracts";
-import type { AuthorshipRange, Citation, CitationHealth, DocumentPage, HealthCounts, NoteAuthor, NoteStatus, NoteSummary } from "@capinaut/contracts";
+import type {
+  AuthorshipRange,
+  Citation,
+  CitationFixPreview,
+  CitationFixRefused,
+  CitationHealth,
+  CitationNotFound,
+  DocumentPage,
+  DossierNotFound,
+  FixReach,
+  FixReachNote,
+  FoundSpot,
+  HealthCounts,
+  NoteAuthor,
+  NoteNotFound,
+  NoteStatus,
+  NoteSummary,
+} from "@capinaut/contracts";
+import type { Disconnected } from "./connection.ts";
 import { health as healthTokens } from "@capinaut/tokens";
 
-// How a note reads: margin marks from the change record, and short labels
+// How a note reads: margin marks from version history, and short labels
 // for its source blocks. Pure, so every Client shows the same.
 
 export type MarkKind = "agent" | "analyst" | "disk" | "mixed";
@@ -164,3 +182,112 @@ export const foundDivider = (found: Pick<DocumentPage, "page">): string =>
 /** The label over a passage the viewer shows: its page, or what the passage is, the cited text or where the figure was found. */
 export const passageLabel = (passage: Pick<DocumentPage, "page">, kind: "cited" | "found"): string =>
   passage.page !== undefined ? `p. ${passage.page}` : kind === "found" ? "the passage where it was found" : "the cited text";
+
+/**
+ * What the viewer's flagged banner offers (docs/ui/slice-2.md#5-fix-a-flagged-citation):
+ * `useSpot` when the check found the figure elsewhere; `pickOnly` (Pick
+ * another source) when it found no spot; `none` for a citation that isn't
+ * flagged, one that doesn't match its calc (a fix never changes a number), or
+ * one the check couldn't run on.
+ */
+export type FixOffer = "useSpot" | "pickOnly" | "none";
+
+export const fixOffer = (health: CitationHealth): FixOffer => {
+  if (health.mismatch !== undefined) return "none";
+  if (health.state === "toCheck") return health.found !== undefined ? "useSpot" : "pickOnly";
+  return health.state === "broken" ? "pickOnly" : "none";
+};
+
+/** How the check says the provider has no such document: `<provider> doesn’t know this document.` */
+const UNKNOWN_DOCUMENT = / doesn’t know this document\.$/;
+
+/** Why the banner offers only Pick another source: the check found no spot to use. */
+export const noSpotReason = (health: CitationHealth): string | undefined => {
+  if (fixOffer(health) !== "pickOnly") return undefined;
+  if (health.state === "toCheck") return "No spot to use: the check didn’t find where the figure is.";
+  if (health.detail !== undefined && UNKNOWN_DOCUMENT.test(health.detail)) return `No spot to use: ${health.detail}`;
+  return "No spot to use: the check didn’t find the figure anywhere in the document.";
+};
+
+/** A calc-file fix's reach line, before it's applied: "Fixing it changes 12 calcs in 1 note". It expands to list them. */
+export const reachText = (reach: FixReach): string => {
+  if (reach.calcs.length === 0) return "Fixing it changes no calc";
+  const where = reach.notes.length === 0 ? ", cited in no note" : ` in ${plural(reach.notes.length, "note")}`;
+  return `Fixing it changes ${plural(reach.calcs.length, "calc")}${where}`;
+};
+
+/** A note in a reach's expanded list: "Business model: 3 marks". */
+export const reachNoteLine = (note: Pick<FixReachNote, "title" | "marks">): string => `${note.title}: ${plural(note.marks, "mark")}`;
+
+/** A calc file as the banner names it: `calcs/2026-12-08-business-model.md` → `2026-12-08-business-model`. */
+export const calcFileName = (path: string): string => path.replace(/^calcs\//, "").replace(/\.md$/, "");
+
+export interface FixDiffLine {
+  /** `marker`: the analyst markers the file on disk wraps the new line in, shown muted. */
+  readonly kind: "removed" | "added" | "marker";
+  readonly text: string;
+}
+
+/** The change a fix shows before it's applied: the footnote lines struck, and those put in. */
+export const fixDiffLines = (preview: Pick<CitationFixPreview, "removed" | "added">): Array<FixDiffLine> => [
+  ...preview.removed.map((line) => ({ kind: "removed" as const, text: `− ${line}` })),
+  ...preview.added.map((line) => ({ kind: line.startsWith("<!--") ? ("marker" as const) : ("added" as const), text: `+ ${line}` })),
+];
+
+const spotLabel = (spot: FoundSpot) =>
+  spot.page !== undefined
+    ? `p. ${spot.page}`
+    : `characters ${(spot.charStart ?? 0).toLocaleString("en-US")}–${(spot.charEnd ?? 0).toLocaleString("en-US")}`;
+
+/** What a fix does, over its change: where it re-anchors, and which marks (a calc file's inputs) move. */
+export const fixSummary = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot" | "added">): string => {
+  const what = preview.file.startsWith("calcs/") ? "input" : "mark";
+  const where = `Re-anchors the source to ${spotLabel(preview.spot)}.`;
+  if (preview.moves === undefined || preview.inPlace) return `${where} None of its ${what}s still verify where it points, so the footnote itself changes.`;
+  const { from, to, count } = preview.moves;
+  // No line put in: they move to an identical source already in the file.
+  const onto = preview.added.length > 0 ? `the new [^${to}]` : `[^${to}], the same source already in the ${preview.file.startsWith("calcs/") ? "calc file" : "note"}`;
+  return `${where} ${plural(count, what)} ${count === 1 ? "moves" : "move"} from [^${from}] to ${onto}; the others stay on [^${from}].`;
+};
+
+/** The banner once a fix is applied, in the analyst's purple: what it did, while it's checked again. */
+export const fixDone = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot" | "added">): { readonly heading: string; readonly detail: string } => ({
+  heading: "● Fixed as your change.",
+  detail: `${fixSummary(preview)} The check runs again.`,
+});
+
+/** What a fix's preview or the fix can fail with: the Host's errors, no connection, or a defect. */
+export type FixError =
+  | Pick<CitationFixRefused, "_tag" | "reason">
+  | Pick<DossierNotFound | NoteNotFound | CitationNotFound, "_tag">
+  | Disconnected
+  | { readonly _tag: "Defect" };
+
+/** Why a fix's preview or the fix didn't go through, from the error the Host (or the connection) gave. */
+export const fixProblem = (error: FixError): string => {
+  switch (error._tag) {
+    case "Disconnected":
+      return "The Host isn’t connected.";
+    case "CitationNotFound":
+      return "The citation isn’t in the note any more.";
+    case "DossierNotFound":
+    case "NoteNotFound":
+      return "This note isn’t on the Host any more.";
+    case "Defect":
+      return "The Host couldn’t fix it.";
+    case "CitationFixRefused":
+      switch (error.reason) {
+        case "stale":
+        case "unknownVersion":
+          return "It changed since the change was shown. Press ⏎ to see it again.";
+        case "notFlagged":
+          return "It isn’t flagged any more.";
+        case "noSpot":
+          return "The check has no spot to use any more.";
+        case "mismatch":
+          return "It doesn’t match its calc: a fix never changes a number, only your own edit does.";
+        case "removed":
+          return "The file was deleted on disk. Restore it first.";
+      }
+  }
+};

@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import * as Schema from "effect/Schema";
 import {
   HostStatusEvent,
+  calcRows,
   codeAt,
+  footnoteDefinitions,
+  restingOn,
   RequestId,
   commandPayload,
   sessionProtocols,
@@ -69,4 +72,112 @@ test("a one-line ```code``` at a line start is an inline span, not a fence that 
 test("a CRLF blank line ends a paragraph, so an inline code span doesn't run across it", () => {
   const text = "Write `this\r\n\r\nLoans 33,784.[^s1] and `that`.\r\n";
   assert.equal(codeAt(text)(text.indexOf("[^s1]")), false);
+});
+
+test("footnote definitions run over their four-space continuation lines, CRLF or not", () => {
+  const text = "Loans 33,784.[^s1]\r\n\r\n[^s1]: provider=sec; doc=d1;\r\n    page=4\r\n[^c2]:calc=calcs/x.md#c2\r\n\r\n    not a continuation\r\n";
+  assert.deepEqual(footnoteDefinitions(text), [
+    { label: "s1", from: text.indexOf("[^s1]:"), bodyFrom: text.indexOf("provider"), to: text.indexOf("page=4") + 6 },
+    { label: "c2", from: text.indexOf("[^c2]:"), bodyFrom: text.indexOf("calc="), to: text.indexOf("#c2") + 3 },
+  ]);
+  assert.deepEqual(footnoteDefinitions("no footnotes [^s1] here"), []);
+});
+
+test("a calc file's rows: inputs and calculations with each cell's span, and the calcs resting on some rows", () => {
+  const text = [
+    "# Business model",
+    "## Inputs",
+    "| id | input | value | unit | period | source |",
+    "|---|---|---:|---|---|---|",
+    "| i1 | Banking | 334,954 | BGN k | FY2024 | [^s2] |",
+    "| i2 | Total | 617,636 | BGN k | FY2024 | [^s1] |",
+    "## Calculations",
+    "| id | what | formula | result | unit | exact |",
+    "|---|---|---|---:|---|---|",
+    "| c1 | Banking share | i1 / i2 | 54.2 | % | 0.5423 |",
+    "| c2 | Other share | 1 - c1 | 45.8 | % | 0.4577 |",
+    "| c3 | Total twice | i2 * 2 | 1,235,272 | BGN k | 1235272 |",
+    "## Notes",
+    "| i9 | not a row | 1 | x | y | [^s9] |",
+    "",
+  ].join("\r\n");
+  const rows = calcRows(text);
+  assert.deepEqual(rows.map((r) => [r.id, r.kind]), [["i1", "input"], ["i2", "input"], ["c1", "calc"], ["c2", "calc"], ["c3", "calc"]]);
+  assert.deepEqual(rows[0]!.cells, ["i1", "Banking", "334,954", "BGN k", "FY2024", "[^s2]"]);
+  const [from, to] = rows[0]!.spans[5]!;
+  assert.equal(text.slice(from, to), "[^s2]");
+  assert.deepEqual([...restingOn(rows, ["i1"])].sort(), ["c1", "c2", "i1"]);
+});
+
+test("a fix-citation command names the opened marker, how to fix it, and the version of the file and the fix the preview showed", async () => {
+  const { FixCitationPayload } = await import("../src/index.ts");
+  const decode = Schema.decodeUnknownSync(FixCitationPayload);
+  const fix = {
+    requestId: "r_0123456789abcdef",
+    dossierId: "d1",
+    path: "notes/2026-12-08-business-model.md",
+    citationId: "s2",
+    marker: "s2#9f2c3a7b1d4e5f60",
+    how: { _tag: "UseSpot" },
+    base: ["h1"],
+    fingerprint: "9b1c",
+  };
+  assert.deepEqual(decode(fix), fix);
+  assert.deepEqual(Schema.encodeSync(FixCitationPayload)(decode(fix)), fix);
+  // A footnote opened from Sources has no marker.
+  const { marker: _, ...footnote } = fix;
+  assert.deepEqual(decode(footnote), footnote);
+  // Picking another source comes with the cite picker (#66).
+  assert.throws(() => decode({ ...fix, how: { _tag: "Retype" } }));
+  assert.throws(() => decode({ ...fix, base: undefined }));
+  assert.throws(() => decode({ ...fix, fingerprint: undefined }));
+});
+
+test("a fix's preview: the file it changes at which version, the footnote lines out and in, who moves, and for a calc file its reach", async () => {
+  const { CitationFixPreview, PreviewFixPayload } = await import("../src/index.ts");
+  const decodePayload = Schema.decodeUnknownSync(PreviewFixPayload);
+  assert.deepEqual(decodePayload({ dossierId: "d1", path: "notes/a.md", citationId: "c5", how: { _tag: "UseSpot" } }), {
+    dossierId: "d1",
+    path: "notes/a.md",
+    citationId: "c5",
+    how: { _tag: "UseSpot" },
+  });
+  const decode = Schema.decodeUnknownSync(CitationFixPreview);
+  const split = {
+    file: "calcs/2026-12-08-business-model.md",
+    base: ["h7"],
+    removed: [],
+    added: ["<!-- analyst 2026-12-21 -->", "[^s11]: provider=ceewire; doc=f287b91f; page=85", "<!-- /analyst -->"],
+    moves: { from: "s2", to: "s11", count: 7 },
+    inPlace: false,
+    spot: { page: 85 },
+    reach: {
+      calcs: [{ id: "c5", what: "Banking operating margin FY2024" }],
+      notes: [{ path: "notes/2026-12-08-business-model.md", title: "Business model", marks: 12 }],
+    },
+    fingerprint: "9b1c",
+  };
+  assert.deepEqual(decode(split), split);
+  assert.deepEqual(Schema.encodeSync(CitationFixPreview)(decode(split)), split);
+  const inPlace = {
+    file: "notes/a.md",
+    base: ["h2"],
+    removed: ["[^s1]: provider=ceewire; doc=d1; page=8 (provider locator, report pp.156–158)"],
+    added: ["<!-- analyst 2026-12-21 -->", "[^s1]: provider=ceewire; doc=d1; page=85", "<!-- /analyst -->"],
+    inPlace: true,
+    spot: { charStart: 1200, charEnd: 1480 },
+    fingerprint: "4e0a",
+  };
+  assert.deepEqual(decode(inPlace), inPlace);
+  assert.throws(() => decode({ ...inPlace, spot: undefined }));
+});
+
+test("a fix the Host won't make says why", async () => {
+  const { CitationFixRefused } = await import("../src/index.ts");
+  const decode = Schema.decodeUnknownSync(CitationFixRefused);
+  const refused = { _tag: "CitationFixRefused", dossierId: "d1", path: "notes/a.md", citationId: "s1", reason: "noSpot" };
+  for (const reason of ["noSpot", "mismatch", "notFlagged", "stale", "unknownVersion", "removed"]) {
+    assert.equal(decode({ ...refused, reason }).reason, reason);
+  }
+  assert.throws(() => decode({ ...refused, reason: "busy" }));
 });

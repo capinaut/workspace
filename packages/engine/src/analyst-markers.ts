@@ -8,6 +8,7 @@ const CLOSE = "<!-- /analyst -->";
 const definitionLine = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
 const fenceLine = /^ {0,3}(`{3,}|~{3,})/;
 const atomic = /\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]|!?\[[^\]\n]*\]\([^)\n]*\)|`[^`\n]+`|<[A-Za-z][A-Za-z0-9+.-]*:[^>\s]*>/g;
+const onlyMarks = /^\s*(?:\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]\s*)+$/;
 const delimiterRow = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const heading = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const blankLine = /^[ \t>]*$/;
@@ -77,7 +78,8 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
     if (last < 0) continue;
     for (let k = i; k <= last; k++) wholeLines.add(k);
     const block = { start: line.start, end: lines[last]!.end };
-    const date = latest(block.start, block.end);
+    // A line break alone isn't the block's text: a line added after a file's last line breaks that one.
+    const date = latest(block.start, lines[last]!.start + lines[last]!.text.length);
     if (!date) closeBlock();
     else if (open && open.end === block.start) open = { start: open.start, end: block.end, date: date > open.date ? date : open.date };
     else {
@@ -125,7 +127,10 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
       } else if (to === lineEnd) to -= hardBreak(text.slice(from, to));
       if (slashes(text.slice(line.start, from)) % 2) from--;
       if (slashes(text.slice(line.start, to)) % 2) to--;
-      if (from < to && text.slice(from, to).trim()) {
+      // A segment of footnote marks alone isn't marked: version history holds it (workspace#54, rule 11). Not only
+      // a fix's marker swap: the file can't tell one from a mark the analyst typed, and a marker wrapped alone reads as
+      // a passage of theirs. The purple dot shows the Client which marks are the analyst's (document-display analystMarks).
+      if (from < to && text.slice(from, to).trim() && !onlyMarks.test(text.slice(from, to))) {
         const prev = segments.at(-1);
         if (prev && from <= prev.to) prev.to = Math.max(prev.to, to);
         else segments.push({ from, to });

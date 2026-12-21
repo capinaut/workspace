@@ -2,14 +2,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
 import {
+  calcFileName,
+  fixDiffLines,
+  fixDone,
+  fixOffer,
+  fixProblem,
+  fixSummary,
   foundDivider,
   healthHeading,
+  noSpotReason,
   healthLabel,
   healthLine,
   healthText,
   marginMark,
   nextReviewStatus,
   passageLabel,
+  reachNoteLine,
+  reachText,
   reviewLine,
   sourceLabel,
 } from "../src/note-display.ts";
@@ -127,4 +136,107 @@ test("the viewer says where it found a figure: on a page, or for a character ran
   assert.equal(passageLabel({}, "cited"), "the cited text");
   assert.equal(passageLabel({ page: 152 }, "found"), "p. 152");
   assert.equal(passageLabel({}, "found"), "the passage where it was found");
+});
+
+test("the banner offers Use this spot when the check found the figure elsewhere, only Pick another source when there's no spot, and no fix for a mismatch or a check that couldn't run", () => {
+  assert.equal(fixOffer({ state: "toCheck", found: { page: 85 } }), "useSpot");
+  assert.equal(fixOffer({ state: "toCheck", found: { charStart: 1200, charEnd: 1480 } }), "useSpot");
+  assert.equal(fixOffer({ state: "toCheck" }), "pickOnly");
+  assert.equal(fixOffer({ state: "broken", detail: "33,784 not found in the document." }), "pickOnly");
+  assert.equal(fixOffer({ state: "broken", detail: "ceewire doesn’t know this document." }), "pickOnly");
+  // A fix never changes a number: correcting it is the analyst's own edit.
+  assert.equal(fixOffer({ state: "broken", mismatch: { figure: "36,000", result: "34,784" } }), "none");
+  assert.equal(fixOffer({ state: "couldntCheck", detail: "Couldn’t reach ceewire: timeout" }), "none");
+  assert.equal(fixOffer({ state: "verified" }), "none");
+  assert.equal(fixOffer({ state: "checking" }), "none");
+});
+
+test("with no spot to use, the banner says why: the figure is somewhere it couldn't place, nowhere in the document, or the provider doesn't know the document", () => {
+  assert.equal(noSpotReason({ state: "toCheck" }), "No spot to use: the check didn’t find where the figure is.");
+  assert.equal(
+    noSpotReason({ state: "broken", detail: "33,784 not found in the document." }),
+    "No spot to use: the check didn’t find the figure anywhere in the document.",
+  );
+  // The check's wording for a document the provider doesn't have (engine citation-check.ts).
+  assert.equal(noSpotReason({ state: "broken", detail: "ceewire doesn’t know this document." }), "No spot to use: ceewire doesn’t know this document.");
+  // Only when the banner offers Pick another source alone.
+  assert.equal(noSpotReason({ state: "toCheck", found: { page: 85 } }), undefined);
+  assert.equal(noSpotReason({ state: "broken", mismatch: { figure: "36,000", result: "34,784" } }), undefined);
+  assert.equal(noSpotReason({ state: "couldntCheck" }), undefined);
+});
+
+test("a fix in a calc file says its reach: how many calcs it changes, in how many notes", () => {
+  const calc = (id: string) => ({ id, what: `calc ${id}` });
+  const note = (path: string, marks: number) => ({ path, title: path, marks });
+  const twelve = Array.from({ length: 12 }, (_, i) => calc(`c${i + 5}`));
+  assert.equal(reachText({ calcs: twelve, notes: [note("notes/a.md", 14)] }), "Fixing it changes 12 calcs in 1 note");
+  assert.equal(reachText({ calcs: [calc("c1")], notes: [note("notes/a.md", 1), note("notes/b.md", 2)] }), "Fixing it changes 1 calc in 2 notes");
+  // Calcs no note cites, and inputs no calc rests on.
+  assert.equal(reachText({ calcs: [calc("c1"), calc("c2")], notes: [] }), "Fixing it changes 2 calcs, cited in no note");
+  assert.equal(reachText({ calcs: [], notes: [] }), "Fixing it changes no calc");
+  // Expanded: each note, with how many of its marks.
+  assert.equal(reachNoteLine(note("Business model", 1)), "Business model: 1 mark");
+  assert.equal(reachNoteLine(note("Valuation", 14)), "Valuation: 14 marks");
+  assert.equal(calcFileName("calcs/2026-12-08-business-model.md"), "2026-12-08-business-model");
+});
+
+const fixPreview = {
+  file: "notes/2026-12-08-business-model.md",
+  base: ["h1"],
+  removed: ["[^s2]: provider=ceewire; doc=d1; page=8 (provider locator, report pp.156–158); period=FY2025"],
+  added: ["<!-- analyst 2026-12-21 -->", "[^s2]: provider=ceewire; doc=d1; page=85; period=FY2025", "<!-- /analyst -->"],
+  inPlace: true,
+  spot: { page: 85 },
+} as const;
+
+test("the change a fix shows: lines taken out, lines put in, and the analyst markers around them muted", () => {
+  assert.deepEqual(fixDiffLines(fixPreview), [
+    { kind: "removed", text: "− [^s2]: provider=ceewire; doc=d1; page=8 (provider locator, report pp.156–158); period=FY2025" },
+    { kind: "marker", text: "+ <!-- analyst 2026-12-21 -->" },
+    { kind: "added", text: "+ [^s2]: provider=ceewire; doc=d1; page=85; period=FY2025" },
+    { kind: "marker", text: "+ <!-- /analyst -->" },
+  ]);
+});
+
+test("what a fix does, in a line: where it re-anchors, and which marks or inputs move", () => {
+  assert.equal(fixSummary(fixPreview), "Re-anchors the source to p. 85. None of its marks still verify where it points, so the footnote itself changes.");
+  assert.equal(
+    fixSummary({ ...fixPreview, inPlace: false, spot: { charStart: 1200, charEnd: 1480 }, moves: { from: "s2", to: "s11", count: 1 } }),
+    "Re-anchors the source to characters 1,200–1,480. 1 mark moves from [^s2] to the new [^s11]; the others stay on [^s2].",
+  );
+  assert.equal(
+    fixSummary({ ...fixPreview, file: "calcs/2026-12-08-business-model.md", inPlace: false, moves: { from: "s2", to: "s11", count: 7 } }),
+    "Re-anchors the source to p. 85. 7 inputs move from [^s2] to the new [^s11]; the others stay on [^s2].",
+  );
+  assert.equal(
+    fixSummary({ ...fixPreview, file: "calcs/2026-12-08-business-model.md" }),
+    "Re-anchors the source to p. 85. None of its inputs still verify where it points, so the footnote itself changes.",
+  );
+});
+
+test("a fix that moves marks to an identical footnote already in the note names it, not a new one, and shows no lines", () => {
+  const reused = { ...fixPreview, removed: [], added: [], inPlace: false, moves: { from: "s2", to: "s7", count: 1 } };
+  assert.equal(fixSummary(reused), "Re-anchors the source to p. 85. 1 mark moves from [^s2] to [^s7], the same source already in the note; the others stay on [^s2].");
+  assert.deepEqual(fixDiffLines(reused), []);
+});
+
+test("a fix applied says so in the analyst's purple, and that the check runs again", () => {
+  assert.deepEqual(fixDone(fixPreview), {
+    heading: "● Fixed as your change.",
+    detail: "Re-anchors the source to p. 85. None of its marks still verify where it points, so the footnote itself changes. The check runs again.",
+  });
+});
+
+test("why a fix didn't go through", () => {
+  assert.equal(fixProblem({ _tag: "Defect" }), "The Host couldn’t fix it.");
+  assert.equal(fixProblem({ _tag: "DossierNotFound" }), "This note isn’t on the Host any more.");
+  assert.equal(fixProblem({ _tag: "Disconnected" }), "The Host isn’t connected.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "stale" }), "It changed since the change was shown. Press ⏎ to see it again.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "unknownVersion" }), "It changed since the change was shown. Press ⏎ to see it again.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "notFlagged" }), "It isn’t flagged any more.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "noSpot" }), "The check has no spot to use any more.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "mismatch" }), "It doesn’t match its calc: a fix never changes a number, only your own edit does.");
+  assert.equal(fixProblem({ _tag: "CitationFixRefused", reason: "removed" }), "The file was deleted on disk. Restore it first.");
+  assert.equal(fixProblem({ _tag: "CitationNotFound" }), "The citation isn’t in the note any more.");
+  assert.equal(fixProblem({ _tag: "NoteNotFound" }), "This note isn’t on the Host any more.");
 });

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation } from "@capinaut/contracts";
-import { documentBlocks, flaggedInOrder, highlightRuns, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
+import { analystMarks, calcFixes, citedCalcFiles, documentBlocks, ownFootnote, flaggedInOrder, highlightRuns, nextFlagged, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
+import type { MarkInText } from "../src/document-display.ts";
 
 const note = "notes/2026-12-08-debt.md";
 
@@ -16,6 +17,13 @@ test("each opened citation has its own URL, and a URL opens it again", () => {
   assert.equal(viewerQuery({ path: note, citationId: "s3" }, note), "?c=s3");
   assert.equal(viewerQuery(undefined, note), "");
   assert.equal(parseViewerQuery("", note), undefined);
+});
+
+test("an opened target is the note's own footnote, or one reached through it: a calc file's footnote, a calc row", () => {
+  assert.equal(ownFootnote({ path: note, citationId: "s3" }, note), true);
+  assert.equal(ownFootnote({ path: "calcs/2026-12-08-debt.md", citationId: "s1", from: "c1" }, note), false);
+  assert.equal(ownFootnote({ path: "calcs/2026-12-08-debt.md", citationId: "#c2", from: "c1" }, note), false);
+  assert.equal(ownFootnote({ path: note, citationId: "#c2" }, note), false);
 });
 
 const text = [
@@ -60,6 +68,17 @@ test("Review flagged steps through flagged markers in reading order, not whole f
     flaggedInOrder(marksInOrder(text, citations)).map((m) => [m.citation.id, m.ordinal]),
     [["s2", 0], ["s1", 1]],
   );
+});
+
+test("the next flagged marker is one after the opened one, wrapping, and never the opened one itself", () => {
+  const flagged = flaggedInOrder(marksInOrder(text, citations));
+  const [s2, s1b] = flagged as [MarkInText, MarkInText];
+  assert.equal(nextFlagged(flagged, undefined), s2);
+  assert.equal(nextFlagged(flagged, s2), s1b);
+  assert.equal(nextFlagged(flagged, s1b), s2);
+  // The last one flagged: there's no next.
+  assert.equal(nextFlagged([s2], s2), undefined);
+  assert.equal(nextFlagged([], undefined), undefined);
 });
 
 test("provider text becomes lines and tables; blank lines and the provider's page headings go", () => {
@@ -201,4 +220,86 @@ test("a single-marker footnote opened by its mark reads its view again once its 
   const during = s1("s1#b", { state: "checking" });
   assert.deepEqual(openedHealth(marksInOrder(text, [before]), before, "s1#a"), checked);
   assert.deepEqual(openedHealth(marksInOrder(text, [during]), during, "s1#a"), { state: "checking" });
+});
+
+test("a mark the analyst fixed has the purple dot: its marker swapped, or its footnote changed in place", () => {
+  const fixed = [
+    "Loans were 33,784.[^s3] Floating 33,142.[^s2] Leases 1,000.[^s1]",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=107",
+    "[^s3]: provider=ceewire; doc=d1; page=85",
+    "[^s2]: provider=ceewire; doc=d1; page=12",
+    "    title=Annual report",
+    "",
+  ].join("\n");
+  const cites: Array<Citation> = ["s1", "s2", "s3"].map((id, i) => ({ id, number: i + 1, kind: "provider", fields: {}, text: "" }));
+  const agent = { _tag: "Agent", harness: "claude-code" } as const;
+  const analyst = { _tag: "Analyst", device: "laptop" } as const;
+  const range = (from: number, to: number, author: typeof agent | typeof analyst) => ({ from, to, author, at: "2026-12-21T10:00:00.000Z", version: "v" });
+  const s3 = fixed.indexOf("[^s3]");
+  const s2line = fixed.indexOf("[^s2]:");
+  const s1line = fixed.indexOf("[^s1]:");
+  const order = marksInOrder(fixed, cites);
+  const dotted = (ranges: ReadonlyArray<ReturnType<typeof range>>) => [...analystMarks(fixed, ranges, order)].map((at) => fixed.slice(at, at + 5));
+
+  // The swap [^s1] → [^s3] in the sentence: only the "3" is the analyst's.
+  assert.deepEqual(dotted([range(0, fixed.length, agent), range(s3 + 3, s3 + 4, analyst)]), ["[^s3]"]);
+  // s2's footnote changed in place, on its continuation line: its marker has the dot.
+  const title = fixed.indexOf("Annual");
+  assert.deepEqual(dotted([range(0, fixed.length, agent), range(title, title + 6, analyst)]), ["[^s2]"]);
+  // The agent's own marks and footnotes have none.
+  assert.deepEqual(dotted([range(0, fixed.length, agent)]), []);
+  // A whole new footnote line the analyst wrote dots every mark citing it.
+  assert.deepEqual(dotted([range(s1line, s1line + 40, analyst)]), ["[^s1]"]);
+});
+
+test("after a calc file's fix the dot goes on the note's calc marks resting on a fixed input, and on that input's source", () => {
+  const calcPath = "calcs/2026-12-08-business-model.md";
+  const calc = [
+    "# Business model",
+    "## Inputs",
+    "| id | input | value | unit | period | source |",
+    "|---|---|---:|---|---|---|",
+    "| i1 | Banking FY2023 | 350,601 | BGN k | FY2023 | [^s1] |",
+    "| i2 | Total FY2023 | 595,176 | BGN k | FY2023 | [^s1] |",
+    "| i6 | Banking FY2024 | 334,954 | BGN k | FY2024 | [^s3] |",
+    "| i7 | Total FY2024 | 617,636 | BGN k | FY2024 | [^s2] |",
+    "## Calculations",
+    "| id | what | formula | result | unit | exact |",
+    "|---|---|---|---:|---|---|",
+    "| c1 | Banking share FY2023 | i1 / i2 | 58.9 | % | 0.589 |",
+    "| c5 | Banking share FY2024 | i6 / i7 | 54.2 | % | 0.542 |",
+    "| c40 | Share change | c5 - c1 | -4.7 | pp | -4.7 |",
+    "",
+    "[^s1]: provider=ceewire; doc=d1; page=4",
+    "[^s2]: provider=ceewire; doc=d1; page=8",
+    "[^s3]: provider=ceewire; doc=d1; page=85",
+    "",
+  ].join("\n");
+  const agent = { _tag: "Agent", harness: "claude-code" } as const;
+  const analyst = { _tag: "Analyst", device: "laptop" } as const;
+  const range = (from: number, to: number, author: typeof agent | typeof analyst) => ({ from, to, author, at: "2026-12-21T10:00:00.000Z", version: "v" });
+  const swap = calc.indexOf("[^s3] |");
+  const s3line = calc.indexOf("[^s3]:");
+  // i6 moved from s2 to a new s3: its marker swapped and the new footnote line are the analyst's.
+  const split = calcFixes(calc, [range(0, calc.length, agent), range(swap + 3, swap + 4, analyst), range(s3line, s3line + 41, analyst)]);
+  assert.deepEqual([...split.sources].map(([id, labels]) => [id, [...labels]]), [["i6", ["s3"]]]);
+  assert.deepEqual([...split.rows].sort(), ["c40", "c5", "i6"]);
+  // s1 changed in place: both its inputs, and what rests on them.
+  const page4 = calc.indexOf("page=4");
+  const inPlace = calcFixes(calc, [range(page4 + 5, page4 + 6, analyst)]);
+  assert.deepEqual([...inPlace.sources.keys()], ["i1", "i2"]);
+  assert.deepEqual([...inPlace.rows].sort(), ["c1", "c40", "i1", "i2"]);
+  assert.equal(calcFixes(calc, [range(0, calc.length, agent)]).rows.size, 0);
+
+  const text = `Share 54.2%[^c5], before 58.9%[^c1].[^s9]\n\n[^c5]: calc=${calcPath}#c5\n[^c1]: calc=${calcPath}#c1\n[^s9]: provider=sec; doc=d2\n`;
+  const cites: Array<Citation> = [
+    { id: "c5", number: 1, kind: "calc", fields: { calc: `${calcPath}#c5` }, text: "" },
+    { id: "c1", number: 2, kind: "calc", fields: { calc: `${calcPath}#c1` }, text: "" },
+    { id: "s9", number: 3, kind: "provider", fields: { provider: "sec" }, text: "" },
+  ];
+  assert.deepEqual(citedCalcFiles(cites), [calcPath]);
+  const order = marksInOrder(text, cites);
+  const dotted = [...analystMarks(text, [range(0, text.length, agent)], order, new Map([[calcPath, split]]))];
+  assert.deepEqual(dotted, [text.indexOf("[^c5]")]);
 });
