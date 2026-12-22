@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import {
   ANALYST_NOTES,
+  isFieldNote,
   type Answer,
   DossierNotFound,
   type HarnessId,
@@ -134,7 +135,7 @@ export interface Sessions {
   readonly list: () => SessionListView;
   readonly view: (sessionId: string) => SessionView | undefined;
   /**
-   * The running session that wrote `path` (relative to the Dossier's folder; under `ANALYST_NOTES`, any session's), changed at `at` to
+   * The running session that wrote `path` (relative to the Dossier's folder; under `ANALYST_NOTES`, or for a Field Note, any session's), changed at `at` to
    * `text` (as on disk, with markers) when known; none for any other change.
    */
   readonly authorOf: (dossierId: string, path: string, at: Date, text?: string) => NoteAuthor | undefined;
@@ -415,12 +416,12 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       return researchFolder;
     }
   })();
-  /** `path` from the research folder, with `/`, when it's in the Dossier or the analyst's notes. Either spelling of a linked folder counts. */
+  /** `path` from the research folder, with `/`, when it's in the Dossier, the analyst's notes or any Dossier's Field Notes. Either spelling of a linked folder counts. */
   const researchPathIn = (dossierId: string, path: string): string | undefined => {
     if (path === "") return undefined;
     for (const root of new Set([researchFolder, realResearchFolder])) {
       const rel = relative(root, resolve(researchFolder, path)).split(sep).join("/");
-      if (rel.startsWith(`dossiers/${dossierId}/`) || rel.startsWith("notes/")) return rel;
+      if (rel.startsWith(`dossiers/${dossierId}/`) || rel.startsWith("notes/") || /^dossiers\/[^/]+\/field-notes\//.test(rel)) return rel;
     }
     return undefined;
   };
@@ -548,7 +549,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         if (event.tool !== undefined) {
           const decision = decidePermission(
             { tool: event.tool, input: event.input ?? {} },
-            { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: event.cwd },
+            { researchFolder, dataDir: options.dataDir, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: event.cwd },
           );
           if (decision.kind === "deny") {
             if (event.id !== undefined) {
@@ -604,7 +605,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       case "permission": {
         const decision = decidePermission(
           { tool: event.tool, input: event.input },
-          { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: state.cwds.get(event.toolUseId ?? "") },
+          { researchFolder, dataDir: options.dataDir, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: state.cwds.get(event.toolUseId ?? "") },
         );
         if (decision.kind === "allow") {
           state.run.decide(event.requestId, { allow: true, updatedInput: event.input });
@@ -980,8 +981,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       let best: { readonly record: SessionRecord; readonly rank: ReadonlyArray<number> } | undefined;
       for (const [id, state] of live) {
         const record = records.get(id);
-        // Any session can reach the analyst's own notes.
-        if (record === undefined || (dossierId !== ANALYST_NOTES && record.dossierId !== dossierId)) continue;
+        // Any session can reach the analyst's own notes, and every Dossier's Field Notes.
+        if (record === undefined || (dossierId !== ANALYST_NOTES && !isFieldNote(path) && record.dossierId !== dossierId)) continue;
         const wrote = state.writes.filter((w) => {
           // Not let through yet (or, while the analyst's edits are written before a call the harness
           // didn't name, any that hasn't ended): it can't have written anything.

@@ -481,6 +481,17 @@ test("a session reads the analyst's notes but never writes them, with a file too
   assert.equal(readFileSync(join(researchFolder, mine), "utf8"), "Mine.");
 });
 
+test("a script's change to another Dossier's Field Note is the session's, so the Host can undo it; to that Dossier's other notes it isn't", async (t) => {
+  const { sessions } = await setUp({ script: [{ tool: "Bash", input: { command: "python3 -c pass" }, run: true }, { sleep: 1000 }] });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await waitFor(() => view(sessions, id).transcript.some((e) => e._tag === "Tool" && e.status !== "running"), "the script to end");
+  const now = new Date();
+  assert.deepEqual(sessions.authorOf("OTP", "field-notes/2026-12-21-call.md", now), { _tag: "Agent", harness: "claude-code", sessionId: id });
+  assert.equal(sessions.authorOf("OTP", "notes/2026-12-08-capital.md", now), undefined);
+  await statusIs(sessions, id, "finished");
+});
+
 test("a message to a finished session continues it in the same harness session", async (t) => {
   const { sessions, log } = await setUp({ script: [{ text: "All done." }] });
   t.after(() => sessions.close());

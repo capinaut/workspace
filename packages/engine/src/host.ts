@@ -133,7 +133,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
           sessionsRef?.notice(
             sessionId,
             characters === 0
-              ? `This session wrote to ${path}, which only the analyst writes. The analyst is told; write in this Dossier's folder instead.`
+              ? `This session wrote to ${path}, which only the analyst writes. The analyst is told; write in the notes/ folder of this session's Dossier instead.`
               : `This session's write to ${path} would have deleted or changed the analyst's text. The Host kept the analyst's text and applied the rest of the write; read the file again before editing it.`,
           );
         }
