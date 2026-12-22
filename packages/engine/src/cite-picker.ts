@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   type AddCitationRefused,
@@ -198,12 +198,13 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     if (fixing !== undefined && fix === undefined) return undefined;
     const last = before === undefined ? undefined : numbersIn(before).at(-1);
     const figures = fix?.figures ?? (last === undefined ? [] : [last]);
-    // An Analyst note's own sources come first, then its companies'.
+    // The file the citation goes into says whose sources it may have. An Analyst note's own come first, then its companies'.
+    const target = fix?.file ?? path;
     const files =
       dossierId === ANALYST_NOTES
-        ? dossiersFor(dossierId, path).flatMap((id) => store.files(id).map((p) => researchPathOf(id, p)))
+        ? dossiersFor(dossierId, target).flatMap((id) => store.files(id).map((p) => researchPathOf(id, p)))
         : store.files(dossierId);
-    const notes = [...(dossierId === ANALYST_NOTES ? [path] : []), ...files.filter((p) => !isCalcFile(p)).sort()];
+    const notes = [...(dossierId === ANALYST_NOTES && target === path ? [path] : []), ...files.filter((p) => !isCalcFile(p)).sort()];
     const calcFiles = files.filter(isCalcFile).sort();
 
     // Each recorded provider source once (its quote aside), a note's first; verified where any copy of it is.
@@ -268,7 +269,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       }
     }
     // Those the file the fix goes to may cite; not the note being written itself.
-    for (const p of notesOf(dossierId, fix?.file ?? path).filter((p) => p !== researchPathOf(dossierId, path))) {
+    for (const p of notesOf(dossierId, target).filter((p) => p !== researchPathOf(dossierId, path))) {
       const text = noteText(p);
       // A note has no citation health of its own: it ranks by the figures it states.
       const contains = figures.filter((f) => showsFigure(f, text));
@@ -320,7 +321,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         if (match === null || (match[1] === undefined && !isAnalystNoteFile(pick.researchPath.slice("notes/".length))) || (match[1] !== undefined && !dossiersFor(dossierId, file).includes(match[1]))) return undefined;
         if (pick.researchPath === researchPathOf(dossierId, file)) return undefined;
         const full = join(researchFolder, pick.researchPath);
-        if (!existsSync(full)) return undefined;
+        if (!statSync(full, { throwIfNoEntry: false })?.isFile()) return undefined;
         const text = noteText(pick.researchPath);
         const fm = readFrontMatter(text);
         const title = titleOfNote(pick.researchPath, text);

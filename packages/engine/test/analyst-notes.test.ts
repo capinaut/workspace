@@ -589,6 +589,18 @@ test("fixing a Dossier's calc file from an Analyst note offers only the notes th
     ok(await env.run(env.workspace.citeCandidates({ dossierId: ANALYST_NOTES, path, ...(fixing ? { fixing } : {}) }))).candidates.filter((c) => c.group === "note").map((c) => c.title).sort();
   assert.deepEqual(await offered(), ["Call DUH", "Call MICB"]);
   assert.deepEqual(await offered({ citationId: "c1" }), ["Call DUH"]);
+  // Its sources too, though the note no longer names the company, and none of the other's.
+  env.put(`dossiers/DUH/${evidence}`, `${DUH_NOTE}[^s2]: provider=ceewire; doc=d3; title=Interim report; page=1\n`);
+  env.files.sync("DUH");
+  env.put(`dossiers/MICB/${evidence}`, "MICB.[^s1]\n\n[^s1]: provider=ceewire; doc=d2; title=MICB report; page=1\n");
+  env.files.sync("MICB");
+  for (const companies of [["DUH", "MICB"], ["MICB"]]) {
+    ok(await env.setCompanies(path, companies));
+    const { candidates } = ok(await env.run(env.workspace.citeCandidates({ dossierId: ANALYST_NOTES, path, fixing: { citationId: "c1" } })));
+    assert.deepEqual([...new Set(candidates.filter((c) => c.group === "source").map((c) => c.title))], ["Interim report"], companies.join());
+  }
+  mkdirSync(join(env.researchFolder, "notes/dir.md"));
+  assert.equal(refusal(await env.run(env.workspace.addCitation({ dossierId: ANALYST_NOTES, path, pick: { _tag: "Note", researchPath: "notes/dir.md" } }, env.stamp()))), "AddCitationRefused: notRecorded");
   const refused = await env.run(env.workspace.addCitation({ dossierId: ANALYST_NOTES, path, pick: { _tag: "Note", researchPath: "notes/README.md" } }, env.stamp()));
   assert.equal(refusal(refused), "AddCitationRefused: notRecorded");
 });

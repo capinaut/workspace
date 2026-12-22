@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writesIn } from "./shell-writes.ts";
 
@@ -51,13 +51,25 @@ const inside = (root: string, path: string) => {
   return rel.split(sep).join("/");
 };
 
-/** Where a path really is, its links followed as far as it exists. */
-const real = (path: string): string => {
+/** What a link names; undefined for anything else. */
+const linkAt = (path: string): string | undefined => {
+  try {
+    return readlinkSync(path);
+  } catch {
+    return undefined;
+  }
+};
+
+/** Where a path really is, its links followed as far as it exists: one to a file not there yet too, which writing to it makes. */
+const real = (path: string, links = 40): string => {
   try {
     return realpathSync(path);
   } catch {
     const parent = dirname(path);
-    return parent === path ? path : join(real(parent), basename(path));
+    if (parent === path) return path;
+    const target = links > 0 ? linkAt(path) : undefined;
+    if (target !== undefined) return real(resolve(real(parent), target), links - 1);
+    return join(real(parent, links), basename(path));
   }
 };
 

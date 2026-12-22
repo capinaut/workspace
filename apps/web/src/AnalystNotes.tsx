@@ -156,6 +156,12 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
+  // Deleted, from here or elsewhere: it isn't still asked once the file is restored.
+  useEffect(() => {
+    if (!note.removed) return;
+    setAsking(false);
+    setProblem(undefined);
+  }, [note.removed]);
   if (note.removed || note.companies === undefined) return null;
   const companies = note.companies;
 
@@ -172,13 +178,7 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
     }
   };
   const set = (next: ReadonlyArray<NoteCompany>) => void run(() => connection.setNoteCompanies({ path: note.path, base: note.version, companies: next.map((c) => c.dossierId) }));
-  const remove = () =>
-    void run(async () => {
-      const result = await connection.deleteAnalystNote(note.path);
-      // Not still asking when the file is restored.
-      if (result.ok) setAsking(false);
-      return result;
-    });
+  const remove = () => void run(() => connection.deleteAnalystNote(note.path));
 
   return (
     <div className="mb-5 text-[12.5px] text-muted">
@@ -294,7 +294,7 @@ function CompanyList({ named, onClose, onAdd }: { named: ReadonlyArray<NoteCompa
   }, [active]);
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "Escape") onClose();
-    else if (event.key === "ArrowDown") setSelected(Math.min(active + 1, choices.length - 1));
+    else if (event.key === "ArrowDown") setSelected(Math.max(0, Math.min(active + 1, choices.length - 1)));
     else if (event.key === "ArrowUp") setSelected(Math.max(active - 1, 0));
     else if (event.key === "Enter" && choices[active] !== undefined) onAdd(choices[active]);
     else return;
