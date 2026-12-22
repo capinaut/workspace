@@ -179,7 +179,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     let changedAt: Date;
     try {
       raw = readFileSync(full, "utf8");
-      text = stripMarkers(raw);
+      // An Analyst note has no markers of ours: any in it are the analyst's text.
+      text = analystsOwn ? raw : stripMarkers(raw);
       const stat = statSync(full);
       mtime = stat.mtime;
       // A file moved or copied in can keep its old time, which would hide whose change it is.
@@ -309,7 +310,11 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     try {
       // Not readable: written later. Gone: the sync removes it, and there's nothing stale to read.
       if (!syncFile(dossierId, path, false)) {
-        if (!existsSync(full)) return true;
+        if (!existsSync(full)) {
+          // Put back now, when a session took it: a tool call may be waiting to read it.
+          if (noteHome(dossierId).analystsOwn) syncDossier(dossierId);
+          return true;
+        }
         options.onWriteError?.(full, new Error("The note can't be read, so the analyst's edits wait to be written"));
         schedule(dossierId, path);
         return false;

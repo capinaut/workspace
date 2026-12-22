@@ -92,6 +92,10 @@ test("a session reads the analyst's notes, from the shell too", () => {
     "echo 'it > notes/idea.md' # rm notes/idea.md",
     "awk '$1 > 5' notes/idea.md 2>&1",
     "cat < notes/idea.md",
+    "sed -ffilter.sed notes/a.md",
+    "ln -s notes/a.md dossiers/MICB/.scratch/ref.md",
+    "touch -r notes/a.md dossiers/MICB/.scratch/out.md",
+    "cat <<\\EOF > dossiers/MICB/notes/val.md\n> notes/a.md\nEOF",
     "perl -Mstrict -ne 'print if /x/' notes/idea.md",
     "perl -MList::Util=sum -ne 'print' notes/idea.md",
     "pushd notes; ls; popd; touch dossiers/MICB/.scratch/x",
@@ -165,5 +169,9 @@ test("a link in the Dossier doesn't lead a session's write to the analyst's note
     assert.equal(decidePermission({ tool: "Write", input: { file_path: join(researchFolder, path) } }, at).kind, "deny", path);
     assert.equal(decidePermission({ tool: "Bash", input: { command: `echo x > ${path}` } }, at).kind, "deny", path);
   }
+  // Nor to a file in the Dossier that only the analyst writes.
+  symlinkSync(join(researchFolder, "dossiers/MICB/thesis.md"), join(researchFolder, "dossiers/MICB/link.md"));
+  writeFileSync(join(researchFolder, "dossiers/MICB/thesis.md"), "Mine.\n");
+  assert.equal(decidePermission({ tool: "Write", input: { file_path: "dossiers/MICB/link.md" } }, at).kind, "deny");
   assert.equal(decidePermission({ tool: "Write", input: { file_path: "dossiers/MICB/notes/own.md" } }, at).kind, "allow");
 });

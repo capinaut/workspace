@@ -122,17 +122,17 @@ export const decidePermission = (
     const lexical = path === undefined ? undefined : inside(researchFolder, path);
     // A link there can lead to the analyst's files: where it really goes counts too.
     const followed = path === undefined ? undefined : inside(real(researchFolder), real(resolve(researchFolder, path)));
-    const prefixed = (rel: string | undefined) => rel?.startsWith(`dossiers/${context.dossierId}/`);
-    const rel = followed !== undefined && (lexical === undefined || (prefixed(lexical) && !prefixed(followed))) ? followed : lexical;
-    // Outside the research folder: the harness's own scratch files.
-    if (rel === undefined) return allow;
     const prefix = `dossiers/${context.dossierId}/`;
-    if (!rel.startsWith(prefix)) {
-      return { kind: "deny", message: `Write only inside ${prefix}. The rest of the research folder belongs to the analyst.` };
-    }
-    const inDossier = rel.slice(prefix.length);
-    if (ANALYST_ONLY.some((pattern) => pattern.test(inDossier))) {
-      return { kind: "deny", message: `Only the analyst writes ${inDossier}. Write a proposal in proposals/ instead.` };
+    for (const rel of new Set([lexical, followed])) {
+      // Outside the research folder: the harness's own scratch files.
+      if (rel === undefined) continue;
+      if (!rel.startsWith(prefix)) {
+        return { kind: "deny", message: `Write only inside ${prefix}. The rest of the research folder belongs to the analyst.` };
+      }
+      const inDossier = rel.slice(prefix.length);
+      if (ANALYST_ONLY.some((pattern) => pattern.test(inDossier))) {
+        return { kind: "deny", message: `Only the analyst writes ${inDossier}. Write a proposal in proposals/ instead.` };
+      }
     }
     return allow;
   }

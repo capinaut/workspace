@@ -114,7 +114,7 @@ export const editorRanges = <R extends { readonly from: number; readonly to: num
 /** Offset where the note's body starts, after any YAML front matter (and optional BOM). */
 export const bodyStartOf = (text: string): number => {
   const bom = text.startsWith("\uFEFF") ? 1 : 0;
-  const close = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(text.slice(bom))?.[0].length;
+  const close = /^---\r?\n(?:[\s\S]*?\r?\n)?---(?:\r?\n|$)/.exec(text.slice(bom))?.[0].length;
   return close === undefined ? 0 : close + bom;
 };
 
