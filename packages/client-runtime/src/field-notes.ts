@@ -1,5 +1,5 @@
 import {
-  type AnalystNotesView, type CaptureFieldNotePayload, type CaptureFieldNoteResult, type Citation, codeAt, type CompanyMatch, type FieldNoteInfo, type FieldNotesView, type FieldNoteSummary, type FieldNoteType,
+  type AnalystNotesView, type CaptureFieldNotePayload, type CaptureFieldNoteResult, type Citation, codeAt, type CompanyMatch, FIELD_NOTE_TYPES, type FieldNoteInfo, type FieldNotesView, type FieldNoteSummary, type FieldNoteType,
   footnoteDefinitions, type NoteCompany, type RequestId,
 } from "@capinaut/contracts";
 import { analystNoteProblem, findAnalystNotes, type FoundAnalystNote } from "./analyst-notes.ts";
@@ -9,12 +9,10 @@ import { newRequestId } from "./command.ts";
 // capture overlay needs before it saves, how a save that fails keeps the note
 // to one, and what ⌘K and the note itself say.
 
-const KINDS: Record<FieldNoteType, string> = { meeting: "Meeting", call: "Call", "channel-check": "Channel check", "site-visit": "Site visit", other: "Other" };
-
 /** The kinds the overlay offers, in its order. */
-export const FIELD_NOTE_KINDS = Object.entries(KINDS).map(([type, label]) => ({ type: type as FieldNoteType, label }));
+export const FIELD_NOTE_KINDS = Object.entries(FIELD_NOTE_TYPES).map(([type, label]) => ({ type: type as FieldNoteType, label }));
 
-export const fieldNoteKind = (type: FieldNoteType | undefined): string => (type === undefined ? "Field Note" : KINDS[type]);
+export const fieldNoteKind = (type: FieldNoteType | undefined): string => (type === undefined ? "Field Note" : FIELD_NOTE_TYPES[type]);
 
 /** When it happened, on the analyst's calendar and clock; undefined when the note doesn't say. */
 export const fieldNoteWhen = ({ date, happenedAt }: Pick<FieldNoteSummary, "date" | "happenedAt">, locale?: string): string | undefined => {
@@ -56,11 +54,12 @@ export const findYourNotes = (analyst: AnalystNotesView | undefined, fields: Fie
 /** Why the Host didn't change or delete a Field Note. */
 export const fieldNoteProblem = analystNoteProblem;
 
-/** On a private note that others cite: what sessions still read of it. */
+/** On a private note: what sessions may still read of it, in the footnotes of notes that cite it. None when those say only its kind and day, as the Host writes them. */
 export const privateCitedLine = (citedBy: FieldNoteInfo["citedBy"]): string | undefined => {
-  if (citedBy.length === 0) return undefined;
-  const one = citedBy.length === 1;
-  return `${one ? `${citedBy[0]!.title} cites this note. Its footnote keeps` : `${citedBy.length} notes cite this one. Their footnotes keep`} this note’s title, which sessions can read; they can’t open the note.`;
+  const telling = citedBy.filter((note) => note.keepsWords);
+  if (telling.length === 0) return undefined;
+  const cites = telling.length === 1 ? `${telling[0]!.title} cites this note, and its footnote` : `${telling.length} notes cite this one, and their footnotes`;
+  return `${cites} may hold some of its words. Sessions can read those.`;
 };
 
 // ---- Capture --------------------------------------------------------------------

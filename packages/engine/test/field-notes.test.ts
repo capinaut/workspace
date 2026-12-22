@@ -473,8 +473,7 @@ test("a note's citation of a Field Note still opens it when it's made private; t
   const path = await h.capture({ text: "Spoke to the CFO.\n\nFees fell.[^s1]\n\n[^s1]: provider=ceewire; doc=d9; title=Fee schedule; page=1" });
   const picked = { _tag: "Note", researchPath: `dossiers/MICB/${path}` } as const;
   const { label } = ok(await h.run(h.workspace.addCitation({ dossierId: "MICB", path: evidence, pick: picked }, h.stamp())));
-  assert.match(h.store.fileText("MICB", evidence)!, /\[\^n1\]: note=dossiers\/MICB\/field-notes\/2026-12-21-call\.md; title="Spoke to the CFO\."; /);
-  assert.deepEqual((await h.note(path)).fieldNote?.citedBy, [{ dossierId: "MICB", path: evidence, title: "Business model" }]);
+  assert.deepEqual((await h.note(path)).fieldNote?.citedBy, [{ dossierId: "MICB", path: evidence, title: "Business model", keepsWords: false }]);
   const offered = async () =>
     ok(await h.run(h.workspace.citeCandidates({ dossierId: "MICB", path: evidence }))).candidates.map((c) => c.title).filter((t) => t === "Fee schedule" || t === "Spoke to the CFO.");
   assert.deepEqual(await offered(), ["Fee schedule", "Spoke to the CFO."]);
@@ -490,6 +489,38 @@ test("a note's citation of a Field Note still opens it when it's made private; t
   const view = ok(await h.run(h.workspace.readCitation({ dossierId: "MICB", path: evidence, citationId: label })));
   assert.equal(view._tag === "Analyst" && view.notePath, `dossiers/MICB/${path}`);
   assert.deepEqual((await h.note(path)).fieldNote?.citedBy.length, 1);
+});
+
+test("a footnote the Host writes for a Field Note says its kind and day, never the analyst's words; one written by hand that says more is told", async () => {
+  const h = await setUp();
+  const path = await h.capture({ text: "Spoke to the CFO." });
+  // Written in another editor: its front matter can say anything.
+  h.put("dossiers/MICB/field-notes/2026-12-01-lunch.md", "---\nkind: field-note\ntitle: The CFO is leaving\ndate: just before Christmas\nupdated: when he called\n---\n\nOrders are down.\n");
+  h.files.sync();
+  const pick = (to: string) => ({ _tag: "Note", researchPath: `dossiers/MICB/${to}` }) as const;
+  const footnotes = () => h.store.fileText("MICB", evidence)!.split("\n").filter((line) => line.startsWith("[^n"));
+  for (const to of [path, "field-notes/2026-12-01-lunch.md"]) ok(await h.run(h.workspace.addCitation({ dossierId: "MICB", path: evidence, pick: pick(to) }, h.stamp())));
+  const day = (to: string) => h.store.fileHistory("MICB", to).at(-1)!.at.slice(0, 10);
+  assert.deepEqual(footnotes(), [
+    `[^n1]: note=dossiers/MICB/${path}; title="Call, 2026-12-21"; updated=${day(path)}; origin=as_filed`,
+    `[^n2]: note=dossiers/MICB/field-notes/2026-12-01-lunch.md; title="Field Note, 2026-12-01"; updated=${day("field-notes/2026-12-01-lunch.md")}; origin=as_filed`,
+  ]);
+  const drafted = ok(await h.run(h.workspace.draftCitation({ dossierId: "MICB", text: "As he said.", pick: pick(path) })));
+  assert.match(drafted.change!.insert, /title="Call, 2026-12-21"/);
+  assert.doesNotMatch(drafted.change!.insert, /CFO/);
+  // The picker calls it by the analyst's words: only they see that.
+  const { candidates } = ok(await h.run(h.workspace.citeCandidates({ dossierId: "MICB", path: evidence })));
+  assert.deepEqual(candidates.filter((c) => c.pick._tag === "Note").map((c) => c.title), ["The CFO is leaving", "Spoke to the CFO."]);
+
+  const keepsWords = async () => (await h.note(path)).fieldNote!.citedBy.map((c) => c.keepsWords);
+  assert.deepEqual(await keepsWords(), [false]);
+  // A session's, or one written by hand.
+  const named = `[^n1]: note=dossiers/MICB/${path}`;
+  for (const [fields, keeps] of [["title=Call; origin=as_filed", false], ["title=The CFO is leaving", true], ["x_quote=He is leaving", true]] as const) {
+    h.put("dossiers/MICB/notes/2026-12-09-funding.md", `# Funding\n\nAs he said.[^n1]\n\n${named}; ${fields}\n`);
+    h.files.sync();
+    assert.deepEqual(await keepsWords(), [false, keeps], fields);
+  }
 });
 
 test("a citation of a Field Note opens that note wherever it went since, never another that has its name", async () => {

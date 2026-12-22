@@ -181,6 +181,8 @@ export type NoteCompany = typeof NoteCompany.Type;
 /** What kind of conversation or visit it was (FORMAT.md §2.3). */
 export const FieldNoteType = Schema.Literals(["meeting", "call", "channel-check", "site-visit", "other"]);
 export type FieldNoteType = typeof FieldNoteType.Type;
+/** What each is called. */
+export const FIELD_NOTE_TYPES: Record<FieldNoteType, string> = { meeting: "Meeting", call: "Call", "channel-check": "Channel check", "site-visit": "Site visit", other: "Other" };
 
 /** What a Field Note says of itself. One written in another editor may leave out its date or type. */
 export const aboutFieldNote = {
@@ -197,10 +199,11 @@ export const aboutFieldNote = {
 export const FieldNoteInfo = Schema.Struct({
   ...aboutFieldNote,
   /**
-   * The notes that cite it. Their footnotes name it by its path and title, and stay as written when
-   * it's made private: a session reads those, not the note.
+   * The notes that cite it. Their footnotes stay as written when it's made private, and a session can
+   * read them. The Host's say only its kind and day; `keepsWords`: one says more, as its own title, so
+   * someone else wrote it.
    */
-  citedBy: Schema.Array(Schema.Struct({ dossierId: Schema.String, path: Schema.String, title: Schema.String })),
+  citedBy: Schema.Array(Schema.Struct({ dossierId: Schema.String, path: Schema.String, title: Schema.String, keepsWords: Schema.Boolean })),
 });
 export type FieldNoteInfo = typeof FieldNoteInfo.Type;
 

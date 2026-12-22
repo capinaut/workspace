@@ -46,7 +46,7 @@ import {
 } from "./citation-check.ts";
 import { keyRank, nextLabel, type PickedLabel, relocate, sameFields, sourceBlocks, type SourceField, type Spot, spotFields } from "./citation-fix.ts";
 import { type CitationHealthService, FLAGGED, markerResult } from "./citation-health.ts";
-import { isPrivateFile } from "./field-notes.ts";
+import { fieldNoteFootnote, isPrivateFile } from "./field-notes.ts";
 import { readFrontMatter, stringField } from "./front-matter.ts";
 import { noteNamed, noteTitle } from "./note-home.ts";
 import { parseCitations } from "./notes.ts";
@@ -346,9 +346,11 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         if (at === undefined) return undefined;
         const text = noteText(pick.researchPath);
         const fm = readFrontMatter(text);
+        // What the picker calls it, for the analyst.
         const title = titleOfNote(pick.researchPath, text);
-        // An Analyst note's front matter says when it was begun; the Host knows when it last changed.
         const changed = store.fileHistory(at.dossierId, at.path).at(-1)?.at.slice(0, 10);
+        if (isFieldNote(at.path)) return { kind: "note", body: formatFields([["note", pick.researchPath], ...fieldNoteFootnote(at.path, text, changed)]), title };
+        // An Analyst note's front matter says when it was begun; the Host knows when it last changed.
         const updated = stringField(fm, "updated") ?? changed ?? stringField(fm, "date");
         const fields: Array<[string, string]> = [["note", pick.researchPath], ["title", title], ...(updated ? [["updated", updated] as [string, string]] : []), ["origin", "as_filed"]];
         return { kind: "note", body: formatFields(fields), title };

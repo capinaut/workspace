@@ -71,7 +71,7 @@ import { type CitationFixer, type FixPlanned, makeCitationFixer, type PlannedFix
 import type { CitationViewer } from "./citation-view.ts";
 import { addDefinition, type CitePicker, labelFor, makeCitePicker, ownCalcsOf } from "./cite-picker.ts";
 import type { NoteNotices } from "./note-notices.ts";
-import { aboutFieldNote, fieldNoteFileOf, isPrivateFile, newFieldNotePath, newFieldNoteText, numbered } from "./field-notes.ts";
+import { aboutFieldNote, fieldNoteFileOf, isPrivateFile, keepsWords, newFieldNotePath, newFieldNoteText, numbered } from "./field-notes.ts";
 import { countPassages, type FileVersion } from "./file-versions.ts";
 import { fieldChange } from "./front-matter.ts";
 import { noteNamed, noteTitle } from "./note-home.ts";
@@ -517,12 +517,12 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         store.files(id).flatMap((p) => {
           if (!isNotePath(p)) return [];
           const entry = describe(id, p);
-          const cites = entry?.description.citations.some((c) => {
+          const cites = (entry?.description.citations ?? []).filter((c) => {
             if (c.kind !== "note") return false;
             const named = noteNamed(store, c.fields["note"] ?? "");
             return named?.dossierId === dossierId && named.path === path;
           });
-          return cites ? [{ dossierId: id, path: p, title: entry!.summary.title }] : [];
+          return cites.length > 0 ? [{ dossierId: id, path: p, title: entry!.summary.title, keepsWords: cites.some((c) => keepsWords(c.fields)) }] : [];
         }),
       );
 

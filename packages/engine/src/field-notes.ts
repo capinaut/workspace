@@ -1,4 +1,4 @@
-import { FIELD_NOTES, FieldNoteType } from "@capinaut/contracts";
+import { FIELD_NOTE_TYPES, FIELD_NOTES, FieldNoteType } from "@capinaut/contracts";
 import * as Schema from "effect/Schema";
 import { readFrontMatter, stringField } from "./front-matter.ts";
 
@@ -66,10 +66,12 @@ export const newFieldNoteText = (
 
 const isType = Schema.is(FieldNoteType);
 
+const dayInName = (path: string) => /^\d{4}-\d{2}-\d{2}(?=-)/.exec(nameOf(path))?.[0];
+
 /** What a Field Note's front matter says of it; without a date there, its file's name can say (FORMAT.md §2.3). */
 export const aboutFieldNote = (path: string, text: string): { readonly date?: string; readonly happenedAt?: string; readonly type?: FieldNoteType } => {
   const fm = readFrontMatter(text);
-  const date = stringField(fm, "date") ?? /^\d{4}-\d{2}-\d{2}(?=-)/.exec(nameOf(path))?.[0];
+  const date = stringField(fm, "date") ?? dayInName(path);
   const happenedAt = stringField(fm, "happened_at");
   const type = stringField(fm, "type");
   return {
@@ -78,3 +80,28 @@ export const aboutFieldNote = (path: string, text: string): { readonly date?: st
     ...(isType(type) ? { type } : {}),
   };
 };
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * What a footnote says of a Field Note: its kind and day, and when it last changed. None of the analyst's
+ * words, which sessions would read there after the note is made private. `changed`: the day, as the Host knows it.
+ */
+export const fieldNoteFootnote = (path: string, text: string, changed: string | undefined): Array<[key: string, value: string]> => {
+  const { type, date } = aboutFieldNote(path, text);
+  // Its front matter can say anything, when it's written in another editor.
+  const day = [date, dayInName(path)].find((d) => d !== undefined && DAY.test(d));
+  const updated = [stringField(readFrontMatter(text), "updated"), changed].find((d) => d !== undefined && DAY.test(d));
+  const kind = type === undefined || type === "other" ? "Field Note" : FIELD_NOTE_TYPES[type];
+  return [["title", day === undefined ? kind : `${kind}, ${day}`], ...(updated ? [["updated", updated] as [string, string]] : []), ["origin", "as_filed"]];
+};
+
+const OWN_TITLE = new RegExp(`^(?:Field Note|${Object.values(FIELD_NOTE_TYPES).join("|")})(?:, \\d{4}-\\d{2}-\\d{2})?$`);
+
+/** Whether a footnote that names a Field Note says more than `fieldNoteFootnote` does: it may hold the note's words. */
+export const keepsWords = (fields: Readonly<Record<string, string>>): boolean =>
+  Object.entries(fields).some(([key, value]) => {
+    if (key === "note") return false;
+    if (key === "title") return !OWN_TITLE.test(value);
+    return key === "updated" ? !DAY.test(value) : key !== "origin" || value !== "as_filed";
+  });

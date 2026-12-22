@@ -94,10 +94,13 @@ test("History says when a note was made private, and by whom", () => {
 
 test("a private note that others cite says what sessions still read of it", () => {
   assert.equal(privateCitedLine([]), undefined);
-  assert.equal(privateCitedLine([{ dossierId: "MICB", path: "notes/a.md", title: "Funding" }]), "Funding cites this note. Its footnote keeps this note’s title, which sessions can read; they can’t open the note.");
+  const by = (path: string, title: string, keepsWords: boolean) => ({ dossierId: "MICB", path, title, keepsWords });
+  // As the Host writes them: nothing of the note's.
+  assert.equal(privateCitedLine([by("notes/a.md", "Funding", false)]), undefined);
+  assert.equal(privateCitedLine([by("notes/a.md", "Funding", true), by("notes/b.md", "Capital", false)]), "Funding cites this note, and its footnote may hold some of its words. Sessions can read those.");
   assert.equal(
-    privateCitedLine([{ dossierId: "MICB", path: "notes/a.md", title: "Funding" }, { dossierId: "MICB", path: "notes/b.md", title: "Capital" }]),
-    "2 notes cite this one. Their footnotes keep this note’s title, which sessions can read; they can’t open the note.",
+    privateCitedLine([by("notes/a.md", "Funding", true), by("notes/b.md", "Capital", true)]),
+    "2 notes cite this one, and their footnotes may hold some of its words. Sessions can read those.",
   );
 });
 
