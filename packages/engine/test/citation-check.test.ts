@@ -279,7 +279,7 @@ test("the check records the spot where it found the figure: a page when there is
   assert.ok(dense[spot.charStart! - 1] === "\n" && dense[spot.charEnd!] === "\n");
 });
 
-test("a one-digit figure is placed only where it's written as itself, never in any number with enough zeros", async () => {
+test("a one-digit figure is placed only at the cited place, where it's written as itself, never in any number with enough zeros", async () => {
   const cover = "Commission file number: 001-37580\n\nGoogle LLC";
   const document = (whole: string, chunk = "Chunk text without the figure."): DocumentReader => ({
     read: async (_provider, _doc, locator) => ({ ok: true, text: locator === undefined ? whole : chunk }),
@@ -311,18 +311,38 @@ test("a one-digit figure is placed only where it's written as itself, never in a
   assert.equal((await check(cover, cover)).state, "toCheck");
   assert.equal((await check(cover, "Repurchases: 1,000")).state, "verified");
 
-  // Written as itself further on, it's placed there, past the file number.
-  const written = `${cover}\n\nWe repurchased $1,000 million of Class C stock.`;
-  const placed = await check(written);
-  assert.equal(placed.state, "toCheck");
-  assert.equal(written.slice(placed.found!.charStart, placed.found!.charEnd), "We repurchased $1,000 million of Class C stock.");
+  // Elsewhere in the document, written as itself is no more specific (`$1,000 per share`): it can't be placed there either.
+  const elsewhere = await check(`${cover}\n\nA liquidation preference of $1,000 per share.`);
+  assert.equal(elsewhere.state, "toCheck");
+  assert.equal(elsewhere.found, undefined);
+  assert.match(elsewhere.detail, /Can’t place 1,000/);
+});
 
-  // A page marker isn't the document's words: a figure only there isn't in it.
-  const paged: DocumentReader = {
-    read: async (_provider, _doc, locator) => ({ ok: true, text: locator === undefined ? "<!-- PAGE:100 -->\nNothing here." : "Nothing here." }),
-  };
-  const nowhere = await checkNote("It is 100.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=3", { reader: paged, calcFile: () => undefined, now });
-  assert.equal(nowhere.get("s1")!.state, "broken");
+test("a one-digit figure is placed at the cited place in another scale when a word names it, and a structured fact stays unchecked", async () => {
+  const filing = (atPlace: string): DocumentReader => ({
+    read: async (_provider, _doc, locator) => ({ ok: true, text: locator === undefined ? `Cover 001-37580.\n\nCrux AI backstops of up to $10.0 billion.\n\n${atPlace}` : atPlace }),
+  });
+  const check = async (atPlace: string, source = "char_start=100; char_end=200") =>
+    (await checkNote(`Facilities 10,000.[^s1]\n\n[^s1]: provider=capinaut-sec; doc=10-q; ${source}`, { reader: filing(atPlace), calcFile: () => undefined, now })).get("s1")!;
+  assert.equal((await check("We had $10.0 billion of revolving credit facilities.")).state, "verified");
+  // Without its scale word, 10.0 is just another number.
+  assert.equal((await check("We had 10.0 of them.")).state, "toCheck");
+  // A structured fact needn't be in the text as written, however loosely its figure is there.
+  const fact = await check("Nothing.", "row=us-gaap:LineOfCredit; column=2026-09-30");
+  assert.equal(fact.state, "couldntCheck");
+  assert.match(fact.detail, /structured fact/);
+});
+
+test("a page marker isn't the document's words: a figure only in one isn't in the document, at its place or anywhere", async () => {
+  const paged = (atPlace: string): DocumentReader => ({
+    read: async (_provider, _doc, locator) => ({ ok: true, text: locator === undefined ? "<!-- PAGE:100 -->\nNothing here.\n<!-- PAGE:1234 -->\nNor here." : atPlace }),
+  });
+  const check = async (body: string, atPlace: string) =>
+    (await checkNote(`${body}[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=3`, { reader: paged(atPlace), calcFile: () => undefined, now })).get("s1")!;
+  // A one-digit figure isn't "there only as other numbers" because a page is numbered with it.
+  assert.equal((await check("It is 100.", "Nothing here.")).state, "broken");
+  // Nor does a page's marker in the text at the cited place vouch for a figure.
+  assert.equal((await check("It is 1,234.", "<!-- PAGE:1234 -->\nNor here.")).state, "broken");
 });
 
 test("a figure that differs from the result of the calc it cites, beyond rounding, doesn't match its calc", async () => {
@@ -508,27 +528,65 @@ test("every mark of a stack shares the leader's stretch for its values and passa
   assert.deepEqual(markersIn("| Net | 57,548[^c1][^c2] |", "c2").map((m) => m.values), [["57,548"]]);
 });
 
-test("a source stacked after an Analyst note or statement is judged by the stack's figures, as if it led; after a calc it isn't", async () => {
+test("a source stacked after an Analyst note checks the stack's figure against its own document", async () => {
+  const owned = (page: string) => `Owned 78.21%[^n1][^s1].\n\n[^n1]: note=notes/call.md; origin=as_filed\n[^s1]: provider=ceewire; doc=d1; page=${page}; as_of=x`;
+  const document: DocumentReader = {
+    read: async (_provider, _doc, locator) => ({ ok: true, text: locator?.["page"] === 3 ? "The group owns 78.21% of MICB." : "Nothing to see." }),
+  };
+  assert.deepEqual(figuresIn(owned("3"), "s1"), ["78.21"]);
+  const there = (await checkNote(owned("3"), { reader: document, calcFile: () => undefined, now })).get("s1")!;
+  assert.equal(there.state, "verified");
+  assert.match(there.detail, /78\.21 found on p\. 3/);
+  // Not in s1's document at all: the source is flagged, where before it was verified with "no figure to match".
+  assert.equal((await checkNote(owned("4"), { reader: document, calcFile: () => undefined, now })).get("s1")!.state, "broken");
+});
+
+test("a source stacked after an Analyst note or statement is judged by the stack's figures, as if it led; after a source it isn't", async () => {
   const body = [
-    "Owned 33,142[^n1][^s1]. Loans EUR 1,856,434k[^c5][^s2]. Said 7,648[^a1] [^s3][^s4].",
+    "Owned 33,142[^n1][^s1]. Said 7,648[^a1] [^s3][^s4].",
     "",
     "[^n1]: note=notes/call.md; origin=as_filed",
     "[^a1]: analyst=analyst; as_of=x",
-    "[^c5]: calc=calcs/x.md#c1",
     "[^s1]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed",
-    "[^s2]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed",
     "[^s3]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed",
     "[^s4]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown; origin=as_filed",
   ].join("\n");
-  assert.deepEqual(["s1", "s2", "s3", "s4"].map((id) => figuresIn(body, id)), [["33,142"], [], ["7,648"], []]);
+  assert.deepEqual(["s1", "s3", "s4"].map((id) => figuresIn(body, id)), [["33,142"], ["7,648"], []]);
   const results = await checkNote(body, { reader: reader(), calcFile: () => calcs, now });
   // 33,142 is looked for in s1's document, and found on another page.
   assert.deepEqual({ state: results.get("s1")?.state, page: results.get("s1")?.found?.page }, { state: "toCheck", page: 152 });
-  // After a calc, the figures are mostly computed, and the source vouches for an input: it's judged by its spot.
-  assert.equal(results.get("s2")?.state, "verified");
   assert.equal(results.get("s3")?.state, "verified");
   // A source after the first source of the stack still has no figures of its own.
   assert.equal(results.get("s4")?.state, "verified");
+});
+
+test("a source stacked after a calc is judged by the figures of the calc's clause it didn't compute: not tagged (computed), and not its result alone", async () => {
+  const body = [
+    "Debt 33,786.5 (computed), of which loans 33,784[^c1][^s1].",
+    "Debt was 33,786.5[^c1][^s2].",
+    "Shares 42,604 units (computed)[^c5][^s3].",
+    "Leases 99,999 (reported), so debt with leases 55,398 (computed)[^c2][^s4].",
+    "Debt 33,786.5 reconciles with the table's 7,648[^c1][^s5].",
+    "An earlier run had 77,777. Debt is 33,786.5 (computed)[^c1][^s6].",
+    "",
+    "[^c1]: calc=calcs/x.md#c1",
+    "[^c2]: calc=calcs/x.md#c2",
+    "[^c5]: calc=calcs/x.md#c3",
+    ...["s1", "s2", "s3", "s5", "s6"].map((id) => `[^${id}]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed`),
+    "[^s4]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown; origin=as_filed",
+  ].join("\n");
+  const calcFile = (path: string) => (path === "calcs/x.md" ? calcs : undefined);
+  const ids = ["s1", "s2", "s3", "s4", "s5", "s6"];
+  // The note alone tells what's tagged (computed); the calc file, which figure is the calc's result.
+  assert.deepEqual(ids.map((id) => figuresIn(body, id)), [["33,784"], ["33,786.5"], [], ["99,999"], ["33,786.5", "7,648"], []]);
+  assert.deepEqual(ids.map((id) => figuresIn(body, id, calcFile)), [["33,784"], [], [], ["99,999"], ["33,786.5", "7,648"], []]);
+  const results = await checkNote(body, { reader: reader(), calcFile, now });
+  // A reported figure is checked against the source, and the calc's result with it: a source may report both.
+  assert.match(results.get("s1")!.detail, /33,784 found on p\. 107/);
+  assert.match(results.get("s4")!.detail, /99,999 not found/);
+  assert.match(results.get("s5")!.detail, /7,648 found on p\. 107/);
+  // With only the calc's result left, or nothing, the source vouches for an input: it's judged by its spot.
+  for (const id of ["s2", "s3", "s6"]) assert.match(results.get(id)!.detail, /no figure to match/);
 });
 
 test("a quote is matched without combining marks, and placed right after a character outside the BMP", () => {

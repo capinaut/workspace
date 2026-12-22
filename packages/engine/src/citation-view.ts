@@ -86,7 +86,8 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
     read: async (dossierId, path, citationId, opened = {}) => {
       const text = store.fileText(dossierId, path);
       if (text === undefined) return undefined;
-      const checker = makeChecker({ reader, calcFile: (p) => store.fileText(dossierId, p), now });
+      const calcFile = (p: string) => store.fileText(dossierId, p);
+      const checker = makeChecker({ reader, calcFile, now });
 
       // A calc row has no footnote of its own: `#c3` in a calc file.
       if (citationId.startsWith("#")) {
@@ -108,7 +109,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       const fields = footnotes(text).get(citationId);
       if (described === undefined || fields === undefined) return undefined;
       // The opened marker, judged on its own; without one, the footnote as a whole.
-      const marker = opened.marker === undefined ? undefined : markersIn(text, citationId).find((m) => m.key === opened.marker);
+      const marker = opened.marker === undefined ? undefined : markersIn(text, citationId, calcFile).find((m) => m.key === opened.marker);
       // A key that names no marker now (its passage changed since it was opened) is checking, with no figures:
       // the footnote's other markers aren't its own.
       const gone = opened.marker !== undefined && marker === undefined;
@@ -162,7 +163,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
           ...(url ? { url } : {}),
         };
       }
-      const figures = opened.figure !== undefined ? [opened.figure] : gone ? [] : (marker?.figures ?? figuresIn(text, citationId));
+      const figures = opened.figure !== undefined ? [opened.figure] : gone ? [] : (marker?.figures ?? figuresIn(text, citationId, calcFile));
       const citation = withHealth(stored ?? healthOf(await checker.checkSource(fields, figures)));
       if (isDataset(fields)) {
         return {
