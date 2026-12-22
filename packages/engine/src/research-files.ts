@@ -106,7 +106,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const home = noteHome(dossierId);
     for (const kind of home.kinds) {
       const dir = join(directoryOf(dossierId), kind);
-      // One that can't be looked at stops the sync, which is tried again.
+      // One that can't be looked at stops the sync, which is tried once more.
       if (statOf(dir) === undefined) continue;
       for (const file of readdirSync(dir)) {
         if (home.isNoteFile(file) && isNote(join(dir, file))) found.push(`${kind}/${file}`);
