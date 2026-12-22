@@ -38,7 +38,7 @@ export function CitePicker(props: {
     let current = true;
     setLoaded({ kind: "loading" });
     connection
-      .citeCandidates({ dossierId, path, ...(before !== undefined ? { before } : {}), ...(citationId !== undefined ? { fixing: { citationId, marker } } : {}) })
+      .citeCandidates({ dossierId, ...(path !== undefined ? { path } : {}), ...(before !== undefined ? { before } : {}), ...(citationId !== undefined ? { fixing: { citationId, marker } } : {}) })
       .then(
         (result) => {
           if (!current) return;

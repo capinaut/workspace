@@ -8,7 +8,8 @@ import { ANALYST_NOTES, placeOf } from "@capinaut/contracts";
  *   /dossiers/<id>             a Dossier, on Evidence
  *   /dossiers/<id>/sessions    a Dossier, on Sessions
  *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer,
- *                              `?history` its History, `?history&v=<id>` a past version (also calcs/<f>)
+ *                              `?history` its History, `?history&v=<id>` a past version (also calcs/<f>,
+ *                              and field-notes/<f>, the same address whether the Field Note is private or not)
  *   /library                   the Library, on Notes (its first page)
  *   /notes/<f>                 an Analyst note, with the same queries as a Dossier's note
  *   /sessions/<id>             a Harness session, on Results
@@ -27,7 +28,7 @@ export const parseRoute = (pathname: string): Route => {
   if (session) {
     return { name: "session", sessionId: decodeURIComponent(session[1]!), tab: session[2] === "transcript" ? "transcript" : "results" };
   }
-  const note = /^\/dossiers\/([^/]+)\/(notes|calcs)\/([^/]+)$/.exec(pathname);
+  const note = /^\/dossiers\/([^/]+)\/(notes|field-notes|calcs)\/([^/]+)$/.exec(pathname);
   if (note) {
     return { name: "note", dossierId: decodeURIComponent(note[1]!), path: `${note[2]}/${decodeURIComponent(note[3]!)}` };
   }

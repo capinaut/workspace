@@ -34,7 +34,7 @@ export const keptHeading = (kept: AnalystTextKept): string =>
 /** ⌘K shows this many notes at first. */
 const NOTES_SHOWN = 6;
 /** The notes ⌘K lists, and how many more there are to show: none is left out without saying so. */
-export const paletteNotes = (found: ReadonlyArray<FoundAnalystNote>, all: boolean): { readonly shown: ReadonlyArray<FoundAnalystNote>; readonly more: number } => {
+export const paletteNotes = <Found>(found: ReadonlyArray<Found>, all: boolean): { readonly shown: ReadonlyArray<Found>; readonly more: number } => {
   const shown = all ? found : found.slice(0, NOTES_SHOWN);
   return { shown, more: found.length - shown.length };
 };

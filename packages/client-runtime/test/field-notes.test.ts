@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { FieldNoteSummary, HistoryVersion } from "@capinaut/contracts";
 import {
-  captureBlocked, captureWhen, citesCalcs, companyMatchesFor, fieldNoteKind, fieldNoteProblem, fieldNoteWhen, findFieldNotes, localMinute, makeFieldNoteCapture,
+  captureBlocked, captureWhen, citesCalcs, companyMatchesFor, draftCitations, fieldNoteKind, fieldNoteProblem, fieldNoteWhen, findFieldNotes, findYourNotes, localMinute, makeFieldNoteCapture,
   privateCitedLine, type CaptureInput, versionLine,
 } from "../src/index.ts";
 
@@ -116,4 +116,32 @@ test("the capture's company search offers Dossiers first, and a company with non
     { name: "MICB SA", company: { dossierId: "MICB" }, detail: "MICB" },
     { name: "Duh AD", company: { issuerId: "ceewire:iss_9", listingId: "ceewire:lst_9" }, detail: "DUH · XBUL · no Dossier yet" },
   ]);
+});
+
+test("the company search offers the Dossiers here even when no Data Provider answers, each once", () => {
+  const here = [{ dossierId: "MICB", name: "MICB SA" }, { dossierId: "DUH", name: "Duh AD" }];
+  const micb = { provider: "ceewire", issuerId: "ceewire:iss_1", name: "Moldindconbank", listings: [], dossierId: "MICB" };
+  assert.deepEqual(companyMatchesFor([], { dossiers: here, query: " duh" }), [{ name: "Duh AD", company: { dossierId: "DUH" }, detail: "DUH" }]);
+  assert.deepEqual(companyMatchesFor([micb], { dossiers: here, query: "micb" }), [{ name: "MICB SA", company: { dossierId: "MICB" }, detail: "MICB" }]);
+  assert.deepEqual(companyMatchesFor([], { dossiers: here, query: "" }).map((m) => m.name), ["MICB SA", "Duh AD"]);
+});
+
+test("a draft's footnotes are numbered by their first mark, as in a saved note", () => {
+  const text = "Up.[^s2] Down.[^c1] Up again.[^s2]\n\n[^c1]: calc=calcs/x.md#c1\n[^s2]: provider=ceewire; doc=d1\n[^n]: analyst=me\n";
+  assert.deepEqual(draftCitations(text), [
+    { id: "c1", number: 2, kind: "calc", fields: {}, text: "calc=calcs/x.md#c1" },
+    { id: "s2", number: 1, kind: "provider", fields: {}, text: "provider=ceewire; doc=d1" },
+    { id: "n", number: 0, kind: "analyst", fields: {}, text: "analyst=me" },
+  ]);
+});
+
+test("⌘K lists the analyst's notes and Field Notes together, the last written first, deleted ones last", () => {
+  const own = (path: string, title: string, writtenAt: string) => ({ path, title, companies: [], writtenAt, updatedAt: writtenAt, citationCount: 0, health: none });
+  const analyst = { companies: [], notes: [own("notes/b.md", "Funding costs", "2026-12-21T12:00:00Z"), own("notes/a.md", "Sticky funding", "2026-12-01T12:00:00Z")], deleted: [own("notes/c.md", "Old funding", "2026-12-22T09:00:00Z")] };
+  const fields = { notes: [note("field-notes/2026-12-10-call.md", "Funding call", { writtenAt: "2026-12-10T12:00:00Z" })], deleted: [] };
+  assert.deepEqual(
+    findYourNotes(analyst, fields, "funding").map((f) => [f.kind, f.note.title, f.deleted]),
+    [["analyst", "Funding costs", false], ["field", "Funding call", false], ["analyst", "Sticky funding", false], ["analyst", "Old funding", true]],
+  );
+  assert.deepEqual(findYourNotes(undefined, fields, "").map((f) => f.note.title), ["Funding call"]);
 });

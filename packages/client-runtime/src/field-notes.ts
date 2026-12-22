@@ -1,8 +1,8 @@
 import {
-  type CaptureFieldNotePayload, type CaptureFieldNoteResult, type CompanyMatch, type FieldNoteInfo, type FieldNotesView, type FieldNoteSummary, type FieldNoteType,
-  footnoteDefinitions, type RequestId,
+  type AnalystNotesView, type CaptureFieldNotePayload, type CaptureFieldNoteResult, type Citation, codeAt, type CompanyMatch, type FieldNoteInfo, type FieldNotesView, type FieldNoteSummary, type FieldNoteType,
+  footnoteDefinitions, type NoteCompany, type RequestId,
 } from "@capinaut/contracts";
-import { analystNoteProblem } from "./analyst-notes.ts";
+import { analystNoteProblem, findAnalystNotes, type FoundAnalystNote } from "./analyst-notes.ts";
 import { newRequestId } from "./command.ts";
 
 // Field Notes on a Client (docs/ui/slice-2.md#9-field-note-capture): what the
@@ -44,6 +44,15 @@ export const findFieldNotes = (view: FieldNotesView | undefined, query: string):
   ];
 };
 
+export type FoundYourNote = ({ readonly kind: "analyst" } & FoundAnalystNote) | ({ readonly kind: "field" } & FoundFieldNote);
+
+/** Analyst notes and Field Notes together, as ⌘K lists them: the last written first, then deleted ones. */
+export const findYourNotes = (analyst: AnalystNotesView | undefined, fields: FieldNotesView | undefined, query: string): ReadonlyArray<FoundYourNote> =>
+  [
+    ...findAnalystNotes(analyst, query).map((f) => ({ kind: "analyst" as const, ...f })),
+    ...findFieldNotes(fields, query).map((f) => ({ kind: "field" as const, ...f })),
+  ].sort((a, b) => Number(a.deleted) - Number(b.deleted) || Date.parse(b.note.writtenAt) - Date.parse(a.note.writtenAt));
+
 /** Why the Host didn't change or delete a Field Note. */
 export const fieldNoteProblem = analystNoteProblem;
 
@@ -84,17 +93,38 @@ export const captureBlocked = ({ company, when, text }: { readonly company: Capt
 /** Whether a note cites calcs, which its footnotes name from its own Dossier: under another company they'd be another's. */
 export const citesCalcs = (text: string): boolean => footnoteDefinitions(text).some((d) => /^calc=/.test(text.slice(d.bodyFrom, d.to)));
 
+/** A draft's footnotes, for its marks' numbers and titles. The Host checks them once the note is saved. */
+export const draftCitations = (text: string): ReadonlyArray<Citation> => {
+  const inCode = codeAt(text);
+  const order = [...new Set([...text.matchAll(/\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\](?!:)/g)].filter((m) => !inCode(m.index)).map((m) => m[1]!))];
+  return footnoteDefinitions(text).map((d) => {
+    const block = text.slice(d.bodyFrom, d.to).trim();
+    const kind = /^(provider|calc|note|analyst)=/.exec(block)?.[1] as Citation["kind"] | undefined;
+    return { id: d.label, number: order.indexOf(d.label) + 1, kind: kind ?? "other", fields: {}, text: block };
+  });
+};
+
 export interface CaptureMatch {
   readonly name: string;
   readonly company: CaptureCompany;
   readonly detail: string;
 }
 
-/** What a company search offers the overlay: those with a Dossier first. */
-export const companyMatchesFor = (matches: ReadonlyArray<CompanyMatch>): ReadonlyArray<CaptureMatch> => {
+/**
+ * What a company search offers the overlay: those with a Dossier first. `here`: the Dossiers on this
+ * Host, which are offered by name or id with no Data Provider needed.
+ */
+export const companyMatchesFor = (
+  matches: ReadonlyArray<CompanyMatch>,
+  here: { readonly dossiers: ReadonlyArray<NoteCompany>; readonly query: string } = { dossiers: [], query: "" },
+): ReadonlyArray<CaptureMatch> => {
+  const typed = here.query.trim().toLowerCase();
+  const local = here.dossiers.filter((d) => `${d.dossierId} ${d.name}`.toLowerCase().includes(typed));
+  const isLocal = new Set(local.map((d) => d.dossierId));
   const listed = (m: CompanyMatch) => (m.listings[0] ? `${m.listings[0].ticker} · ${m.listings[0].mic}` : (m.country ?? m.provider));
   return [
-    ...matches.flatMap((m) => (m.dossierId === undefined ? [] : [{ name: m.name, company: { dossierId: m.dossierId }, detail: m.dossierId }])),
+    ...local.map((d) => ({ name: d.name, company: { dossierId: d.dossierId }, detail: d.dossierId })),
+    ...matches.flatMap((m) => (m.dossierId === undefined || isLocal.has(m.dossierId) ? [] : [{ name: m.name, company: { dossierId: m.dossierId }, detail: m.dossierId }])),
     ...matches.flatMap((m) =>
       m.dossierId !== undefined
         ? []
