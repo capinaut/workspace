@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
@@ -89,6 +89,22 @@ test("watching picks up a file written on disk", async () => {
   writeFileSync(join(researchFolder, "dossiers", "MICB", "notes", "y.md"), "watched\n");
   for (let i = 0; i < 100 && store.fileText("MICB", "notes/y.md") === undefined; i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(store.fileText("MICB", "notes/y.md"), "watched\n");
+  stop();
+  await store.close();
+});
+
+test("a link to itself, there at the start or made while watching, stops nothing", async (t) => {
+  const { store, files, researchFolder } = await setUp();
+  const dir = join(researchFolder, "dossiers", "MICB", "notes");
+  symlinkSync("before.md", join(dir, "before.md"));
+  const stop = files.watch({ debounceMs: 20 });
+  t.after(stop);
+  symlinkSync("loop.md", join(dir, "loop.md"));
+  await new Promise((r) => setTimeout(r, 200));
+  writeFileSync(join(dir, "after.md"), "still watched\n");
+  await until(() => store.fileText("MICB", "notes/after.md") !== undefined);
+  assert.equal(store.fileText("MICB", "notes/after.md"), "still watched\n");
+  assert.deepEqual(store.files("MICB"), ["notes/after.md"]);
   stop();
   await store.close();
 });
