@@ -343,3 +343,43 @@ test("a marker key that no longer names a marker shows checking with no figures,
   health.close();
   await store.close();
 });
+
+test("a filing without pages opens at its cited range, else at the figure, whatever the provider can't follow", async () => {
+  const filing = `${"Item 7. Liquidity.\n\n".repeat(3_000)}We are targeting a total of $2.60 in declared dividends.\n\n${"Item 8. Notes.\n\n".repeat(3_000)}`;
+  const edgar: DocumentReader = {
+    read: async (_provider, doc, locator) => {
+      if (doc === "closed") return { ok: false, reason: "refused", message: "Not in your plan." };
+      if (["page", "table", "row"].some((key) => locator?.[key] !== undefined)) return { ok: false, reason: "refused", message: "can't follow it" };
+      return { ok: true, text: locator === undefined ? filing : filing.slice(Number(locator["char_start"]), Number(locator["char_end"])) };
+    },
+  };
+  const at = filing.indexOf("We are");
+  const sources = {
+    s1: `doc=10-k; section="Item 7"; table="MD&A - Cash Dividends"; char_start=${at - 40}; char_end=${at + 60}`,
+    s2: 'doc=10-k; table="XBRL financial data"; row=us-gaap:Dividends',
+    s3: "doc=10-k; page=41",
+    s4: "doc=closed",
+  };
+  const { store, viewer } = await setUp(edgar);
+  const text = `${Object.keys(sources).map((id) => `Target 2.60.[^${id}]`).join(" ")}\n\n${Object.entries(sources).map(([id, s]) => `[^${id}]: provider=capinaut-sec; ${s}`).join("\n")}\n`;
+  store.writeFile("MICB", "notes/dividends.md", text, agent);
+  const open = (id: string) => viewer.read("MICB", "notes/dividends.md", id);
+
+  const s1 = as(await open("s1"), "Document");
+  assert.equal(s1.where, "table “MD&A - Cash Dividends”");
+  assert.equal(s1.pages[0]?.start, at - 40);
+  assert.deepEqual(s1.pages[0]?.highlights, ["2.60"]);
+
+  for (const id of ["s2", "s3"]) {
+    const page = as(await open(id), "Document").pages[0]!;
+    assert.deepEqual(page.highlights, ["2.60"], id);
+    // Not the whole filing: the part around the figure, and where that starts.
+    assert.ok(page.text.length <= 20_000, id);
+    assert.equal(filing.slice(page.start!, page.start! + page.text.length), page.text, id);
+  }
+
+  const s4 = as(await open("s4"), "Unavailable");
+  assert.equal(s4.reason, "refused");
+  assert.equal(s4.message, "capinaut-sec won’t open this document: Not in your plan.");
+  await store.close();
+});

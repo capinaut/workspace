@@ -92,10 +92,10 @@ export const CitationView = Schema.Union([
     found: Schema.optional(DocumentPage),
   }),
   Schema.TaggedStruct("Calc", { citation: Citation, calc: CalcView }),
-  /** Nothing to read: a dataset, a web page, or a provider that can't be reached. */
+  /** Nothing to read: a dataset, a web page, or a provider that can't be reached, or won't open it (`refused`). */
   Schema.TaggedStruct("Unavailable", {
     citation: Citation,
-    reason: Schema.Literals(["dataset", "web", "unreachable", "notFound"]),
+    reason: Schema.Literals(["dataset", "web", "unreachable", "refused", "notFound"]),
     message: Schema.String,
     url: Schema.optional(Schema.String),
   }),

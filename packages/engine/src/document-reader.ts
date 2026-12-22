@@ -5,8 +5,11 @@ import { type DataProviders, type DocumentText, ProvidersError } from "./data-pr
 // held in memory for a while so many citations on one page cost one call;
 // it's never written to disk (slice 1 keeps no copy of document text).
 
-/** Characters asked for per call when reading a whole document: fewer calls under a provider's rate limit. */
-const WHOLE_READ_CHARS = 200_000;
+/** Characters asked for per call: fewer calls under a provider's rate limit. */
+const READ_CHARS = 200_000;
+
+/** The errors of a provider that answered, and won't read this: asking again gets the same answer. */
+const REFUSALS: ReadonlySet<string> = new Set(["invalid_argument", "unsupported_capability", "not_entitled"]);
 
 export interface ReaderOptions {
   /** How long a read is reused. Default an hour. */
@@ -58,32 +61,33 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
   };
 
   // A provider that isn't set up here isn't the document's fault: that's "couldn't check".
-  const failure = (error: unknown): ReadResult =>
-    error instanceof ProvidersError && error.code === "not_found" && !/not configured/.test(error.message)
-      ? { ok: false, reason: "not-found", message: error.message }
-      : { ok: false, reason: "unreachable", message: error instanceof Error ? error.message : String(error) };
+  const failure = (error: unknown): ReadResult => {
+    const message = error instanceof Error ? error.message : String(error);
+    const code = error instanceof ProvidersError ? error.code : undefined;
+    if (code === "not_found" && !/not configured/.test(message)) return { ok: false, reason: "not-found", message };
+    return { ok: false, reason: code !== undefined && REFUSALS.has(code) ? "refused" : "unreachable", message };
+  };
 
   const fetch = async (documentId: string, locator: Record<string, string | number> | undefined, urgent: boolean): Promise<ReadResult> => {
     try {
-      if (locator !== undefined) {
-        const { nextCursor: _next, ...page } = await limited(() => providers.readDocument(documentId, { locator }), urgent);
-        return { ok: true, ...page };
-      }
       let text = "";
+      let translation: DocumentText["translation"];
       let first: Omit<DocumentText, "nextCursor" | "text" | "translation"> = {};
       let cursor: string | undefined;
       for (let call = 0; call < maxCalls; call++) {
         const page = await limited(
-          () => providers.readDocument(documentId, { maxChars: WHOLE_READ_CHARS, ...(cursor ? { cursor } : {}) }),
+          () => providers.readDocument(documentId, { ...(locator ? { locator } : {}), maxChars: READ_CHARS, ...(cursor ? { cursor } : {}) }),
           urgent,
         );
         if (call === 0) first = { ...(page.document ? { document: page.document } : {}), ...(page.origin ? { origin: page.origin } : {}), ...(page.asOf ? { asOf: page.asOf } : {}) };
         // Parts join as they are: offsets in the text are the document's (a found spot's char_start).
         text += page.text;
+        // The cited range's translation is shown beside it; a whole document is read for its original text.
+        if (locator !== undefined && page.translation !== undefined) translation = { ...page.translation, text: (translation?.text ?? "") + page.translation.text };
         cursor = page.nextCursor;
         if (cursor === undefined) break;
       }
-      return { ok: true, ...first, text };
+      return { ok: true, ...first, text, ...(translation !== undefined ? { translation } : {}) };
     } catch (error) {
       return failure(error);
     }
@@ -97,9 +101,9 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
       if (hit !== undefined && now() - hit.at < ttlMs) return hit.result;
       const result = fetch(documentId, locator, options?.urgent ?? false);
       cache.set(key, { at: now(), result });
-      // Failures aren't reused: the next check asks again.
+      // Failures aren't reused: the next check asks again. A refusal is an answer.
       void result.then((r) => {
-        if (!r.ok) cache.delete(key);
+        if (!r.ok && r.reason !== "refused") cache.delete(key);
       });
       while (cache.size > maxEntries) cache.delete(cache.keys().next().value!);
       return result;

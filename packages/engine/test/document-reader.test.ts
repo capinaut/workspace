@@ -105,3 +105,42 @@ test("a rate limit that lasts longer than a short wait (a month's budget used up
   assert.equal(read.ok ? "ok" : read.reason, "unreachable");
   assert.deepEqual(slept, []);
 });
+
+test("a read at a locator goes on to the end of the cited range, its translation with it", async () => {
+  const text = "Liquidity and capital resources.\n".repeat(4) + "We are targeting a total of $2.60.";
+  const asked: Array<Record<string, unknown>> = [];
+  const reader = providerReader({
+    readDocument: async (_documentId: string, options: { locator?: object; cursor?: string }) => {
+      asked.push({ locator: options.locator });
+      const from = Number(options.cursor ?? 0);
+      const to = Math.min(text.length, from + 50);
+      const part = text.slice(from, to);
+      return { text: part, translation: { text: part.toUpperCase(), origin: { kind: "translated" } }, ...(to < text.length ? { nextCursor: String(to) } : {}) };
+    },
+  } as never);
+  const locator = { char_start: 190_000, char_end: 190_166 };
+  const read = await reader.read("capinaut-sec", "10-k", locator);
+  assert.ok(read.ok);
+  assert.equal(read.text, text);
+  assert.deepEqual(read.translation, { text: text.toUpperCase(), origin: { kind: "translated" } });
+  // A cursor belongs to its query: every part is asked for at the same locator.
+  assert.ok(asked.length > 1 && asked.every((a) => JSON.stringify(a["locator"]) === JSON.stringify(locator)));
+});
+
+test("a provider that answers but won't read there has refused; that's kept, not asked again", async () => {
+  const { ProvidersError } = await import("../src/data-providers.ts");
+  for (const code of ["invalid_argument", "unsupported_capability", "not_entitled"]) {
+    let calls = 0;
+    const reader = providerReader({
+      readDocument: async () => {
+        calls++;
+        throw new ProvidersError([{ provider: "capinaut-sec", message: "EDGAR documents have no page numbers." }], code);
+      },
+    } as never);
+    for (let i = 0; i < 2; i++) {
+      const read = await reader.read("capinaut-sec", "10-k", { page: 4 });
+      assert.equal(read.ok ? "ok" : read.reason, "refused", code);
+    }
+    assert.equal(calls, 1, code);
+  }
+});
