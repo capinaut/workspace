@@ -1,4 +1,4 @@
-import type { AuthorshipRange } from "@capinaut/contracts";
+import { type AuthorshipRange, lineBreakOf } from "@capinaut/contracts";
 
 // Analyst markers (harness-pack FORMAT.md §4): rendered from version history on
 // disk write and stripped on read, preserving Markdown block & inline structure.
@@ -49,7 +49,7 @@ export const renderMarkers = (text: string, authorship: ReadonlyArray<Authorship
     start = end;
   }
 
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = lineBreakOf(text);
   const inserts: Array<{ at: number; text: string; closing: boolean }> = [];
   const add = (at: number, s: string, closing = false) => inserts.push({ at, text: s, closing });
   const wholeLines = new Set<number>();

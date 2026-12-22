@@ -55,6 +55,9 @@ export interface FootnoteDefinition {
 const DEFINITION = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:[ \t]?/;
 const CONTINUATION = /^ {4}\S/;
 
+/** The line break a text uses, so a line put in matches the rest: CRLF if any line has one, else LF. */
+export const lineBreakOf = (text: string): "\r\n" | "\n" => (text.includes("\r\n") ? "\r\n" : "\n");
+
 /** A line of a text: where it starts and ends, without its line break (LF or CRLF). */
 export interface TextLine {
   readonly start: number;

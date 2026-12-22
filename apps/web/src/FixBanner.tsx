@@ -20,14 +20,16 @@ import {
   type FixState,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
-import type { CitationFixPreview, CitationHealth, FixReach, PreviewFixPayload } from "@capinaut/contracts";
+import type { CitationFixPreview, CitationHealth, CiteCandidatesPayload, CitePick, FixReach, PreviewFixPayload } from "@capinaut/contracts";
+import { CitePicker } from "./CitePicker.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { typing } from "./keys.ts";
 
 // Fixing a flagged citation in the viewer's banner (docs/ui/slice-2.md#5-fix-a-flagged-citation,
-// variant A): the banner says what's wrong and offers Use this spot; ⏎ shows the change, ⏎ again
-// applies it, Esc cancels; after it's applied, ⏎ goes to the next flagged citation.
+// variant A): the banner says what's wrong and offers Use this spot, and P picks another source
+// (§6); ⏎ shows the change, ⏎ again applies it, Esc cancels; after it's applied, ⏎ goes to the
+// next flagged citation.
 
 export interface CitationFixContext {
   readonly dossierId: string;
@@ -49,6 +51,8 @@ export interface CitationFix {
   readonly reach: { readonly file: string; readonly reach: FixReach } | undefined;
   /** Another flagged citation for ⏎ to go to once the fix is applied. */
   readonly nextFlagged: boolean;
+  /** What the cite picker asks the Host for: candidates ranked by the figures this citation fails on. */
+  readonly ask: CiteCandidatesPayload;
   readonly send: (event: FixEvent) => void;
 }
 
@@ -58,13 +62,16 @@ const otherControl = (target: EventTarget | null) =>
 
 const keyOf = (target: ViewerTarget) => [target.path, target.citationId, target.marker ?? ""].join("\u0000");
 
-/** Use this spot on the opened marker of a note's own footnote: what the preview and the fix both name. */
-const spotFix = (dossierId: string, notePath: string, target: Pick<ViewerTarget, "citationId" | "marker">): PreviewFixPayload => ({
+/**
+ * The fix of the opened marker of a note's own footnote, what the preview and the fix both name:
+ * Use this spot, or the source picked for it.
+ */
+const fixOf = (dossierId: string, notePath: string, target: Pick<ViewerTarget, "citationId" | "marker">, pick?: CitePick): PreviewFixPayload => ({
   dossierId,
   path: notePath,
   citationId: target.citationId,
   marker: target.marker,
-  how: { _tag: "UseSpot" },
+  how: pick === undefined ? { _tag: "UseSpot" } : { _tag: "Pick", pick },
 });
 
 /** The banner's fix for the opened citation: its step, kept per opened citation, and ⏎ / Esc while it's shown. */
@@ -99,7 +106,9 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
       latest.current = { ...latest.current, held: kept };
       setHeld(kept);
       const { dossierId, notePath, target } = context;
-      const subject = spotFix(dossierId, notePath, target);
+      // The fix the step is about: the pick it shows or applies, else Use this spot.
+      const step = next.state;
+      const subject = fixOf(dossierId, notePath, target, step.step === "previewing" || step.step === "applying" ? step.pick : undefined);
       const failed = (error: FixError) => send({ _tag: "Failed", problem: fixProblem(error) }, forKey);
       if (next.run === "preview") {
         connection.previewFix(subject).then(
@@ -133,14 +142,16 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
     [connection],
   );
 
-  // ⏎ and Esc, in the capture phase: Esc cancelling the change mustn't also close the viewer.
+  // ⏎, Esc and P, in the capture phase: Esc cancelling the change mustn't also close the viewer.
   const shown = offer !== "none" || state.step !== "idle";
   useEffect(() => {
     if (!shown) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || typing(event.target)) return;
-      if (event.key !== "Enter" && event.key !== "Escape") return;
-      if (send(event.key === "Enter" ? { _tag: "Enter", onOtherControl: otherControl(event.target) } : { _tag: "Escape" })) {
+      const key = event.key === "p" || event.key === "P" ? "P" : event.key;
+      if (key !== "Enter" && key !== "Escape" && key !== "P") return;
+      const fixEvent: FixEvent = key === "Enter" ? { _tag: "Enter", onOtherControl: otherControl(event.target) } : key === "P" ? { _tag: "Pick" } : { _tag: "Escape" };
+      if (send(fixEvent)) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -165,7 +176,7 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
     if (!calcFix) return;
     let current = true;
     connection
-      .previewFix(spotFix(dossierId, notePath, { citationId, marker }))
+      .previewFix(fixOf(dossierId, notePath, { citationId, marker }))
       .then(
         (result) => {
           if (current && result.ok && result.value.reach !== undefined) setReach({ key: stamp, file: result.value.file, reach: result.value.reach });
@@ -184,8 +195,11 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
       : reach !== undefined && reach.key === stamp
         ? { file: reach.file, reach: reach.reach }
         : undefined;
-  return { state, offer, reach: shownReach, nextFlagged: context.onNextFlagged !== undefined, send: (event) => void send(event) };
+  const ask = { dossierId, path: notePath, fixing: { citationId, ...(marker !== undefined ? { marker } : {}) } };
+  return { state, offer, reach: shownReach, nextFlagged: context.onNextFlagged !== undefined, ask, send: (event) => void send(event) };
 };
+
+const showingPick = (state: FixState) => (state.step === "previewing" || state.step === "confirm") && state.pick !== undefined;
 
 /** The viewer's flagged banner, grown into the fix. */
 export function Banner({ health, fix }: { health: CitationHealth | undefined; fix: CitationFix }) {
@@ -209,14 +223,18 @@ export function Banner({ health, fix }: { health: CitationHealth | undefined; fi
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {offer === "useSpot" && (
             <button type="button" className="viewer-button" data-primary disabled={state.step === "previewing"} onClick={() => fix.send({ _tag: "Enter" })}>
-              {state.step === "previewing" ? "Reading the change…" : "Use this spot"} <Kbd>⏎</Kbd>
+              {state.step === "previewing" && !showingPick(state) ? "Reading the change…" : "Use this spot"} <Kbd>⏎</Kbd>
             </button>
           )}
-          {/* The cite picker comes with #66. */}
-          <button type="button" className="viewer-button" disabled title="Comes with the cite picker">
-            Pick another source <Kbd>P</Kbd>
+          <button type="button" className="viewer-button" disabled={state.step === "previewing"} onClick={() => fix.send({ _tag: "Pick" })}>
+            {state.step === "previewing" && showingPick(state) ? "Reading the change…" : "Pick another source"} <Kbd>P</Kbd>
           </button>
-          <span className="text-[11.5px] text-muted">The cite picker is coming.</span>
+        </div>
+      )}
+
+      {state.step === "picking" && (
+        <div className="mt-2">
+          <CitePicker ask={fix.ask} onPick={(pick) => fix.send({ _tag: "Picked", pick })} onClose={() => fix.send({ _tag: "Escape" })} />
         </div>
       )}
 

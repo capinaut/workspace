@@ -176,7 +176,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
         };
       }
 
-      const pageOf = (page: { page?: number; text: string }, translation: string | undefined): DocumentPage => {
+      const pageOf = (page: { page?: number; text: string; start?: number }, translation: string | undefined): DocumentPage => {
         const highlights = highlightsIn(page.text, figures, quote);
         const translationHighlights =
           translation === undefined
@@ -185,25 +185,42 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
               ? highlightsIn(translation, figures, quote)
               : highlightsIn(translation, figures);
         return {
-          ...(page.page !== undefined ? { page: page.page } : {}),
+          ...(page.page !== undefined ? { page: page.page } : page.start !== undefined ? { start: page.start } : {}),
           text: page.text,
           highlights,
           ...(translation !== undefined ? { translation, translationHighlights: translationHighlights ?? [] } : {}),
         };
       };
-      const paired = (original: string, translation: string | undefined) => {
+      /**
+       * A read's pages, each paired with its translation. `from`: where the read starts in the whole
+       * document, when it's known (the whole document, or a character range), for a page without a number.
+       */
+      const paired = (original: string, translation: string | undefined, from: number | undefined) => {
         const pages = pagesOf(original);
         const translated = translation === undefined ? [] : pagesOf(translation);
         return pages.map((page, i) => {
           const match =
             translated.find((t) => t.page !== undefined && t.page === page.page) ??
             (translated.length === pages.length ? translated[i] : pages.length === 1 ? { text: translation! } : undefined);
-          return pageOf(page, match?.text);
+          return pageOf({ ...page, start: from === undefined ? undefined : from + page.start }, match?.text);
         });
       };
+      /** Where a read at a locator starts in the whole document: known for none, or for a character range alone. */
+      const startOf = (at: Record<string, string | number> | undefined) =>
+        at === undefined ? 0 : Object.keys(at).every((key) => key === "char_start" || key === "char_end") ? Number(at["char_start"] ?? 0) : undefined;
 
       // With no locator the reader returns the whole document: show the page with the figure, or the opening.
-      let pages = paired(atLocator.text, atLocator.translation?.text);
+      let pages = paired(atLocator.text, atLocator.translation?.text, startOf(locator));
+      if (pages.length === 1 && pages[0]!.page === undefined && pages[0]!.start === undefined && locator !== undefined) {
+        // A page read whose text has no page mark is still the page, or the pages, it was read at. Any other
+        // read (a chunk, a section) says where it was read: where that is in the document is found on citing.
+        const [readAt, readTo] = [locator["page"], locator["page_end"]];
+        pages = [
+          typeof readAt === "number"
+            ? { ...pages[0]!, page: readAt, ...(typeof readTo === "number" && readTo > readAt ? { pageEnd: readTo } : {}) }
+            : { ...pages[0]!, at: locator },
+        ];
+      }
       if (locator === undefined) {
         const hit = pages.find((p) => p.highlights.length > 0);
         pages = hit !== undefined ? [hit] : [{ ...pages[0]!, text: pages[0]!.text.slice(0, OPENING_CHARS), highlights: [] }];
@@ -220,7 +237,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
             : undefined;
       if (spotLocator !== undefined) {
         const elsewhere = await reader.read(provider, doc, spotLocator);
-        if (elsewhere.ok) found = paired(elsewhere.text, elsewhere.translation?.text)[0];
+        if (elsewhere.ok) found = paired(elsewhere.text, elsewhere.translation?.text, startOf(spotLocator))[0];
         if (found !== undefined && found.page === undefined && spot?.page !== undefined) found = { ...found, page: spot.page };
       }
 

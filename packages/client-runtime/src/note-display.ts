@@ -1,4 +1,4 @@
-import { describeLocator, locatorOf, quoteOf } from "@capinaut/contracts";
+import { describeLocator, locatorOf, QUOTE_LIMIT, quoteOf } from "@capinaut/contracts";
 import type {
   AuthorshipRange,
   Citation,
@@ -180,8 +180,14 @@ export const foundDivider = (found: Pick<DocumentPage, "page">): string =>
   found.page !== undefined ? `found on p. ${found.page}` : "found elsewhere in the document";
 
 /** The label over a passage the viewer shows: its page, or what the passage is, the cited text or where the figure was found. */
-export const passageLabel = (passage: Pick<DocumentPage, "page">, kind: "cited" | "found"): string =>
-  passage.page !== undefined ? `p. ${passage.page}` : kind === "found" ? "the passage where it was found" : "the cited text";
+export const passageLabel = (passage: Pick<DocumentPage, "page" | "pageEnd">, kind: "cited" | "found"): string =>
+  passage.page !== undefined
+    ? passage.pageEnd !== undefined
+      ? `pp. ${passage.page}–${passage.pageEnd}`
+      : `p. ${passage.page}`
+    : kind === "found"
+      ? "the passage where it was found"
+      : "the cited text";
 
 /**
  * What the viewer's flagged banner offers (docs/ui/slice-2.md#5-fix-a-flagged-citation):
@@ -239,32 +245,35 @@ const spotLabel = (spot: FoundSpot) =>
     ? `p. ${spot.page}`
     : `characters ${(spot.charStart ?? 0).toLocaleString("en-US")}–${(spot.charEnd ?? 0).toLocaleString("en-US")}`;
 
-/** What a fix does, over its change: where it re-anchors, and which marks (a calc file's inputs) move. */
-export const fixSummary = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot" | "added">): string => {
+type FixShown = Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot" | "picked" | "added" | "removed">;
+
+/** What a fix does, over its change: where it re-anchors (or what it cites instead), and which marks (a calc file's inputs) move. */
+export const fixSummary = (preview: FixShown): string => {
   const what = preview.file.startsWith("calcs/") ? "input" : "mark";
-  const where = `Re-anchors the source to ${spotLabel(preview.spot)}.`;
+  const where = preview.spot !== undefined ? `Re-anchors the source to ${spotLabel(preview.spot)}.` : `Cites ${preview.picked ?? "another source"} instead.`;
   if (preview.moves === undefined || preview.inPlace) return `${where} None of its ${what}s still verify where it points, so the footnote itself changes.`;
   const { from, to, count } = preview.moves;
   // No line put in: they move to an identical source already in the file.
   const onto = preview.added.length > 0 ? `the new [^${to}]` : `[^${to}], the same source already in the ${preview.file.startsWith("calcs/") ? "calc file" : "note"}`;
-  return `${where} ${plural(count, what)} ${count === 1 ? "moves" : "move"} from [^${from}] to ${onto}; the others stay on [^${from}].`;
+  // Every mark moved: the old footnote's line is taken out.
+  const rest = preview.removed.length > 0 ? `nothing cites [^${from}] any more, so it goes` : `the others stay on [^${from}]`;
+  return `${where} ${plural(count, what)} ${count === 1 ? "moves" : "move"} from [^${from}] to ${onto}; ${rest}.`;
 };
 
 /** The banner once a fix is applied, in the analyst's purple: what it did, while it's checked again. */
-export const fixDone = (preview: Pick<CitationFixPreview, "file" | "inPlace" | "moves" | "spot" | "added">): { readonly heading: string; readonly detail: string } => ({
+export const fixDone = (preview: FixShown): { readonly heading: string; readonly detail: string } => ({
   heading: "● Fixed as your change.",
   detail: `${fixSummary(preview)} The check runs again.`,
 });
 
 /** What a fix's preview or the fix can fail with: the Host's errors, no connection, or a defect. */
-export type FixError =
-  | Pick<CitationFixRefused, "_tag" | "reason">
-  | Pick<DossierNotFound | NoteNotFound | CitationNotFound, "_tag">
-  | Disconnected
-  | { readonly _tag: "Defect" };
+export type FixError = Pick<CitationFixRefused, "_tag" | "reason"> | CitationsError;
 
-/** Why a fix's preview or the fix didn't go through, from the error the Host (or the connection) gave. */
-export const fixProblem = (error: FixError): string => {
+/** The errors any read or command on a note's citations can end with, and none of its own: no connection, a defect. */
+export type CitationsError = Pick<DossierNotFound | NoteNotFound | CitationNotFound, "_tag"> | Disconnected | { readonly _tag: "Defect" };
+
+/** What a citations error says, the same for every read and command; a defect says what couldn't be done (`couldnt`). */
+export const citationsProblem = (error: CitationsError, couldnt: string): string => {
   switch (error._tag) {
     case "Disconnected":
       return "The Host isn’t connected.";
@@ -274,7 +283,28 @@ export const fixProblem = (error: FixError): string => {
     case "NoteNotFound":
       return "This note isn’t on the Host any more.";
     case "Defect":
-      return "The Host couldn’t fix it.";
+      return `The Host couldn’t ${couldnt}.`;
+  }
+};
+
+/** A pick that names nothing recorded (any more), or can't go in that file: in the banner and in the editor. */
+export const PICK_NOT_RECORDED = "That source isn’t recorded any more, or can’t go there. Pick another.";
+/** The file a fix or a citation goes into was deleted on disk. */
+export const FILE_DELETED = "The file was deleted on disk. Restore it first.";
+/** A passage over `QUOTE_LIMIT` characters: on the Cite this passage card, and when the Host refuses it. */
+export const TOO_LONG = `Too long to cite: ${QUOTE_LIMIT} characters at most. Select less.`;
+/** A citation can go only into a note the analyst edits: from the cite picker, and from the Cite this passage card. */
+export const NOT_EDITABLE = "Citations are added only to a note you edit.";
+
+/** Why a fix's preview or the fix didn't go through, from the error the Host (or the connection) gave. */
+export const fixProblem = (error: FixError): string => {
+  switch (error._tag) {
+    case "Disconnected":
+    case "CitationNotFound":
+    case "DossierNotFound":
+    case "NoteNotFound":
+    case "Defect":
+      return citationsProblem(error, "fix it");
     case "CitationFixRefused":
       switch (error.reason) {
         case "stale":
@@ -284,10 +314,12 @@ export const fixProblem = (error: FixError): string => {
           return "It isn’t flagged any more.";
         case "noSpot":
           return "The check has no spot to use any more.";
+        case "notRecorded":
+          return PICK_NOT_RECORDED;
         case "mismatch":
           return "It doesn’t match its calc: a fix never changes a number, only your own edit does.";
         case "removed":
-          return "The file was deleted on disk. Restore it first.";
+          return FILE_DELETED;
       }
   }
 };

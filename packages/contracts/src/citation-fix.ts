@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { CitePick } from "./cite-picker.ts";
 import { commandPayload } from "./command.ts";
 import { FoundSpot, NoteVersion } from "./note.ts";
 
@@ -12,9 +13,9 @@ import { FoundSpot, NoteVersion } from "./note.ts";
 
 /**
  * How to fix it. `UseSpot`: re-anchor to where the check found the figure
- * (`CitationHealth.found`). Picking another source comes with the cite picker.
+ * (`CitationHealth.found`). `Pick`: another source, from the cite picker.
  */
-export const FixCitationHow = Schema.Union([Schema.TaggedStruct("UseSpot", {})]);
+export const FixCitationHow = Schema.Union([Schema.TaggedStruct("UseSpot", {}), Schema.TaggedStruct("Pick", { pick: CitePick })]);
 export type FixCitationHow = typeof FixCitationHow.Type;
 
 /**
@@ -72,8 +73,10 @@ export const CitationFixPreview = Schema.Struct({
   moves: Schema.optional(FixMoves),
   /** None still verify: the footnote itself is changed, and no marker moves. */
   inPlace: Schema.Boolean,
-  /** Where the fix re-anchors the source. */
-  spot: FoundSpot,
+  /** Use this spot: where the fix re-anchors the source. */
+  spot: Schema.optional(FoundSpot),
+  /** A pick: what the markers now cite, as the picker names it. */
+  picked: Schema.optional(Schema.String),
   /** For a fix in a calc file. */
   reach: Schema.optional(FixReach),
   /** The fix shown (its lines, moves and spot), as the fix command echoes it: one that would write anything else is `stale`. */
@@ -95,6 +98,7 @@ export type FixCitationResult = typeof FixCitationResult.Type;
 
 /**
  * - `noSpot`: the check found no spot to use;
+ * - `notRecorded`: the picked source isn't recorded (any more), or can't go in that file;
  * - `mismatch`: it doesn't match its calc, which only the analyst's own edit corrects;
  * - `notFlagged`: the citation isn't flagged (any more);
  * - `stale`: the citation, or what fixing it writes, changed since the preview: preview it again;
@@ -105,5 +109,5 @@ export class CitationFixRefused extends Schema.TaggedError<CitationFixRefused>()
   dossierId: Schema.String,
   path: Schema.String,
   citationId: Schema.String,
-  reason: Schema.Literals(["noSpot", "mismatch", "notFlagged", "stale", "unknownVersion", "removed"]),
+  reason: Schema.Literals(["noSpot", "notRecorded", "mismatch", "notFlagged", "stale", "unknownVersion", "removed"]),
 }) {}

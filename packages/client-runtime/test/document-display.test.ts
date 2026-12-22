@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Citation } from "@capinaut/contracts";
-import { analystMarks, calcFixes, citedCalcFiles, documentBlocks, ownFootnote, flaggedInOrder, highlightRuns, nextFlagged, marksInOrder, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, stepFrom, viewerQuery } from "../src/document-display.ts";
+import { analystMarks, calcFixes, citedCalcFiles, documentBlocks, ownFootnote, flaggedInOrder, highlightRuns, nextFlagged, marksInOrder, openedFrom, openedHealth, openedIndex, originLabel, parseViewerQuery, passageOf, reachedFrom, stepFrom, viewerQuery, viewStamp } from "../src/document-display.ts";
 import type { MarkInText } from "../src/document-display.ts";
 
 const note = "notes/2026-12-08-debt.md";
@@ -12,6 +12,7 @@ test("each opened citation has its own URL, and a URL opens it again", () => {
     { path: note, citationId: "s3", marker: "s3#9f2c4e1a7b3d5c60.1" },
     { path: "calcs/2026-12-08-debt.md", citationId: "s1", figure: "33,784", from: "c1" },
     { path: "calcs/2026-12-08-debt.md", citationId: "#c2", from: "c1" },
+    { path: "calcs/2026-12-08-debt.md", citationId: "s1", figure: "33,784", from: "c1", fromMarker: "c1#5d1e" },
   ];
   for (const target of cases) assert.deepEqual(parseViewerQuery(viewerQuery(target, note), note), target);
   assert.equal(viewerQuery({ path: note, citationId: "s3" }, note), "?c=s3");
@@ -206,6 +207,39 @@ test("the viewer shows the opened mark's own health; a key no mark has now is ch
   // The analyst's note has no health, a stale key included.
   const n1: Citation = { id: "n1", number: 1, kind: "note", fields: {}, text: "", markers: [{ at: 2, key: "n1#a" }] };
   assert.equal(openedHealth(marksInOrder("A.[^n1]\n\n[^n1]: note=notes/o.md\n", [n1]), n1, "n1#gone"), undefined);
+});
+
+test("a citation reached through a calc file keeps the note's mark it was opened from, not its footnote's first", () => {
+  // [^s1] is cited twice; the analyst opens its second mark, then an input's filing from its calc.
+  const opened = { path: note, citationId: "s1", marker: "s1#b" };
+  const filing = { path: "calcs/2026-12-08-debt.md", citationId: "s9", figure: "33,784", ...reachedFrom(opened) };
+  const row = { path: "calcs/2026-12-08-debt.md", citationId: "#c2", ...reachedFrom(filing) };
+  const order = marksInOrder(text, citations);
+  for (const target of [opened, filing, row]) {
+    const from = openedFrom(target, note)!;
+    assert.equal(order[openedIndex(order, from.citationId, from.key)]!.at, at("[^s1]", 1));
+  }
+  // From Sources, no mark: the footnote's first. A calc file's own footnote opened on its page: none of the note's.
+  assert.deepEqual(openedFrom({ path: note, citationId: "s1" }, note), { citationId: "s1" });
+  assert.equal(openedFrom({ path: "calcs/2026-12-08-debt.md", citationId: "s9" }, note), undefined);
+});
+
+test("the viewer reads its citation again when what it shows changes, not each time the note is checked again", () => {
+  const s1 = (health: Citation["health"], text = "[^s1]: provider=ceewire; doc=d1; page=107"): Citation => ({ id: "s1", number: 1, kind: "provider", fields: {}, text, ...(health ? { health } : {}) });
+  const found = { page: 108 };
+  const at = (checkedAt: string) => s1({ state: "toCheck", detail: "Not at p. 107", found, checkedAt });
+  // An autosave rechecks the note: an untouched mark's health is the same but for when it was checked.
+  assert.equal(viewStamp(at("2026-12-21T10:00:00Z")), viewStamp(at("2026-12-21T10:00:05Z")));
+  assert.notEqual(viewStamp(at("2026-12-21T10:00:00Z")), viewStamp(s1({ state: "toCheck", detail: "Not at p. 107", found: { page: 109 } })));
+  assert.notEqual(viewStamp(at("2026-12-21T10:00:00Z")), viewStamp(s1({ state: "verified" })));
+  // Its source block edited: read where it points now.
+  assert.notEqual(viewStamp(s1({ state: "verified" })), viewStamp(s1({ state: "verified" }, "[^s1]: provider=ceewire; doc=d1; page=108")));
+  assert.equal(viewStamp(undefined), "");
+});
+
+test("a calc citation's view is read again each time it's checked: its inputs can change with its health the same", () => {
+  const c1 = (checkedAt: string): Citation => ({ id: "c1", number: 1, kind: "calc", fields: {}, text: "[^c1]: calc=calcs/a.md#r1", health: { state: "verified", detail: "Every input checked.", checkedAt } });
+  assert.notEqual(viewStamp(c1("2026-12-21T10:00:00Z")), viewStamp(c1("2026-12-21T10:00:05Z")));
 });
 
 test("a single-marker footnote opened by its mark reads its view again once its passage is edited", () => {

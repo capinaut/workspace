@@ -24,6 +24,7 @@ import { makeCitationHealth } from "./citation-health.ts";
 import { makeCommandLog } from "./command-log.ts";
 import { makeCitationViewer } from "./citation-view.ts";
 import { makeCitationFixer } from "./citation-fix-service.ts";
+import { makeCitePicker } from "./cite-picker.ts";
 import { providerReader } from "./document-reader.ts";
 import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
@@ -42,6 +43,8 @@ export interface HostOptions {
   /** 0 picks a free port. */
   readonly port: number;
   readonly hostName?: string;
+  /** Who My own statement names (`analyst=`, FORMAT.md §4.3). Default: the analyst's git name, else their OS account's (`analystNameOf`). */
+  readonly analystName?: string;
   /** The `apps/web` build to serve. Without one, only the API answers. */
   readonly webRoot?: string;
   /** The research folder (format v0): the readable copy on disk. */
@@ -160,7 +163,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const reader = dataProviders === undefined ? undefined : providerReader(dataProviders);
   const health = makeCitationHealth({ store, reader, dataDir: options.dataDir });
   const citations = makeCitationViewer({ store, reader, health });
-  const fixer = makeCitationFixer({ store, reader, health });
+  const picker = makeCitePicker({ store, reader, health, researchFolder: options.researchFolder, analyst: options.analystName });
+  const fixer = makeCitationFixer({ store, reader, health, picker });
 
   const program = Effect.gen(function* () {
     const status = yield* makeSubscriptionHub<HostStatus>({
@@ -175,6 +179,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       health,
       citations,
       fixer,
+      picker,
       onNoteEdited: (dossierId, path) => researchFiles.edited(dossierId, path),
       restoreFile: (dossierId, path, author) => researchFiles.restore(dossierId, path, author),
       deviceLabel: (deviceId) => auth.label(deviceId),
@@ -255,6 +260,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "citation.read": ({ dossierId, path, citationId, figure, marker }) =>
               workspace.readCitation({ dossierId, path, citationId, figure, marker }),
             "citation.previewFix": (payload) => workspace.previewFix(payload),
+            "citation.candidates": (payload) => workspace.citeCandidates(payload),
             "sidebar.watch": ({ resume }) => workspace.watchSidebar(resume),
             "dossier.watch": ({ dossierId, resume }) => workspace.watchDossier(dossierId, resume),
             "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume, device.id),
@@ -273,6 +279,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "note.setReview": ({ requestId, dossierId, path, base, status }) =>
               once(requestId, workspace.setReview({ dossierId, path, base, status }, stamp(requestId))),
             "citation.fix": ({ requestId, ...fix }) => once(requestId, workspace.fixCitation(fix, stamp(requestId))),
+            "citation.add": ({ requestId, dossierId, path, pick }) =>
+              once(requestId, workspace.addCitation({ dossierId, path, pick }, stamp(requestId))),
             "session.options": ({ dossierId }) => sessions.options(dossierId),
             "session.list": ({ resume }) => sessions.watchList(resume),
             "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),

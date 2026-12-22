@@ -1,4 +1,4 @@
-import { calcRows, codeAt, footnoteDefinitions, type FoundSpot, restingOn, type TextChange } from "@capinaut/contracts";
+import { calcRows, codeAt, footnoteDefinitions, type FoundSpot, lineBreakOf, restingOn, type TextChange } from "@capinaut/contracts";
 import { KEY_ORDER } from "@capinaut/gateway";
 
 // What fixing a flagged citation writes (docs/ui/slice-2.md §5, rules of
@@ -117,11 +117,32 @@ const SPOT_KEYS = new Set(["page", "page_end", "char_start", "char_end", "chunk_
 /** A `section` that only names a page ("Page 11") is a locator too; a printed page or a heading stays. */
 const replaced = (field: SourceField) => SPOT_KEYS.has(field.key) || (field.key === "section" && /^page\s+\d+$/i.test(field.value));
 
-const spotText = (spot: FoundSpot) => {
-  if (spot.page !== undefined) return { key: "page", text: `page=${Math.trunc(spot.page)}` };
+/** Where a passage is: a page (through `pageEnd` when it runs onto the next ones), else a character range. */
+export type Spot = FoundSpot & { readonly pageEnd?: number };
+
+/** A spot's locator fields: `page` (and `page_end`), else `char_start` and `char_end`. */
+export const spotFields = (spot: Spot): Array<[string, string]> => {
+  if (spot.page !== undefined) {
+    const page = Math.trunc(spot.page);
+    const end = spot.pageEnd === undefined ? page : Math.trunc(spot.pageEnd);
+    return end > page ? [["page", String(page)], ["page_end", String(end)]] : [["page", String(page)]];
+  }
   if (spot.charStart !== undefined && spot.charEnd !== undefined)
-    return { key: "char_start", text: `char_start=${Math.trunc(spot.charStart)}; char_end=${Math.trunc(spot.charEnd)}` };
+    return [["char_start", String(Math.trunc(spot.charStart))], ["char_end", String(Math.trunc(spot.charEnd))]];
   throw new Error("A spot has a page or a character range");
+};
+
+/** Where a key goes in a provider source block (FORMAT.md §4.3): by the key order, unknown keys after those, `x_` extensions last. */
+export const keyRank = (key: string): number => {
+  const order = KEY_ORDER["provider"]!;
+  if (key.startsWith("x_")) return order.length + 1;
+  const at = order.indexOf(key);
+  return at < 0 ? order.length : at;
+};
+
+const spotText = (spot: FoundSpot) => {
+  const fields = spotFields(spot);
+  return { key: fields[0]![0], text: fields.map(([key, value]) => `${key}=${value}`).join("; ") };
 };
 
 /**
@@ -134,9 +155,7 @@ export const relocateChanges = (block: SourceBlock, spot: FoundSpot): Array<Text
   const fields = block.fields;
   const first = fields.findIndex(replaced);
   if (first < 0) {
-    const order = KEY_ORDER["provider"]!;
-    const at = order.indexOf(fresh.key);
-    const after = fields.findIndex((f) => f.key.startsWith("x_") || order.indexOf(f.key) > at);
+    const after = fields.findIndex((f) => keyRank(f.key) > keyRank(fresh.key));
     return after < 0
       ? [{ from: fields.at(-1)?.to ?? block.to, to: fields.at(-1)?.to ?? block.to, insert: `; ${fresh.text}` }]
       : [{ from: fields[after]!.from, to: fields[after]!.from, insert: `${fresh.text}; ` }];
@@ -245,15 +264,81 @@ export const planFix = (input: {
   if (same) return { changes: swaps.sort((a, b) => a.from - b.from), removed: [], added: [], inPlace: false, newLabel };
   const line = `[^${newLabel}]:${after.slice(mark.length + 1)}`;
   // On the line after the old footnote, so the new line alone is the analyst's (and wrapped on disk).
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = lineBreakOf(text);
   const next = text.indexOf("\n", block.to);
   const add = next < 0 ? { from: text.length, to: text.length, insert: `${eol}${line}` } : { from: next + 1, to: next + 1, insert: `${line}${eol}` };
   const changes = [...swaps, add].sort((a, b) => a.from - b.from);
   return { changes, removed: [], added: wrapped(linesIn(line), date), inPlace: false, newLabel };
 };
 
+/** The label a picked source takes in a file: `reused` when an identical source is already there. */
+export interface PickedLabel {
+  readonly label: string;
+  readonly reused: boolean;
+}
+
+/**
+ * What a pick from the cite picker writes into a file (a note, or a calc
+ * file), by workspace#54 rules 3 and 13: the moving markers (the failing ones
+ * the picked source shows) go to its label, an identical source's when the
+ * file has one. When every marker moves, the old footnote goes: changed in
+ * place when the picked source keeps its label's kind, else replaced by the
+ * new footnote's line (or by none, onto an identical source).
+ */
+export const planPick = (input: {
+  readonly text: string;
+  readonly label: string;
+  /** As `planFix`: where every marker of the footnote starts, when not every `[^label]` is one. */
+  readonly markers?: ReadonlyArray<number>;
+  /** Where each marker that moves to the picked source starts. */
+  readonly moving: ReadonlyArray<number>;
+  /** The picked source's body, `key=value; …`. */
+  readonly body: string;
+  /** Its label in the file (`labelFor`). */
+  readonly to: PickedLabel;
+  /** Whether the old label names the picked source's kind (`s` for a provider…): it may be changed in place. */
+  readonly keepsLabel: boolean;
+  readonly date: string;
+}): FixPlan => {
+  const { text, label, body, to, date } = input;
+  const blocks = sourceBlocks(text);
+  const block = blocks.find((b) => b.label === label);
+  if (!block) throw new Error(`No footnote [^${label}] in the file`);
+  if (to.label === label) throw new Error(`[^${label}] is already that source`);
+  const mark = `[^${label}]`;
+  const markers = input.markers ?? markersOf(text, mark, blocks);
+  for (const at of input.moving) if (!markers.includes(at)) throw new Error(`No marker ${mark} at ${at}`);
+  if (input.moving.length === 0 && markers.length > 0) throw new Error(`No marker ${mark} moves`);
+  const before = text.slice(block.from, block.to);
+  const all = markers.every((at) => input.moving.includes(at));
+  if (all && !to.reused && input.keepsLabel) {
+    const line = `${mark}: ${body}`;
+    return { changes: [{ from: block.from, to: block.to, insert: line }], removed: linesIn(before), added: wrapped(linesIn(line), date), inPlace: true };
+  }
+  const swaps = [...new Set(input.moving)].map((at) => ({ from: at, to: at + mark.length, insert: `[^${to.label}]` }));
+  const line = `[^${to.label}]: ${body}`;
+  const eol = lineBreakOf(text);
+  const next = text.indexOf("\n", block.to);
+  let put: TextChange | undefined;
+  if (all) {
+    // No marker is left on the old footnote: its line goes, for the new one or, onto an identical source, for nothing.
+    put = to.reused ? { from: block.from, to: next < 0 ? text.length : next + 1, insert: "" } : { from: block.from, to: block.to, insert: line };
+  } else if (!to.reused) {
+    // On the line after the old footnote, as Use this spot puts its new line.
+    put = next < 0 ? { from: text.length, to: text.length, insert: `${eol}${line}` } : { from: next + 1, to: next + 1, insert: `${line}${eol}` };
+  }
+  const changes = [...swaps, ...(put ? [put] : [])].sort((a, b) => a.from - b.from);
+  return {
+    changes,
+    removed: all ? linesIn(before) : [],
+    added: to.reused ? [] : wrapped(linesIn(line), date),
+    inPlace: false,
+    newLabel: to.label,
+  };
+};
+
 /** The same source: the same keys with the same values, in the same order. */
-const sameFields = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<SourceField>) =>
+export const sameFields = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<SourceField>) =>
   a.length === b.length && a.every((f, i) => f.key === b[i]!.key && f.value === b[i]!.value);
 
 /** Where each marker `[^label]` starts, outside footnote definitions and code (as the check reads them). */

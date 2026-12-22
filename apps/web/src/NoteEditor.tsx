@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type MutableRefObject, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
@@ -7,16 +7,38 @@ import {
   Decoration, type DecorationSet, drawSelection, EditorView, gutter, GutterMarker, keymap, ViewPlugin, type ViewUpdate, WidgetType,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { type BodyBuffer, makeBodyBuffer, makeNoteSync, marginMark, type NoteSaveState, type NoteSync } from "@capinaut/client-runtime";
-import type { AuthorshipRange, Citation, NoteView } from "@capinaut/contracts";
+import {
+  addCitationProblem, type BodyBuffer, citeOpenerBefore, editorCursorAt, sentenceBefore, makeBodyBuffer, makeNoteSync, marginMark, markerProblem, type NoteSaveState,
+  type NoteSync,
+} from "@capinaut/client-runtime";
+import type { AuthorshipRange, Citation, CitedPassage, CitePick, NoteView } from "@capinaut/contracts";
+import { CitePicker } from "./CitePicker.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { isMac } from "./keys.ts";
 import { markTitle } from "./mark-title.ts";
 import { KeptNotice, RemovedBanner, useSessionWorking } from "./NoteBanners.tsx";
 
-/** CodeMirror 6 live-preview editor over the note's body (front matter stays hidden and read-only). */
-export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => void }) {
+/**
+ * CodeMirror 6 live-preview editor over the note's body (front matter stays hidden and read-only).
+ * `citeAtCursor` is set to Cite this passage's Into this note while it's open: the marker goes at the
+ * cursor. `onOpenSource` opens a clicked citation mark's source in the viewer, as in the reading view.
+ * `cursorFrom` is set while the viewer is open beside the editor as it opens: the cursor starts where
+ * Into this note would put the marker from that mark (its offset in the note), not at the top.
+ */
+export function NoteEditor({
+  note,
+  onDone,
+  citeAtCursor,
+  onOpenSource,
+  cursorFrom,
+}: {
+  note: NoteView;
+  onDone: () => void;
+  citeAtCursor?: MutableRefObject<((passage: CitedPassage) => Promise<string | undefined>) | undefined>;
+  onOpenSource?: (citationId: string) => void;
+  cursorFrom?: { readonly mark: number | undefined };
+}) {
   const connection = useConnection();
   const connected = useSyncExternalStore(connection.subscribe, connection.getSnapshot).status === "connected";
   // Editing waits while the Host is away or the note was deleted on disk; it's never locked for a session.
@@ -30,16 +52,33 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
   done.current = onDone;
   const latest = useRef(note);
   latest.current = note;
+  const openSource = useRef(onOpenSource);
+  openSource.current = onOpenSource;
+  const startFrom = useRef(cursorFrom);
+  startFrom.current = cursorFrom;
+  // The cite picker (docs/ui/slice-2.md#6-the-cite-picker), opened by a typed `[^` or the toolbar:
+  // where the marker goes (the typed `[^` it replaces, kept in step with edits while it's open).
+  const [cite, setCite] = useState<{ readonly before: string; readonly problem?: string; readonly busy?: boolean } | undefined>(undefined);
+  const citeAt = useRef<{ from: number; to: number; typed: boolean } | undefined>(undefined);
+  const openCite = useRef((view: EditorView, typed: boolean) => {
+    const head = view.state.selection.main.head;
+    const from = typed ? head - 2 : head;
+    citeAt.current = { from, to: head, typed };
+    setCite({ before: sentenceBefore(view.state.doc.toString(), from) });
+  });
 
   useEffect(() => {
     if (!parent.current) return;
     const note = latest.current;
     setSaveState({ _tag: "Saved" });
     const buf = makeBodyBuffer(note.text);
+    const doc = buf.editorBody();
+    const from = startFrom.current;
     const view = new EditorView({
       parent: parent.current,
       state: EditorState.create({
-        doc: buf.editorBody(),
+        doc,
+        ...(from !== undefined ? { selection: EditorSelection.cursor(Math.min(doc.length, editorCursorAt(note.text, from.mark))) } : {}),
         extensions: [
           history(), drawSelection(), EditorView.lineWrapping, editable.of(editableWhen(open)),
           EditorState.changeFilter.of((tr) => !tr.startState.readOnly),
@@ -53,11 +92,25 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
           authorshipField.init(() => buf.authorship(note.authorship)),
           devicesField.init(() => note.devices),
           livePreview, EditorView.atomicRanges.of((v) => v.plugin(livePreview)?.atomic ?? Decoration.none), authorshipGutter,
+          // A click on a citation mark opens its source beside the note; the cursor still goes there.
+          EditorView.domEventHandlers({
+            click: (event) => {
+              const id = event.target instanceof Element ? event.target.closest<HTMLElement>(".cm-citation[data-cite]")?.dataset["cite"] : undefined;
+              if (id !== undefined) openSource.current?.(id);
+              return false;
+            },
+          }),
           EditorView.updateListener.of((u) => {
-            if (!u.docChanged || u.transactions.some((tr) => tr.annotation(remoteEdit))) return;
+            if (!u.docChanged) return;
+            const at = citeAt.current;
+            if (at !== undefined) citeAt.current = { ...at, from: u.changes.mapPos(at.from, -1), to: u.changes.mapPos(at.to, 1) };
+            if (u.transactions.some((tr) => tr.annotation(remoteEdit))) return;
             const typed: Array<{ from: number; to: number; insert: string }> = [];
             u.changes.iterChanges((from, to, _a, _b, ins) => typed.push({ from, to, insert: ins.toString() }));
             sync.edited(buf.applyLocal(typed));
+            // `[^` typed: pick what it cites.
+            if (u.transactions.some((tr) => tr.isUserEvent("input.type")) && citeOpenerBefore(u.state.doc.toString(), u.state.selection.main.head))
+              openCite.current(u.view, true);
           }),
         ],
       }),
@@ -99,6 +152,55 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
     cmd(v);
     v.focus();
   };
+  const closeCite = () => {
+    citeAt.current = undefined;
+    setCite(undefined);
+    editor.current?.view.focus();
+  };
+  /** The Host writes the picked source's footnote; the marker goes where the picker was opened. */
+  const picked = (pick: CitePick) => {
+    setCite((c) => c && { ...c, busy: true, problem: undefined });
+    const refused = (problem: string) => setCite((c) => c && { ...c, busy: false, problem });
+    void connection.addCitation({ dossierId: note.dossierId, path: note.path, pick }).then((result) => {
+      const view = editor.current?.view;
+      const at = citeAt.current;
+      if (!result.ok) return refused(addCitationProblem(result.error));
+      if (view !== undefined && at !== undefined) {
+        // The typed `[^` gives way to the marker, if it's still there.
+        const from = at.typed && view.state.doc.sliceString(at.from, at.to) === "[^" ? at.from : at.to;
+        const insert = `[^${result.value.label}]`;
+        view.dispatch({ changes: { from, to: at.to, insert }, selection: { anchor: from + insert.length }, userEvent: "input.cite" });
+      }
+      closeCite();
+    }, () => refused(addCitationProblem({ _tag: "Defect" })));
+  };
+  /** Cite this passage's Into this note: the Host writes the passage's footnote; the marker goes at the cursor. */
+  useEffect(() => {
+    if (citeAtCursor === undefined) return;
+    const paused = () => {
+      const view = editor.current?.view;
+      if (view !== undefined && !view.state.readOnly) return undefined;
+      return latest.current.removed ? addCitationProblem({ _tag: "AddCitationRefused", reason: "removed" }) : addCitationProblem({ _tag: "Disconnected" });
+    };
+    citeAtCursor.current = async (passage) => {
+      const before = paused();
+      if (before !== undefined) return before;
+      const added = await connection.addCitation({ dossierId: note.dossierId, path: note.path, pick: passage });
+      if (!added.ok) return addCitationProblem(added.error);
+      const view = editor.current?.view;
+      // Done pressed while the Host added it: no editor to put the marker in.
+      if (view === undefined) return markerProblem({ _tag: "Defect" });
+      if (view.state.readOnly) return markerProblem(latest.current.removed ? { _tag: "NoteEditRefused", reason: "removed" } : { _tag: "Disconnected" });
+      const at = view.state.selection.main.head;
+      const insert = `[^${added.value.label}]`;
+      view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: "input.cite" });
+      return undefined;
+    };
+    return () => {
+      citeAtCursor.current = undefined;
+    };
+  }, [citeAtCursor, connection, note.dossierId, note.path]);
+
   const mod = isMac ? "⌘" : "Ctrl ";
   return (
     <div className="h-full overflow-auto">
@@ -116,6 +218,18 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
               </button>
             </span>
           ))}
+          <span className="mx-1 h-5 w-px bg-line" />
+          <button
+            type="button" title="Cite a recorded source (or type [^)" aria-label="Cite"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              const v = editor.current?.view;
+              if (v && open) openCite.current(v, false);
+            }}
+            className="h-7 rounded px-2 text-[12.5px] text-fg hover:bg-selected"
+          >
+            Cite <Kbd>[^</Kbd>
+          </button>
           <span className="ml-auto flex items-center gap-3 text-[12px] text-muted">
             {saveState._tag === "Refused" ? (
               <span className="flex items-center gap-2 text-broken">
@@ -141,6 +255,19 @@ export function NoteEditor({ note, onDone }: { note: NoteView; onDone: () => voi
         </p>
         <div ref={parent} className="note-editor" />
       </article>
+      {cite !== undefined && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/20 px-4 pt-[14vh]" onMouseDown={closeCite}>
+          <div className="w-full max-w-xl shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
+            <CitePicker
+              ask={{ dossierId: note.dossierId, path: note.path, before: cite.before }}
+              onPick={picked}
+              onClose={closeCite}
+              problem={cite.problem}
+              busy={cite.busy === true}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -184,6 +311,8 @@ class CitationWidget extends WidgetType {
       title: this.c?.text ?? "No source block for this mark yet",
     });
     el.dataset["state"] = citationState(this.c);
+    // Which footnote it cites, to open in the viewer.
+    if (this.c !== undefined) el.dataset["cite"] = this.c.id;
     return el;
   }
   override ignoreEvent() { return false; }

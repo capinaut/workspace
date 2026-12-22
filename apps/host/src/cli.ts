@@ -17,10 +17,12 @@ import {
 import { temporaryRootOf } from "./temporary-dir.ts";
 
 const USAGE = `Usage:
-  capinaut-host [start] [--port 7317] [--name <host name>] [--data-dir <dir>]
+  capinaut-host [start] [--port 7317] [--name <host name>] [--analyst <your name>] [--data-dir <dir>]
                        [--gateway-config <file>] [--research-folder <dir>]
                        [--model <model>] [--effort <level>] [--temporary]
       Start the Host. It listens on this machine only and prints a one-time sign-in link.
+      --analyst          the name My own statement cites you by (default: your git user.name,
+                         else your account name)
       --data-dir         the Host's own data (default ~/.capinaut/host)
       --gateway-config   your Data Providers (default ~/.capinaut/gateway.json)
       --research-folder  the readable copy on disk (default: the gateway's research_folder,
@@ -37,6 +39,7 @@ const { values, positionals } = parseArgs({
   options: {
     port: { type: "string", default: "7317" },
     name: { type: "string" },
+    analyst: { type: "string" },
     "data-dir": { type: "string", default: join(homedir(), ".capinaut", "host") },
     "gateway-config": { type: "string", default: join(homedir(), ".capinaut", "gateway.json") },
     "research-folder": { type: "string" },
@@ -129,6 +132,7 @@ if (values.help === true) {
       claudeModel,
       claudeEffort,
       ...(values.name ? { hostName: values.name } : {}),
+      ...(values.analyst ? { analystName: values.analyst } : {}),
     });
     const providers =
       gateway === undefined
