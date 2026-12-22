@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,8 +9,9 @@ import type { DataProviders } from "../src/data-providers.ts";
 import { openStore } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 import { fakeGateway } from "./fake-providers.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
-const temp = () => mkdtempSync(join(tmpdir(), "capinaut-ws-"));
+const temp = () => tempDir("capinaut-ws-");
 const device = { deviceId: "dev-1", requestId: "r_0123456789abcdef" };
 
 const setUp = async (providers: DataProviders | "none" = fakeGateway([{ id: "ceewire" }]).dataProviders) => {
