@@ -381,6 +381,35 @@ test("whatever a session does to a Field Note is undone, and told", async () => 
   assert.deepEqual(await kinds(h, hidden), ["created"]);
 });
 
+test("a note moved into private/ while a session's call runs stays there, and the move isn't called the session's", async () => {
+  const h = await setUp();
+  const [moved, renamed, copied, over] = [await h.capture({ text: "The CFO is leaving." }), await h.capture({ text: "The auditor too." }), await h.capture({ text: "So is the chair." }), await h.capture({ text: "And the CEO." })];
+  const taken = await h.capture({ text: "Fees are up.", private: true });
+  const at = (path: string) => join(h.researchFolder, "dossiers/MICB/field-notes", path);
+  h.wrote.by = agent;
+  renameSync(at("2026-12-21-call.md"), at("private/2026-12-21-call.md"));
+  h.files.sync();
+  assert.equal((await h.note(moved)).fieldNote?.private, true);
+  assert.deepEqual((await h.history(moved)).versions.map((v) => [v.author._tag, v.kind]), [["Disk", "madePrivate"], ["Analyst", "created"]]);
+  // With another name there.
+  renameSync(at("2026-12-21-call-2.md"), at("private/auditor.md"));
+  h.files.sync();
+  assert.equal((await h.note(renamed)).fieldNote?.private, true);
+  // Copied and then deleted, as between two disks.
+  writeFileSync(at("private/chair.md"), h.disk(copied));
+  h.files.sync();
+  rmSync(at("2026-12-21-call-3.md"));
+  h.files.sync();
+  assert.equal((await h.note(copied)).removed, true);
+  // In place of another there.
+  renameSync(at("2026-12-21-call-4.md"), at("private/2026-12-21-call-5.md"));
+  h.files.sync();
+  assert.equal((await h.note(over)).removed, true);
+  assert.match(h.disk("field-notes/private/2026-12-21-call-5.md"), /And the CEO\./);
+  assert.equal((await h.note(taken)).fieldNote?.private, true);
+  assert.deepEqual(h.onDisk(), ["2026-12-21-call-5.md", "2026-12-21-call.md", "auditor.md", "chair.md"].map((file) => `field-notes/private/${file}`));
+});
+
 test("stopped while a note is made private: its text is in one place, and the switch is the analyst's", async () => {
   const h = await setUp();
   const path = await h.capture({ text: "The CFO is leaving." });
