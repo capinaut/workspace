@@ -41,7 +41,7 @@ Decided in [Information architecture and v1 screen inventory](https://github.com
 - **⌘K palette:** Dossiers, notes, sessions and commands.
 - **`G` + a letter** jumps to a place.
 - **`J`/`K`** move through lists.
-- **Field Note capture** is `N`, from anywhere: a small overlay with the company (filled in inside a Dossier), when it happened, what kind, the text and the "never send to the agent" switch ([Slice 2](slice-2.md#9-field-note-capture)).
+- **Field Note capture** is `N`, from anywhere but a text field or another dialog: a small overlay with the company (filled in inside a Dossier), when it happened, what kind, the text and the "never send to the agent" switch ([Slice 2](slice-2.md#9-field-note-capture)).
 - **Every shortcut can be changed.** Key hints show the analyst's own bindings, and a setting hides them ([Design direction](design-direction.md)).
 
 ## v1 screen inventory

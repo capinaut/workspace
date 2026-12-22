@@ -126,7 +126,7 @@ Decided in [Editing a note while a Harness session is writing it](https://github
 - **No lock, ever.** While a session runs on the Dossier, the editor says "A session is working in this Dossier", and the agent's changes land live.
 - **A change on disk merges** against the last text the Host read from or wrote to disk, so both sides keep their change.
 - **A session can't undo the analyst's text.** The Host keeps it, applies the rest of the write, and warns on the note and in the session. A text editor's change isn't guarded: that's the analyst's own hand.
-- **Sessions can't write Analyst notes** or Field Notes, and never read private Field Notes ([Harness sessions](sessions.md#starting-a-session)).
+- **Sessions can't write Analyst notes** or Field Notes, and are refused private Field Notes ([Harness sessions](sessions.md#steering)).
 - **Two tabs or Clients** merge the same way, with no live cursors.
 - **A note deleted on disk while open** shows a red banner and **Restore the file**.
 
