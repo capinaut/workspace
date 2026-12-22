@@ -174,8 +174,8 @@ export const EvidenceGroup = Schema.Struct({
 });
 export type EvidenceGroup = typeof EvidenceGroup.Type;
 
-/** A company an Analyst note names; `name` is the id when it has no Dossier. */
-export const NoteCompany = Schema.Struct({ dossierId: Schema.String, name: Schema.String });
+/** A company an Analyst note names. With no Dossier on this Host (`noDossier`), `name` is the id. */
+export const NoteCompany = Schema.Struct({ dossierId: Schema.String, name: Schema.String, noDossier: Schema.optional(Schema.Literal(true)) });
 export type NoteCompany = typeof NoteCompany.Type;
 
 /** A note or calc version (Automerge heads). */

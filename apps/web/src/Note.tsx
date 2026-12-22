@@ -395,7 +395,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   const createNote = useNewAnalystNote();
   const newNote = useCallback(
     (passage: CitedPassage) =>
-      createNote({ companies: own ? (note.companies ?? []).map((c) => c.dossierId) : [note.dossierId], passage: { ...passage, dossierId: note.dossierId } }),
+      createNote({ companies: own ? (note.companies ?? []).filter((c) => !c.noDossier).map((c) => c.dossierId) : [note.dossierId], passage: { ...passage, dossierId: note.dossierId } }),
     [createNote, own, note.companies, note.dossierId],
   );
   const editorHistory = useCallback(() => {

@@ -135,7 +135,11 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
   let named: string | undefined;
   const analyst = () => (named ??= analystNameOf(options.analyst));
 
-  const stored = (dossierId: string, path: string, label: string) => options.health?.results(dossierId, path)?.byId.get(label);
+  /** A footnote's stored health, kept under the Dossier its file is in: an Analyst note names a Dossier's file by its research path. */
+  const stored = (dossierId: string, path: string, label: string) => {
+    const at = placeOf(researchPathOf(dossierId, path));
+    return options.health?.results(at.dossierId, at.path)?.byId.get(label);
+  };
 
   /** The Dossiers whose sources and calcs a file may cite: its own, or those an Analyst note names. */
   const dossiersFor = (dossierId: string, file: string): ReadonlyArray<string> => {
@@ -205,11 +209,16 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     // Each recorded provider source once (its quote aside), a note's first; verified where any copy of it is.
     type Source = { path: string; citationId: string; fields: Map<string, string>; verified: boolean };
     const sources = new Map<string, Source>();
+    // By path from the research folder: a Dossier's own notes name a calc file from the Dossier's.
     const calcVerified = new Set<string>();
     for (const p of [...notes, ...calcFiles]) {
       for (const citation of parseCitations(store.fileText(dossierId, p) ?? "")) {
         const verified = stored(dossierId, p, citation.id)?.state === "verified";
-        if (citation.kind === "calc" && verified) calcVerified.add(calcRefOf((key) => citation.fields[key]) ?? "");
+        if (citation.kind === "calc" && verified) {
+          const ref = calcRefOf((key) => citation.fields[key]) ?? "";
+          const own = placeOf(researchPathOf(dossierId, p)).dossierId;
+          calcVerified.add(ref.startsWith("calcs/") ? researchPathOf(own, ref) : ref);
+        }
         if (citation.kind !== "provider") continue;
         const fields = unquotedMap(Object.entries(citation.fields));
         const key = sourceKey(fields);
@@ -252,7 +261,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
             title: row.cells[1] ?? id,
             detail: `${id} · ${[value, unit].filter((part) => part !== "").join(" ")} · ${fileName(p)}`,
             contains: figures.filter((f) => showsFigure(f, value)),
-            verified: calcVerified.has(`${p}#${id}`),
+            verified: calcVerified.has(`${researchPathOf(dossierId, p)}#${id}`),
             elsewhere: false,
           });
         }

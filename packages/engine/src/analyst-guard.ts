@@ -442,6 +442,18 @@ export const guardSessionWrite = (current: Version, written: string, seen: Versi
   return { onSeen: false, changes: keeping(current.text, changes, analyst, unread), kept };
 };
 
+/** A write's body. Front matter no longer first in it (a title put above, its first `---` gone) isn't body either. */
+const withoutHead = (written: string, head: string): string => {
+  const end = frontMatterEnd(written);
+  if (end > 0 || head.trim() === "") return written.slice(end);
+  const lines = head.trimEnd();
+  for (const known of [lines, lines.slice(lines.indexOf("\n") + 1)]) {
+    const at = written.indexOf(known);
+    if (at >= 0) return written.slice(0, at) + written.slice(at + known.length).replace(/^\r?\n/, "");
+  }
+  return written;
+};
+
 /**
  * The same for an Analyst note, which only the analyst writes: what another editor wrote in it is
  * theirs too, and its front matter stays as it is. Lines the session added come in as its own.
@@ -455,7 +467,7 @@ export const guardAnalystNote = (current: Version, written: string, seen: Versio
   });
   const headOf = (text: string) => text.slice(0, frontMatterEnd(text));
   const head = headOf(current.text);
-  const body = written.slice(frontMatterEnd(written));
+  const body = withoutHead(written, headOf(seen.text));
   const next = head + (head !== "" && body !== "" && !head.endsWith("\n") ? "\n" : "") + body;
   const changed = tokenChanges(headOf(seen.text), headOf(written), LINES).reduce((n, c) => n + Math.max(c.to - c.from, c.insert.length), 0);
   const now = theirs(current);

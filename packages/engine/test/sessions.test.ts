@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import type { SessionView } from "@capinaut/contracts";
+import { ANALYST_NOTES, type SessionView } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { makeResearchFiles, type ResearchFiles } from "../src/research-files.ts";
 import { makeSessions, type Sessions } from "../src/sessions.ts";
@@ -787,4 +787,19 @@ test("a zero-cost or empty-usage error turn never regresses recorded session usa
   assert.equal(second.usage.costUsd, 4.5);
   assert.ok(second.usage.inputTokens >= 60_100);
   assert.ok(second.usage.outputTokens >= 2_000);
+});
+
+test("with two sessions, a change in the analyst's notes is the one's whose call is running, not one's that just ended", async (t) => {
+  const { sessions } = await setUp({ script: [{ tool: "Bash", input: { command: "ls" } }, { sleep: 8000 }], cap: 2 });
+  t.after(() => sessions.close());
+  const first = await start(sessions);
+  const ended = await waitFor(() => sessions.authorOf(ANALYST_NOTES, "notes/idea.md", new Date()), "the first call");
+  assert.equal(ended._tag === "Agent" && ended.sessionId, first);
+  await new Promise((r) => setTimeout(r, 300));
+  const second = await start(sessions);
+  await waitFor(() => {
+    const author = sessions.authorOf(ANALYST_NOTES, "notes/idea.md", new Date());
+    return author?._tag === "Agent" && author.sessionId === second;
+    // Within the 5 s in which the first one's call still counts.
+  }, "the second session's change", 4000);
 });

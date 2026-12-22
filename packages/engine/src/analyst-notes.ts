@@ -17,8 +17,8 @@ import type { Store } from "./store.ts";
 //
 // A note written in another editor may have none of it: then it names no company.
 
-/** The installer's own file about the folder isn't a note. */
-export const isAnalystNoteFile = (name: string) => name.endsWith(".md") && name.toLowerCase() !== "readme.md";
+/** The installer's own file about the folder isn't a note, nor is a hidden file (an editor's own). */
+export const isAnalystNoteFile = (name: string) => name.endsWith(".md") && !name.startsWith(".") && name.toLowerCase() !== "readme.md";
 
 const ANALYST_NOTE = /^notes\/[^/\\]+\.md$/;
 const DOSSIER_FILE = /^(notes|calcs)\/[^/\\]+\.md$/;

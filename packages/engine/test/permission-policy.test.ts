@@ -92,6 +92,12 @@ test("a session reads the analyst's notes, from the shell too", () => {
     "echo 'it > notes/idea.md' # rm notes/idea.md",
     "awk '$1 > 5' notes/idea.md 2>&1",
     "cat < notes/idea.md",
+    "perl -Mstrict -ne 'print if /x/' notes/idea.md",
+    "perl -MList::Util=sum -ne 'print' notes/idea.md",
+    "pushd notes; ls; popd; touch dossiers/MICB/.scratch/x",
+    "cd $(echo dossiers/MICB) && echo x > notes/a.md",
+    "D=$(ls dossiers | head -1); cd dossiers/$D && echo x > notes/a.md",
+    "if cd dossiers/MICB; then echo x > notes/a.md; fi",
   ]) assert.equal(shell(command), "allow", command);
   assert.equal(shell("echo x > notes/capital.md", "/home/a/research/dossiers/MICB"), "allow");
   assert.equal(shell("cat idea.md 2>&1", "/home/a/research/notes"), "allow");
@@ -118,6 +124,9 @@ test("a session's plain writes to the analyst's notes are refused, from the shel
     "yq -i '.a = 1' notes/a.md",
     "awk -i inplace '{print}' notes/a.md",
     "perl -pi -e 's/a/b/' notes/a.md",
+    "perl -0777 -i.bak -pe 's/a/b/' notes/a.md",
+    "pushd notes; popd; rm notes/a.md",
+    "if rm notes/a.md; then :; fi",
     "export R=/home/a/research; echo x > $R/notes/a.md",
     "echo x > \"$(pwd)/notes/a.md\"",
     "rm $(pwd)/notes/a.md",
