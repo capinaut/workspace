@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { commandPayload } from "./command.ts";
 import { AnalystNoteSummary } from "./analyst-notes.ts";
+import { FieldNoteSummary } from "./field-notes.ts";
 import { EvidenceGroup } from "./note.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
@@ -75,6 +76,8 @@ export const DossierView = Schema.Struct({
   evidence: Schema.Array(EvidenceGroup),
   /** The Analyst notes that name this company, newest first. */
   yourNotes: Schema.Array(AnalystNoteSummary),
+  /** Its Field Notes, private ones too, the latest to happen first. */
+  fieldNotes: Schema.Array(FieldNoteSummary),
   createdAt: Schema.String,
 });
 export type DossierView = typeof DossierView.Type;

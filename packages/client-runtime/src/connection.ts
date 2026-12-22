@@ -15,6 +15,11 @@ import {
   type CiteCandidates,
   type CiteCandidatesPayload,
   type CitationPick,
+  type CaptureFieldNotePayload,
+  type CaptureFieldNoteResult,
+  type DraftCitation,
+  type DraftCitationPayload,
+  type FieldNotesView,
   type DossierNotFound,
   type CitationNotFound,
   type CitationView,
@@ -128,6 +133,8 @@ export interface HostConnection {
     readonly path: string;
     readonly pick: CitationPick;
   }) => Promise<Result<AddCitationResult, DossierNotFound | NoteNotFound | AddCitationRefused | Disconnected>>;
+  /** What a pick writes in a Field Note that isn't saved yet; nothing changes on the Host. */
+  readonly draftCitation: (input: DraftCitationPayload) => Promise<Result<DraftCitation, DossierNotFound | AddCitationRefused | Disconnected>>;
   readonly createDossier: (input: {
     readonly issuerId: string;
     readonly listingId?: string | undefined;
@@ -147,6 +154,16 @@ export interface HostConnection {
   ) => Promise<Result<void, DossierNotFound | NoteNotFound | NoteEditRefused | Disconnected>>;
   /** Deletes an Analyst note; `restoreNote` puts it back. */
   readonly deleteAnalystNote: (path: string) => Promise<Result<void, NoteNotFound | Disconnected>>;
+  /** Every Dossier's Field Notes, the latest to happen first, and those deleted. */
+  readonly watchFieldNotes: () => Watch<FieldNotesView, never>;
+  /** Writes a Field Note, creating its company's Dossier when it has none. The same request id again gives the same note. */
+  readonly captureFieldNote: (
+    input: CaptureFieldNotePayload,
+  ) => Promise<Result<CaptureFieldNoteResult, DossierNotFound | DataProvidersNotSetUp | ProvidersFailed | Disconnected>>;
+  /** Makes a Field Note private (never sent to the agent), or no longer. */
+  readonly setPrivate: (dossierId: string, path: string, isPrivate: boolean) => Promise<Result<void, DossierNotFound | NoteNotFound | NoteEditRefused | Disconnected>>;
+  /** Deletes a Field Note; `restoreNote` puts it back. */
+  readonly deleteFieldNote: (dossierId: string, path: string) => Promise<Result<void, DossierNotFound | NoteNotFound | Disconnected>>;
   readonly sessionOptions: (dossierId: string) => Promise<Result<SessionOptions, DossierNotFound | Disconnected>>;
   readonly startSession: (input: {
     readonly dossierId: string;
@@ -435,12 +452,13 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       read((client) =>
         client["citation.candidates"]({
           dossierId,
-          path,
+          ...(path !== undefined ? { path } : {}),
           ...(before !== undefined ? { before } : {}),
           ...(fixing !== undefined ? { fixing: { citationId: fixing.citationId, ...(fixing.marker !== undefined ? { marker: fixing.marker } : {}) } } : {}),
         }),
       ),
     addCitation: ({ dossierId, path, pick }) => command((client, payload) => client["citation.add"](payload), { dossierId, path, pick }),
+    draftCitation: (input) => read((client) => client["citation.draft"](input)),
     createDossier: (input) =>
       command((client, payload) => client["dossier.create"](payload), {
         issuerId: input.issuerId,
@@ -457,6 +475,10 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     setNoteCompanies: ({ path, base, companies }) =>
       command((client, payload) => client["analystNote.setCompanies"](payload), { path, base: [...base], companies: [...companies] }),
     deleteAnalystNote: (path) => command((client, payload) => client["analystNote.delete"](payload), { path }),
+    watchFieldNotes: () => watch<FieldNotesView, never>("field-notes", (client, resume) => client["fieldNote.list"]({ resume })),
+    captureFieldNote: ({ requestId, ...note }) => command((client, payload) => client["fieldNote.capture"](payload), note, requestId),
+    setPrivate: (dossierId, path, isPrivate) => command((client, payload) => client["fieldNote.setPrivate"](payload), { dossierId, path, private: isPrivate }),
+    deleteFieldNote: (dossierId, path) => command((client, payload) => client["fieldNote.delete"](payload), { dossierId, path }),
     sessionOptions: (dossierId) => read((client) => client["session.options"]({ dossierId })),
     startSession: (input) => command((client, payload) => client["session.start"](payload), { ...input }),
     answer: (sessionId, needId, answer) =>

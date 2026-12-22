@@ -9,12 +9,16 @@ export interface FoundAnalystNote {
   readonly deleted: boolean;
 }
 
-/** The notes with every word typed in their title, companies or file name: those there, then deleted ones. Nothing typed: the newest. */
-export const findAnalystNotes = (view: AnalystNotesView | undefined, query: string): ReadonlyArray<FoundAnalystNote> => {
+/** The notes with every word typed in what `named` gives of them: those there, then deleted ones. Nothing typed: those there, as listed. */
+export const notesFound = <Note>(
+  view: { readonly notes: ReadonlyArray<Note>; readonly deleted: ReadonlyArray<Note> } | undefined,
+  query: string,
+  named: (note: Note) => ReadonlyArray<string>,
+): ReadonlyArray<{ readonly note: Note; readonly deleted: boolean }> => {
   if (view === undefined) return [];
   const words = query.toLowerCase().split(/\s+/).filter((w) => w !== "");
-  const holds = (note: AnalystNoteSummary) => {
-    const text = [note.title, note.path, ...note.companies.flatMap((c) => [c.dossierId, c.name])].join("\n").toLowerCase();
+  const holds = (note: Note) => {
+    const text = named(note).join("\n").toLowerCase();
     return words.every((w) => text.includes(w));
   };
   return [
@@ -22,6 +26,10 @@ export const findAnalystNotes = (view: AnalystNotesView | undefined, query: stri
     ...(words.length === 0 ? [] : view.deleted.filter(holds).map((note) => ({ note, deleted: true }))),
   ];
 };
+
+/** Analyst notes by their title, companies or file name. */
+export const findAnalystNotes = (view: AnalystNotesView | undefined, query: string): ReadonlyArray<FoundAnalystNote> =>
+  notesFound(view, query, (note) => [note.title, note.path, ...note.companies.flatMap((c) => [c.dossierId, c.name])]);
 
 /** The red banner on a deleted note: who deleted it. */
 export const removedHeading = (note: Pick<NoteView, "removedBy">): string =>
@@ -34,13 +42,13 @@ export const keptHeading = (kept: AnalystTextKept): string =>
 /** ⌘K shows this many notes at first. */
 const NOTES_SHOWN = 6;
 /** The notes ⌘K lists, and how many more there are to show: none is left out without saying so. */
-export const paletteNotes = (found: ReadonlyArray<FoundAnalystNote>, all: boolean): { readonly shown: ReadonlyArray<FoundAnalystNote>; readonly more: number } => {
+export const paletteNotes = <Found>(found: ReadonlyArray<Found>, all: boolean): { readonly shown: ReadonlyArray<Found>; readonly more: number } => {
   const shown = all ? found : found.slice(0, NOTES_SHOWN);
   return { shown, more: found.length - shown.length };
 };
 
-/** Why the Host didn't make, change or delete an Analyst note. */
-export const analystNoteProblem = (error: { readonly _tag: string; readonly reason?: string }): string => {
+/** Why the Host didn't make, change or delete one of the analyst's own notes: an Analyst note or a Field Note. */
+export const ownNoteProblem = (error: { readonly _tag: string; readonly reason?: string }): string => {
   switch (error._tag) {
     case "Disconnected":
       return "The Host isn’t connected.";

@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { analystNoteProblem } from "@capinaut/client-runtime";
-import { ANALYST_NOTES, type AnalystNoteSummary, type CreateAnalystNotePayload, type NoteCompany, type NoteView } from "@capinaut/contracts";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { fieldNoteKind, fieldNoteWhen, ownNoteProblem, privateCitedLine } from "@capinaut/client-runtime";
+import {
+  ANALYST_NOTES, type AnalystNoteSummary, type CreateAnalystNotePayload, type FieldNoteSummary, isFieldNote, latestFirst, type NoteCompany, type NoteView,
+} from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { NeedsALook } from "./components/NeedsALook.tsx";
 import { useConnection, useWatch } from "./connection.tsx";
+import { useCapture } from "./capture.ts";
 import { formatDay } from "./format.ts";
 import { historyQuery } from "./History.tsx";
 import { paletteKey } from "./keys.ts";
@@ -11,8 +14,9 @@ import { Link } from "./NoteBanners.tsx";
 import { dossierPath, navigate, notePath } from "./router.ts";
 
 // The analyst's own notes (docs/ui/slice-2.md#8-analyst-notes-and-the-librarys-notes-list):
-// Your notes on a Dossier, the Library's Notes, and what their meta line adds
-// to a note's: its companies, and Delete.
+// Your notes on a Dossier, with its Field Notes; the Library's Notes; and what
+// the meta line adds on a note only the analyst writes: its companies, or a
+// Field Note's kind, day and Private switch; and Delete.
 
 export const useAnalystNotes = () => useWatch((c) => c.watchAnalystNotes(), "analyst-notes").state.value;
 
@@ -23,11 +27,11 @@ export const useNewAnalystNote = () => {
     async (input: Omit<CreateAnalystNotePayload, "requestId">): Promise<string | undefined> => {
       try {
         const made = await connection.createAnalystNote(input);
-        if (!made.ok) return analystNoteProblem(made.error);
+        if (!made.ok) return ownNoteProblem(made.error);
         navigate(notePath(ANALYST_NOTES, made.value.path));
         return undefined;
       } catch {
-        return analystNoteProblem({ _tag: "Defect" });
+        return ownNoteProblem({ _tag: "Defect" });
       }
     },
     [connection],
@@ -68,18 +72,36 @@ function NewNoteButton({ companies }: { companies: ReadonlyArray<string> }) {
   );
 }
 
-/** On a Dossier's Evidence tab: the Analyst notes that name the company. */
-export function YourNotes({ dossierId, name, notes }: { dossierId: string; name: string; notes: ReadonlyArray<AnalystNoteSummary> }) {
+/** On a Dossier's Evidence tab: the Analyst notes that name the company, and its Field Notes. */
+export function YourNotes({
+  dossierId,
+  name,
+  notes,
+  fieldNotes,
+}: {
+  dossierId: string;
+  name: string;
+  notes: ReadonlyArray<AnalystNoteSummary>;
+  fieldNotes: ReadonlyArray<FieldNoteSummary>;
+}) {
+  const capture = useCapture();
   return (
     <section className="mt-10 max-w-5xl" aria-label="Your notes">
       <div className="mb-2 flex items-center justify-between gap-4">
         <h2 className="text-[14px] font-semibold">Your notes</h2>
-        <NewNoteButton companies={[dossierId]} />
+        <span className="flex items-center gap-2">
+          <button type="button" onClick={capture} className="flex h-7 shrink-0 items-center gap-2 rounded border border-line bg-panel px-2.5 hover:bg-selected">
+            New Field Note <Kbd>N</Kbd>
+          </button>
+          <NewNoteButton companies={[dossierId]} />
+        </span>
       </div>
-      {notes.length === 0 ? (
-        <p className="text-muted">None on {name} yet. Write what you make of the evidence; sessions can read your notes but never change them.</p>
+      {notes.length === 0 && fieldNotes.length === 0 ? (
+        <p className="text-muted">
+          None on {name} yet. Write what you make of the evidence, or a Field Note from a call or visit; sessions can read your notes, unless a Field Note is private, but never change them.
+        </p>
       ) : (
-        <NoteTable notes={notes} besides={dossierId} />
+        <NoteTable notes={notes} fieldNotes={fieldNotes} besides={dossierId} />
       )}
     </section>
   );
@@ -104,41 +126,51 @@ export function LibraryNotes() {
   );
 }
 
-/** `besides`: the company whose list this is, which goes without saying. */
-function NoteTable({ notes, besides }: { notes: ReadonlyArray<AnalystNoteSummary>; besides?: string }) {
+/**
+ * `besides`: the company whose list this is, which goes without saying. `fieldNotes`: its Field Notes,
+ * in with the others by the day they happened.
+ */
+function NoteTable({ notes, fieldNotes = [], besides }: { notes: ReadonlyArray<AnalystNoteSummary>; fieldNotes?: ReadonlyArray<FieldNoteSummary>; besides?: string }) {
+  const rows = [
+    ...notes.map((note) => ({ note, field: undefined, at: note.writtenAt })),
+    ...fieldNotes.map((note) => ({ note, field: note, at: note.date === undefined ? note.writtenAt : `${note.date}T12:00:00` })),
+  ].sort((a, b) => latestFirst(a.note, b.note));
   return (
     <table className="w-full border-collapse text-left">
       <thead>
         <tr className="border-b border-line text-[11px] uppercase tracking-wide text-muted">
           <th className="py-1.5 pr-4 font-medium">Note</th>
+          {besides !== undefined && <th className="py-1.5 pr-4 font-medium">Kind</th>}
           <th className="py-1.5 pr-4 font-medium">{besides === undefined ? "Companies" : "Also about"}</th>
           <th className="py-1.5 pr-4 text-right font-medium">Citations</th>
           <th className="py-1.5 pr-4 font-medium">Needs a look</th>
-          <th className="py-1.5 font-medium">Written</th>
+          <th className="py-1.5 font-medium">{besides === undefined ? "Written" : "Date"}</th>
         </tr>
       </thead>
       <tbody>
-        {notes.map((note) => (
+        {rows.map(({ note, field, at }) => (
           <tr key={note.path} className="border-b border-line">
             <td className="max-w-96 py-2 pr-4 align-top">
               <span className="flex gap-2">
-                <span className="text-analyst" title="Your note" aria-hidden>
+                <span className="text-analyst" title={field ? "Your Field Note" : "Your note"} aria-hidden>
                   ✎
                 </span>
                 <span className="min-w-0 truncate" title={note.path}>
-                  <Link to={notePath(ANALYST_NOTES, note.path)}>{note.title}</Link>
+                  <Link to={notePath(field?.dossierId ?? ANALYST_NOTES, note.path)}>{note.title}</Link>
                 </span>
+                {field?.private && <PrivateTag />}
               </span>
             </td>
+            {besides !== undefined && <td className="py-2 pr-4 align-top whitespace-nowrap text-muted">{field ? fieldNoteKind(field.type) : "Analyst note"}</td>}
             <td className="py-2 pr-4 align-top text-muted">
-              {note.companies
+              {("companies" in note ? note.companies : [])
                 .filter((c) => c.dossierId !== besides)
                 .map((c) => c.name)
                 .join(", ") || "—"}
             </td>
             <td className="py-2 pr-4 text-right align-top font-mono">{note.citationCount}</td>
             <NeedsALook health={note.health} />
-            <td className="py-2 align-top whitespace-nowrap text-muted">{formatDay(note.writtenAt)}</td>
+            <td className="py-2 align-top whitespace-nowrap text-muted">{formatDay(at)}</td>
           </tr>
         ))}
       </tbody>
@@ -146,22 +178,103 @@ function NoteTable({ notes, besides }: { notes: ReadonlyArray<AnalystNoteSummary
   );
 }
 
-/**
- * An Analyst note's own part of the meta line, in the reading view and over
- * the editor: the companies it names, to add or take out, and Delete, which
- * asks first. `saving`: the editor has typing on its way, which Delete waits for.
- */
-export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteView; saving?: boolean; onHistory?: () => void }) {
+/** On a Field Note that's never sent to the agent. */
+export const PrivateTag = () => (
+  <span className="shrink-0 rounded border border-analyst/50 px-1.5 text-[11px] leading-[1.6] text-analyst" title="Never sent to the agent: a session’s calls that would read it are refused. A script a session runs isn’t checked.">
+    Private
+  </span>
+);
+
+/** Whether a Field Note is private: never sent to the agent. */
+export function PrivateSwitch({ on, disabled = false, onChange }: { on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} disabled={disabled} onClick={() => onChange(!on)} className="flex h-6 items-center gap-2 text-fg disabled:opacity-60">
+      <span className={`flex h-4 w-7 items-center rounded-full border border-line p-px ${on ? "bg-accent" : "bg-panel-2"}`} aria-hidden>
+        <span className={`size-3 rounded-full bg-bg shadow transition-transform ${on ? "translate-x-3" : ""}`} />
+      </span>
+      Never send to the agent
+    </button>
+  );
+}
+
+type Run = (command: () => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: { readonly _tag: string } }>) => void;
+interface MetaProps {
+  readonly note: NoteView;
+  /** The editor has typing on its way, which Delete waits for. */
+  readonly saving?: boolean;
+  readonly onHistory?: () => void;
+}
+
+/** What only the analyst's own notes have on the meta line, in the reading view and over the editor; nothing on another note. */
+export function OwnNoteMeta(props: MetaProps) {
   const connection = useConnection();
+  const { note } = props;
+  if (note.removed) return null;
+  if (note.fieldNote !== undefined) return <FieldNoteMeta {...props} info={note.fieldNote} />;
+  if (note.companies === undefined) return null;
+  const companies = note.companies;
+  const set = (run: Run, next: ReadonlyArray<NoteCompany>) => run(() => connection.setNoteCompanies({ path: note.path, base: note.version, companies: next.map((c) => c.dossierId) }));
+  return (
+    <MetaLine {...props} remove={() => connection.deleteAnalystNote(note.path)}>
+      {(run, busy) => (
+        <>
+          <span className="text-analyst">✎ Your note</span>
+          <span>{companies.length === 0 ? "about no company" : "about"}</span>
+          {companies.map((company) => (
+            <span key={company.dossierId} className="flex h-6 items-center gap-1 rounded border border-line bg-panel pl-1.5">
+              {company.noDossier ? <span title="No Dossier on this Host">{company.name}</span> : <Link to={dossierPath(company.dossierId)}>{company.name}</Link>}
+              <button
+                type="button"
+                onClick={() => set(run, companies.filter((c) => c !== company))}
+                disabled={busy}
+                className="h-full px-1.5 hover:text-fg"
+                aria-label={`Take out ${company.name}`}
+                title={`Take out ${company.name}`}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          <AddCompany named={companies} disabled={busy} onAdd={(company) => set(run, [...companies, company])} />
+        </>
+      )}
+    </MetaLine>
+  );
+}
+
+/** A Field Note's kind and when it happened, and its Private switch, which moves the file. */
+function FieldNoteMeta({ info, ...props }: MetaProps & { info: NonNullable<NoteView["fieldNote"]> }) {
+  const connection = useConnection();
+  const { dossierId, path } = props.note;
+  const when = fieldNoteWhen(info);
+  const cited = info.private ? privateCitedLine(info.citedBy) : undefined;
+  return (
+    <MetaLine {...props} remove={() => connection.deleteFieldNote(dossierId, path)} below={cited !== undefined && <p className="mt-1.5">{cited}</p>}>
+      {(run, busy) => (
+        <>
+          <span className="text-analyst">✎ Your Field Note</span>
+          {info.type !== undefined && <span>· {fieldNoteKind(info.type)}</span>}
+          {when !== undefined && <span>· {when}</span>}
+          {info.private && <PrivateTag />}
+          <PrivateSwitch on={info.private} disabled={busy} onChange={(on) => run(() => connection.setPrivate(dossierId, path, on))} />
+        </>
+      )}
+    </MetaLine>
+  );
+}
+
+/** The meta line of a note only the analyst writes: what `children` shows, then History and Delete, which asks first. */
+function MetaLine({
+  note,
+  saving = false,
+  onHistory,
+  remove,
+  below,
+  children,
+}: MetaProps & { remove: Parameters<Run>[0]; below?: ReactNode; children: (run: Run, busy: boolean) => ReactNode }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
-  // Deleted, from here or elsewhere: it isn't still asked once the file is restored.
-  useEffect(() => {
-    if (!note.removed) return;
-    setAsking(false);
-    setProblem(undefined);
-  }, [note.removed]);
   // Esc cancels the question first, wherever the focus is, but not from a dialog over it.
   useEffect(() => {
     if (!asking) return;
@@ -175,45 +288,25 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, [asking]);
-  if (note.removed || note.companies === undefined) return null;
-  const companies = note.companies;
 
-  const run = async (command: () => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: { readonly _tag: string } }>) => {
+  const send = async (command: Parameters<Run>[0]) => {
     setBusy(true);
     setProblem(undefined);
     try {
       const result = await command();
-      if (!result.ok) setProblem(analystNoteProblem(result.error));
+      if (!result.ok) setProblem(ownNoteProblem(result.error));
     } catch {
-      setProblem(analystNoteProblem({ _tag: "Defect" }));
+      setProblem(ownNoteProblem({ _tag: "Defect" }));
     } finally {
       setBusy(false);
     }
   };
-  const set = (next: ReadonlyArray<NoteCompany>) => void run(() => connection.setNoteCompanies({ path: note.path, base: note.version, companies: next.map((c) => c.dossierId) }));
-  const remove = () => void run(() => connection.deleteAnalystNote(note.path));
+  const run: Run = (command) => void send(command);
 
   return (
     <div className="mb-5 text-[12.5px] text-muted">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <span className="text-analyst">✎ Your note</span>
-        <span>{companies.length === 0 ? "about no company" : "about"}</span>
-        {companies.map((company) => (
-          <span key={company.dossierId} className="flex h-6 items-center gap-1 rounded border border-line bg-panel pl-1.5">
-            {company.noDossier ? <span title="No Dossier on this Host">{company.name}</span> : <Link to={dossierPath(company.dossierId)}>{company.name}</Link>}
-            <button
-              type="button"
-              onClick={() => set(companies.filter((c) => c !== company))}
-              disabled={busy}
-              className="h-full px-1.5 hover:text-fg"
-              aria-label={`Take out ${company.name}`}
-              title={`Take out ${company.name}`}
-            >
-              ×
-            </button>
-          </span>
-        ))}
-        <AddCompany named={companies} disabled={busy} onAdd={(company) => set([...companies, company])} />
+        {children(run, busy)}
         <span className="ml-auto flex gap-2">
           {onHistory && (
             <button type="button" onClick={onHistory} className="flex h-6 items-center rounded border border-line bg-bg px-2 text-fg hover:bg-selected">
@@ -241,11 +334,12 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
             Keep it
           </button>
           {/* The last words typed are saved first, so Restore has them. */}
-          <button type="button" onClick={remove} disabled={busy || saving} className="h-6 rounded border border-line bg-bg px-2 text-broken hover:bg-selected disabled:opacity-60">
+          <button type="button" onClick={() => run(remove)} disabled={busy || saving} className="h-6 rounded border border-line bg-bg px-2 text-broken hover:bg-selected disabled:opacity-60">
             {saving ? "Saving…" : "Delete"}
           </button>
         </div>
       )}
+      {below}
       {problem !== undefined && <p className="mt-1.5 text-broken">{problem}</p>}
     </div>
   );
@@ -346,8 +440,11 @@ function CompanyList({ named, onClose, onAdd }: { named: ReadonlyArray<NoteCompa
   );
 }
 
-/** Whether an address opens an Analyst note in the editor: not when it asks for a citation or History, which open beside the reading view. */
-export const opensToWrite = (dossierId: string, search: string) => dossierId === ANALYST_NOTES && search === "";
+/** Whether only the analyst writes the note: an Analyst note or a Field Note. */
+export const isOwn = ({ dossierId, path }: Pick<NoteView, "dossierId" | "path">) => dossierId === ANALYST_NOTES || isFieldNote(path);
 
-/** An Analyst note's History, from its editor. */
-export const analystHistoryPath = (note: Pick<NoteView, "dossierId" | "path">) => notePath(note.dossierId, note.path) + historyQuery();
+/** Whether an address opens one of the analyst's own notes in the editor: not when it asks for a citation or History, which open beside the reading view. */
+export const opensToWrite = (note: Pick<NoteView, "dossierId" | "path">, search: string) => isOwn(note) && search === "";
+
+/** History of one of the analyst's own notes, from its editor. */
+export const ownHistoryPath = (note: Pick<NoteView, "dossierId" | "path">) => notePath(note.dossierId, note.path) + historyQuery();

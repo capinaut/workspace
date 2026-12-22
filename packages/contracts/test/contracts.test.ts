@@ -239,3 +239,18 @@ test("a fix the Host won't make says why", async () => {
   }
   assert.throws(() => decode({ ...refused, reason: "busy" }));
 });
+
+test("a captured Field Note names its company by Dossier or by issuer, and is never blank or undated", async () => {
+  const { CaptureFieldNotePayload } = await import("../src/index.ts");
+  const decode = Schema.decodeUnknownSync(CaptureFieldNotePayload);
+  const note = { requestId: "r_0123456789abcdef", company: { dossierId: "MICB" }, date: "2026-12-21", type: "call", text: "Deposits are flat.", private: false };
+  assert.deepEqual(decode(note).company, { dossierId: "MICB" });
+  assert.deepEqual(decode({ ...note, company: { issuerId: "ceewire:iss_1", listingId: "ceewire:lst_1" }, happenedAt: "2026-12-21T09:30:00.000Z" }).company, {
+    issuerId: "ceewire:iss_1",
+    listingId: "ceewire:lst_1",
+  });
+  assert.throws(() => decode({ ...note, text: " \n" }));
+  assert.throws(() => decode({ ...note, date: "21 Dec 2026" }));
+  assert.throws(() => decode({ ...note, happenedAt: "2026-12-21T11:30:00+02:00" }));
+  assert.throws(() => decode({ ...note, type: "lunch" }));
+});

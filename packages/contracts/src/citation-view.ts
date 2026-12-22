@@ -102,7 +102,7 @@ export const CitationView = Schema.Union([
   /** The analyst's own note or statement: judgement, not a document. */
   Schema.TaggedStruct("Analyst", {
     citation: Citation,
-    /** For a `note=` citation, the note it points to. */
+    /** For a `note=` citation, the note it points to, by its path from the research folder (a Field Note's is the same while it's private). None when it can't be told. */
     notePath: Schema.optional(Schema.String),
   }),
 ]);

@@ -38,6 +38,7 @@ import {
   type CitationHealth,
   type CitedPassage,
   type HealthCounts,
+  isNotePath,
   type NoteAtVersion,
   type NoteAuthor,
   type NoteHistory,
@@ -45,7 +46,7 @@ import {
   type VersionChange,
 } from "@capinaut/contracts";
 import { health as healthTokens } from "@capinaut/tokens";
-import { analystHistoryPath, AnalystMeta, opensToWrite, useNewAnalystNote } from "./AnalystNotes.tsx";
+import { isOwn, opensToWrite, ownHistoryPath, OwnNoteMeta, useNewAnalystNote } from "./AnalystNotes.tsx";
 import { useCalcFixes } from "./CalcFixes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection, useWatch, useWatchIf } from "./connection.tsx";
@@ -75,13 +76,13 @@ type CiteAtCursor = (passage: CitedPassage) => Promise<string | undefined>;
 export function NoteScreen({ dossierId, path }: { dossierId: string; path: string }) {
   const { state, error } = useWatch((c) => c.watchNote(dossierId, path), `note/${dossierId}/${path}`);
   const note = state.value;
-  // An Analyst note opens ready to write, unless its address asks for a citation or its History, or it's deleted.
+  // The analyst's own note opens ready to write, unless its address asks for a citation or its History, or it's deleted.
   const [chosen, setEditing] = useState<boolean | undefined>(undefined);
-  const [toWrite] = useState(() => opensToWrite(dossierId, window.location.search));
+  const [toWrite] = useState(() => opensToWrite({ dossierId, path }, window.location.search));
   const [foundRemoved, setFoundRemoved] = useState(note?.removed);
   if (foundRemoved === undefined && note !== undefined) setFoundRemoved(note.removed);
   const editing = chosen ?? (toWrite && foundRemoved === false);
-  const editable = path.startsWith("notes/") && note?.removed !== true;
+  const editable = isNotePath(path) && note?.removed !== true;
   const edit = useCallback(() => setEditing(true), []);
   const read = useCallback(() => setEditing(false), []);
   if (error !== undefined) {
@@ -105,7 +106,7 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
   }
   if (note === undefined) return <div className="px-6 py-5 text-muted">Opening the note…</div>;
   // A note deleted while it's being edited stays in the editor, paused, with its last text.
-  return <Reading note={note} onEdit={editable ? edit : undefined} onDoneEditing={editing && path.startsWith("notes/") ? read : undefined} />;
+  return <Reading note={note} onEdit={editable ? edit : undefined} onDoneEditing={editing && isNotePath(path) ? read : undefined} />;
 }
 
 /** Below this the note is too narrow to read beside the viewer: the viewer becomes the document page. */
@@ -391,16 +392,17 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
     [editing, onEdit, past, citePassage, citeFrom],
   );
   // Cite this passage's New Analyst note: about the note's company, or the companies an Analyst note names.
-  const own = note.dossierId === ANALYST_NOTES;
+  const inDossier = note.dossierId !== ANALYST_NOTES;
+  const own = isOwn(note);
   const createNote = useNewAnalystNote();
   const newNote = useCallback(
     (passage: CitedPassage) =>
-      createNote({ companies: own ? (note.companies ?? []).filter((c) => !c.noDossier).map((c) => c.dossierId) : [note.dossierId], passage: { ...passage, dossierId: note.dossierId } }),
-    [createNote, own, note.companies, note.dossierId],
+      createNote({ companies: inDossier ? [note.dossierId] : (note.companies ?? []).filter((c) => !c.noDossier).map((c) => c.dossierId), passage: { ...passage, dossierId: note.dossierId } }),
+    [createNote, inDossier, note.companies, note.dossierId],
   );
   const editorHistory = useCallback(() => {
     onDoneEditing?.();
-    navigate(analystHistoryPath(note));
+    navigate(ownHistoryPath(note));
   }, [onDoneEditing, note]);
   const openFromEditor = useCallback((citationId: string) => open({ path: note.path, citationId }), [open, note.path]);
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
@@ -661,9 +663,9 @@ function MetaLine({
   const line = healthLine(note.health);
   return (
     <>
-    <AnalystMeta note={note} />
+    <OwnNoteMeta note={note} />
     <p className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
-      {note.dossierId !== ANALYST_NOTES && <ReviewStatus note={note} onOpen={onOpenVersion} />}
+      {!isOwn(note) && <ReviewStatus note={note} onOpen={onOpenVersion} />}
       <span>
         Written by {authorName(author)}
         {author._tag === "Agent" && author.sessionId && (

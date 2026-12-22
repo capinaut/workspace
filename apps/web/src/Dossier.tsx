@@ -55,7 +55,7 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence"
             ) : (
               <Evidence dossierId={dossier.id} groups={dossier.evidence} />
             )}
-            <YourNotes dossierId={dossier.id} name={dossier.name} notes={dossier.yourNotes} />
+            <YourNotes dossierId={dossier.id} name={dossier.name} notes={dossier.yourNotes} fieldNotes={dossier.fieldNotes} />
           </>
         ) : (
           <DossierSessions dossierId={dossier.id} name={dossier.name} />

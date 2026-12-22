@@ -4,7 +4,7 @@ import type { NoteAuthor, NoteStatus } from "@capinaut/contracts";
 // its changes grouped the way the analyst thinks of them. One per sitting
 // of the analyst's (a device's edits until a 10-minute pause or leaving the
 // note), one per Harness session that wrote it, one per change on disk, and
-// one per restore or review mark. A version is a run of consecutive changes, so each ends
+// one per restore, review mark or Field Note made private or not. A version is a run of consecutive changes, so each ends
 // at a point in history the file can be shown at.
 
 /** What the Host writes in each change's message. */
@@ -26,6 +26,8 @@ export interface ChangeMessage {
   readonly byMarker?: boolean;
   /** With `review: "reviewed"`: the version the analyst saw when marking (the file's heads then). */
   readonly seen?: ReadonlyArray<string>;
+  /** The file moved (a Field Note made private, or no longer): where it went, from its Dossier's folder. */
+  readonly moved?: string;
 }
 
 export interface ChangeExtra {
@@ -36,6 +38,7 @@ export interface ChangeExtra {
   readonly flagged?: ReadonlyArray<string> | undefined;
   readonly byMarker?: boolean | undefined;
   readonly seen?: ReadonlyArray<string> | undefined;
+  readonly moved?: string | undefined;
 }
 
 export const writeChangeMessage = (author: NoteAuthor, extra: ChangeExtra = {}) =>
@@ -51,12 +54,13 @@ export const writeChangeMessage = (author: NoteAuthor, extra: ChangeExtra = {}) 
     ...(extra.review ? { review: extra.review } : {}),
     ...(extra.review === "reviewed" ? { flagged: [...(extra.flagged ?? [])], ...(extra.byMarker ? { markers: true } : {}) } : {}),
     ...(extra.review === "reviewed" && extra.seen ? { seen: [...extra.seen] } : {}),
+    ...(extra.moved ? { moved: extra.moved } : {}),
   });
 
 export const readChangeMessage = (message: string | null): ChangeMessage => {
   const record = (message ? JSON.parse(message) : {}) as {
     who?: string; harness?: string; session?: string; device?: string; sitting?: string; restored?: string;
-    review?: string; flagged?: unknown; markers?: unknown; seen?: unknown;
+    review?: string; flagged?: unknown; markers?: unknown; seen?: unknown; moved?: string;
   };
   const author: NoteAuthor =
     record.who === "agent"
@@ -75,6 +79,7 @@ export const readChangeMessage = (message: string | null): ChangeMessage => {
     ...(review
       ? { review, ...(review === "reviewed" ? { flagged, ...(record.markers === true ? { byMarker: true } : {}) } : {}), ...(seen.length ? { seen } : {}) }
       : {}),
+    ...(record.moved ? { moved: record.moved } : {}),
   };
 };
 
@@ -102,14 +107,16 @@ export interface FileVersion {
   readonly restored?: string;
   /** The analyst marked the note reviewed, or set it back to draft. */
   readonly review?: NoteStatus;
+  /** Where the file went, from its Dossier's folder: a Field Note made private, or no longer. */
+  readonly moved?: string;
 }
 
 /** Without a sitting id (changes made before sittings were recorded), a pause this long ends one. */
 export const SITTING_PAUSE_SECONDS = 600;
 
-/** Changes with the same key may share a version; disk changes, restores and review marks never do. */
+/** Changes with the same key may share a version; disk changes, restores, review marks and moves never do. */
 const keyOf = (m: ChangeMessage) =>
-  m.restored !== undefined || m.review !== undefined
+  m.restored !== undefined || m.review !== undefined || m.moved !== undefined
     ? undefined
     : m.author._tag === "Analyst"
       ? `analyst/${m.author.device ?? ""}/${m.sitting ?? ""}`
@@ -149,6 +156,7 @@ export const groupVersions = (changes: ReadonlyArray<ChangeMeta>): { versions: A
       heads: [...heads].sort(),
       ...(run.message.restored ? { restored: run.message.restored } : {}),
       ...(run.message.review ? { review: run.message.review } : {}),
+      ...(run.message.moved ? { moved: run.message.moved } : {}),
     });
     run = undefined;
   };

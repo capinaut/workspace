@@ -9,6 +9,9 @@ export const paletteKey = isMac ? "⌘K" : "Ctrl K";
 export const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
+/** A dialog, a question or the cite picker is open: a key that works from anywhere waits for it. */
+export const overlayOpen = () => document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]') !== null;
+
 /**
  * A single-key shortcut such as `P`. It doesn't fire while typing in a
  * field or with a modifier held. Every shortcut will be changeable (slice 8).

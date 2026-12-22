@@ -1,12 +1,15 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { connectionLabel, connectionShortLabel, type ConnectionSnapshot } from "@capinaut/client-runtime";
 import { ANALYST_NOTES } from "@capinaut/contracts";
 import { LibraryNotes } from "./AnalystNotes.tsx";
+import { CaptureContext } from "./capture.ts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useWatch } from "./connection.tsx";
 import { Dossier } from "./Dossier.tsx";
-import { paletteKey, usePaletteKey } from "./keys.ts";
+import { type Captured, FieldNoteCapture } from "./FieldNoteCapture.tsx";
+import { overlayOpen, paletteKey, useKey, usePaletteKey } from "./keys.ts";
 import { NoteScreen } from "./Note.tsx";
+import { Link } from "./NoteBanners.tsx";
 import { Palette } from "./Palette.tsx";
 import { dossierPath, libraryPath, navigate, notePath, parseRoute, sessionPath, usePathname, type Route } from "./router.ts";
 import { SessionScreen } from "./Session.tsx";
@@ -15,35 +18,73 @@ import { NeedsBadge, SessionList } from "./SessionList.tsx";
 /**
  * The compact shell: sidebar, breadcrumb top bar, main area. Slice 1 has
  * one place, Sessions, and Dossiers opened from the palette or the pinned
- * list; slice 2 adds the Library, with its Notes. The other places arrive with their slices and aren't shown before.
+ * list; slice 2 adds the Library, with its Notes, and Field Note capture (`N`) over every screen.
+ * The other places arrive with their slices and aren't shown before.
  */
 export function Shell({ snapshot }: { snapshot: ConnectionSnapshot }) {
   const route = parseRoute(usePathname());
   const [paletteOpen, setPaletteOpen] = useState(false);
   const openPalette = useCallback(() => setPaletteOpen(true), []);
-  usePaletteKey(openPalette);
+  // The Field Note overlay, and the Dossier it was opened in. It stays while the screen under it changes.
+  const [capture, setCapture] = useState<{ readonly dossierId: string | undefined } | undefined>(undefined);
+  const [captured, setCaptured] = useState<Captured | undefined>(undefined);
+  const capturing = capture !== undefined;
+  usePaletteKey(useCallback(() => !capturing && openPalette(), [capturing, openPalette]));
+  const inDossier = (route.name === "dossier" || route.name === "note") && route.dossierId !== ANALYST_NOTES ? route.dossierId : undefined;
+  const openCapture = useCallback(() => {
+    setCaptured(undefined);
+    setCapture({ dossierId: inDossier });
+  }, [inDossier]);
+  useKey("n", useCallback(() => !overlayOpen() && openCapture(), [openCapture]), !capturing);
 
   return (
-    <div className="flex h-full">
-      <Sidebar snapshot={snapshot} route={route} onFind={openPalette} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar route={route} />
-        {snapshot.status === "disconnected" && <DisconnectedBanner snapshot={snapshot} />}
-        <main className="min-h-0 flex-1 overflow-auto">
-          {route.name === "dossier" ? (
-            <Dossier dossierId={route.dossierId} tab={route.tab} />
-          ) : route.name === "note" ? (
-            <NoteScreen key={`${route.dossierId}/${route.path}`} dossierId={route.dossierId} path={route.path} />
-          ) : route.name === "session" ? (
-            <SessionScreen sessionId={route.sessionId} tab={route.tab} />
-          ) : route.name === "library" ? (
-            <LibraryNotes />
-          ) : (
-            <SessionsPlace />
-          )}
-        </main>
+    <CaptureContext value={openCapture}>
+      <div className="flex h-full" inert={capturing}>
+        <Sidebar snapshot={snapshot} route={route} onFind={openPalette} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <TopBar route={route} />
+          {snapshot.status === "disconnected" && <DisconnectedBanner snapshot={snapshot} />}
+          <main className="min-h-0 flex-1 overflow-auto">
+            {route.name === "dossier" ? (
+              <Dossier dossierId={route.dossierId} tab={route.tab} />
+            ) : route.name === "note" ? (
+              <NoteScreen key={`${route.dossierId}/${route.path}`} dossierId={route.dossierId} path={route.path} />
+            ) : route.name === "session" ? (
+              <SessionScreen sessionId={route.sessionId} tab={route.tab} />
+            ) : route.name === "library" ? (
+              <LibraryNotes />
+            ) : (
+              <SessionsPlace />
+            )}
+          </main>
+        </div>
+        {paletteOpen && <Palette onClose={() => setPaletteOpen(false)} />}
       </div>
-      {paletteOpen && <Palette onClose={() => setPaletteOpen(false)} />}
+      {capture !== undefined && (
+        <FieldNoteCapture
+          dossierId={capture.dossierId}
+          onClose={() => setCapture(undefined)}
+          onSaved={(note) => {
+            setCapture(undefined);
+            setCaptured(note);
+          }}
+        />
+      )}
+      {captured !== undefined && <CapturedLine note={captured} onGone={() => setCaptured(undefined)} />}
+    </CaptureContext>
+  );
+}
+
+/** Says for a moment where the Field Note went. */
+function CapturedLine({ note, onGone }: { note: Captured; onGone: () => void }) {
+  useEffect(() => {
+    const timer = setTimeout(onGone, 8000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note]);
+  return (
+    <div role="status" onClick={onGone} className="fixed right-4 bottom-4 z-30 rounded border border-line bg-panel px-3 py-2 text-[12.5px] shadow-lg">
+      {note.private ? "Private Field Note" : "Field Note"} saved in {note.company}’s Dossier. <Link to={notePath(note.dossierId, note.path)}>Open it</Link>
     </div>
   );
 }

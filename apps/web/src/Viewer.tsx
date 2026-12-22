@@ -14,11 +14,12 @@ import {
   viewStamp,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
-import { ANALYST_NOTES } from "@capinaut/contracts";
+import { ANALYST_NOTES, isNotePath, placeOf } from "@capinaut/contracts";
 import type { CalcView, Citation, CitationHealth, CitationView, CitedPassage, DocumentPage } from "@capinaut/contracts";
 import { CitePassageCard, type CitePassage, type NewNoteFromPassage } from "./CitePassage.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { Banner, useCitationFix, type CitationFix } from "./FixBanner.tsx";
+import { isOwn } from "./AnalystNotes.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay, formatTime } from "./format.ts";
 import { navigate, notePath } from "./router.ts";
@@ -338,10 +339,13 @@ function ViewBody({
       return (
         <div className="px-5 py-5 text-[13px]">
           <p className="mb-4 text-analyst">
-            {view.notePath ? "Your own note: it cites judgement, not a document." : "Your own statement: it cites judgement, not a document."}
+            {view.citation.kind === "note" ? "Your own note: it cites judgement, not a document." : "Your own statement: it cites judgement, not a document."}
           </p>
-          {/* Its path starts at the research folder. Field Notes open here once they arrive (step 9). */}
-          {view.notePath?.startsWith("notes/") && (
+          {view.citation.kind === "note" && view.notePath === undefined && (
+            <p className="mb-4 text-muted">Another note has had this name since, so which one it cites can't be told.</p>
+          )}
+          {/* Its path starts at the research folder. */}
+          {view.notePath !== undefined && isNotePath(placeOf(view.notePath).path) && isOwn(placeOf(view.notePath)) && (
             <p className="mb-4">
               <a
                 href={notePath(ANALYST_NOTES, view.notePath)}

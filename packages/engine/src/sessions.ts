@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import {
   ANALYST_NOTES,
+  isFieldNote,
   type Answer,
   DossierNotFound,
   type HarnessId,
@@ -31,7 +32,8 @@ import { stripMarkers } from "./analyst-markers.ts";
 import { type EvidenceScan, scanEvidence } from "./evidence.ts";
 import { deepDivePrompt, resumePrompt } from "./harness/deep-dive-prompt.ts";
 import type { Harness, HarnessEvent, HarnessRun } from "./harness/harness.ts";
-import { decidePermission } from "./harness/permission-policy.ts";
+import { inFieldNotes } from "./field-notes.ts";
+import { decidePermission, shellCommandOf } from "./harness/permission-policy.ts";
 import { listMethods, readMethod } from "./methods.ts";
 import type { Stamp, Store } from "./store.ts";
 import { makeSubscriptionHub, type SubscriptionHub } from "./subscription-hub.ts";
@@ -70,7 +72,7 @@ export interface SessionsOptions {
 
 /**
  * A change is a session's only when that session wrote the file: a Write or Edit call names it and
- * the file changed during the call, or it changed during a `Bash` call or this long after it.
+ * the file changed during the call, or it changed during a shell command or this long after it.
  * Chosen while building slice 2.
  */
 export const WRITE_WINDOW_MS = 5_000;
@@ -134,7 +136,7 @@ export interface Sessions {
   readonly list: () => SessionListView;
   readonly view: (sessionId: string) => SessionView | undefined;
   /**
-   * The running session that wrote `path` (relative to the Dossier's folder; under `ANALYST_NOTES`, any session's), changed at `at` to
+   * The running session that wrote `path` (relative to the Dossier's folder; under `ANALYST_NOTES`, or for a Field Note, any session's), changed at `at` to
    * `text` (as on disk, with markers) when known; none for any other change.
    */
   readonly authorOf: (dossierId: string, path: string, at: Date, text?: string) => NoteAuthor | undefined;
@@ -192,7 +194,7 @@ interface Live {
   readonly denied: Set<string>;
   /** Messages that came while the harness was ending; they start the next run. */
   readonly later: string[];
-  /** The run's file-writing tool calls: the file a Write or Edit names (from the research folder; none for `Bash`), and when it ran. */
+  /** The run's file-writing tool calls: the file a Write or Edit names (from the research folder; none for a shell command), and when it ran. */
   // `wrote`: for a Write or Edit, what it leaves in the file.
   readonly writes: Array<{ readonly id: string; readonly path?: string; readonly wrote?: Wrote; readonly start: number; end?: number }>;
   /**
@@ -415,12 +417,12 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       return researchFolder;
     }
   })();
-  /** `path` from the research folder, with `/`, when it's in the Dossier or the analyst's notes. Either spelling of a linked folder counts. */
+  /** `path` from the research folder, with `/`, when it's in the Dossier, the analyst's notes or any Dossier's Field Notes. Either spelling of a linked folder counts. */
   const researchPathIn = (dossierId: string, path: string): string | undefined => {
     if (path === "") return undefined;
     for (const root of new Set([researchFolder, realResearchFolder])) {
       const rel = relative(root, resolve(researchFolder, path)).split(sep).join("/");
-      if (rel.startsWith(`dossiers/${dossierId}/`) || rel.startsWith("notes/")) return rel;
+      if (rel.startsWith(`dossiers/${dossierId}/`) || rel.startsWith("notes/") || inFieldNotes(rel)) return rel;
     }
     return undefined;
   };
@@ -441,6 +443,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         .join(" ");
       return `${name.slice(`mcp__${DATA_PROVIDER_SERVER}__`.length)}${args ? ` ${args}` : ""}`;
     }
+    const command = shellCommandOf(name, input);
+    if (command !== undefined) return `Shell: ${command}`;
     switch (name) {
       case "Read":
       case "Write":
@@ -448,8 +452,6 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       case "MultiEdit":
       case "NotebookEdit":
         return `${name} ${shown}`;
-      case "Bash":
-        return `Shell: ${str(input["command"])}`;
       case "WebFetch":
         return `Fetch ${str(input["url"])}`;
       case "WebSearch":
@@ -472,9 +474,9 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
 
   const approvalText = (tool: string, input: Record<string, unknown>) => {
     const path = str(input["file_path"] ?? input["notebook_path"] ?? input["path"]);
+    const command = shellCommandOf(tool, input);
+    if (command !== undefined) return { summary: "Run a shell command", detail: command };
     switch (tool) {
-      case "Bash":
-        return { summary: "Run a shell command", detail: str(input["command"]) };
       case "WebFetch":
         return { summary: "Fetch a web page", detail: str(input["url"]) };
       case "WebSearch":
@@ -548,7 +550,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         if (event.tool !== undefined) {
           const decision = decidePermission(
             { tool: event.tool, input: event.input ?? {} },
-            { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: event.cwd },
+            { researchFolder, dataDir: options.dataDir, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: event.cwd },
           );
           if (decision.kind === "deny") {
             if (event.id !== undefined) {
@@ -566,7 +568,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         }
         return;
       case "tool-start": {
-        if (event.name === "Bash") state.writes.push({ id: event.id, start: now().getTime() });
+        if (shellCommandOf(event.name, event.input) !== undefined) state.writes.push({ id: event.id, start: now().getTime() });
         else if (FILE_WRITES.has(event.name)) {
           const path = researchPathIn(record.dossierId, str(event.input["file_path"] ?? event.input["notebook_path"] ?? event.input["path"]));
           if (path !== undefined) state.writes.push({ id: event.id, path, wrote: wroteBy(event.name, event.input), start: now().getTime() });
@@ -594,7 +596,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             status: state.denied.has(event.id) ? "denied" : event.ok ? "ok" : "error",
             ...(event.output !== "" ? { output: event.output } : {}),
           };
-          if (["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"].includes(entry.name)) {
+          if (write !== undefined || FILE_WRITES.has(entry.name)) {
             filesWritten(record);
             scanFor(record);
           }
@@ -604,7 +606,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       case "permission": {
         const decision = decidePermission(
           { tool: event.tool, input: event.input },
-          { researchFolder, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: state.cwds.get(event.toolUseId ?? "") },
+          { researchFolder, dataDir: options.dataDir, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: state.cwds.get(event.toolUseId ?? "") },
         );
         if (decision.kind === "allow") {
           state.run.decide(event.requestId, { allow: true, updatedInput: event.input });
@@ -980,8 +982,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       let best: { readonly record: SessionRecord; readonly rank: ReadonlyArray<number> } | undefined;
       for (const [id, state] of live) {
         const record = records.get(id);
-        // Any session can reach the analyst's own notes.
-        if (record === undefined || (dossierId !== ANALYST_NOTES && record.dossierId !== dossierId)) continue;
+        // Any session can reach the analyst's own notes, and every Dossier's Field Notes.
+        if (record === undefined || (dossierId !== ANALYST_NOTES && !isFieldNote(path) && record.dossierId !== dossierId)) continue;
         const wrote = state.writes.filter((w) => {
           // Not let through yet (or, while the analyst's edits are written before a call the harness
           // didn't name, any that hasn't ended): it can't have written anything.
@@ -994,7 +996,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             const has = text === undefined || wroteIn(w.wrote, text);
             return w.path === researchPathOf(dossierId, path) && has && ended >= until && w.start - CLOCK_SKEW_MS <= time && time <= ended + CLOCK_SKEW_MS;
           }
-          // A `Bash` call: the file changed while it ran, or just after.
+          // A shell command: the file changed while it ran, or just after.
           return w.start - CLOCK_SKEW_MS <= time && time <= ended + WRITE_WINDOW_MS;
         });
         for (const w of wrote) {

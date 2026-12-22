@@ -1,7 +1,9 @@
 import { basename, join, resolve } from "node:path";
+import { programIn, type ShellCommand, someCommand } from "./shell-commands.ts";
 
 // Whether a shell command plainly writes in a folder a session only reads (the
-// analyst's `notes/`), so it can be refused with the reason before it runs.
+// analyst's `notes/`, a Dossier's `field-notes/`), so it can be refused with the
+// reason before it runs.
 //
 // It refuses only what it can tell writes there: output redirected to a path
 // in the folder, and a few programs that change files (rm, mv, cp, touch, tee,
@@ -36,76 +38,22 @@ const IN_PLACE = new Map<string, RegExp>([
   ["awk", /^inplace$/],
   ["gawk", /^inplace$/],
 ]);
-/** These run the command that follows them. */
-const WRAPPERS = new Set(["sudo", "env", "time", "nohup", "command", "exec", "xargs", "export", "if", "elif", "while", "until", "then", "do", "else", "!", "{"]);
-/** Where a `cd` to a path that can't be told leads. */
-const UNKNOWN = "/\0";
-const SHELLS = new Set(["bash", "sh", "zsh"]);
-
-// A comment, an operator (with the number of the output it redirects), or a word with its quotes.
-const TOKENS = /(?<![^\s;(&|])#[^\n]*|(\d*(?:>>|>\||>&|<>|>)|&>>?|\d*<<?<?[-&]?|[;\n()|&]+)|((?:\\[\s\S]|'[^']*'?|"(?:[^"\\]+|\\[\s\S])*"?|[^\s'"\\;()<>|&])+)/g;
-const unquoted = (word: string) =>
-  word.replace(/\\\n|\\([\s\S])|'([^']*)'?|"((?:[^"\\]+|\\[\s\S])*)"?/g, (_, escaped?: string, single?: string, double?: string) =>
-    escaped ?? single ?? double?.replace(/\\(["\\$`])/g, "$1") ?? "",
-  );
-
-/** A command without the text of its here-documents. */
-const withoutHeredocs = (command: string): string => {
-  const kept: Array<string> = [];
-  const lines = command.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    kept.push(lines[i]!);
-    for (const [, dash, , end] of lines[i]!.matchAll(/(?<!<)<<(-?)\s*\\?(["']?)([A-Za-z_][\w-]*)\2/g)) {
-      while (++i < lines.length && (dash ? lines[i]!.trimStart() : lines[i]) !== end);
-    }
-  }
-  return kept.join("\n");
-};
 
 export const writesIn = (folder: ProtectedFolder, command: string, cwd: string): boolean => {
-  const variables = new Map([["HOME", process.env["HOME"] ?? "/"]]);
   let here = cwd;
-  const outer: Array<string> = [];
-  const pushed: Array<string> = [];
-
-  const expand = (word: string) =>
-    word
-      .replace(/^~(?=\/|$)/, "$HOME")
-      .replace(/\$\(pwd\)|`pwd`|\$PWD\b|\$\{PWD\}/g, () => here)
-      .replace(/\$(?:\{(\w+)\}|(\w+))/g, (whole, a?: string, b?: string) => variables.get(a ?? b!) ?? whole);
   const inFolder = (path: string) => {
     const full = resolve(here, path);
     return folder.holds(full) || (/[*?[{]/.test(path) && folder.matches(full));
   };
 
-  /** Whether one command, its words expanded, writes in the folder. */
-  const writes = (words: ReadonlyArray<string>): boolean => {
-    let at = 0;
-    for (; at < words.length; at++) {
-      const assigned = /^(\w+)=(.*)$/s.exec(words[at]!);
-      if (assigned) variables.set(assigned[1]!, assigned[2]!);
-      else if (!WRAPPERS.has(words[at]!) && !(at > 0 && words[at]!.startsWith("-"))) break;
-    }
-    const name = basename(words[at] ?? "");
-    const args = words.slice(at + 1);
+  /** Whether one command writes in the folder. */
+  const writes = ({ name, args }: Pick<ShellCommand, "name" | "args">): boolean => {
     // Only read: the file `touch -r` takes the time of, `truncate -r` the size, `chmod --reference` the mode.
     const paths = args.filter((a, i) => !a.startsWith("-") && !(args[i - 1] === "--reference" || (args[i - 1] === "-r" && /^(touch|truncate)$/.test(name))));
-    if (name === "cd" || name === "pushd") {
-      if (name === "pushd") pushed.push(here);
-      const to = paths[0] ?? variables.get("HOME")!;
-      // Somewhere the command works out: paths from there can't be told, so they aren't the folder's.
-      here = /[$`]/.test(to) ? UNKNOWN : resolve(here, to);
-      return false;
-    }
-    if (name === "popd") {
-      here = pushed.pop() ?? here;
-      return false;
-    }
-    if (SHELLS.has(name)) return args.includes("-c") && writesIn(folder, args[args.indexOf("-c") + 1] ?? "", here);
     if (name === "find") {
       const run = args.findIndex((a) => /^-(exec|execdir|ok|okdir)$/.test(a));
       const from = paths.filter(inFolder);
-      return from.length > 0 && (args.includes("-delete") || (run >= 0 && writes(args.slice(run + 1).flatMap((a) => (a === "{}" ? from : a)))));
+      return from.length > 0 && (args.includes("-delete") || (run >= 0 && writes(programIn(args.slice(run + 1).flatMap((a) => (a === "{}" ? from : a))))));
     }
     if (CHANGERS.has(name) && paths.some((p) => inFolder(p) || (TAKERS.has(name) && folder.under(resolve(here, p))))) return true;
     if (COPIERS.has(name)) {
@@ -119,26 +67,8 @@ export const writesIn = (folder: ProtectedFolder, command: string, cwd: string):
     return inPlace !== undefined && args.some((a) => inPlace.test(a)) && paths.some(inFolder);
   };
 
-  let words: Array<string> = [];
-  let redirect: string | undefined;
-  // `$(pwd)` is put in later, by `expand`: here it mustn't end its word.
-  const text = withoutHeredocs(command).replace(/\$\(\s*pwd\s*\)/g, "$${PWD}");
-  for (const [, op, word] of [...text.matchAll(TOKENS), [undefined, ";", undefined] as const]) {
-    if (word !== undefined) {
-      if (redirect === undefined) words.push(expand(unquoted(word)));
-      // `2>&1` goes to another output, not a file.
-      else if (redirect.includes(">") && !(redirect.endsWith("&") && /^(\d+|-)$/.test(word)) && inFolder(expand(unquoted(word)))) return true;
-      redirect = undefined;
-    } else if (op !== undefined && /[<>]/.test(op)) redirect = op;
-    else if (op !== undefined) {
-      redirect = undefined;
-      if (writes(words)) return true;
-      words = [];
-      // After the words before it: `cd $(…)` goes somewhere itself.
-      if (op.includes("(")) outer.push(here);
-      // A subshell's `cd` ends with it.
-      if (op.includes(")")) here = outer.pop() ?? here;
-    }
-  }
-  return false;
+  return someCommand(command, cwd, (given) => {
+    here = given.here;
+    return given.outputs.some(inFolder) || writes(given);
+  });
 };

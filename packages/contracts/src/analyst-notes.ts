@@ -12,8 +12,8 @@ import { subscriptionEvent } from "./subscription.ts";
  * none can be the same.
  *
  * Paths under it start at the research folder: `notes/…` is an Analyst note,
- * and `dossiers/<id>/notes/…` or `dossiers/<id>/calcs/…` a Dossier's file an
- * Analyst note cites (read only from here).
+ * and `dossiers/<id>/notes/…` (or `calcs/…`, `field-notes/…`) a Dossier's
+ * file an Analyst note cites (read only from here).
  */
 export const ANALYST_NOTES = "analyst-notes";
 

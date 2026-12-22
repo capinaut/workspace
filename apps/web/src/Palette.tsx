@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { findAnalystNotes, paletteNotes, type FoundAnalystNote } from "@capinaut/client-runtime";
+import { fieldNoteKind, findYourNotes, paletteNotes, type FoundYourNote } from "@capinaut/client-runtime";
 import { ANALYST_NOTES, type CompanyMatch, type FindCompanyResult } from "@capinaut/contracts";
 import { useAnalystNotes, useNewAnalystNote } from "./AnalystNotes.tsx";
+import { useCapture } from "./capture.ts";
 import { Kbd } from "./components/Kbd.tsx";
-import { useConnection } from "./connection.tsx";
+import { useConnection, useWatch } from "./connection.tsx";
 import { dossierPath, navigate, notePath } from "./router.ts";
 
 type Search =
@@ -14,15 +15,18 @@ type Search =
 
 type Item =
   | { readonly kind: "company"; readonly match: CompanyMatch }
-  | { readonly kind: "note"; readonly found: FoundAnalystNote }
+  | { readonly kind: "note"; readonly found: FoundYourNote }
   | { readonly kind: "more-notes"; readonly count: number }
-  | { readonly kind: "new-note" };
+  | { readonly kind: "new-note" }
+  | { readonly kind: "new-field-note" };
 
 const NEW_NOTE = "new analyst note";
+const NEW_FIELD_NOTE = "new field note";
 
 /**
  * ⌘K: find a company through the Host's gateway, then open its Dossier or
- * create one; find an Analyst note, deleted ones too; or start a new one.
+ * create one; find an Analyst note or a Field Note, deleted ones too; or
+ * start a new one.
  * Sessions and the other commands join the palette later.
  */
 export function Palette({ onClose }: { onClose: () => void }) {
@@ -32,6 +36,8 @@ export function Palette({ onClose }: { onClose: () => void }) {
   // The analyst's own move; until then the first item is selected, once the companies are in.
   const [moved, setMoved] = useState<number | undefined>(undefined);
   const notes = useAnalystNotes();
+  const fieldNotes = useWatch((c) => c.watchFieldNotes(), "field-notes").state.value;
+  const capture = useCapture();
   const [allNotes, setAllNotes] = useState(false);
   const createNote = useNewAnalystNote();
   const [creatingNote, setCreatingNote] = useState(false);
@@ -69,12 +75,14 @@ export function Palette({ onClose }: { onClose: () => void }) {
 
   const matches = search.kind === "found" ? search.result.matches : [];
   const typed = query.trim().toLowerCase();
-  const found = paletteNotes(findAnalystNotes(notes, query), allNotes);
+  const found = paletteNotes(findYourNotes(notes, fieldNotes, query), allNotes);
+  const asks = (command: string) => typed === "" || typed.split(/\s+/).every((word) => command.includes(word));
   const items: ReadonlyArray<Item> = [
     ...matches.map((match) => ({ kind: "company" as const, match })),
     ...found.shown.map((note) => ({ kind: "note" as const, found: note })),
     ...(found.more > 0 ? [{ kind: "more-notes" as const, count: found.more }] : []),
-    ...(typed === "" || typed.split(/\s+/).every((word) => NEW_NOTE.includes(word)) ? [{ kind: "new-note" as const }] : []),
+    ...(asks(NEW_FIELD_NOTE) ? [{ kind: "new-field-note" as const }] : []),
+    ...(asks(NEW_NOTE) ? [{ kind: "new-note" as const }] : []),
   ];
   const selected = Math.min(moved ?? 0, Math.max(0, items.length - 1));
   // A company typed and entered quickly mustn't open a note that was found first.
@@ -117,6 +125,10 @@ export function Palette({ onClose }: { onClose: () => void }) {
     if (busy) return;
     if (item.kind === "company") void choose(item.match);
     else if (item.kind === "new-note") void newNote();
+    else if (item.kind === "new-field-note") {
+      onClose();
+      capture();
+    }
     else if (item.kind === "more-notes") {
       // The first of those that now show takes its place.
       setMoved(selected);
@@ -124,7 +136,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
       input.current?.focus();
     }
     else {
-      navigate(notePath(ANALYST_NOTES, item.found.note.path));
+      navigate(notePath(item.found.kind === "field" ? item.found.note.dossierId : ANALYST_NOTES, item.found.note.path));
       onClose();
     }
   };
@@ -192,7 +204,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
               />
             ) : (
               <NoteRow
-                key={item.kind === "note" ? item.found.note.path : item.kind}
+                key={item.kind === "note" ? `${item.found.kind === "field" ? item.found.note.dossierId : ""}/${item.found.note.path}` : item.kind}
                 item={item}
                 active={index === selected}
                 creating={creatingNote}
@@ -259,10 +271,17 @@ function Row(props: {
   );
 }
 
-/** An Analyst note, marked deleted when it is; the row that shows the rest; or the command that starts one. */
-function NoteRow(props: { item: Extract<Item, { kind: "note" | "more-notes" | "new-note" }>; active: boolean; creating: boolean; onHover: () => void; onChoose: () => void }) {
+/** A note's second line: the companies an Analyst note names, or a Field Note's company and kind. */
+const aboutNote = (found: FoundYourNote) =>
+  found.kind === "field"
+    ? [found.note.dossierName, fieldNoteKind(found.note.type), ...(found.note.private ? ["Private"] : [])].join(" · ")
+    : found.note.companies.map((c) => c.name).join(", ") || "No company";
+
+const COMMANDS = { "new-note": "New Analyst note", "new-field-note": "New Field Note" };
+
+/** One of the analyst's notes, marked deleted when it is; the row that shows the rest; or a command that starts one. */
+function NoteRow(props: { item: Extract<Item, { kind: "note" | "more-notes" | "new-note" | "new-field-note" }>; active: boolean; creating: boolean; onHover: () => void; onChoose: () => void }) {
   const { item } = props;
-  const about = item.kind === "note" ? item.found.note.companies.map((c) => c.name).join(", ") : "";
   return (
     <button
       type="button"
@@ -271,13 +290,13 @@ function NoteRow(props: { item: Extract<Item, { kind: "note" | "more-notes" | "n
       aria-selected={props.active}
       className={`flex w-full items-center gap-3 px-3 py-1.5 text-left ${props.active ? "bg-selected" : ""}`}
     >
-      <span className="w-20 shrink-0 text-[12px] text-analyst">{item.kind === "note" ? "✎ Note" : "✎"}</span>
+      <span className="w-20 shrink-0 text-[12px] text-analyst">{item.kind === "note" ? (item.found.kind === "field" ? "✎ Field Note" : "✎ Note") : "✎"}</span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{item.kind === "note" ? item.found.note.title : item.kind === "more-notes" ? `${item.count} more ${item.count === 1 ? "note" : "notes"} of yours` : "New Analyst note"}</span>
-        {item.kind === "note" && <span className="block truncate text-[11.5px] text-muted">{about === "" ? "No company" : about}</span>}
+        <span className="block truncate">{item.kind === "note" ? item.found.note.title : item.kind === "more-notes" ? `${item.count} more ${item.count === 1 ? "note" : "notes"} of yours` : COMMANDS[item.kind]}</span>
+        {item.kind === "note" && <span className="block truncate text-[11.5px] text-muted">{aboutNote(item.found)}</span>}
       </span>
       <span className={`shrink-0 text-[12px] ${item.kind === "note" && item.found.deleted ? "text-broken" : props.active ? "text-fg" : "text-muted"}`}>
-        {item.kind === "new-note" ? (props.creating ? "Creating…" : "Create") : item.kind === "more-notes" ? "Show" : item.found.deleted ? "Deleted" : "Open note"}
+        {item.kind === "new-note" ? (props.creating ? "Creating…" : "Create") : item.kind === "new-field-note" ? "Write" : item.kind === "more-notes" ? "Show" : item.found.deleted ? "Deleted" : "Open note"}
         {props.active && !(item.kind === "new-note" && props.creating) && (
           <>
             {" "}

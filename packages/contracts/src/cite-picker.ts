@@ -47,8 +47,8 @@ export type CitePick = typeof CitePick.Type;
  */
 export const CiteCandidatesPayload = Schema.Struct({
   dossierId: Schema.String,
-  /** The note the citation goes into. */
-  path: Schema.String,
+  /** The note the citation goes into; absent for a Field Note that isn't saved yet (`ANALYST_NOTES` in place of the id of a company with no Dossier). */
+  path: Schema.optional(Schema.String),
   before: Schema.optional(Schema.String),
   fixing: Schema.optional(Schema.Struct({ citationId: Schema.String, marker: Schema.optional(Schema.String) })),
 });

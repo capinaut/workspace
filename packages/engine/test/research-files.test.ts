@@ -50,7 +50,7 @@ test("notes and calcs the harness writes come in as changes, attributed and time
   write("MICB/notes/2026-12-08-capital.md", "# Capital\n");
   write("MICB/calcs/2026-12-08-capital.md", "# Calcs\n");
   // Other parts of the Dossier aren't evidence, and other files aren't notes.
-  write("MICB/field-notes/2026-12-01-call.md", "private-ish");
+  write("MICB/thesis.md", "Buy.\n");
   write("MICB/notes/scratch.txt", "x");
   files.sync();
   assert.deepEqual(store.files("MICB"), ["calcs/2026-12-08-capital.md", "notes/2026-12-08-capital.md"]);

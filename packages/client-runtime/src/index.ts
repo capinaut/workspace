@@ -1,5 +1,10 @@
-export { analystNoteProblem, findAnalystNotes, keptHeading, paletteNotes, removedHeading, type FoundAnalystNote } from "./analyst-notes.ts";
+export { findAnalystNotes, keptHeading, ownNoteProblem, paletteNotes, removedHeading, type FoundAnalystNote } from "./analyst-notes.ts";
 export { newRequestId, sendCommand } from "./command.ts";
+export {
+  captureBlocked, captureWhen, citesCalcs, companyMatchesFor, draftCitations, FIELD_NOTE_KINDS, fieldNoteKind, fieldNoteWhen, findFieldNotes, findYourNotes, localMinute,
+  makeFieldNoteCapture, privateCitedLine,
+  type CaptureCompany, type CaptureInput, type CaptureMatch, type CaptureState, type FieldNoteCapture, type FoundFieldNote, type FoundYourNote,
+} from "./field-notes.ts";
 export {
   connectToHost,
   type ConnectOptions,

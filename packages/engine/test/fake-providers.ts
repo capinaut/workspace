@@ -10,11 +10,11 @@ export const fakeGateway = (providers: Array<MockOptions & { id: string }>) => {
     data_dir: tempDir("capinaut-gw-"),
     providers: providers.map((p) => ({ id: p.id, url: `https://${p.id}.example.com/mcp` })),
   });
-  const calls: Array<{ provider: string; tool: string }> = [];
+  const calls: Array<{ provider: string; tool: string; args: Record<string, unknown> }> = [];
   const upstreams = providers.map((p) => ({
     id: p.id,
     call: async (tool: string, args: Record<string, any>) => {
-      calls.push({ provider: p.id, tool });
+      calls.push({ provider: p.id, tool, args });
       const data = handle(tool, args, { capabilities: ["prices"], ...p });
       return data.error ? { ok: false as const, error: data as any } : { ok: true as const, data };
     },

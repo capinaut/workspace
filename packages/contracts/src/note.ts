@@ -178,15 +178,44 @@ export type EvidenceGroup = typeof EvidenceGroup.Type;
 export const NoteCompany = Schema.Struct({ dossierId: Schema.String, name: Schema.String, noDossier: Schema.optional(Schema.Literal(true)) });
 export type NoteCompany = typeof NoteCompany.Type;
 
+/** What kind of conversation or visit it was (FORMAT.md §2.3). */
+export const FieldNoteType = Schema.Literals(["meeting", "call", "channel-check", "site-visit", "other"]);
+export type FieldNoteType = typeof FieldNoteType.Type;
+/** What each is called. */
+export const FIELD_NOTE_TYPES: Record<FieldNoteType, string> = { meeting: "Meeting", call: "Call", "channel-check": "Channel check", "site-visit": "Site visit", other: "Other" };
+
+/** What a Field Note says of itself. One written in another editor may leave out its date or type. */
+export const fieldNoteFields = {
+  /** The day it happened, on the analyst's calendar: `2026-12-21`. */
+  date: Schema.optional(Schema.String),
+  /** The time it happened, UTC. */
+  happenedAt: Schema.optional(Schema.String),
+  type: Schema.optional(FieldNoteType),
+  /** Never sent to the agent: its file is in `field-notes/private/`. */
+  private: Schema.Boolean,
+};
+
+/** On an open Field Note. */
+export const FieldNoteInfo = Schema.Struct({
+  ...fieldNoteFields,
+  /**
+   * The notes that cite it. Their footnotes stay as written when it's made private, and a session can
+   * read them. The Host's say only its kind and day; `keepsWords`: one says more, as its own title, so
+   * someone else wrote it.
+   */
+  citedBy: Schema.Array(Schema.Struct({ dossierId: Schema.String, path: Schema.String, title: Schema.String, keepsWords: Schema.Boolean })),
+});
+export type FieldNoteInfo = typeof FieldNoteInfo.Type;
+
 /** A note or calc version (Automerge heads). */
 export const NoteVersion = Schema.Array(Schema.String);
 export type NoteVersion = typeof NoteVersion.Type;
 
-/** A session's write would have deleted or changed the analyst's text, so the Host kept that text; or it wrote in an Analyst note at all. */
+/** A session's write would have deleted or changed the analyst's text, so the Host kept that text; or it wrote in an Analyst note or a Field Note at all. */
 export const AnalystTextKept = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   at: Schema.String,
-  /** How many of the analyst's characters were kept; 0 when the session only added text, to an Analyst note. */
+  /** How many of the analyst's characters were kept; 0 when the session only added text, to an Analyst note or a Field Note, or moved it. */
   characters: Schema.Number,
 });
 export type AnalystTextKept = typeof AnalystTextKept.Type;
@@ -207,12 +236,14 @@ export const NoteView = Schema.Struct({
   bodyStart: Schema.Number,
   authorship: Schema.Array(AuthorshipRange),
   citations: Schema.Array(Citation),
-  /** Deleted, on disk outside Capinaut or by the analyst (an Analyst note): `text` is its last text, and editing waits for Restore. */
+  /** Deleted, on disk outside Capinaut or by the analyst (an Analyst note, a Field Note): `text` is its last text, and editing waits for Restore. */
   removed: Schema.Boolean,
   /** Who deleted it, while it's deleted. */
   removedBy: Schema.optional(NoteAuthor),
   /** On an Analyst note only: the companies it names. */
   companies: Schema.optional(Schema.Array(NoteCompany)),
+  /** On a Field Note only: when it happened, what kind it is, and whether it's private. */
+  fieldNote: Schema.optional(FieldNoteInfo),
   /** Shown on the note until the analyst next edits it. */
   analystTextKept: Schema.optional(AnalystTextKept),
   /** What the devices in `authorship` are called, by id. */
@@ -249,7 +280,7 @@ export const EditNoteResult = Schema.Struct({ version: NoteVersion, revision: Sc
 export type EditNoteResult = typeof EditNoteResult.Type;
 
 /**
- * - `notEditable`: only evidence notes (`notes/*.md`) are edited here.
+ * - `notEditable`: only notes are edited here (`notes/*.md`, `field-notes/*.md`), not calc files.
  * - `unknownVersion`: the note never had `base`.
  * - `badChanges`: changes overlap, aren't sorted, or fall outside the body.
  * - `removed`: the note was deleted on disk; restore it first.
@@ -309,11 +340,12 @@ export const HistoryVersion = Schema.Struct({
   at: Schema.String,
   /**
    * - `created`: the first version, which wrote the file;
-   * - `deleted`: the file was deleted, on disk or by the analyst (an Analyst note); `putBack`: a deleted file came back;
+   * - `deleted`: the file was deleted, on disk or by the analyst (an Analyst note, a Field Note); `putBack`: a deleted file came back;
    * - `restored`: the analyst put an earlier version's text back;
-   * - `reviewed`, `markedDraft`: the analyst marked the note reviewed, or set it back to draft.
+   * - `reviewed`, `markedDraft`: the analyst marked the note reviewed, or set it back to draft;
+   * - `madePrivate`, `noLongerPrivate`: a Field Note was made private, or isn't any more.
    */
-  kind: Schema.Literals(["created", "edited", "deleted", "putBack", "restored", "reviewed", "markedDraft"]),
+  kind: Schema.Literals(["created", "edited", "deleted", "putBack", "restored", "reviewed", "markedDraft", "madePrivate", "noLongerPrivate"]),
   passages: PassageCounts,
   /** For a restore: the version it put back, and when that version was. */
   restoredFrom: Schema.optional(Schema.Struct({ id: Schema.String, at: Schema.String })),
@@ -327,7 +359,7 @@ export const NoteHistory = Schema.Struct({
   versions: Schema.Array(HistoryVersion),
   /** What the devices in `versions` are called, by id. */
   devices: Schema.Record(Schema.String, Schema.String),
-  /** Restore is offered: on evidence notes, not calc files, and not while the note is deleted on disk. */
+  /** Restore is offered: on notes, not calc files, and not while the note is deleted on disk. */
   restorable: Schema.Boolean,
 });
 export type NoteHistory = typeof NoteHistory.Type;

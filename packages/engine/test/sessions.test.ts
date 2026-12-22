@@ -481,6 +481,17 @@ test("a session reads the analyst's notes but never writes them, with a file too
   assert.equal(readFileSync(join(researchFolder, mine), "utf8"), "Mine.");
 });
 
+test("a script's change to another Dossier's Field Note is the session's, so the Host can undo it; to that Dossier's other notes it isn't", async (t) => {
+  const { sessions } = await setUp({ script: [{ tool: "Bash", input: { command: "python3 -c pass" }, run: true }, { sleep: 1000 }] });
+  t.after(() => sessions.close());
+  const id = await start(sessions);
+  await waitFor(() => view(sessions, id).transcript.some((e) => e._tag === "Tool" && e.status !== "running"), "the script to end");
+  const now = new Date();
+  assert.deepEqual(sessions.authorOf("OTP", "field-notes/2026-12-21-call.md", now), { _tag: "Agent", harness: "claude-code", sessionId: id });
+  assert.equal(sessions.authorOf("OTP", "notes/2026-12-08-capital.md", now), undefined);
+  await statusIs(sessions, id, "finished");
+});
+
 test("a message to a finished session continues it in the same harness session", async (t) => {
   const { sessions, log } = await setUp({ script: [{ text: "All done." }] });
   t.after(() => sessions.close());
@@ -815,4 +826,15 @@ test("what's found as a session's call ends is that session's, though another's 
   const second = await start(sessions);
   await waitFor(() => store.fileText(ANALYST_NOTES, "notes/idea.md") !== undefined, "the note", 4000);
   assert.deepEqual(store.fileHistory(ANALYST_NOTES, "notes/idea.md").map((c) => c.author), [{ _tag: "Agent", harness: "claude-code", sessionId: second }]);
+});
+
+test("a file changed by another tool that runs shell commands is the session's, as with Bash", async (t) => {
+  const command = "python3 -c \"open('notes/idea.md','w').write('x')\"";
+  const { sessions, store, researchFolder } = await setUp({ script: [{ tool: "Monitor", input: { description: "the build", command }, run: true }, { sleep: 500 }] });
+  t.after(() => sessions.close());
+  mkdirSync(join(researchFolder, "notes"));
+  const id = await start(sessions);
+  const done = await statusIs(sessions, id, "finished");
+  assert.deepEqual(done.transcript.flatMap((e) => (e._tag === "Tool" ? [e.summary] : [])), [`Shell: ${command}`]);
+  assert.deepEqual(store.fileHistory(ANALYST_NOTES, "notes/idea.md").map((c) => c.author), [{ _tag: "Agent", harness: "claude-code", sessionId: id }]);
 });

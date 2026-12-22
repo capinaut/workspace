@@ -14,6 +14,6 @@ Every Host keeps a full Automerge copy (ADR 0003), but **no Client does**: not t
 
 - The contract is a shared package built on `effect/rpc`, which is tagged unstable, so Effect versions are pinned exactly. T3 Code (no replica; snapshot plus sequenced deltas with resume) is the reference.
 - The Host keeps a short buffer of numbered updates per subscription and computes each view once for all its subscribers.
-- A disconnected browser shows that it is disconnected and pauses editing; an offline queue of edits, sent on reconnect, arrives with Many devices (slice 6), like the phone's command queue.
+- A disconnected browser shows that it is disconnected and pauses editing; an offline queue of edits, sent on reconnect, arrives with Many devices (slice 6), like the phone's command queue. A Field Note that isn't saved yet isn't on the Host at all, so its text stays on the Client and can still be written while disconnected.
 - Moving from loopback (slice 1) to the VPN, local network or relay routes (SPEC §3.5) changes the address and the sign-in (a paired device key instead of a one-time token), not the contract. Slice 1 therefore authenticates every connection, gives every command a request id so retries are safe, and versions every text change.
 - Typing over a slow link echoes locally and is confirmed by the Host a moment later; speed work comes after v1's slices prove the shape.

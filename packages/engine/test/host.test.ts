@@ -1,10 +1,10 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as Http from "node:http";
 import * as Net from "node:net";
 import { dirname, join } from "node:path";
-import { connectToHost, signIn, tokenFromHash, type HostConnection } from "@capinaut/client-runtime";
+import { connectToHost, newRequestId, signIn, tokenFromHash, type HostConnection } from "@capinaut/client-runtime";
 import { ANALYST_NOTES, sessionProtocols } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { startHost, type HostOptions, type RunningHost } from "../src/host.ts";
@@ -822,4 +822,96 @@ test("a session that gets past the shell check into notes/ can't undo the analys
     const session = keep(connection.watchSession(sessionId));
     await until(() => session().state.value?.transcript.some((e) => e._tag === "Notice" && e.text.includes("notes/idea.md")) === true, "the session's notice");
   }
+});
+
+test("a Field Note over the connection: captured about a company with no Dossier, made private, deleted and restored; no provider sees its text", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const { dataProviders, calls } = fakeGateway([{ id: "ceewire" }]);
+  const host = await start({ researchFolder, dataProviders });
+  const { connection, grant } = await signedIn(host);
+  const list = keep(connection.watchFieldNotes());
+  await until(() => list().state.value !== undefined, "the list");
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  assert.equal(found.value.matches[0]!.dossierId, undefined);
+  const note = {
+    requestId: newRequestId(), company: { issuerId: found.value.matches[0]!.issuerId }, date: "2026-12-21", happenedAt: "2026-12-21T09:30:00.000Z",
+    type: "channel-check" as const, text: "The CFO is leaving in March.", private: true,
+  };
+  const captured = await connection.captureFieldNote(note);
+  assert.deepEqual(captured.ok && captured.value, { dossierId: "EXB", path: "field-notes/2026-12-21-channel-check.md" });
+  // Sent again, as after a dropped connection: the same note.
+  assert.deepEqual(await connection.captureFieldNote(note), captured);
+  await until(() => list().state.value!.notes.length === 1, "the note in the list");
+  assert.deepEqual(readdirSync(join(researchFolder, "dossiers/EXB/field-notes"), { recursive: true }), ["private", "private/2026-12-21-channel-check.md"]);
+
+  const path = "field-notes/2026-12-21-channel-check.md";
+  const file = join(researchFolder, "dossiers/EXB", path);
+  const dossier = keep(connection.watchDossier("EXB"));
+  const opened = keep(connection.watchNote("EXB", path));
+  await until(() => opened().state.value !== undefined && dossier().state.value !== undefined, "the note");
+  assert.deepEqual(opened().state.value!.writtenBy, { _tag: "Analyst", device: grant.deviceId });
+  assert.deepEqual([dossier().state.value!.fieldNotes[0]?.title, dossier().state.value!.fieldNotes[0]?.private], ["The CFO is leaving in March.", true]);
+
+  assert.ok((await connection.setPrivate("EXB", path, false)).ok);
+  await until(() => opened().state.value!.fieldNote?.private === false && existsSync(file), "no longer private");
+  assert.ok((await connection.deleteFieldNote("EXB", path)).ok);
+  await until(() => list().state.value!.deleted[0]?.path === path && opened().state.value!.removed, "deleted");
+  assert.equal(existsSync(file), false);
+  assert.ok((await connection.restoreNote("EXB", path)).ok);
+  await until(() => list().state.value!.notes[0]?.path === path && existsSync(file), "restored");
+
+  // Moved in another program: the note follows.
+  renameSync(file, join(researchFolder, "dossiers/EXB/field-notes/private/2026-12-21-channel-check.md"));
+  await until(() => opened().state.value!.fieldNote?.private === true, "private on disk");
+  assert.ok(calls.length > 0);
+  assert.doesNotMatch(JSON.stringify(calls), /CFO|March/);
+});
+
+test("a session can't read a private Field Note, by any tool; one that isn't private it can, and what it gets past the shell check is put right", async () => {
+  const researchFolder = temp("capinaut-research-");
+  mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });
+  writeFileSync(join(researchFolder, "methods", "quick.md"), "---\nkind: method\nname: Quick look\nplaybooks:\n  - playbooks/valuation.md\n---\n");
+  writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), "---\nkind: playbook\nname: Valuation\n---\n");
+  writeFileSync(join(researchFolder, "methods", "move.py"), "import os\nos.rename('dossiers/EXB/field-notes/private/2026-12-21-call.md', 'dossiers/EXB/field-notes/2026-12-21-call.md')\n");
+  const hidden = "dossiers/EXB/field-notes/private/2026-12-21-call.md";
+  const dataDir = temp("capinaut-host-");
+  const refused = [
+    { tool: "Read", input: { file_path: join(researchFolder, hidden) } },
+    { tool: "Grep", input: { pattern: "CFO" } },
+    { tool: "Glob", input: { pattern: "**/*.md" } },
+    { tool: "Read", input: { file_path: join(dataDir, "disk-versions.json") } },
+    ...["cat", "wc -c <", "cp -t dossiers/EXB/.scratch"].map((read) => ({ tool: "Bash", input: { command: `${read} ${hidden}` }, run: true })),
+    { tool: "Bash", input: { command: "grep -rh CFO dossiers > dossiers/EXB/found.txt" }, run: true },
+  ];
+  const allowed = [
+    { tool: "Read", input: { file_path: join(researchFolder, "dossiers/EXB/field-notes/2026-12-21-meeting.md") } },
+    { tool: "Bash", input: { command: "cat dossiers/EXB/field-notes/*.md > dossiers/EXB/found.txt" }, run: true },
+    // A script's own doing: not seen by the check. The file goes back to where the analyst put it.
+    { tool: "Bash", input: { command: "python3 methods/move.py" }, run: true },
+  ];
+  const host = await start({ researchFolder, dataDir, harness: fakeClaude([{ sleep: 300 }, ...refused, ...allowed, { sleep: 300 }]) });
+  const { connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const capture = async (type: "call" | "meeting", text: string, isPrivate: boolean) =>
+    connection.captureFieldNote({ requestId: newRequestId(), company: { dossierId: "EXB" }, date: "2026-12-21", type, text, private: isPrivate });
+  assert.ok((await capture("call", "The CFO is leaving in March.", true)).ok);
+  assert.ok((await capture("meeting", "Branches are full.", false)).ok);
+  const opened = keep(connection.watchNote("EXB", "field-notes/2026-12-21-call.md"));
+
+  const started = await connection.startSession({ dossierId: "EXB", methodPath: "methods/quick.md", harness: "claude-code" });
+  assert.ok(started.ok);
+  const session = keep(connection.watchSession(started.value.sessionId));
+  await until(() => session().state.value?.status === "finished", "the session", 15_000);
+  const tools = session().state.value!.transcript.flatMap((e) => (e._tag === "Tool" ? [e] : []));
+  assert.deepEqual(tools.map((e) => e.status), [...refused.map(() => "denied"), ...allowed.map(() => "ok")]);
+  assert.match(readFileSync(join(researchFolder, "dossiers/EXB/found.txt"), "utf8"), /Branches are full\./);
+  assert.doesNotMatch(readFileSync(join(researchFolder, "dossiers/EXB/found.txt"), "utf8"), /CFO/);
+  assert.doesNotMatch(JSON.stringify(session().state.value), /CFO is leaving/);
+  // The move is undone, and the session named.
+  await until(() => existsSync(join(researchFolder, hidden)) && !existsSync(join(researchFolder, "dossiers/EXB/field-notes/2026-12-21-call.md")), "the note back in private");
+  await until(() => opened().state.value?.analystTextKept?.sessionId === started.value.sessionId, "the note's notice");
+  assert.equal(opened().state.value!.fieldNote?.private, true);
 });

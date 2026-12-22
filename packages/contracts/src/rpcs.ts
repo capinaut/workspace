@@ -20,6 +20,15 @@ import {
   DeleteAnalystNotePayload,
   SetNoteCompaniesPayload,
 } from "./analyst-notes.ts";
+import {
+  CaptureFieldNotePayload,
+  CaptureFieldNoteResult,
+  DeleteFieldNotePayload,
+  DraftCitation,
+  DraftCitationPayload,
+  FieldNotesEvent,
+  SetPrivatePayload,
+} from "./field-notes.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
 import { CitationFixPreview, CitationFixRefused, FixCitationPayload, FixCitationResult, PreviewFixPayload } from "./citation-fix.ts";
 import { CitationNotFound, CitationView, ReadCitationPayload } from "./citation-view.ts";
@@ -86,6 +95,13 @@ export const CiteCandidatesRpc = Rpc.make("citation.candidates", {
   error: Schema.Union([DossierNotFound, NoteNotFound, CitationNotFound]),
 });
 
+/** What a pick writes in a Field Note that isn't saved yet. */
+export const DraftCitationRpc = Rpc.make("citation.draft", {
+  payload: DraftCitationPayload,
+  success: DraftCitation,
+  error: Schema.Union([DossierNotFound, AddCitationRefused]),
+});
+
 // Subscriptions: a snapshot, then numbered updates
 export const HostStatusRpc = Rpc.make("host.status", {
   payload: SubscribePayload,
@@ -108,6 +124,13 @@ export const DossierRpc = Rpc.make("dossier.watch", {
 export const AnalystNotesRpc = Rpc.make("analystNote.list", {
   payload: SubscribePayload,
   success: AnalystNotesEvent,
+  stream: true,
+});
+
+/** Every Dossier's Field Notes, for ⌘K. */
+export const FieldNotesRpc = Rpc.make("fieldNote.list", {
+  payload: SubscribePayload,
+  success: FieldNotesEvent,
   stream: true,
 });
 
@@ -182,6 +205,23 @@ export const DeleteAnalystNoteRpc = Rpc.make("analystNote.delete", {
   error: NoteNotFound,
 });
 
+/** Writes a Field Note, creating its company's Dossier when it has none. */
+export const CaptureFieldNoteRpc = Rpc.make("fieldNote.capture", {
+  payload: CaptureFieldNotePayload,
+  success: CaptureFieldNoteResult,
+  error: Schema.Union([DossierNotFound, DataProvidersNotSetUp, ProvidersFailed]),
+});
+export const SetPrivateRpc = Rpc.make("fieldNote.setPrivate", {
+  payload: SetPrivatePayload,
+  success: Schema.Void,
+  error: Schema.Union([DossierNotFound, NoteNotFound, NoteEditRefused]),
+});
+export const DeleteFieldNoteRpc = Rpc.make("fieldNote.delete", {
+  payload: DeleteFieldNotePayload,
+  success: Schema.Void,
+  error: Schema.Union([DossierNotFound, NoteNotFound]),
+});
+
 export const FixCitationRpc = Rpc.make("citation.fix", {
   payload: FixCitationPayload,
   success: FixCitationResult,
@@ -244,10 +284,12 @@ export class HostRpcs extends RpcGroup.make(
   ReadCitationRpc,
   PreviewFixRpc,
   CiteCandidatesRpc,
+  DraftCitationRpc,
   HostStatusRpc,
   SidebarRpc,
   DossierRpc,
   AnalystNotesRpc,
+  FieldNotesRpc,
   NoteRpc,
   NoteHistoryRpc,
   NoteAtVersionRpc,
@@ -260,6 +302,9 @@ export class HostRpcs extends RpcGroup.make(
   CreateAnalystNoteRpc,
   SetNoteCompaniesRpc,
   DeleteAnalystNoteRpc,
+  CaptureFieldNoteRpc,
+  SetPrivateRpc,
+  DeleteFieldNoteRpc,
   FixCitationRpc,
   AddCitationRpc,
   SessionOptionsRpc,

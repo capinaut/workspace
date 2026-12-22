@@ -6,6 +6,7 @@ export * from "./cite-picker.ts";
 export * from "./citation-view.ts";
 export * from "./command.ts";
 export * from "./dossier.ts";
+export * from "./field-notes.ts";
 export * from "./host.ts";
 export * from "./note.ts";
 export * from "./note-text.ts";

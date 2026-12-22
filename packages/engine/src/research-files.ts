@@ -5,6 +5,7 @@ import { ANALYST_NOTES, type NoteAuthor, placeOf } from "@capinaut/contracts";
 import { applyChanges, guardAnalystNote, guardSessionWrite, type Version } from "./analyst-guard.ts";
 import { renderMarkers, stripMarkers } from "./analyst-markers.ts";
 import { backoff } from "./backoff.ts";
+import { fieldNoteFileOf, fieldNotePathOf, isFieldNoteFile, isPrivateFile, numbered } from "./field-notes.ts";
 import { watchFolder } from "./folder-watch.ts";
 import { noteHome } from "./note-home.ts";
 import { describeNote } from "./notes.ts";
@@ -12,20 +13,25 @@ import type { Store } from "./store.ts";
 
 // What a harness writes in a Dossier's folder comes into the store as
 // changes. The research folder stays the plain Markdown harnesses read and
-// write; the store adds who wrote what, and when. Only evidence lives here
-// in slice 1: `notes/` and `calcs/`. Analyst-only parts (thesis, decisions,
-// Field Notes) aren't harness output and aren't read.
+// write; the store adds who wrote what, and when. What comes in is evidence
+// (`notes/` and `calcs/`) and Field Notes; the other analyst-only parts
+// (thesis, decisions) aren't read.
 // Analyst edits write back with markers after a short pause or before tool
 // calls; each file's last disk version is tracked so disk edits merge cleanly.
 // A session's write can't undo the analyst's text: it is kept, and the file is
 // written again with it.
 
 // Analyst notes (the research folder's top-level `notes/`) come in the same way,
-// under `ANALYST_NOTES` in place of a Dossier's id. All of one is the
-// analyst's, so its file carries no authorship markers, and whatever a session
+// under `ANALYST_NOTES` in place of a Dossier's id, and so do Field Notes (a
+// Dossier's `field-notes/`). All of one is the analyst's, so its file carries no authorship markers, and whatever a session
 // gets into the folder is guarded: their text is kept in an edit, a deleted
 // note is put back, and any write there is told (`onKept`). This holds when a
 // change is attributed to a session; one that can't be is a change on disk.
+
+// A Field Note's file moves between `field-notes/` and `field-notes/private/`
+// (never sent to the agent), while its path here stays (field-notes.ts). It's
+// moved by one rename, so its text is never in both, and before the store
+// records it: stopped in between, the next sync finds it where it went.
 
 export interface ResearchFilesOptions {
   readonly researchFolder: string;
@@ -38,9 +44,16 @@ export interface ResearchFilesOptions {
   readonly onWriteError?: (path: string, error: unknown) => void;
   /**
    * A session's write would have deleted or changed `kept` characters of the analyst's text; they were kept.
-   * For an Analyst note, any session's write there: `kept` is 0 when it only added text, or a file.
+   * For an Analyst note or a Field Note, any session's write there: `kept` is 0 when it only added text, or a file.
    */
   readonly onKept?: (dossierId: string, path: string, author: NoteAuthor, kept: number) => void;
+}
+
+export interface CreateOptions {
+  /** Where the file goes, from its Dossier's folder, when not at its path: a private Field Note. */
+  readonly place?: string;
+  /** Kept with the change, so a retry finds what it made. */
+  readonly requestId?: string | undefined;
 }
 
 export interface ResearchFiles {
@@ -54,7 +67,12 @@ export interface ResearchFiles {
   /** Puts a file removed on disk back, with its last text, as `author`'s change; false if there's nothing to restore. */
   readonly restore: (dossierId: string, path: string, author: NoteAuthor) => boolean;
   /** Writes a new file, as `author`'s change; false when there's a file (or was one) by that name. */
-  readonly create: (dossierId: string, path: string, text: string, author: NoteAuthor) => boolean;
+  readonly create: (dossierId: string, path: string, text: string, author: NoteAuthor, options?: CreateOptions) => boolean;
+  /**
+   * Makes a Field Note private, or no longer, by moving its file, as `author`'s change; its edits not on disk yet
+   * follow it there. False when it's deleted; throws, with nothing moved, when it can't be.
+   */
+  readonly move: (dossierId: string, path: string, isPrivate: boolean, author: NoteAuthor, requestId?: string) => boolean;
   /** Deletes a file, as `author`'s change; what's on disk comes in first, so its last text is kept. */
   readonly remove: (dossierId: string, path: string, author: NoteAuthor) => void;
   /** Stops pending writes and retries; call after the last flush, before the store closes. */
@@ -73,9 +91,16 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const { researchFolder, store } = options;
   const directoryOf = (dossierId: string) => join(researchFolder, noteHome(dossierId).directory);
   const exists = (dossierId: string) => dossierId === ANALYST_NOTES || store.dossier(dossierId) !== undefined;
+  const ownedByAnalyst = (dossierId: string, path: string) => noteHome(dossierId).analystsOwn(path);
+  /** Where files the store doesn't have yet are, when not at their paths. */
+  const newPlaces = new Map<string, string>();
+  /** Where a file is on disk, from its Dossier's folder. */
+  const placeOfFile = (dossierId: string, path: string) =>
+    store.fileHeads(dossierId, path) === undefined ? (newPlaces.get(`${dossierId}/${path}`) ?? path) : store.fileAt(dossierId, path);
+  const fullOf = (dossierId: string, path: string) => join(directoryOf(dossierId), placeOfFile(dossierId, path));
   /** A file's text as it's written: with the analyst's passages marked, for sessions to leave alone. */
   const written = (dossierId: string, path: string, text: string) =>
-    noteHome(dossierId).analystsOwn ? text : renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart);
+    ownedByAnalyst(dossierId, path) ? text : renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart);
 
   /**
    * What's at a path; undefined when nothing is, or a link to nothing (an editor's lock) or to itself.
@@ -107,12 +132,12 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const onDisk = (dossierId: string) => {
     const found: Array<string> = [];
     const home = noteHome(dossierId);
-    for (const kind of home.kinds) {
-      const dir = join(directoryOf(dossierId), kind);
+    for (const folder of home.folders) {
+      const dir = join(directoryOf(dossierId), folder);
       // One that can't be looked at stops the sync, which is tried again.
       if (statOf(dir) === undefined) continue;
       for (const file of readdirSync(dir)) {
-        if (home.isNoteFile(file) && isNote(join(dir, file))) found.push(`${kind}/${file}`);
+        if (home.isNoteFile(file) && isNote(join(dir, file))) found.push(`${folder}/${file}`);
       }
     }
     return found.sort();
@@ -124,13 +149,16 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   // analyst's text, when the state was last saved. Found on disk at the next sync, it is merged
   // again as that session's write: against the note as it is, so it is kept again, not undone.
   // `restoring`: a removed note was being put back on disk, as this author's change; found there
-  // with its last text after a crash, it comes in as theirs.
+  // with its last text after a crash, it comes in as theirs. So does a new file; `request`: the one that made it.
+  // `moving`: a Field Note's file was being moved there, as this author's change.
   type DiskState = {
     readonly version: ReadonlyArray<string>;
     readonly writing?: ReadonlyArray<string>;
     readonly merged?: string;
     readonly guarding?: { readonly digest: string; readonly author: NoteAuthor; readonly kept?: number };
     readonly restoring?: NoteAuthor;
+    readonly request?: string;
+    readonly moving?: { readonly to: string; readonly author: NoteAuthor; readonly request?: string };
   };
   const diskVersions = new Map<string, DiskState>(
     options.stateFile && existsSync(options.stateFile)
@@ -162,7 +190,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const setDiskVersion = (key: string, heads: ReadonlyArray<string> | undefined, merged?: string) => {
     const entry = diskVersions.get(key);
     if (entry === undefined && heads === undefined) return;
-    if (!entry?.writing && !entry?.guarding && !entry?.restoring && entry?.merged === merged && sameHeads(entry?.version, heads)) return;
+    if (!entry?.writing && !entry?.guarding && !entry?.restoring && !entry?.moving && entry?.merged === merged && sameHeads(entry?.version, heads)) return;
     if (heads === undefined) diskVersions.delete(key);
     else {
       diskVersions.set(key, { version: heads, ...(merged ? { merged } : {}) });
@@ -198,9 +226,29 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     }
   };
 
-  const syncFile = (dossierId: string, path: string, allowSchedule = true): boolean => {
-    const { analystsOwn } = noteHome(dossierId);
-    const full = join(directoryOf(dossierId), path);
+  /**
+   * Crash recovery: `writing` is saved once the temp file is complete, and the rename removes it.
+   * A temp file left over means the disk is still at `version`. Without one, the disk got
+   * `writing`, unless the store lost it (false): then the file is taken as it is.
+   */
+  const settleWrite = (dossierId: string, path: string, full: string): boolean => {
+    const key = `${dossierId}/${path}`;
+    const entry = diskVersions.get(key);
+    if (entry?.writing) {
+      const renamed = !existsSync(tempOf(full));
+      if (renamed && store.fileTextAt(dossierId, path, entry.writing) === undefined) return false;
+      // Resolved now, so a later disk change isn't mistaken for this crash.
+      setDiskVersion(key, renamed ? entry.writing : entry.version, renamed ? undefined : entry.merged);
+    }
+    // Only once `writing` is resolved: before that, the temp file is the evidence.
+    removeTemp(full);
+    return true;
+  };
+
+  /** `by`: whose a change found is, when that's known. */
+  const syncFile = (dossierId: string, path: string, allowSchedule = true, by?: NoteAuthor): boolean => {
+    const analystsOwn = ownedByAnalyst(dossierId, path);
+    const full = fullOf(dossierId, path);
     const key = `${dossierId}/${path}`;
     if (unsaved) saveState();
     let raw: string;
@@ -218,26 +266,14 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     } catch {
       return false;
     }
-    // Crash recovery: `writing` is saved once the temp file is complete, and the rename removes it.
-    // A temp file left over means the disk is still at `version`. Without one, the disk got
-    // `writing`, unless the store lost it: then the file is taken as it is.
-    const entry = diskVersions.get(key);
-    let lost = false;
-    if (entry?.writing) {
-      const renamed = !existsSync(tempOf(full));
-      lost = renamed && store.fileTextAt(dossierId, path, entry.writing) === undefined;
-      // Resolved now, so a later disk change isn't mistaken for this crash.
-      if (!lost) setDiskVersion(key, renamed ? entry.writing : entry.version, renamed ? undefined : entry.merged);
-    }
-    // Only once `writing` is resolved: before that, the temp file is the evidence.
-    if (!lost) removeTemp(full);
+    const lost = !settleWrite(dossierId, path, full);
     const known = lost ? undefined : diskVersions.get(key)?.version;
     const current = store.fileText(dossierId, path);
     const heads = store.fileHeads(dossierId, path);
     const atDisk = known === undefined ? undefined : sameHeads(known, heads) ? current : store.fileTextAt(dossierId, path, known);
     const textDigest = digest(text);
     const resumed = diskVersions.get(key)?.guarding;
-    const authorOf = () => (resumed?.digest === textDigest ? resumed.author : options.attribute(dossierId, path, changedAt, raw));
+    const authorOf = () => (resumed?.digest === textDigest ? resumed.author : by ?? options.attribute(dossierId, path, changedAt, raw));
     // Who wrote what in a version is only worked out if the guard needs it.
     const lazy = (at: ReadonlyArray<string>, atText: string): Version => {
       let authorship: Version["authorship"] | undefined;
@@ -292,7 +328,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       } else {
         if (author) {
           checkState();
-          store.writeFile(dossierId, path, text, author, mtime);
+          const request = restoring === author ? diskVersions.get(key)?.request : undefined;
+          store.writeFile(dossierId, path, text, author, mtime, { place: placeOfFile(dossierId, path), ...(request ? { requestId: request } : {}) });
           if (analystsOwn && author._tag === "Agent") tellKept(dossierId, path, author, 0);
         }
         setDiskVersion(key, store.fileHeads(dossierId, path));
@@ -328,7 +365,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const writeOut = (dossierId: string, path: string, tries = 3): boolean => {
     const key = `${dossierId}/${path}`;
     cancelWrite(key);
-    const full = join(directoryOf(dossierId), path);
+    const full = fullOf(dossierId, path);
     const temp = tempOf(full);
     const onDisk = () => {
       try {
@@ -342,7 +379,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       if (!syncFile(dossierId, path, false)) {
         if (isGone(full)) {
           // Put back now, when a session took it: a tool call may be waiting to read it.
-          if (noteHome(dossierId).analystsOwn) syncDossier(dossierId);
+          if (ownedByAnalyst(dossierId, path)) syncDossier(dossierId);
           return true;
         }
         options.onWriteError?.(full, new Error("The note can't be read, so the analyst's edits wait to be written"));
@@ -420,12 +457,102 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     entry.timer.unref?.();
     resyncs.set(dossierId, entry);
   };
+  /** Some of a file isn't a session's: it's put back when a session takes it away. */
+  const notOnlySessions = (dossierId: string, path: string) => store.authorship(dossierId, path).some((r) => r.author._tag !== "Agent");
+
+  /**
+   * The Field Note that isn't private whose text, to the letter, is in this private file: moved or copied there.
+   * `gone`: only one whose own file isn't there.
+   */
+  const madePrivate = (dossierId: string, file: string, gone?: ReadonlyArray<string>): string | undefined => {
+    if (dossierId === ANALYST_NOTES || !isPrivateFile(file)) return undefined;
+    let text: string;
+    try {
+      text = readFileSync(join(directoryOf(dossierId), file), "utf8");
+    } catch {
+      return undefined;
+    }
+    return store.files(dossierId).find((path) => {
+      if (!isFieldNoteFile(path) || isPrivateFile(store.fileAt(dossierId, path)) || gone?.includes(store.fileAt(dossierId, path))) return false;
+      const version = diskVersions.get(`${dossierId}/${path}`)?.version;
+      return store.fileText(dossierId, path) === text || (version !== undefined && store.fileTextAt(dossierId, path, version) === text);
+    });
+  };
+
+  /**
+   * A Field Note's file someone moved into `field-notes/private/`, or out of it: to `file`. A session's move out is
+   * undone. One in always stands: sessions are refused it, so it's the analyst's, found while a session's call runs.
+   */
+  const movedTo = (dossierId: string, path: string, file: string) => {
+    const key = `${dossierId}/${path}`;
+    const from = fullOf(dossierId, path);
+    const to = join(directoryOf(dossierId), file);
+    settleWrite(dossierId, path, from);
+    const moving = diskVersions.get(key)?.moving;
+    const own = moving?.to === file ? moving : undefined;
+    const author: NoteAuthor = own?.author ?? (isPrivateFile(file) ? { _tag: "Disk" } : options.attribute(dossierId, path, statOf(to)?.ctime ?? new Date()));
+    if (author._tag === "Agent" && notOnlySessions(dossierId, path)) {
+      mkdirSync(dirname(from), { recursive: true });
+      renameSync(to, from);
+      tellKept(dossierId, path, author, store.fileText(dossierId, path)?.length ?? 0);
+      return;
+    }
+    recordMove(dossierId, path, file, author, own?.request);
+  };
+
+  /** Records in the store that a file moved, and that the disk is still at the text it was. */
+  const recordMove = (dossierId: string, path: string, file: string, author: NoteAuthor, requestId?: string) => {
+    store.moveFile(dossierId, path, file, author, { ...(requestId ? { requestId } : {}) });
+    const key = `${dossierId}/${path}`;
+    const { moving: _, ...entry } = diskVersions.get(key) ?? { version: [] };
+    const heads = store.fileHeads(dossierId, path)!;
+    const same = !entry.merged && store.fileTextAt(dossierId, path, entry.version) === store.fileText(dossierId, path);
+    diskVersions.set(key, same ? { ...entry, version: heads } : entry);
+    try {
+      saveState();
+    } catch {
+      // `unsaved` stays set: saved again before the next sync. The file has moved, whatever the state file says.
+    }
+  };
+
+  /** The path of a file found on disk: its own, unless it's a Field Note's, which can be elsewhere. */
+  const pathOfFile = (dossierId: string, file: string, present: ReadonlyArray<string>): string => {
+    const known = store.pathAt(dossierId, file);
+    if (known !== undefined || dossierId === ANALYST_NOTES || !isFieldNoteFile(file)) return known ?? file;
+    // One that was there and isn't any more moved here: as the Host moved it, to the same name in the other folder,
+    // or made private by another name.
+    const moving = [...diskVersions].find(([key, entry]) => key.startsWith(`${dossierId}/`) && entry.moving?.to === file)?.[0].slice(dossierId.length + 1);
+    const other = store.pathAt(dossierId, fieldNoteFileOf(file, !isPrivateFile(file)));
+    const moved = [moving, other, madePrivate(dossierId, file, present)].find((path) => path !== undefined && store.fileText(dossierId, path) !== undefined && !present.includes(store.fileAt(dossierId, path)));
+    if (moved !== undefined) {
+      movedTo(dossierId, moved, file);
+      return moved;
+    }
+    // A new one. Another Field Note can have its name, in the other folder or deleted.
+    for (let n = 1; ; n++) {
+      const path = numbered(fieldNotePathOf(file), n);
+      const key = `${dossierId}/${path}`;
+      if (store.fileHeads(dossierId, path) !== undefined || (newPlaces.get(key) ?? file) !== file) continue;
+      newPlaces.set(key, file);
+      return path;
+    }
+  };
+
   const syncDossier = (dossierId: string) => {
     if (!exists(dossierId)) return;
-    const present = onDisk(dossierId);
+    if (unsaved) saveState();
+    newPlaces.clear();
+    const found = onDisk(dossierId);
+    const present = found.map((file) => pathOfFile(dossierId, file, found));
+    // Before these files are written over with what's kept in them.
+    const copied = new Map<string, string>();
+    found.forEach((file, i) => {
+      const from = madePrivate(dossierId, file);
+      if (from !== undefined) copied.set(present[i]!, from);
+    });
     for (const path of present) {
       try {
-        syncFile(dossierId, path);
+        syncFile(dossierId, path, true, copied.has(path) ? { _tag: "Disk" } : undefined);
       } catch (error) {
         options.onWriteError?.(join(directoryOf(dossierId), path), error);
         resync(dossierId);
@@ -434,12 +561,22 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     for (const path of store.files(dossierId)) {
       if (present.includes(path)) continue;
       const key = `${dossierId}/${path}`;
+      const full = fullOf(dossierId, path);
+      if (isFieldNoteFile(path)) {
+        // Moved since the folders were listed: found there next time.
+        const other = fieldNoteFileOf(path, !isPrivateFile(store.fileAt(dossierId, path)));
+        if (!isGone(full) || (store.pathAt(dossierId, other) === undefined && !isGone(join(directoryOf(dossierId), other)))) {
+          resync(dossierId);
+          continue;
+        }
+      }
       cancelWrite(key);
-      removeTemp(join(directoryOf(dossierId), path));
+      removeTemp(full);
       try {
-        const author = options.attribute(dossierId, path, new Date());
+        // Its text is in a private file: put back, it would be there for sessions to read.
+        const author: NoteAuthor = [...copied.values()].includes(path) ? { _tag: "Disk" } : options.attribute(dossierId, path, new Date());
         const text = store.fileText(dossierId, path);
-        if (noteHome(dossierId).analystsOwn && author._tag === "Agent" && text !== undefined && store.authorship(dossierId, path).some((r) => r.author._tag !== "Agent")) {
+        if (ownedByAnalyst(dossierId, path) && author._tag === "Agent" && text !== undefined && notOnlySessions(dossierId, path)) {
           // Some of it isn't a session's, so it's put back. Not a deletion in its history: the note never went.
           if (place(dossierId, path, text, author)) tellKept(dossierId, path, author, text.length);
           continue;
@@ -485,8 +622,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
           if (isGone(join(researchFolder, "dossiers"))) return;
           for (const id of store.dossierIds()) pending.add(id);
           if (path === "") pending.add(ANALYST_NOTES);
-        } else if (noteHome(ANALYST_NOTES).kinds.includes(parts[0]!)) pending.add(ANALYST_NOTES);
-        else if (parts[0] !== "dossiers" || (parts.length > 2 && !noteHome(parts[1]!).kinds.includes(parts[2]!))) return;
+        } else if (noteHome(ANALYST_NOTES).folders.includes(parts[0]!)) pending.add(ANALYST_NOTES);
+        else if (parts[0] !== "dossiers" || (parts.length > 2 && !noteHome(parts[1]!).folders.includes(parts[2]!))) return;
         else pending.add(parts[1]!);
         timer ??= setTimeout(flush, debounceMs);
       },
@@ -503,11 +640,71 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     return text !== undefined && place(dossierId, path, text, author);
   };
 
-  const create = (dossierId: string, path: string, text: string, author: NoteAuthor): boolean =>
-    store.fileText(dossierId, path) === undefined && store.removedText(dossierId, path) === undefined && place(dossierId, path, text, author);
+  const create: ResearchFiles["create"] = (dossierId, path, text, author, { place: file, requestId } = {}) => {
+    if (store.fileHeads(dossierId, path) !== undefined) return false;
+    if (file === undefined) return place(dossierId, path, text, author, requestId);
+    const key = `${dossierId}/${path}`;
+    // Someone's file in either place has the name, or another note had it.
+    if (store.pathsEverAt(dossierId, path).length > 0 || store.pathsEverAt(dossierId, file).length > 0) return false;
+    if (existsSync(join(directoryOf(dossierId), path)) || existsSync(join(directoryOf(dossierId), file))) return false;
+    newPlaces.set(key, file);
+    try {
+      return place(dossierId, path, text, author, requestId);
+    } finally {
+      newPlaces.delete(key);
+    }
+  };
+
+  const move: ResearchFiles["move"] = (dossierId, path, isPrivate, author, requestId) => {
+    const key = `${dossierId}/${path}`;
+    // What's on disk comes in first. Not there: deleted, or moved by someone else, which the sync finds.
+    if (!syncFile(dossierId, path, false)) {
+      syncDossier(dossierId);
+      if (store.fileText(dossierId, path) === undefined) return false;
+      if (!syncFile(dossierId, path, false)) throw new Error(`Couldn't read ${path}`);
+    }
+    if (isPrivateFile(store.fileAt(dossierId, path)) === isPrivate) return true;
+    const from = fullOf(dossierId, path);
+    // Nor where another was: what cites that one by its place would open this.
+    const free = (file: string) => store.pathsEverAt(dossierId, file).every((p) => p === path) && !existsSync(join(directoryOf(dossierId), file));
+    // Back where it was, when that's free.
+    let place = store.placesOf(dossierId, path).find((file) => isPrivateFile(file) === isPrivate && free(file));
+    for (let n = 1; place === undefined; n++) {
+      const file = numbered(fieldNoteFileOf(path, isPrivate), n);
+      if (free(file)) place = file;
+    }
+    const to = join(directoryOf(dossierId), place);
+    removeTemp(from);
+    mkdirSync(dirname(to), { recursive: true });
+    // Recorded first, so a crash after the file moved still brings it in as `author`'s.
+    const { moving: _, ...was } = diskVersions.get(key) ?? { version: store.fileHeads(dossierId, path)! };
+    const wasUnsaved = unsaved;
+    diskVersions.set(key, { ...was, moving: { to: place, author, ...(requestId ? { request: requestId } : {}) } });
+    try {
+      saveState();
+    } catch (error) {
+      diskVersions.set(key, was);
+      unsaved = wasUnsaved;
+      throw error;
+    }
+    try {
+      renameSync(from, to);
+    } catch (error) {
+      diskVersions.set(key, was);
+      try {
+        saveState();
+      } catch {
+        // `unsaved` stays set.
+      }
+      throw error;
+    }
+    recordMove(dossierId, path, place, author, requestId);
+    if (was.merged || !sameHeads(diskVersions.get(key)?.version, store.fileHeads(dossierId, path))) schedule(dossierId, path);
+    return true;
+  };
 
   const remove = (dossierId: string, path: string, author: NoteAuthor) => {
-    const full = join(directoryOf(dossierId), path);
+    const full = fullOf(dossierId, path);
     const key = `${dossierId}/${path}`;
     // Something else may have changed it since the last sync: that text is what Restore brings back.
     syncFile(dossierId, path, false);
@@ -521,8 +718,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   };
 
   /** Puts a file on disk where there's none, and in the store as `author`'s change; false if something is there. */
-  const place = (dossierId: string, path: string, text: string, author: NoteAuthor): boolean => {
-    const full = join(directoryOf(dossierId), path);
+  const place = (dossierId: string, path: string, text: string, author: NoteAuthor, requestId?: string): boolean => {
+    const full = fullOf(dossierId, path);
     // Something put a file there since: that's the note now, not the old text.
     if (existsSync(full)) {
       syncFile(dossierId, path);
@@ -532,7 +729,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const key = `${dossierId}/${path}`;
     const was = diskVersions.get(key);
     const wasUnsaved = unsaved;
-    diskVersions.set(key, { version: store.fileHeads(dossierId, path) ?? [], restoring: author });
+    diskVersions.set(key, { version: store.fileHeads(dossierId, path) ?? [], restoring: author, ...(requestId ? { request: requestId } : {}) });
     try {
       saveState();
     } catch (error) {
@@ -584,8 +781,12 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       forget();
       throw error;
     }
-    store.writeFile(dossierId, path, text, author);
-    setDiskVersion(key, store.fileHeads(dossierId, path));
+    store.writeFile(dossierId, path, text, author, undefined, { place: placeOfFile(dossierId, path), ...(requestId ? { requestId } : {}) });
+    try {
+      setDiskVersion(key, store.fileHeads(dossierId, path));
+    } catch {
+      // `unsaved` stays set. The file is there, so it isn't told as a failure: asked again, there'd be two.
+    }
     return true;
   };
 
@@ -602,5 +803,5 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     schedule(at.dossierId, at.path);
   };
 
-  return { sync, watch, edited, flush: flushWrites, restore, create, remove, close };
+  return { sync, watch, edited, flush: flushWrites, restore, create, move, remove, close };
 };
