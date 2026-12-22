@@ -1,9 +1,8 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as Http from "node:http";
 import * as Net from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connectToHost, signIn, tokenFromHash, type HostConnection } from "@capinaut/client-runtime";
 import { sessionProtocols } from "@capinaut/contracts";
@@ -11,6 +10,7 @@ import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { startHost, type HostOptions, type RunningHost } from "../src/host.ts";
 import { openStore } from "../src/store.ts";
 import { fakeGateway } from "./fake-providers.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 const hosts: Array<RunningHost> = [];
 const connections: Array<HostConnection> = [];
@@ -19,7 +19,7 @@ after(async () => {
   for (const h of hosts) await h.stop();
 });
 
-const temp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
+const temp = (prefix: string) => tempDir(prefix);
 const FAKE_CLAUDE = join(import.meta.dirname, "fixtures", "fake-claude.ts");
 const fakeClaude = (script: unknown[] = []) =>
   makeClaudeCode({ command: [process.execPath, FAKE_CLAUDE], env: { ...process.env, FAKE_CLAUDE_SCRIPT: JSON.stringify(script) } });
@@ -161,7 +161,7 @@ test("a dropped connection resumes with the missed updates and no new snapshot",
 });
 
 test("a Client whose device the Host no longer knows is told it's signed out", async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "capinaut-host-"));
+  const dataDir = tempDir("capinaut-host-");
   const first = await startHost(hostOptions({ dataDir }));
   const grant = await signIn(first.origin, tokenOf(first.issueLink()));
   if (grant === "refused") throw new Error("refused");
@@ -174,7 +174,7 @@ test("a Client whose device the Host no longer knows is told it's signed out", a
 });
 
 test("the Host serves the web build, with unknown paths falling back to the app", async () => {
-  const webRoot = mkdtempSync(join(tmpdir(), "capinaut-web-"));
+  const webRoot = tempDir("capinaut-web-");
   mkdirSync(join(webRoot, "assets"));
   writeFileSync(join(webRoot, "index.html"), "<!doctype html><title>Capinaut</title>");
   writeFileSync(join(webRoot, "assets", "app.js"), "console.log(1)");

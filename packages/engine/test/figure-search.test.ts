@@ -1,11 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DocumentReader } from "../src/citation-check.ts";
 import { searchSources } from "../src/figure-search.ts";
 import { openStore } from "../src/store.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 // The cite picker ranks by figure (docs/ui/slice-2.md#6-the-cite-picker): which of
 // the Dossier's recorded sources show it, and where.
@@ -27,7 +26,7 @@ const reader: DocumentReader = {
 };
 
 test("the Dossier's sources that show a figure: at their own locator first, then elsewhere in their document with the spot; and the calc rows with it", async () => {
-  const store = await openStore(mkdtempSync(join(tmpdir(), "capinaut-search-")));
+  const store = await openStore(tempDir("capinaut-search-"));
   store.createDossier({ id: "DUH", name: "DUH", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, { deviceId: "d" });
   store.writeFile(
     "DUH",
