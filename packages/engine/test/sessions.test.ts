@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,9 +9,10 @@ import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { makeResearchFiles, type ResearchFiles } from "../src/research-files.ts";
 import { makeSessions, type Sessions } from "../src/sessions.ts";
 import { openStore, type Store } from "../src/store.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "fake-claude.ts");
-const temp = (name: string) => mkdtempSync(join(tmpdir(), `capinaut-${name}-`));
+const temp = (name: string) => tempDir(`capinaut-${name}-`);
 const analyst = { deviceId: "dev-1", requestId: "r_0123456789abcdef" };
 
 const capitalNote = [

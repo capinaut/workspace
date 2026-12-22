@@ -1,17 +1,15 @@
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createGateway } from "../src/index.ts";
 import { parseConfig } from "../src/config.ts";
 import type { Gateway } from "../src/gateway.ts";
 import type { Json } from "../src/protocol.ts";
 import { startMock, type MockOptions } from "./fixtures/mock-provider.ts";
+import { tempDir } from "./temp-dir.ts";
+
+export { tempDir };
 
 export type Mock = Awaited<ReturnType<typeof startMock>>;
-
-export function tempDir(prefix = "capinaut-gw-"): string {
-  return mkdtempSync(join(tmpdir(), prefix));
-}
 
 export type Harness = {
   gateway: Gateway;

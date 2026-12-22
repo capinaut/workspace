@@ -1,13 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CitationView } from "@capinaut/contracts";
 import { type DocumentReader, markersIn, type ReadResult } from "../src/citation-check.ts";
 import { makeCitationHealth } from "../src/citation-health.ts";
 import { makeCitationViewer } from "../src/citation-view.ts";
 import { openStore } from "../src/store.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 const agent = { _tag: "Agent", harness: "claude-code" } as const;
 const pages: Record<number, string> = {
@@ -57,7 +56,7 @@ const calcs = [
 ].join("\n");
 
 const setUp = async (documentReader: DocumentReader | undefined = reader()) => {
-  const store = await openStore(mkdtempSync(join(tmpdir(), "capinaut-view-")));
+  const store = await openStore(tempDir("capinaut-view-"));
   store.createDossier({ id: "MICB", name: "MICB", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, { deviceId: "d" });
   store.writeFile("MICB", "notes/debt.md", note, agent);
   store.writeFile("MICB", "calcs/debt.md", calcs, agent);
@@ -237,11 +236,11 @@ test("an opened marker shows its own health, figures and found spot, not its foo
 
 test("with the note's stored check, an opened marker shows that marker's result", async () => {
   const text = "Bank loans were 33,784.[^s1] Floating was 33,142.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=2026-12-03\n";
-  const store = await openStore(mkdtempSync(join(tmpdir(), "capinaut-view-")));
+  const store = await openStore(tempDir("capinaut-view-"));
   store.createDossier({ id: "MICB", name: "MICB", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, { deviceId: "d" });
   store.writeFile("MICB", "notes/two.md", text, agent);
   const now = () => new Date("2026-12-08T20:00:00Z");
-  const health = makeCitationHealth({ store, reader: reader(), dataDir: mkdtempSync(join(tmpdir(), "capinaut-health-")), now });
+  const health = makeCitationHealth({ store, reader: reader(), dataDir: tempDir("capinaut-health-"), now });
   await health.idle();
   const viewer = makeCitationViewer({ store, reader: reader(), health, now });
   const verified = as(await viewer.read("MICB", "notes/two.md", "s1", { marker: markersIn(text, "s1")[0]!.key }), "Document");
@@ -266,7 +265,7 @@ test("an opened calc marker whose figure differs from the calc says so; the othe
 test("an opened marker is found by its key after ⇧R or a session's write above it, with its stored result while the recheck runs", async () => {
   const text = (status: string, above = "") =>
     `---\nkind: note\nstatus: ${status}\n---\n\n# Debt\n\n${above}Bank loans were 33,784.[^s1] Floating was 33,142.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=2026-12-03\n`;
-  const store = await openStore(mkdtempSync(join(tmpdir(), "capinaut-view-")));
+  const store = await openStore(tempDir("capinaut-view-"));
   store.createDossier({ id: "MICB", name: "MICB", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, { deviceId: "d" });
   store.writeFile("MICB", "notes/two.md", text("draft"), agent);
   const now = () => new Date("2026-12-08T20:00:00Z");
@@ -285,7 +284,7 @@ test("an opened marker is found by its key after ⇧R or a session's write above
       return reader().read(...args);
     },
   };
-  const health = makeCitationHealth({ store, reader: gated, dataDir: mkdtempSync(join(tmpdir(), "capinaut-health-")), now });
+  const health = makeCitationHealth({ store, reader: gated, dataDir: tempDir("capinaut-health-"), now });
   await health.idle();
   const rechecking = async () => {
     for (let i = 0; i < 100 && waiting === 0; i++) await new Promise((r) => setTimeout(r, 1));
@@ -324,11 +323,11 @@ test("an opened marker is found by its key after ⇧R or a session's write above
 
 test("a marker key that no longer names a marker shows checking with no figures, not its footnote's result", async () => {
   const text = (loans: string) => `Floating was 99,999.[^s1] ${loans}.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=107; as_of=2026-12-03\n`;
-  const store = await openStore(mkdtempSync(join(tmpdir(), "capinaut-view-")));
+  const store = await openStore(tempDir("capinaut-view-"));
   store.createDossier({ id: "MICB", name: "MICB", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, { deviceId: "d" });
   store.writeFile("MICB", "notes/two.md", text("Bank loans were 33,784"), agent);
   const now = () => new Date("2026-12-08T20:00:00Z");
-  const health = makeCitationHealth({ store, reader: reader(), dataDir: mkdtempSync(join(tmpdir(), "capinaut-health-")), now });
+  const health = makeCitationHealth({ store, reader: reader(), dataDir: tempDir("capinaut-health-"), now });
   await health.idle();
   const viewer = makeCitationViewer({ store, reader: reader(), health, now });
   const opened = markersIn(text("Bank loans were 33,784"), "s1")[1]!.key;

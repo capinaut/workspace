@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dossierMarkdown, writeDossierFile } from "../src/research-folder.ts";
 import type { DossierRecord } from "../src/store.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 const micb: DossierRecord = {
   id: "MICB",
@@ -38,14 +38,14 @@ test("dossier.md follows the research folder format", () => {
 });
 
 test("a new research folder gets its format marker and the Dossier's folder", () => {
-  const folder = join(mkdtempSync(join(tmpdir(), "capinaut-rf-")), "research");
+  const folder = join(tempDir("capinaut-rf-"), "research");
   assert.equal(writeDossierFile(folder, micb), "written");
   assert.equal(readFileSync(join(folder, "capinaut.yaml"), "utf8"), "format: capinaut-research-folder/0\n");
   assert.match(readFileSync(join(folder, "dossiers", "MICB", "dossier.md"), "utf8"), /^---\nkind: dossier\nid: MICB/);
 });
 
 test("an existing dossier.md and capinaut.yaml are kept as they are", () => {
-  const folder = mkdtempSync(join(tmpdir(), "capinaut-rf-"));
+  const folder = tempDir("capinaut-rf-");
   writeFileSync(join(folder, "capinaut.yaml"), "format: capinaut-research-folder/0\nhome_currency: EUR\n");
   mkdirSync(join(folder, "dossiers", "MICB"), { recursive: true });
   writeFileSync(join(folder, "dossiers", "MICB", "dossier.md"), "mine\n");

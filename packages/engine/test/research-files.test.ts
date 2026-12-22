@@ -1,15 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import fs, { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { ANALYST_NOTES, type NoteAuthor } from "@capinaut/contracts";
 import { makeResearchFiles } from "../src/research-files.ts";
 import { openStore } from "../src/store.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
-const temp = (name: string) => mkdtempSync(join(tmpdir(), `capinaut-${name}-`));
+const temp = (name: string) => tempDir(`capinaut-${name}-`);
 const agent: NoteAuthor = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" };
 
 const setUp = async (dirs: { researchFolder?: string; dataDir?: string; writeDelayMs?: number } = {}) => {

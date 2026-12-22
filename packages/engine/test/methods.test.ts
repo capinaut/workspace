@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readFrontMatter } from "../src/front-matter.ts";
 import { listMethods, readMethod } from "../src/methods.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 test("front matter keeps top-level values and block lists", () => {
   const parsed = readFrontMatter(
@@ -37,7 +37,7 @@ test("text without front matter has none", () => {
 });
 
 const researchFolder = () => {
-  const root = mkdtempSync(join(tmpdir(), "capinaut-methods-"));
+  const root = tempDir("capinaut-methods-");
   mkdirSync(join(root, "methods", "playbooks"), { recursive: true });
   const write = (path: string, text: string) => writeFileSync(join(root, path), text);
   write(
@@ -73,7 +73,7 @@ test("Methods are listed by name with their Playbooks in order", () => {
 });
 
 test("a folder without methods/ has no Methods", () => {
-  assert.deepEqual(listMethods(mkdtempSync(join(tmpdir(), "capinaut-empty-"))), []);
+  assert.deepEqual(listMethods(tempDir("capinaut-empty-")), []);
 });
 
 test("a Method is read by its path, and only from methods/", () => {
