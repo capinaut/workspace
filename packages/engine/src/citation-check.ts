@@ -210,8 +210,9 @@ const valuesIn = (text: string): Array<string> =>
 /**
  * Each marker of a footnote, in the order they appear, with the figures it
  * vouches for: in running text, those between the previous mark (or the line
- * start) and this one, for the first of a stack of marks (the others share its
- * values and passage, but have no figures of their own); in a table, those in its cell, or when the cell has
+ * start) and this one, for the first of a stack of marks, or a source stacked
+ * only after marks that aren't checked (Analyst notes and statements) (the others
+ * share its values and passage, but have no figures of their own); in a table, those in its cell, or when the cell has
  * none (a "reported[^s1]" column) those in the row's cells that carry no mark
  * of their own. Definition lines, and marks in code, aren't searched.
  */
@@ -220,6 +221,14 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
   const inCode = codeAt(text);
   const repeats = new Map<string, number>();
   const needle = `[^${id}]`;
+  const defined = footnotes(text);
+  const calcOf = (label: string) => {
+    const fields = defined.get(label);
+    return fields === undefined ? undefined : calcRefOf((key) => fields.get(key));
+  };
+  /** Checked at all: a source or a calc, not an Analyst note or statement (or a mark with no footnote). */
+  const isChecked = (label: string) => defined.get(label)?.has("provider") === true || calcOf(label) !== undefined;
+  const isSource = defined.get(id)?.has("provider") === true && calcOf(id) === undefined;
   let lineStart = 0;
   for (const line of text.split(/\n/)) {
     const start = lineStart;
@@ -232,6 +241,8 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
       // A mark stacked right after others (`[^a][^b]`, `[^a] [^b]`) shares the stack leader's stretch.
       const before = line.slice(0, at).replace(STACK_BEFORE, "");
       const follower = before.length < at;
+      // In running text a source after marks that aren't checked at all leads the stack in their place.
+      const leads = !follower || (isSource && ![...line.slice(before.length, at).matchAll(marker)].some((m) => isChecked(m[1]!)));
       const stacked = follower || STACK_AFTER.test(line.slice(at + needle.length));
       let figures: Array<string>;
       /** The mark's stretch: since the previous stack of marks, or the line (in a table, the cell) start. */
@@ -249,7 +260,9 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
         stretch = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);
         // Which of the stretch's figures a stacked source vouches for can't be told: the leader is checked
         // against them all, as before; a follower's own figures would flag those vouching for another part.
-        figures = follower ? [] : numbersIn(withoutMarkers(stretch));
+        // A source after an Analyst note or statement (`[^n1][^s1]`) leads in its place. Not after a calc: the
+        // figures there are mostly computed (`… (computed)[^c9][^s2]`), and the source vouches for an input.
+        figures = leads ? numbersIn(withoutMarkers(stretch)) : [];
         // Compared only when a number is attached to the mark; then any number in its clause may be the result
         // ("MDL 880.7m vs MDL 816.2m, +7.9%"), or in its whole stretch when marks stacked after it share that.
         const attached = attachedValues(stretch);

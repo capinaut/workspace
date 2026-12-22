@@ -462,6 +462,29 @@ test("every mark of a stack shares the leader's stretch for its values and passa
   assert.deepEqual(markersIn("| Net | 57,548[^c1][^c2] |", "c2").map((m) => m.values), [["57,548"]]);
 });
 
+test("a source stacked after an Analyst note or statement is judged by the stack's figures, as if it led; after a calc it isn't", async () => {
+  const body = [
+    "Owned 33,142[^n1][^s1]. Loans EUR 1,856,434k[^c5][^s2]. Said 7,648[^a1] [^s3][^s4].",
+    "",
+    "[^n1]: note=notes/call.md; origin=as_filed",
+    "[^a1]: analyst=analyst; as_of=x",
+    "[^c5]: calc=calcs/x.md#c1",
+    "[^s1]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed",
+    "[^s2]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed",
+    "[^s3]: provider=ceewire; doc=d1; page=107; as_of=x; redistribution=unknown; origin=as_filed",
+    "[^s4]: provider=ceewire; doc=d1; page=4; as_of=x; redistribution=unknown; origin=as_filed",
+  ].join("\n");
+  assert.deepEqual(["s1", "s2", "s3", "s4"].map((id) => figuresIn(body, id)), [["33,142"], [], ["7,648"], []]);
+  const results = await checkNote(body, { reader: reader(), calcFile: () => calcs, now });
+  // 33,142 is looked for in s1's document, and found on another page.
+  assert.deepEqual({ state: results.get("s1")?.state, page: results.get("s1")?.found?.page }, { state: "toCheck", page: 152 });
+  // After a calc, the figures are mostly computed, and the source vouches for an input: it's judged by its spot.
+  assert.equal(results.get("s2")?.state, "verified");
+  assert.equal(results.get("s3")?.state, "verified");
+  // A source after the first source of the stack still has no figures of its own.
+  assert.equal(results.get("s4")?.state, "verified");
+});
+
 test("a quote is matched without combining marks, and placed right after a character outside the BMP", () => {
   assert.deepEqual(highlightsIn("Listed on BORSA İSTANBUL since 1990.", [], "borsa istanbul"), ["BORSA İSTANBUL"]);
   assert.deepEqual(highlightsIn("Listed on BORSA ISTANBUL since 1990.", [], "borsa i̇stanbul"), ["BORSA ISTANBUL"]);
