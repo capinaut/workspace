@@ -600,7 +600,26 @@ test("fixing a Dossier's calc file from an Analyst note offers only the notes th
     assert.deepEqual([...new Set(candidates.filter((c) => c.group === "source").map((c) => c.title))], ["Interim report"], companies.join());
   }
   mkdirSync(join(env.researchFolder, "notes/dir.md"));
-  assert.equal(refusal(await env.run(env.workspace.addCitation({ dossierId: ANALYST_NOTES, path, pick: { _tag: "Note", researchPath: "notes/dir.md" } }, env.stamp()))), "AddCitationRefused: notRecorded");
+  symlinkSync("loop.md", join(env.researchFolder, "notes/loop.md"));
+  for (const researchPath of ["notes/dir.md", "notes/loop.md"])
+    assert.equal(refusal(await env.run(env.workspace.addCitation({ dossierId: ANALYST_NOTES, path, pick: { _tag: "Note", researchPath } }, env.stamp()))), "AddCitationRefused: notRecorded");
   const refused = await env.run(env.workspace.addCitation({ dossierId: ANALYST_NOTES, path, pick: { _tag: "Note", researchPath: "notes/README.md" } }, env.stamp()));
   assert.equal(refusal(refused), "AddCitationRefused: notRecorded");
+});
+
+test("a note that can't be read for now isn't taken for a deleted one: typing not on disk yet stays", async () => {
+  const env = await setUp();
+  env.put("notes/idea.md", "Mine.\n");
+  env.files.sync(ANALYST_NOTES);
+  ok(await env.type("notes/idea.md", "Just typed.\n"));
+  const full = join(env.researchFolder, "notes/idea.md");
+  // Too long a name to look up: an error that, like a missing permission, doesn't say it's gone (root has every permission).
+  rmSync(full);
+  symlinkSync("x".repeat(300), full);
+  env.files.sync(ANALYST_NOTES);
+  assert.deepEqual([(await env.note("notes/idea.md")).text, (await env.note("notes/idea.md")).removed], ["Mine.\nJust typed.\n", false]);
+  rmSync(full);
+  env.put("notes/idea.md", "Mine.\n");
+  env.files.flush();
+  assert.equal(env.disk("notes/idea.md"), "Mine.\nJust typed.\n");
 });
