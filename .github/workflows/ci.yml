@@ -13,7 +13,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2604
     strategy:
       matrix:
-        node: ["22.19", "24"]
+        node: ["22.19", "24", "26"]
     steps:
       - uses: useblacksmith/checkout@v1
       - uses: actions/setup-node@v4

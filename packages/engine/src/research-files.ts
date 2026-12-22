@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch as watchFs, writeFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import { ANALYST_NOTES, type NoteAuthor, placeOf } from "@capinaut/contracts";
 import { applyChanges, guardAnalystNote, guardSessionWrite, type Version } from "./analyst-guard.ts";
 import { renderMarkers, stripMarkers } from "./analyst-markers.ts";
+import { watchFolder } from "./folder-watch.ts";
 import { noteHome } from "./note-home.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
@@ -480,24 +481,18 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
         }
       }
     };
-    let watcher: ReturnType<typeof watchFs> | undefined;
-    try {
-      watcher = watchFs(researchFolder, { recursive: true }, (_event, filename) => {
-        if (filename === null) return;
-        const parts = relative(".", String(filename)).split(sep);
-        if (parts.at(-1)!.endsWith(TEMP)) return;
-        if (noteHome(ANALYST_NOTES).kinds.includes(parts[0]!)) pending.add(ANALYST_NOTES);
-        else if (parts[0] !== "dossiers" || parts[1] === undefined || (parts.length > 2 && !noteHome(parts[1]).kinds.includes(parts[2]!))) return;
-        else pending.add(parts[1]);
-        timer ??= setTimeout(flush, debounceMs);
-      });
-      watcher.on("error", () => watcher?.close());
-    } catch {
-      // No research folder yet, or no recursive watching here: sessions still sync when they write.
-    }
+    // Without a research folder nothing is watched: sessions still sync when they write.
+    const stop = watchFolder(researchFolder, (path) => {
+      const parts = path.split(sep);
+      if (parts.at(-1)!.endsWith(TEMP)) return;
+      if (noteHome(ANALYST_NOTES).kinds.includes(parts[0]!)) pending.add(ANALYST_NOTES);
+      else if (parts[0] !== "dossiers" || parts[1] === undefined || (parts.length > 2 && !noteHome(parts[1]).kinds.includes(parts[2]!))) return;
+      else pending.add(parts[1]);
+      timer ??= setTimeout(flush, debounceMs);
+    });
     return () => {
       if (timer !== undefined) clearTimeout(timer);
-      watcher?.close();
+      stop();
     };
   };
 
