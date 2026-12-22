@@ -74,13 +74,31 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const written = (dossierId: string, path: string, text: string) =>
     noteHome(dossierId).analystsOwn ? text : renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart);
 
-  /** Not one gone since it was listed, or a link to nothing (an editor's lock) or to itself. */
-  const isFile = (full: string) => {
+  /**
+   * What's at a path; undefined when nothing is, or a link to nothing (an editor's lock) or to itself.
+   * Any other error is thrown: what can't be looked at now is still there, and taken for gone, its
+   * notes would be deleted.
+   */
+  const statOf = (full: string) => {
     try {
-      return statSync(full).isFile();
+      return statSync(full);
     } catch (error) {
-      // One that can't be looked at now is still there: taken for gone, its note would be deleted.
-      return !["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "");
+      if (["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) return undefined;
+      throw error;
+    }
+  };
+  const isGone = (full: string) => {
+    try {
+      return statOf(full) === undefined;
+    } catch {
+      return false;
+    }
+  };
+  const isNote = (full: string) => {
+    try {
+      return statOf(full)?.isFile() === true;
+    } catch {
+      return true; // not readable now: left as it is
     }
   };
   const onDisk = (dossierId: string) => {
@@ -88,9 +106,10 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const home = noteHome(dossierId);
     for (const kind of home.kinds) {
       const dir = join(directoryOf(dossierId), kind);
-      if (!existsSync(dir)) continue;
+      // One that can't be looked at stops the sync, which is tried again.
+      if (statOf(dir) === undefined) continue;
       for (const file of readdirSync(dir)) {
-        if (home.isNoteFile(file) && isFile(join(dir, file))) found.push(`${kind}/${file}`);
+        if (home.isNoteFile(file) && isNote(join(dir, file))) found.push(`${kind}/${file}`);
       }
     }
     return found.sort();
@@ -318,7 +337,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     try {
       // Not readable: written later. Gone: the sync removes it, and there's nothing stale to read.
       if (!syncFile(dossierId, path, false)) {
-        if (!existsSync(full)) {
+        if (isGone(full)) {
           // Put back now, when a session took it: a tool call may be waiting to read it.
           if (noteHome(dossierId).analystsOwn) syncDossier(dossierId);
           return true;

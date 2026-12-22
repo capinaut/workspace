@@ -148,6 +148,8 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
     if (!shown) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || typing(event.target)) return;
+      // A question over the note is cancelled first.
+      if (event.key === "Escape" && document.querySelector('[role="alertdialog"]') !== null) return;
       // A dialog's own keys: ⌘K, or a question asked over the note.
       if (event.target instanceof Element && event.target.closest('[aria-modal="true"], [role="alertdialog"]')) return;
       const key = event.key === "p" || event.key === "P" ? "P" : event.key;
