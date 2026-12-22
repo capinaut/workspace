@@ -168,7 +168,8 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || (event.target instanceof Element && event.target.closest('[role="dialog"]'))) return;
       event.preventDefault();
-      event.stopPropagation();
+      // A fix waiting under it listens on the window too.
+      event.stopImmediatePropagation();
       setAsking(false);
     };
     window.addEventListener("keydown", onKey, { capture: true });
