@@ -162,6 +162,18 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
     setAsking(false);
     setProblem(undefined);
   }, [note.removed]);
+  // Esc cancels the question first, wherever the focus is, but not from a dialog over it.
+  useEffect(() => {
+    if (!asking) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || (event.target instanceof Element && event.target.closest('[role="dialog"]'))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setAsking(false);
+    };
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
+  }, [asking]);
   if (note.removed || note.companies === undefined) return null;
   const companies = note.companies;
 
@@ -221,12 +233,6 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
         <div
           role="alertdialog"
           aria-label="Delete this note?"
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.preventDefault();
-            event.stopPropagation();
-            setAsking(false);
-          }}
           className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-line bg-panel px-3 py-2"
         >
           <span className="min-w-0 flex-1 text-fg">Delete this note? Its text stays in History: {paletteKey} still finds it, and you can restore the file.</span>

@@ -424,6 +424,11 @@ test("a calc cited from an Analyst note opens with its inputs, and is checked ag
   // Its input's source opens from there.
   const source = await read(opened.calc.path, "s1");
   assert.ok(source._tag === "Document");
+  // So does an input that cites another calc file of that Dossier.
+  env.put("dossiers/DUH/calcs/b.md", DUH_CALCS.replace("[^s1]: provider=ceewire; doc=d1; title=Annual report 2025; page=4", `[^s1]: calc=${calcs}#c1`));
+  env.files.sync("DUH");
+  const nested = await read("dossiers/DUH/calcs/b.md", "s1");
+  assert.equal(nested._tag === "Calc" && nested.calc.path, `dossiers/DUH/${calcs}`);
 
   env.put(`dossiers/DUH/${calcs}`, DUH_CALCS.replace("| 2,028,569 | BGN thousand |\n\n[", "| 3,000,000 | BGN thousand |\n\n[").replace("i1 | 2,028,569", "i1 | 3,000,000"));
   env.files.sync("DUH");

@@ -8,7 +8,9 @@ import {
   calcRefOf,
   describeLocator,
   locatorOf,
+  placeOf,
   quoteOf,
+  researchPathOf,
 } from "@capinaut/contracts";
 import {
   type CheckResult,
@@ -121,8 +123,10 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
         return { _tag: "Analyst", citation: described, ...(note ? { notePath: note } : {}) };
       }
 
-      const calcRef = calcRefOf((key) => fields.get(key));
-      if (calcRef !== undefined) {
+      const cited = calcRefOf((key) => fields.get(key));
+      if (cited !== undefined) {
+        // In a calc file opened from an Analyst note, a calc is in that file's Dossier, as when it's checked.
+        const calcRef = researchPathOf(placeOf(path).dossierId, cited);
         const [calcPath = "", rowId = ""] = calcRef.split("#");
         const calc = calcView(store, dossierId, calcPath, rowId);
         const live = async (): Promise<CheckResult | undefined> =>
