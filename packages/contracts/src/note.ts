@@ -3,7 +3,7 @@ import { commandPayload } from "./command.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
 /**
- * Files in a Dossier's research folder (notes and calcs) are kept on the Host
+ * Files in a Dossier's research folder (notes and calcs), and Analyst notes, are kept on the Host
  * as operations: every change records who made it. What a harness writes is
  * attributed to its session; a change the Host didn't make (an editor, a
  * sync tool) is "on disk". Authorship in the reading view comes from this
@@ -174,15 +174,19 @@ export const EvidenceGroup = Schema.Struct({
 });
 export type EvidenceGroup = typeof EvidenceGroup.Type;
 
+/** A company an Analyst note names. With no Dossier on this Host (`noDossier`), `name` is the id. */
+export const NoteCompany = Schema.Struct({ dossierId: Schema.String, name: Schema.String, noDossier: Schema.optional(Schema.Literal(true)) });
+export type NoteCompany = typeof NoteCompany.Type;
+
 /** A note or calc version (Automerge heads). */
 export const NoteVersion = Schema.Array(Schema.String);
 export type NoteVersion = typeof NoteVersion.Type;
 
-/** A session's write would have deleted or changed the analyst's text, so the Host kept that text. */
+/** A session's write would have deleted or changed the analyst's text, so the Host kept that text; or it wrote in an Analyst note at all. */
 export const AnalystTextKept = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   at: Schema.String,
-  /** How many of the analyst's characters were kept. */
+  /** How many of the analyst's characters were kept; 0 when the session only added text, to an Analyst note. */
   characters: Schema.Number,
 });
 export type AnalystTextKept = typeof AnalystTextKept.Type;
@@ -203,8 +207,12 @@ export const NoteView = Schema.Struct({
   bodyStart: Schema.Number,
   authorship: Schema.Array(AuthorshipRange),
   citations: Schema.Array(Citation),
-  /** Deleted on disk, outside Capinaut: `text` is its last text, and editing waits for Restore. */
+  /** Deleted, on disk outside Capinaut or by the analyst (an Analyst note): `text` is its last text, and editing waits for Restore. */
   removed: Schema.Boolean,
+  /** Who deleted it, while it's deleted. */
+  removedBy: Schema.optional(NoteAuthor),
+  /** On an Analyst note only: the companies it names. */
+  companies: Schema.optional(Schema.Array(NoteCompany)),
   /** Shown on the note until the analyst next edits it. */
   analystTextKept: Schema.optional(AnalystTextKept),
   /** What the devices in `authorship` are called, by id. */
@@ -301,7 +309,7 @@ export const HistoryVersion = Schema.Struct({
   at: Schema.String,
   /**
    * - `created`: the first version, which wrote the file;
-   * - `deleted`: the file was deleted on disk; `putBack`: a deleted file came back;
+   * - `deleted`: the file was deleted, on disk or by the analyst (an Analyst note); `putBack`: a deleted file came back;
    * - `restored`: the analyst put an earlier version's text back;
    * - `reviewed`, `markedDraft`: the analyst marked the note reviewed, or set it back to draft.
    */

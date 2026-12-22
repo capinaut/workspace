@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type CalcMismatch, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, quoteOf, quotePlaces } from "@capinaut/contracts";
+import { type CalcMismatch, calcRefOf, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, placeOf, quoteOf, quotePlaces, researchPathOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 
@@ -49,7 +49,7 @@ export const noProviders: DocumentReader = {
 
 export interface CheckOptions {
   readonly reader: DocumentReader;
-  /** A calc file's text, by its path in the Dossier's folder (`calcs/x.md`). */
+  /** A calc file's text, by its path in the Dossier's folder (`calcs/x.md`), or from the research folder for an Analyst note (`dossiers/<id>/calcs/x.md`). */
   readonly calcFile: (path: string) => string | undefined;
   readonly now: () => Date;
 }
@@ -612,8 +612,9 @@ export const makeChecker = (options: CheckOptions): Checker => {
         labels.map(async (label) => {
           const fields = notes.get(label);
           if (fields === undefined) return result("broken", `[^${label}] has no definition in ${path}.`);
-          const calc = fields.get("calc");
-          if (calc !== undefined) return checkCalc(calc, next);
+          const calc = calcRefOf((key) => fields.get(key));
+          // From an Analyst note, `path` starts at the research folder: the calc is in the same Dossier.
+          if (calc !== undefined) return checkCalc(researchPathOf(placeOf(path).dossierId, calc), next);
           if (fields.get("provider") === undefined) return undefined; // the analyst's note or statement
           const checked = await checkSource(fields, numbersIn(row.cells[2] ?? "").length > 0 ? [row.cells[2]!] : []);
           return { ...checked, source: { path, citationId: label } };
@@ -685,7 +686,7 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
   const entries = [...footnotes(text).entries()];
   const checked = await Promise.all(
     entries.map(async ([id, fields]): Promise<readonly [string, FootnoteCheck] | undefined> => {
-      const calc = fields.get("calc");
+      const calc = calcRefOf((key) => fields.get(key));
       if (calc === undefined && fields.get("provider") === undefined) return undefined; // Analyst notes and statements cite judgement: not checked.
       // Markers with the same figures share a check.
       const byFigures = new Map<string, Promise<CheckResult>>();

@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
+import { keptHeading, removedHeading } from "@capinaut/client-runtime";
 import type { NoteView } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
 import { navigate, sessionPath } from "./router.ts";
@@ -24,7 +25,7 @@ export function Link({ to, children }: { to: string; children: ReactNode }) {
 export const useSessionWorking = (dossierId: string): boolean =>
   useWatch((c) => c.watchSessions(), "sessions").state.value?.sessions.some((s) => s.dossierId === dossierId && s.status === "running") ?? false;
 
-/** A note deleted on disk while open: editing waits, the last text stays, and Restore the file puts it back. */
+/** A deleted note: editing waits, the last text stays, and Restore the file puts it back. */
 export function RemovedBanner({ note }: { note: NoteView }) {
   const connection = useConnection();
   const [problem, setProblem] = useState<string | undefined>(undefined);
@@ -47,7 +48,7 @@ export function RemovedBanner({ note }: { note: NoteView }) {
   };
   return (
     <div role="alert" className="viewer-banner mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded border px-3 py-2 text-[12.5px]" data-tone="broken">
-      <p className="min-w-0 flex-1 font-medium">This note was deleted on disk, outside Capinaut</p>
+      <p className="min-w-0 flex-1 font-medium">{removedHeading(note)}</p>
       <span className="text-muted">{problem ?? "Editing is paused. The last text stays here."}</span>
       <button
         type="button"
@@ -61,13 +62,13 @@ export function RemovedBanner({ note }: { note: NoteView }) {
   );
 }
 
-/** A session's write would have undone the analyst's text; the Host kept it. Shown until the analyst next edits. */
+/** A session's write would have undone the analyst's text, which the Host kept, or was in an Analyst note. Shown until the analyst next edits. */
 export function KeptNotice({ note }: { note: NoteView }) {
   const kept = note.analystTextKept;
   if (kept === undefined) return null;
   return (
     <p className="mb-5 rounded border border-line bg-panel px-3 py-2 text-[12.5px] text-muted">
-      <span className="text-analyst">A session tried to change your text; it was kept.</span>{" "}
+      <span className="text-analyst">{keptHeading(kept)}</span>{" "}
       {kept.sessionId ? (
         <>
           See <Link to={sessionPath(kept.sessionId)}>the session</Link>.

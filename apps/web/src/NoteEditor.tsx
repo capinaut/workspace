@@ -9,9 +9,10 @@ import {
 import { tags } from "@lezer/highlight";
 import {
   addCitationProblem, type BodyBuffer, citeOpenerBefore, editorCursorAt, sentenceBefore, makeBodyBuffer, makeNoteSync, marginMark, markerProblem, type NoteSaveState,
-  type NoteSync,
+  type NoteSync, writingCursorAt,
 } from "@capinaut/client-runtime";
 import type { AuthorshipRange, Citation, CitedPassage, CitePick, NoteView } from "@capinaut/contracts";
+import { AnalystMeta } from "./AnalystNotes.tsx";
 import { CitePicker } from "./CitePicker.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
@@ -25,6 +26,7 @@ import { KeptNotice, RemovedBanner, useSessionWorking } from "./NoteBanners.tsx"
  * cursor. `onOpenSource` opens a clicked citation mark's source in the viewer, as in the reading view.
  * `cursorFrom` is set while the viewer is open beside the editor as it opens: the cursor starts where
  * Into this note would put the marker from that mark (its offset in the note), not at the top.
+ * `"end"` puts it where the writing goes on (an Analyst note). `onHistory` closes the editor on its History.
  */
 export function NoteEditor({
   note,
@@ -32,12 +34,14 @@ export function NoteEditor({
   citeAtCursor,
   onOpenSource,
   cursorFrom,
+  onHistory,
 }: {
   note: NoteView;
   onDone: () => void;
   citeAtCursor?: MutableRefObject<((passage: CitedPassage) => Promise<string | undefined>) | undefined>;
   onOpenSource?: (citationId: string) => void;
-  cursorFrom?: { readonly mark: number | undefined };
+  cursorFrom?: { readonly mark: number | undefined } | "end";
+  onHistory?: () => void;
 }) {
   const connection = useConnection();
   const connected = useSyncExternalStore(connection.subscribe, connection.getSnapshot).status === "connected";
@@ -78,7 +82,7 @@ export function NoteEditor({
       parent: parent.current,
       state: EditorState.create({
         doc,
-        ...(from !== undefined ? { selection: EditorSelection.cursor(Math.min(doc.length, editorCursorAt(note.text, from.mark))) } : {}),
+        ...(from !== undefined ? { selection: EditorSelection.cursor(Math.min(doc.length, from === "end" ? writingCursorAt(note.text) : editorCursorAt(note.text, from.mark))) } : {}),
         extensions: [
           history(), drawSelection(), EditorView.lineWrapping, editable.of(editableWhen(open)),
           EditorState.changeFilter.of((tr) => !tr.startState.readOnly),
@@ -248,6 +252,8 @@ export function NoteEditor({
       <article className="mx-auto max-w-[44rem] px-6 pt-6 pb-24">
         <RemovedBanner note={note} />
         <KeptNotice note={note} />
+        {/* An Analyst note's companies are here too, as it opens in the editor. */}
+        <AnalystMeta note={note} saving={saveState._tag === "Saving"} {...(onHistory ? { onHistory } : {})} />
         <p className="mb-4 pl-[30px] text-[12.5px] text-muted">
           {sessionWorking
             ? "A session is working in this Dossier · its changes land here as it writes, and yours are kept."

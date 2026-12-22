@@ -127,8 +127,9 @@ export function VersionBar({
   useEffect(() => {
     if (!asking) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
+      // ⌘K's own Esc, opened over the question.
+      if (event.key !== "Escape" || (event.target instanceof Element && event.target.closest('[aria-modal="true"]'))) return;
+      event.stopImmediatePropagation();
       setAsking(false);
     };
     window.addEventListener("keydown", onKey, { capture: true });

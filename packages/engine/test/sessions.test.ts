@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import type { SessionView } from "@capinaut/contracts";
+import { ANALYST_NOTES, type SessionView } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { makeResearchFiles, type ResearchFiles } from "../src/research-files.ts";
 import { makeSessions, type Sessions } from "../src/sessions.ts";
@@ -99,7 +99,7 @@ const setUp = async (
       gatewayConfigPath,
       gatewayCommand: ["capinaut-gateway"],
       idleEndMs: 50,
-      onFilesWritten: (dossierId) => files.sync(dossierId),
+      onFilesWritten: (dossierId) => [dossierId, ANALYST_NOTES].forEach((id) => files.sync(id)),
       beforeTool: (dossierId) => files.flush(dossierId),
       ...(options.cap !== undefined ? { cap: options.cap } : {}),
     }).then((s) => (current = s));
@@ -462,6 +462,25 @@ test("analyst-only files are refused without asking anyone", async (t) => {
   assert.equal(done.transcript.some((e) => e._tag === "Tool" && e.status === "denied"), true);
 });
 
+test("a session reads the analyst's notes but never writes them, with a file tool or from the shell", async (t) => {
+  const mine = "notes/idea.md";
+  const { sessions, researchFolder } = await setUp({
+    script: [
+      { tool: "Read", input: { file_path: mine }, output: "Mine." },
+      { tool: "Write", input: { file_path: mine }, writeFile: { path: mine, content: "Not mine." } },
+      { tool: "Bash", input: { command: `echo "Not mine." > ${mine}` }, writeFile: { path: mine, content: "Not mine." } },
+      { tool: "Bash", input: { command: `rm ${mine}` }, writeFile: { path: mine, content: "" }, noAskPermission: true },
+    ],
+  });
+  t.after(() => sessions.close());
+  mkdirSync(join(researchFolder, "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, mine), "Mine.");
+  const id = await start(sessions);
+  const done = await statusIs(sessions, id, "finished");
+  assert.deepEqual(done.transcript.flatMap((e) => (e._tag === "Tool" ? [[e.name, e.status]] : [])), [["Read", "ok"], ["Write", "denied"], ["Bash", "denied"], ["Bash", "denied"]]);
+  assert.equal(readFileSync(join(researchFolder, mine), "utf8"), "Mine.");
+});
+
 test("a message to a finished session continues it in the same harness session", async (t) => {
   const { sessions, log } = await setUp({ script: [{ text: "All done." }] });
   t.after(() => sessions.close());
@@ -768,4 +787,32 @@ test("a zero-cost or empty-usage error turn never regresses recorded session usa
   assert.equal(second.usage.costUsd, 4.5);
   assert.ok(second.usage.inputTokens >= 60_100);
   assert.ok(second.usage.outputTokens >= 2_000);
+});
+
+test("with two sessions, a change in the analyst's notes is the one's whose call is running, not one's that just ended", async (t) => {
+  const { sessions } = await setUp({ script: [{ tool: "Bash", input: { command: "ls" } }, { sleep: 8000 }], cap: 2 });
+  t.after(() => sessions.close());
+  const first = await start(sessions);
+  const ended = await waitFor(() => sessions.authorOf(ANALYST_NOTES, "notes/idea.md", new Date()), "the first call");
+  assert.equal(ended._tag === "Agent" && ended.sessionId, first);
+  await new Promise((r) => setTimeout(r, 300));
+  const second = await start(sessions);
+  await waitFor(() => {
+    const author = sessions.authorOf(ANALYST_NOTES, "notes/idea.md", new Date());
+    return author?._tag === "Agent" && author.sessionId === second;
+    // Within the 5 s in which the first one's call still counts.
+  }, "the second session's change", 4000);
+});
+
+test("what's found as a session's call ends is that session's, though another's call is still running", async (t) => {
+  // The first session to get here waits; the next one writes.
+  const command = "if mkdir taken 2>/dev/null; then sleep 6; else python3 -c \"open('notes/idea.md','w').write('x')\"; fi";
+  const { sessions, store, researchFolder } = await setUp({ script: [{ tool: "Bash", input: { command }, run: true }, { sleep: 8000 }], cap: 2 });
+  t.after(() => sessions.close());
+  mkdirSync(join(researchFolder, "notes"));
+  await start(sessions);
+  await waitFor(() => existsSync(join(researchFolder, "taken")), "the first call");
+  const second = await start(sessions);
+  await waitFor(() => store.fileText(ANALYST_NOTES, "notes/idea.md") !== undefined, "the note", 4000);
+  assert.deepEqual(store.fileHistory(ANALYST_NOTES, "notes/idea.md").map((c) => c.author), [{ _tag: "Agent", harness: "claude-code", sessionId: second }]);
 });

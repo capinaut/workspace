@@ -11,7 +11,8 @@ import { fieldValueRange, frontMatterEnd, setStringField } from "./front-matter.
 //
 // The guard is for the body. In the front matter the analyst writes only the
 // status line, by marking the note reviewed or draft: a session's write keeps
-// it as the analyst set it, without counting it as kept text.
+// it as the analyst set it, without counting it as kept text. All of an Analyst
+// note is the analyst's, front matter included (`guardAnalystNote`).
 
 const LINES = /[^\n]*\n|[^\n]+$/g;
 // A number with its decimals and unit ("18.4%", "0.8x") is one word, so it is never half replaced.
@@ -439,4 +440,40 @@ export const guardSessionWrite = (current: Version, written: string, seen: Versi
   // Nothing of theirs now in the note was touched: nothing kept, whatever the write would have done to `seen`.
   const kept = touching === 0 ? 0 : seen === current ? touching : touched(changesOf(seen.text, next), analystSpans(seen.text, seen.authorship));
   return { onSeen: false, changes: keeping(current.text, changes, analyst, unread), kept };
+};
+
+/** A write's body. Front matter no longer first in it (a title put above, its first `---` gone) isn't body either. */
+const withoutHead = (written: string, head: string): string => {
+  const end = frontMatterEnd(written);
+  if (end > 0 || head.trim() === "") return written.slice(end);
+  const lines = head.trimEnd();
+  for (const known of [lines, lines.slice(lines.indexOf("\n") + 1)]) {
+    const at = written.indexOf(known);
+    if (at >= 0) return written.slice(0, at) + written.slice(at + known.length).replace(/^\r?\n/, "");
+  }
+  // Changed as well: the block that starts as it does.
+  const [, first = ""] = head.split(/\r?\n/);
+  const block = /^---\r?\n([^\r\n]*)\r?\n(?:[\s\S]*?\r?\n)?---(?:\r?\n|$)/m.exec(written);
+  return block !== null && first !== "" && block[1] === first ? written.slice(0, block.index) + written.slice(block.index + block[0].length) : written;
+};
+
+/**
+ * The same for an Analyst note, which only the analyst writes: what another editor wrote in it is
+ * theirs too, and its front matter stays as it is. Lines the session added come in as its own.
+ */
+export const guardAnalystNote = (current: Version, written: string, seen: Version = current): Guarded => {
+  const theirs = (version: Version): Version => ({
+    text: version.text,
+    get authorship() {
+      return version.authorship.map((r) => (r.author._tag === "Disk" ? { ...r, author: { _tag: "Analyst" as const } } : r));
+    },
+  });
+  const headOf = (text: string) => text.slice(0, frontMatterEnd(text));
+  const head = headOf(current.text);
+  const body = withoutHead(written, headOf(seen.text));
+  const next = head + (head !== "" && body !== "" && !head.endsWith("\n") ? "\n" : "") + body;
+  const changed = tokenChanges(headOf(seen.text), headOf(written), LINES).reduce((n, c) => n + Math.max(c.to - c.from, c.insert.length), 0);
+  const now = theirs(current);
+  const guarded = guardSessionWrite(now, next, seen === current ? now : theirs(seen));
+  return { ...guarded, kept: guarded.kept + changed };
 };

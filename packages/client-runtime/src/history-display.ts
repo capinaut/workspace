@@ -68,7 +68,9 @@ export const versionLine = (
           ? `restored the version of ${version.restoredFrom ? versionTime(version.restoredFrom.at, context.locale) : "an earlier time"}`
           : version.kind === "created"
             ? `wrote this ${file}`
-            : version.kind === "putBack"
+            : version.kind === "deleted"
+              ? `deleted this ${file}`
+              : version.kind === "putBack"
               ? `put the deleted ${file} back`
               : version.kind === "reviewed"
                 ? `marked this ${file} reviewed`

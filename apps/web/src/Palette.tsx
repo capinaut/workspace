@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { CompanyMatch, FindCompanyResult } from "@capinaut/contracts";
+import { findAnalystNotes, paletteNotes, type FoundAnalystNote } from "@capinaut/client-runtime";
+import { ANALYST_NOTES, type CompanyMatch, type FindCompanyResult } from "@capinaut/contracts";
+import { useAnalystNotes, useNewAnalystNote } from "./AnalystNotes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
-import { dossierPath, navigate } from "./router.ts";
+import { dossierPath, navigate, notePath } from "./router.ts";
 
 type Search =
   | { readonly kind: "idle" }
@@ -10,16 +12,29 @@ type Search =
   | { readonly kind: "found"; readonly result: FindCompanyResult }
   | { readonly kind: "failed"; readonly message: string };
 
+type Item =
+  | { readonly kind: "company"; readonly match: CompanyMatch }
+  | { readonly kind: "note"; readonly found: FoundAnalystNote }
+  | { readonly kind: "more-notes"; readonly count: number }
+  | { readonly kind: "new-note" };
+
+const NEW_NOTE = "new analyst note";
+
 /**
  * ⌘K: find a company through the Host's gateway, then open its Dossier or
- * create one. Slice 1 finds companies only; Dossiers, notes, sessions and
- * commands join the palette later.
+ * create one; find an Analyst note, deleted ones too; or start a new one.
+ * Sessions and the other commands join the palette later.
  */
 export function Palette({ onClose }: { onClose: () => void }) {
   const connection = useConnection();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<Search>({ kind: "idle" });
-  const [selected, setSelected] = useState(0);
+  // The analyst's own move; until then the first item is selected, once the companies are in.
+  const [moved, setMoved] = useState<number | undefined>(undefined);
+  const notes = useAnalystNotes();
+  const [allNotes, setAllNotes] = useState(false);
+  const createNote = useNewAnalystNote();
+  const [creatingNote, setCreatingNote] = useState(false);
   const [creating, setCreating] = useState<string | undefined>();
   const [createError, setCreateError] = useState<string | undefined>();
   const input = useRef<HTMLInputElement>(null);
@@ -39,7 +54,9 @@ export function Palette({ onClose }: { onClose: () => void }) {
     const timer = setTimeout(() => {
       void connection.findCompany(q).then((result) => {
         if (!current) return;
-        setSelected(0);
+        // The companies come in above the notes: what was moved to stays selected.
+        const above = result.ok ? result.value.matches.length : 0;
+        setMoved((at) => (at === undefined ? undefined : at + above));
         if (result.ok) setSearch({ kind: "found", result: result.value });
         else setSearch({ kind: "failed", message: describeError(result.error) });
       });
@@ -51,6 +68,24 @@ export function Palette({ onClose }: { onClose: () => void }) {
   }, [connection, query]);
 
   const matches = search.kind === "found" ? search.result.matches : [];
+  const typed = query.trim().toLowerCase();
+  const found = paletteNotes(findAnalystNotes(notes, query), allNotes);
+  const items: ReadonlyArray<Item> = [
+    ...matches.map((match) => ({ kind: "company" as const, match })),
+    ...found.shown.map((note) => ({ kind: "note" as const, found: note })),
+    ...(found.more > 0 ? [{ kind: "more-notes" as const, count: found.more }] : []),
+    ...(typed === "" || typed.split(/\s+/).every((word) => NEW_NOTE.includes(word)) ? [{ kind: "new-note" as const }] : []),
+  ];
+  const selected = Math.min(moved ?? 0, Math.max(0, items.length - 1));
+  // A company typed and entered quickly mustn't open a note that was found first.
+  const settled = moved !== undefined || (search.kind !== "searching" && (typed.length < 2 || search.kind !== "idle"));
+  const busy = creating !== undefined || creatingNote;
+  // Moved to with the arrow keys, past what shows of the list.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // In braces: scrollIntoView returns a Promise in newer browsers, which React would call as the effect's cleanup.
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
 
   const choose = async (match: CompanyMatch) => {
     if (match.dossierId !== undefined) {
@@ -66,21 +101,51 @@ export function Palette({ onClose }: { onClose: () => void }) {
       navigate(dossierPath(result.value.dossierId));
       onClose();
     } else {
-      setCreateError(describeError(result.error));
+      setCreateError(`Couldn’t create the Dossier: ${describeError(result.error)}`);
+    }
+  };
+
+  const newNote = async () => {
+    setCreatingNote(true);
+    setCreateError(undefined);
+    const problem = await createNote({ companies: [] });
+    setCreatingNote(false);
+    if (problem === undefined) onClose();
+    else setCreateError(`Couldn’t create the note: ${problem}`);
+  };
+  const run = (item: Item) => {
+    if (busy) return;
+    if (item.kind === "company") void choose(item.match);
+    else if (item.kind === "new-note") void newNote();
+    else if (item.kind === "more-notes") {
+      // The first of those that now show takes its place.
+      setMoved(selected);
+      setAllNotes(true);
+      input.current?.focus();
+    }
+    else {
+      navigate(notePath(ANALYST_NOTES, item.found.note.path));
+      onClose();
     }
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === "Escape") onClose();
+    if (event.key === "Escape") {
+      // Only the palette closes, not what's open under it.
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }
     else if (event.key === "ArrowDown") {
       event.preventDefault();
-      setSelected((i) => Math.min(i + 1, matches.length - 1));
+      // Nothing to move in yet: the first company is still selected when they come in.
+      if (items.length > 0) setMoved(Math.min(selected + 1, items.length - 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setSelected((i) => Math.max(i - 1, 0));
-    } else if (event.key === "Enter" && matches[selected] !== undefined && creating === undefined) {
+      if (items.length > 0) setMoved(Math.max(selected - 1, 0));
+    } else if (event.key === "Enter" && items[selected] !== undefined && settled) {
       event.preventDefault();
-      void choose(matches[selected]);
+      run(items[selected]);
     }
   };
 
@@ -88,7 +153,8 @@ export function Palette({ onClose }: { onClose: () => void }) {
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-4 pt-[12vh]" onMouseDown={onClose}>
       <div
         role="dialog"
-        aria-label="Find a company"
+        aria-modal="true"
+        aria-label="Find a company or note"
         className="w-full max-w-xl overflow-hidden rounded-[10px] border border-line bg-panel shadow-2xl"
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
@@ -98,35 +164,50 @@ export function Palette({ onClose }: { onClose: () => void }) {
           <input
             ref={input}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Find a company: name, ticker or ISIN"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setMoved(undefined);
+              setAllNotes(false);
+            }}
+            placeholder="Find a company (name, ticker or ISIN) or a note of yours"
             className="h-11 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted"
-            aria-label="Company"
+            aria-label="Company or note"
           />
           <Kbd>Esc</Kbd>
         </div>
-        <div className="max-h-[50vh] overflow-auto py-1">
-          {search.kind === "idle" && <Hint>Type at least two letters. Matches come from the Data Providers on this Host.</Hint>}
+        <div ref={list} className="max-h-[50vh] overflow-auto py-1">
+          {search.kind === "idle" && <Hint>Type at least two letters to find a company. Matches come from the Data Providers on this Host.</Hint>}
           {search.kind === "searching" && <Hint>Searching…</Hint>}
           {search.kind === "failed" && <Hint tone="broken">{search.message}</Hint>}
           {search.kind === "found" && matches.length === 0 && <Hint>No company matches “{query.trim()}”.</Hint>}
-          {matches.map((match, index) => (
-            <Row
-              key={match.issuerId}
-              match={match}
-              active={index === selected}
-              creating={creating === match.issuerId}
-              onHover={() => setSelected(index)}
-              onChoose={() => void choose(match)}
-            />
-          ))}
+          {items.map((item, index) =>
+            item.kind === "company" ? (
+              <Row
+                key={item.match.issuerId}
+                match={item.match}
+                active={index === selected}
+                creating={creating === item.match.issuerId}
+                onHover={() => setMoved(index)}
+                onChoose={() => run(item)}
+              />
+            ) : (
+              <NoteRow
+                key={item.kind === "note" ? item.found.note.path : item.kind}
+                item={item}
+                active={index === selected}
+                creating={creatingNote}
+                onHover={() => setMoved(index)}
+                onChoose={() => run(item)}
+              />
+            ),
+          )}
           {search.kind === "found" &&
             search.result.problems.map((p) => (
               <Hint key={p.provider} tone="to-check">
                 {p.provider} didn’t answer: {p.message}
               </Hint>
             ))}
-          {createError !== undefined && <Hint tone="broken">Couldn’t create the Dossier: {createError}</Hint>}
+          {createError !== undefined && <Hint tone="broken">{createError}</Hint>}
         </div>
         <div className="flex items-center gap-3 border-t border-line px-3 py-1.5 text-[11.5px] text-muted">
           <span>
@@ -168,6 +249,36 @@ function Row(props: {
       <span className={`shrink-0 text-[12px] ${props.active ? "text-fg" : "text-muted"}`}>
         {props.creating ? "Creating…" : match.dossierId !== undefined ? "Open Dossier" : "Create Dossier"}
         {props.active && !props.creating && (
+          <>
+            {" "}
+            <Kbd>↵</Kbd>
+          </>
+        )}
+      </span>
+    </button>
+  );
+}
+
+/** An Analyst note, marked deleted when it is; the row that shows the rest; or the command that starts one. */
+function NoteRow(props: { item: Extract<Item, { kind: "note" | "more-notes" | "new-note" }>; active: boolean; creating: boolean; onHover: () => void; onChoose: () => void }) {
+  const { item } = props;
+  const about = item.kind === "note" ? item.found.note.companies.map((c) => c.name).join(", ") : "";
+  return (
+    <button
+      type="button"
+      onMouseMove={props.onHover}
+      onClick={props.onChoose}
+      aria-selected={props.active}
+      className={`flex w-full items-center gap-3 px-3 py-1.5 text-left ${props.active ? "bg-selected" : ""}`}
+    >
+      <span className="w-20 shrink-0 text-[12px] text-analyst">{item.kind === "note" ? "✎ Note" : "✎"}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{item.kind === "note" ? item.found.note.title : item.kind === "more-notes" ? `${item.count} more ${item.count === 1 ? "note" : "notes"} of yours` : "New Analyst note"}</span>
+        {item.kind === "note" && <span className="block truncate text-[11.5px] text-muted">{about === "" ? "No company" : about}</span>}
+      </span>
+      <span className={`shrink-0 text-[12px] ${item.kind === "note" && item.found.deleted ? "text-broken" : props.active ? "text-fg" : "text-muted"}`}>
+        {item.kind === "new-note" ? (props.creating ? "Creating…" : "Create") : item.kind === "more-notes" ? "Show" : item.found.deleted ? "Deleted" : "Open note"}
+        {props.active && !(item.kind === "new-note" && props.creating) && (
           <>
             {" "}
             <Kbd>↵</Kbd>

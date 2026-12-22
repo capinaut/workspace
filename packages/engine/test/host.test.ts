@@ -5,7 +5,7 @@ import * as Http from "node:http";
 import * as Net from "node:net";
 import { dirname, join } from "node:path";
 import { connectToHost, signIn, tokenFromHash, type HostConnection } from "@capinaut/client-runtime";
-import { sessionProtocols } from "@capinaut/contracts";
+import { ANALYST_NOTES, sessionProtocols } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { startHost, type HostOptions, type RunningHost } from "../src/host.ts";
 import { openStore } from "../src/store.ts";
@@ -188,6 +188,8 @@ test("the Host serves the web build, with unknown paths falling back to the app"
   const note = await fetch(`${host.origin}/dossiers/DUH/notes/2026-12-08-valuation.md`, { headers: { accept: "text/html" } });
   assert.equal(note.status, 200);
   assert.match(await note.text(), /Capinaut/);
+  const mine = await fetch(`${host.origin}/notes/2026-12-21-duh.md`, { headers: { accept: "text/html" } });
+  assert.equal(mine.status, 200);
 });
 
 const signedIn = async (host: RunningHost) => {
@@ -736,4 +738,88 @@ test("cite from a document over the connection: a passage of a Bulgarian filing 
   await until(() => readFileSync(file, "utf8").includes("base.[^s1][^s2]"), "the marker on disk");
   assert.match(readFileSync(file, "utf8"), new RegExp(`\\[\\^s2\\]: provider=ceewire; doc=duh-ar-2025; title="Годишен доклад 2025"; page=107; as_of=2026-03-31; redistribution=allowed; origin=as_filed; x_quote="${quote}"`));
   await until(() => opened().state.value?.citations.find((c) => c.id === "s2")?.markers?.[0]?.health?.state === "verified", "s2 verified", 10_000);
+});
+
+test("an Analyst note over the connection: written about a company, listed, given companies, deleted and restored", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const host = await start({ researchFolder });
+  const { connection, grant } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const dossier = keep(connection.watchDossier("EXB"));
+  const list = keep(connection.watchAnalystNotes());
+  await until(() => list().state.value !== undefined, "the list");
+
+  const made = await connection.createAnalystNote({ companies: ["EXB"] });
+  assert.ok(made.ok);
+  const { path } = made.value;
+  await until(() => dossier().state.value?.yourNotes[0]?.path === path, "Your notes");
+  const opened = keep(connection.watchNote(ANALYST_NOTES, path));
+  await until(() => opened().state.value !== undefined, "the note");
+  const view = opened().state.value!;
+  // The Host says who wrote it: the device signed in.
+  assert.deepEqual(view.writtenBy, { _tag: "Analyst", device: grant.deviceId });
+  const typed = await connection.editNote({ dossierId: ANALYST_NOTES, path, base: view.version, changes: [{ from: view.text.length, to: view.text.length, insert: "# Capital\n" }] });
+  assert.ok(typed.ok);
+  await until(() => readFileSync(join(researchFolder, path), "utf8").endsWith("# Capital\n"), "the file");
+  await until(() => list().state.value!.notes[0]?.title === "Capital", "the title in the list");
+
+  assert.ok((await connection.setNoteCompanies({ path, base: opened().state.value!.version, companies: [] })).ok);
+  await until(() => dossier().state.value!.yourNotes.length === 0, "no company");
+  assert.ok((await connection.deleteAnalystNote(path)).ok);
+  await until(() => list().state.value!.deleted[0]?.path === path && opened().state.value!.removed, "deleted");
+  assert.equal(existsSync(join(researchFolder, path)), false);
+  assert.ok((await connection.restoreNote(ANALYST_NOTES, path)).ok);
+  await until(() => list().state.value!.notes[0]?.path === path, "restored");
+
+  // One written in another editor comes in as it's saved.
+  writeFileSync(join(researchFolder, "notes", "idea.md"), "An idea.\n");
+  await until(() => list().state.value!.notes.some((n) => n.title === "An idea."), "the note from disk");
+  const outside = await connection.deleteAnalystNote("../secrets.md");
+  assert.equal(!outside.ok && outside.error._tag, "NoteNotFound");
+});
+
+test("a session that gets past the shell check into notes/ can't undo the analyst's notes: their text stays, on disk too, and the change is named the session's", async () => {
+  // Each reads as harmless to the check (shell-writes.ts), and writes: the Host's guard holds.
+  const mine = "# Deposits\n\nSticky, in my view.\n";
+  const cases: Array<{ command: string; text?: string }> = [
+    { command: "find notes -name '*.md' | xargs rm" },
+    { command: "ls notes/*.md | xargs sed -i 's/Sticky/Flighty/'" },
+    { command: "for f in notes/*.md; do echo x > \"$f\"; done", text: `${mine}x\n` },
+    { command: "python3 -c \"open('notes/idea.md','w').write('')\"" },
+    { command: "python3 - <<'EOF'\nimport os\nos.remove('notes/' + 'idea.md')\nEOF" },
+    { command: "find . -name 'idea.md' -exec rm {} \\;" },
+    // Keeps the old file's time.
+    { command: "printf 'Other.\\n' > /tmp/$$.md; touch -d '2020-01-01' /tmp/$$.md; python3 -c \"import os,shutil,sys; shutil.move(sys.argv[1], 'no'+'tes/idea.md')\" /tmp/$$.md", text: `${mine}Other.\n` },
+  ];
+  for (const { command, text = mine } of cases) {
+    const researchFolder = temp("capinaut-research-");
+    mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });
+    writeFileSync(join(researchFolder, "methods", "quick.md"), "---\nkind: method\nname: Quick look\nplaybooks:\n  - playbooks/valuation.md\n---\n");
+    writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), "---\nkind: playbook\nname: Valuation\n---\n");
+    const file = join(researchFolder, "notes", "idea.md");
+    mkdirSync(dirname(file));
+    writeFileSync(file, mine);
+    const host = await start({ researchFolder, harness: fakeClaude([{ sleep: 1200 }, { tool: "Bash", input: { command }, run: true }, { sleep: 300 }]) });
+    const { connection } = await signedIn(host);
+    const found = await connection.findCompany("Example");
+    assert.ok(found.ok);
+    await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+    const opened = keep(connection.watchNote(ANALYST_NOTES, "notes/idea.md"));
+    await until(() => opened().state.value !== undefined, "the note");
+    const started = await connection.startSession({ dossierId: "EXB", methodPath: "methods/quick.md", harness: "claude-code" });
+    assert.ok(started.ok);
+    const { sessionId } = started.value;
+    await until(() => opened().state.value!.analystTextKept !== undefined, `the note's notice: ${command}`, 10_000);
+    const view = opened().state.value!;
+    assert.equal(view.analystTextKept!.sessionId, sessionId, command);
+    assert.deepEqual([view.text, view.removed], [text, false], command);
+    // What the session did add is its own.
+    const added = view.authorship.filter((r) => r.author._tag === "Agent").map((r) => view.text.slice(r.from, r.to)).join("");
+    assert.equal(added, text.slice(mine.length), command);
+    await until(() => existsSync(file) && readFileSync(file, "utf8") === text, `the file, written again: ${command}`);
+    const session = keep(connection.watchSession(sessionId));
+    await until(() => session().state.value?.transcript.some((e) => e._tag === "Notice" && e.text.includes("notes/idea.md")) === true, "the session's notice");
+  }
 });

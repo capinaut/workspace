@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CitationHealth } from "@capinaut/contracts";
-import { checkNote, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck, noProviders } from "./citation-check.ts";
+import { ANALYST_NOTES, type CitationHealth, researchPathOf } from "@capinaut/contracts";
+import { checkNote, footnotes, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck, noProviders } from "./citation-check.ts";
 import type { Store } from "./store.ts";
 
 /**
@@ -31,8 +31,8 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
 });
 
 // Citation health on the Host (docs/ui/notes-and-citations.md#citation-health):
-// every evidence note is checked when it arrives and again whenever it, or a
-// calc file in its Dossier, changes. Results are kept on disk by version, so
+// every evidence note and Analyst note is checked when it arrives and again whenever it, or a
+// calc file in its Dossier (or one an Analyst note cites), changes. Results are kept on disk by version, so
 // a restart checks nothing that hasn't changed. Document text is never kept.
 
 export interface NoteHealth {
@@ -103,14 +103,22 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     for (const listener of listeners) listener();
   };
 
-  /** A note's version for checking: its own, plus every calc file in its Dossier. */
+  /** The Dossiers whose calcs a note can cite: its own, or those an Analyst note's calc citations name. */
+  const dossiersCited = (dossierId: string, path: string): ReadonlyArray<string> =>
+    dossierId !== ANALYST_NOTES
+      ? [dossierId]
+      : [...new Set([...footnotes(store.fileText(dossierId, path) ?? "").values()].flatMap((fields) => fields.get("x_dossier") ?? []))].sort();
+
+  /** A note's version for checking: its own, plus every calc file in its Dossier (or those an Analyst note cites). */
   const versionOf = (dossierId: string, path: string) => {
     const noteVersion = store.fileVersion(dossierId, path);
     if (noteVersion === undefined) return undefined;
-    const calcs = store
-      .files(dossierId)
-      .filter((p) => p.startsWith("calcs/"))
-      .map((p) => `${p}@${store.fileVersion(dossierId, p)}`);
+    const calcs = dossiersCited(dossierId, path).flatMap((id) =>
+      store
+        .files(id)
+        .filter((p) => p.startsWith("calcs/"))
+        .map((p) => `${dossierId === ANALYST_NOTES ? researchPathOf(id, p) : p}@${store.fileVersion(id, p)}`),
+    );
     return [`checks@${CHECKS_VERSION}`, noteVersion, ...calcs].join("|");
   };
 
@@ -165,7 +173,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
   const scan = () => {
     if (closed) return;
     let added = false;
-    for (const dossierId of store.dossierIds()) {
+    for (const dossierId of [...store.dossierIds(), ANALYST_NOTES]) {
       for (const path of store.files(dossierId)) {
         if (!path.startsWith("notes/")) continue;
         const key = `${dossierId}/${path}`;

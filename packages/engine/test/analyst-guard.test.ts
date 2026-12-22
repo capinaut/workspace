@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, NoteAuthor } from "@capinaut/contracts";
-import { applyChanges, guardSessionWrite, type Version } from "../src/analyst-guard.ts";
+import { applyChanges, guardAnalystNote, guardSessionWrite, type Version } from "../src/analyst-guard.ts";
 
 const agent: NoteAuthor = { _tag: "Agent", harness: "claude-code" };
 const analyst: NoteAuthor = { _tag: "Analyst", device: "dev-1" };
@@ -225,4 +225,15 @@ test("the front matter isn't guarded, except the status the analyst set, which s
   });
   // A status the session wrote is the session's to change.
   assert.deepEqual(write("---\nstatus: draft\n---\n\nText.\n", "---\nstatus: reviewed\n---\n\nText.\n"), { text: "---\nstatus: draft\n---\n\nText.\n", kept: 0 });
+});
+
+test("front matter a session's write moves off the first line isn't copied into an Analyst note's body", () => {
+  const head = "---\nkind: analyst-note\ncompanies:\n  - DUH\n---\n";
+  const text = `${head}\nMine.\n`;
+  const note: Version = { text, authorship: [{ from: 0, to: text.length, author: { _tag: "Analyst" }, at: "2026-12-21T09:30:00Z", version: "v1" }] };
+  for (const [written, expected] of [
+    [`# Title\n\n${text}`, `${head}# Title\n\n\nMine.\n`],
+    [text.slice(4), text],
+    [`# Title\n\n${text.replace("  - DUH", "  - DUH\n  - MICB")}`, `${head}# Title\n\n\nMine.\n`],
+  ] as const) assert.equal(applyChanges(text, guardAnalystNote(note, written).changes), expected);
 });

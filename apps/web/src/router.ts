@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { ANALYST_NOTES, placeOf } from "@capinaut/contracts";
 
 /**
  * Every screen has its own URL, so browser Back works and a link opens on
@@ -8,14 +9,17 @@ import { useSyncExternalStore } from "react";
  *   /dossiers/<id>/sessions    a Dossier, on Sessions
  *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer,
  *                              `?history` its History, `?history&v=<id>` a past version (also calcs/<f>)
+ *   /library                   the Library, on Notes (its first page)
+ *   /notes/<f>                 an Analyst note, with the same queries as a Dossier's note
  *   /sessions/<id>             a Harness session, on Results
  *   /sessions/<id>/transcript  a Harness session, on Transcript
  */
 export type Route =
   | { readonly name: "sessions" }
   | { readonly name: "dossier"; readonly dossierId: string; readonly tab: "evidence" | "sessions" }
-  /** `path` is the note's path in the Dossier's folder, e.g. `notes/2026-12-08-valuation.md`. */
+  /** `path` is the note's path in the Dossier's folder, e.g. `notes/2026-12-08-valuation.md`; an Analyst note's `dossierId` is `ANALYST_NOTES`. */
   | { readonly name: "note"; readonly dossierId: string; readonly path: string }
+  | { readonly name: "library" }
   | { readonly name: "session"; readonly sessionId: string; readonly tab: "results" | "transcript" };
 
 export const parseRoute = (pathname: string): Route => {
@@ -27,6 +31,9 @@ export const parseRoute = (pathname: string): Route => {
   if (note) {
     return { name: "note", dossierId: decodeURIComponent(note[1]!), path: `${note[2]}/${decodeURIComponent(note[3]!)}` };
   }
+  const own = /^\/notes\/([^/]+)$/.exec(pathname);
+  if (own) return { name: "note", dossierId: ANALYST_NOTES, path: `notes/${decodeURIComponent(own[1]!)}` };
+  if (/^\/library\/?$/.test(pathname)) return { name: "library" };
   const match = /^\/dossiers\/([^/]+)(?:\/(sessions))?\/?$/.exec(pathname);
   if (match) {
     return { name: "dossier", dossierId: decodeURIComponent(match[1]!), tab: match[2] === "sessions" ? "sessions" : "evidence" };
@@ -37,7 +44,14 @@ export const parseRoute = (pathname: string): Route => {
 export const dossierPath = (dossierId: string, tab: "evidence" | "sessions" = "evidence") =>
   `/dossiers/${encodeURIComponent(dossierId)}${tab === "sessions" ? "/sessions" : ""}`;
 
-export const notePath = (dossierId: string, path: string) => {
+export const libraryPath = "/library";
+
+/** A note's or calc file's address. An Analyst note's paths start at the research folder, and can name a Dossier's file. */
+export const notePath = (dossierId: string, path: string): string => {
+  if (dossierId === ANALYST_NOTES) {
+    const place = placeOf(path);
+    return place.dossierId === ANALYST_NOTES ? `/notes/${encodeURIComponent(path.replace(/^notes\//, ""))}` : notePath(place.dossierId, place.path);
+  }
   const [folder, ...rest] = path.split("/");
   return `/dossiers/${encodeURIComponent(dossierId)}/${folder}/${encodeURIComponent(rest.join("/"))}`;
 };

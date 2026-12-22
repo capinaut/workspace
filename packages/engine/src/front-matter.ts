@@ -18,31 +18,81 @@ const unquote = (value: string) => {
 /** Drops a trailing ` # comment` that isn't inside quotes. */
 const withoutComment = (value: string) => (/^["']/.test(value) ? value.replace(/(["'])\s+#.*$/, "$1") : value.replace(/\s+#.*$/, ""));
 
+const PAIR = /^([A-Za-z_][A-Za-z0-9_-]*):(?:\s+(.*))?$/;
+/** A block list's item, indented or not. */
+export const LIST_ITEM = /^\s*-(?:\s+(.*))?$/;
+const COMMENT_OR_BLANK = /^\s*(?:#.*)?$/;
+/** A line of a `[...]` list, without its comment. */
+const flowLine = (line: string) => /^(?:"[^"]*"|'[^']*'|[^"'#]|(?<=\S)#)*/.exec(line)![0].trim();
+
+/** A list item's value, without its comment and quotes. */
+export const listItem = (line: string): string | undefined => {
+  const item = LIST_ITEM.exec(line);
+  return item === null ? undefined : unquote(withoutComment((item[1] ?? "").trim()));
+};
+
+interface Field {
+  readonly key: string;
+  readonly value: string | ReadonlyArray<string>;
+  /** Its first line, and the one after its last: its list items and other lines of its value are in it, a comment after them isn't. */
+  readonly from: number;
+  readonly to: number;
+}
+
+/** The front matter's top-level fields, and the line its closing `---` is on; undefined without front matter. */
+const scan = (lines: ReadonlyArray<string>): { readonly fields: ReadonlyArray<Field>; readonly end: number } | undefined => {
+  if (lines[0] !== "---") return undefined;
+  const end = lines.indexOf("---", 1);
+  if (end < 0) return undefined;
+  const fields: Array<Field> = [];
+  for (let i = 1; i < end; ) {
+    const from = i;
+    const pair = PAIR.exec(lines[i++]!);
+    if (pair === null) continue;
+    let value: string | Array<string> = unquote(withoutComment((pair[2] ?? "").trim()));
+    let to = i;
+    if (value.startsWith("[") && !value.includes("]")) {
+      // `[...]` over several lines; one that never closes is only its own line.
+      const parts = [flowLine(pair[2]!)];
+      for (let j = i; j < end && !PAIR.test(lines[j]!); j++) {
+        parts.push(flowLine(lines[j]!));
+        if (!parts.at(-1)!.endsWith("]")) continue;
+        value = parts.filter((part) => part !== "").join(" ");
+        i = to = j + 1;
+        break;
+      }
+    } else {
+      const items: Array<string> = [];
+      for (; i < end; i++) {
+        const line = lines[i]!;
+        if (COMMENT_OR_BLANK.test(line)) continue;
+        const item = value === "" ? listItem(line) : undefined;
+        if (item === undefined && !/^\s/.test(line)) break;
+        if (item) items.push(item);
+        to = i + 1;
+      }
+      if (items.length > 0) value = items;
+    }
+    fields.push({ key: pair[1]!, value, from, to });
+  }
+  return { fields, end };
+};
+
 export const readFrontMatter = (text: string): FrontMatter | undefined => {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
-  if (lines[0] !== "---") return undefined;
-  const fields: Record<string, string | string[]> = {};
-  let listKey: string | undefined;
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (line === "---") return { fields, body: lines.slice(i + 1).join("\n") };
-    const item = /^\s+-\s+(.*)$/.exec(line);
-    if (item && listKey !== undefined) {
-      const current = fields[listKey];
-      const value = unquote(withoutComment(item[1]!.trim()));
-      fields[listKey] = Array.isArray(current) ? [...current, value] : [value];
-      continue;
-    }
-    const pair = /^([A-Za-z_][A-Za-z0-9_-]*):(?:\s+(.*))?$/.exec(line);
-    if (pair) {
-      const value = unquote(withoutComment((pair[2] ?? "").trim()));
-      fields[pair[1]!] = value;
-      listKey = value === "" ? pair[1] : undefined;
-    } else if (!/^\s/.test(line)) {
-      listKey = undefined;
-    }
-  }
-  return undefined;
+  const found = scan(lines);
+  return found && { fields: Object.fromEntries(found.fields.map((f) => [f.key, f.value])), body: lines.slice(found.end + 1).join("\n") };
+};
+
+/** Where a top-level field is in `text`, with every line of its value (the last such field, as `readFrontMatter` reads it). */
+export const fieldRange = (text: string, key: string): { readonly from: number; readonly to: number } | undefined => {
+  const bom = text.startsWith("\uFEFF") ? 1 : 0;
+  const lines = text.slice(bom).split("\n");
+  const field = scan(lines.map((line) => line.replace(/\r$/, "")))?.fields.findLast((f) => f.key === key);
+  if (field === undefined) return undefined;
+  const start = (line: number) => bom + lines.slice(0, line).reduce((n, l) => n + l.length + 1, 0);
+  // Up to its last line's break.
+  return { from: start(field.from), to: start(field.to) - (lines[field.to - 1]!.endsWith("\r") ? 2 : 1) };
 };
 
 export const stringField = (fm: FrontMatter | undefined, key: string): string | undefined => {

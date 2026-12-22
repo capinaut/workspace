@@ -31,19 +31,21 @@ import {
   type MarkInText,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
-import type {
-  AuthorshipRange,
-  Citation,
-  CitationHealth,
-  CitedPassage,
-  HealthCounts,
-  NoteAtVersion,
-  NoteAuthor,
-  NoteHistory,
-  NoteView,
-  VersionChange,
+import {
+  ANALYST_NOTES,
+  type AuthorshipRange,
+  type Citation,
+  type CitationHealth,
+  type CitedPassage,
+  type HealthCounts,
+  type NoteAtVersion,
+  type NoteAuthor,
+  type NoteHistory,
+  type NoteView,
+  type VersionChange,
 } from "@capinaut/contracts";
 import { health as healthTokens } from "@capinaut/tokens";
+import { analystHistoryPath, AnalystMeta, opensToWrite, useNewAnalystNote } from "./AnalystNotes.tsx";
 import { useCalcFixes } from "./CalcFixes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection, useWatch, useWatchIf } from "./connection.tsx";
@@ -53,7 +55,7 @@ import { useKey, useShiftKey } from "./keys.ts";
 import { markTitle } from "./mark-title.ts";
 import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { ReviewButton, ReviewedHere, ReviewStatus, useMarkReview } from "./Review.tsx";
-import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
+import { dossierPath, libraryPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { Viewer } from "./Viewer.tsx";
 
 const noop = () => {};
@@ -73,7 +75,12 @@ type CiteAtCursor = (passage: CitedPassage) => Promise<string | undefined>;
 export function NoteScreen({ dossierId, path }: { dossierId: string; path: string }) {
   const { state, error } = useWatch((c) => c.watchNote(dossierId, path), `note/${dossierId}/${path}`);
   const note = state.value;
-  const [editing, setEditing] = useState(false);
+  // An Analyst note opens ready to write, unless its address asks for a citation or its History, or it's deleted.
+  const [chosen, setEditing] = useState<boolean | undefined>(undefined);
+  const [toWrite] = useState(() => opensToWrite(dossierId, window.location.search));
+  const [foundRemoved, setFoundRemoved] = useState(note?.removed);
+  if (foundRemoved === undefined && note !== undefined) setFoundRemoved(note.removed);
+  const editing = chosen ?? (toWrite && foundRemoved === false);
   const editable = path.startsWith("notes/") && note?.removed !== true;
   const edit = useCallback(() => setEditing(true), []);
   const read = useCallback(() => setEditing(false), []);
@@ -82,8 +89,16 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
       <div className="mx-auto mt-24 max-w-md px-6">
         <h1 className="text-[15px] font-semibold">This note isn’t on this Host</h1>
         <p className="mt-2 text-muted">
-          {error._tag === "DossierNotFound" ? `There’s no Dossier “${dossierId}”.` : `${dossierId} has no ${path}.`}{" "}
-          <Link to={dossierPath(dossierId)}>Back to the Dossier</Link>
+          {dossierId === ANALYST_NOTES ? (
+            <>
+              There’s no {path}. <Link to={libraryPath}>Back to your notes</Link>
+            </>
+          ) : (
+            <>
+              {error._tag === "DossierNotFound" ? `There’s no Dossier “${dossierId}”.` : `${dossierId} has no ${path}.`}{" "}
+              <Link to={dossierPath(dossierId)}>Back to the Dossier</Link>
+            </>
+          )}
         </p>
       </div>
     );
@@ -375,6 +390,18 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
           : undefined,
     [editing, onEdit, past, citePassage, citeFrom],
   );
+  // Cite this passage's New Analyst note: about the note's company, or the companies an Analyst note names.
+  const own = note.dossierId === ANALYST_NOTES;
+  const createNote = useNewAnalystNote();
+  const newNote = useCallback(
+    (passage: CitedPassage) =>
+      createNote({ companies: own ? (note.companies ?? []).filter((c) => !c.noDossier).map((c) => c.dossierId) : [note.dossierId], passage: { ...passage, dossierId: note.dossierId } }),
+    [createNote, own, note.companies, note.dossierId],
+  );
+  const editorHistory = useCallback(() => {
+    onDoneEditing?.();
+    navigate(analystHistoryPath(note));
+  }, [onDoneEditing, note]);
   const openFromEditor = useCallback((citationId: string) => open({ path: note.path, citationId }), [open, note.path]);
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
   const openSource = (id: string) => open({ path: note.path, citationId: id });
@@ -390,7 +417,8 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
               onDone={onDoneEditing}
               citeAtCursor={citeAtCursor}
               onOpenSource={openFromEditor}
-              cursorFrom={target !== undefined ? { mark: citeFrom } : undefined}
+              cursorFrom={target !== undefined ? { mark: citeFrom } : own ? "end" : undefined}
+              onHistory={own ? editorHistory : undefined}
             />
           </Suspense>
         ) : (
@@ -464,6 +492,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
               onNextFlagged={following !== undefined ? reviewNext : undefined}
               calcFiles={calcFiles}
               citePassage={citeIntoNote}
+              newNote={newNote}
               passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
             />
           </div>
@@ -632,8 +661,9 @@ function MetaLine({
   const line = healthLine(note.health);
   return (
     <>
+    <AnalystMeta note={note} />
     <p className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
-      <ReviewStatus note={note} onOpen={onOpenVersion} />
+      {note.dossierId !== ANALYST_NOTES && <ReviewStatus note={note} onOpen={onOpenVersion} />}
       <span>
         Written by {authorName(author)}
         {author._tag === "Agent" && author.sessionId && (

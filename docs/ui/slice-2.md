@@ -118,7 +118,7 @@ Decided in [Fixing a flagged citation, the cite picker and citing from a documen
 
 1. **Selecting a passage in the document viewer's original column** shows a small **Cite this passage** card next to it, with a character count (500 at most).
 2. **Into this note** puts the marker at the editor's cursor. When the note isn't being edited, the marker goes at the end of the paragraph the analyst came from.
-3. **New Analyst note** starts an Analyst note holding the passage and its citation. It arrives with step 8.
+3. **New Analyst note** starts an Analyst note holding the passage and its citation (step 8).
 4. **The source stores `x_quote`:** the passage in the document's original language, at most 500 characters, with its page or character offsets counted from the start of the whole document. 500 is a starting value, to change if it proves wrong.
 5. **A selection in the translation column, or longer than 500 characters,** makes the card say why it can't be cited.
 
@@ -179,7 +179,18 @@ Commands still never carry an author: the Host adds who and which device.
 
 ### Chosen while building slice 2
 
-- **Front matter and file names** for Analyst notes and the overlay's Field Notes, within Harness Pack `FORMAT.md`.
+- **An Analyst note's front matter:** `kind: analyst-note`, `companies:` (a list of Dossier ids, `[]` when there are none), `date` and `written_by: analyst`. `FORMAT.md` sets none for `notes/`, so a Markdown file there without any is an Analyst note too. The `README.md` the installer puts there isn't. Chosen, with the rest on Analyst notes below, in [Analyst notes and the Library's Notes list](https://github.com/capinaut/workspace/issues/68).
+- **An Analyst note's file name:** `notes/<date>-<company ids>.md` (lowercase, the first three), or `<date>-note.md` with no company, then `-2`, `-3` when the name is taken. It's never renamed when the title or the companies change, so citations of it hold, and a deleted note keeps its name for Restore. The title shown is the front matter's `title`, else the first heading, else the first line.
+- **No analyst markers in an Analyst note's file:** the whole file is the analyst's. History still holds who changed what.
+- **What an Analyst note can cite:** the picker offers the sources, calcs and notes of the companies the note names. A calc citation keeps its path in the Dossier and names the Dossier in an extension key: `calc=calcs/x.md#c1; x_dossier=DUH`.
+- **Companies are those with a Dossier here.** ⌘K's New Analyst note names none; the one from Cite this passage names the company of the note it was cited from.
+- **An Analyst note opens in the editor every time,** except on a link to a citation or its History, or when it's deleted. Addresses: `/library` and `/notes/<file>`.
+- **Keeping sessions out of `notes/`** has two parts:
+  - **Plain writes are refused before they run:** Write and Edit there, also through a symlink, and `Bash` commands that show they write there (`>`, `rm`, `mv`, `cp`, `sed -i` and the like, given a path in `notes/`). This is a small reading of the command's text, not a sandbox: a script, code (`python3 -c`), a path that's piped or worked out (`find notes | xargs rm`), or a program it doesn't know (`git checkout notes/`) runs.
+  - **Whatever still reaches an Analyst note is guarded,** as in step 2.3, for any running session: a change while its `Bash` call runs, or within 5 s after, is that session's. All the note's text is the analyst's, what they wrote in another editor and the front matter included, so it's kept and the file is written again. Text the session added stays, marked as its own; a note it deleted is put back; a new file stays, as the session's. The note and the session both say so.
+  - **What the guard doesn't cover:** a change made later (by a process a session left running, or found after the Host was off) counts as changed on disk, so it applies, and History has the text from before it. Files that aren't Analyst notes (the `README.md`, subfolders, other file types) aren't watched. And the analyst's own save in another editor while a session's `Bash` call runs is taken for the session's: text they add stays, but text they deleted or replaced comes back, and the note says so.
+- **An Analyst note's companies change by company:** the Client sends the list with the version it saw, and the Host does what was added or taken out to the note as it is now, so two Clients' changes both hold.
+- **Front matter and file names for the overlay's Field Notes,** within Harness Pack `FORMAT.md`.
 - **The time window after a `Bash` call** within which a change is still the session's: **5 s** after the call ends, and the same after a Write or Edit that names the file. Chosen in [Edit while a session writes the same note](https://github.com/capinaut/workspace/issues/61).
 - **Toolbar layout and the editor's shortcuts,** within the design direction.
 - **The covered company for the done check.**

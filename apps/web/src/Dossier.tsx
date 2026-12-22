@@ -1,7 +1,9 @@
 import { useCallback, useState } from "react";
 import type { DossierView, EvidenceGroup, NoteSummary } from "@capinaut/contracts";
 import { health } from "@capinaut/tokens";
+import { YourNotes } from "./AnalystNotes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
+import { NeedsALook } from "./components/NeedsALook.tsx";
 import { useConnection, useWatch } from "./connection.tsx";
 import { useKey } from "./keys.ts";
 import { NewSession } from "./NewSession.tsx";
@@ -45,13 +47,16 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence"
       </nav>
       <div className="flex-1 overflow-auto px-6 py-6">
         {tab === "evidence" ? (
-          dossier.evidence.length === 0 ? (
-            <Empty title="No evidence notes yet">
-              Run a Method on {dossier.name} (<Kbd>R</Kbd>) and each Playbook’s evidence note shows up here, with its citation health.
-            </Empty>
-          ) : (
-            <Evidence dossierId={dossier.id} groups={dossier.evidence} />
-          )
+          <>
+            {dossier.evidence.length === 0 ? (
+              <Empty title="No evidence notes yet">
+                Run a Method on {dossier.name} (<Kbd>R</Kbd>) and each Playbook’s evidence note shows up here, with its citation health.
+              </Empty>
+            ) : (
+              <Evidence dossierId={dossier.id} groups={dossier.evidence} />
+            )}
+            <YourNotes dossierId={dossier.id} name={dossier.name} notes={dossier.yourNotes} />
+          </>
         ) : (
           <DossierSessions dossierId={dossier.id} name={dossier.name} />
         )}
@@ -157,22 +162,7 @@ function NoteRow({
         )}
       </td>
       <td className="py-2 pr-4 text-right align-top font-mono">{note.citationCount}</td>
-      {/* Shows something only when a citation needs checking or is broken. */}
-      <td className="py-2 pr-4 align-top font-mono whitespace-nowrap">
-        {note.health.toCheck > 0 && (
-          <span className="mr-2 text-to-check">
-            {note.health.toCheck} {health.toCheck.symbol}
-          </span>
-        )}
-        {note.health.broken > 0 && (
-          <span className="text-broken">
-            {note.health.broken} {health.broken.symbol}
-          </span>
-        )}
-        {note.health.checking > 0 && note.health.toCheck + note.health.broken === 0 && (
-          <span className="font-ui text-[11.5px] text-muted">checking…</span>
-        )}
-      </td>
+      <NeedsALook health={note.health} />
       <td className="py-2 align-top whitespace-nowrap text-muted">
         {formatDay(note.writtenAt)} · {by._tag === "Agent" ? harnessName(by.harness) : by._tag === "Analyst" ? "you" : "on disk"}
       </td>

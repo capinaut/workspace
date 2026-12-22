@@ -1,4 +1,4 @@
-import { calcRows, codeAt, footnoteDefinitions, type FoundSpot, lineBreakOf, restingOn, type TextChange } from "@capinaut/contracts";
+import { calcRefOf, calcRows, codeAt, footnoteDefinitions, type FoundSpot, lineBreakOf, restingOn, type TextChange } from "@capinaut/contracts";
 import { KEY_ORDER } from "@capinaut/gateway";
 
 // What fixing a flagged citation writes (docs/ui/slice-2.md §5, rules of
@@ -378,19 +378,21 @@ export const reachOf = (input: {
   readonly calcPath: string;
   readonly calcText: string;
   readonly inputs: ReadonlyArray<string>;
-  readonly notes: ReadonlyArray<{ readonly path: string; readonly text: string }>;
+  /** `calcPath`: how that note's citations name the calc file, when not by `calcPath`. */
+  readonly notes: ReadonlyArray<{ readonly path: string; readonly text: string; readonly calcPath?: string }>;
 }): Reach => {
   const rows = calcRows(input.calcText);
   const hit = restingOn(rows, input.inputs);
   const calcs = rows.filter((row) => row.kind === "calc" && hit.has(row.id)).map((row) => ({ id: row.id, what: row.cells[1] ?? "" }));
-  const changed = new Set(calcs.map((c) => `${input.calcPath}#${c.id}`));
+  const changed = (path: string) => new Set(calcs.map((c) => `${path}#${c.id}`));
   const notes = [];
   for (const note of input.notes) {
     const blocks = sourceBlocks(note.text);
+    const refs = changed(note.calcPath ?? input.calcPath);
     let marks = 0;
     for (const block of blocks) {
-      const calc = block.fields.find((f) => f.key === "calc")?.value;
-      if (calc !== undefined && changed.has(calc)) marks += markersOf(note.text, `[^${block.label}]`, blocks).length;
+      const calc = calcRefOf((key) => block.fields.find((f) => f.key === key)?.value);
+      if (calc !== undefined && refs.has(calc)) marks += markersOf(note.text, `[^${block.label}]`, blocks).length;
     }
     if (marks > 0) notes.push({ path: note.path, marks });
   }
