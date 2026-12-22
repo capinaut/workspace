@@ -172,7 +172,13 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
     }
   };
   const set = (next: ReadonlyArray<NoteCompany>) => void run(() => connection.setNoteCompanies({ path: note.path, base: note.version, companies: next.map((c) => c.dossierId) }));
-  const remove = () => void run(() => connection.deleteAnalystNote(note.path));
+  const remove = () =>
+    void run(async () => {
+      const result = await connection.deleteAnalystNote(note.path);
+      // Not still asking when the file is restored.
+      if (result.ok) setAsking(false);
+      return result;
+    });
 
   return (
     <div className="mb-5 text-[12.5px] text-muted">
@@ -181,7 +187,7 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
         <span>{companies.length === 0 ? "about no company" : "about"}</span>
         {companies.map((company) => (
           <span key={company.dossierId} className="flex h-6 items-center gap-1 rounded border border-line bg-panel pl-1.5">
-            <Link to={dossierPath(company.dossierId)}>{company.name}</Link>
+            {company.noDossier ? <span title="No Dossier on this Host">{company.name}</span> : <Link to={dossierPath(company.dossierId)}>{company.name}</Link>}
             <button
               type="button"
               onClick={() => set(companies.filter((c) => c !== company))}
@@ -212,7 +218,17 @@ export function AnalystMeta({ note, saving = false, onHistory }: { note: NoteVie
         </span>
       </div>
       {asking && (
-        <div role="alertdialog" aria-label="Delete this note?" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-line bg-panel px-3 py-2">
+        <div
+          role="alertdialog"
+          aria-label="Delete this note?"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            setAsking(false);
+          }}
+          className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-line bg-panel px-3 py-2"
+        >
           <span className="min-w-0 flex-1 text-fg">Delete this note? Its text stays in History: {paletteKey} still finds it, and you can restore the file.</span>
           <button type="button" autoFocus onClick={() => setAsking(false)} className="h-6 rounded border border-line bg-bg px-2 text-fg hover:bg-selected">
             Keep it

@@ -268,7 +268,10 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
 
     /** The companies an Analyst note names. One without a Dossier here is named by its id. */
     const companiesOf = (text: string): Array<NoteCompany> =>
-      companiesIn(text).map((dossierId) => ({ dossierId, name: store.dossier(dossierId)?.name ?? dossierId }));
+      companiesIn(text).map((dossierId) => {
+        const name = store.dossier(dossierId)?.name;
+        return name === undefined ? { dossierId, name: dossierId, noDossier: true } : { dossierId, name };
+      });
 
     /** A note's text; a note deleted on disk keeps its last text. */
     const textOf = (dossierId: string, path: string) => store.fileText(dossierId, path) ?? store.removedText(dossierId, path);
@@ -954,6 +957,16 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
             { _tag: "Analyst", device: stamp.deviceId },
             { at: now(), sitting: sittingFor(`${dossierId}/${path}/${stamp.deviceId}`), ...(stamp.requestId ? { requestId: stamp.requestId } : {}) },
           );
+          // Typed at the start of a note as front matter was added to it (its first company): the front
+          // matter goes back first. It moves, not the typing, so more typing on its way stays in order.
+          const head = file.text.slice(0, describeNote(path, file.text).bodyStart);
+          const at = head === "" ? 0 : store.fileText(dossierId, path)!.indexOf(head);
+          if (at > 0) {
+            store.editFile(
+              dossierId, path, store.fileHeads(dossierId, path)!, [{ from: 0, to: 0, insert: head }, { from: at, to: at + head.length, insert: "" }],
+              { _tag: "Analyst", device: stamp.deviceId }, { at: now(), sitting: sittingFor(`${dossierId}/${path}/${stamp.deviceId}`) },
+            );
+          }
           options.onNoteEdited?.(dossierId, path);
           try {
             // Cleared by an edit made on the note as it was with the notice, not one typed before it showed.

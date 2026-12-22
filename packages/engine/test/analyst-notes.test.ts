@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
-import { ANALYST_NOTES, type CitationPick, type SubscriptionEvent } from "@capinaut/contracts";
+import { ANALYST_NOTES, type CitationPick, type NoteAuthor, type SubscriptionEvent } from "@capinaut/contracts";
 import type { DocumentReader } from "../src/citation-check.ts";
 import { makeCitationFixer } from "../src/citation-fix-service.ts";
 import { makeCitationHealth } from "../src/citation-health.ts";
@@ -55,6 +55,9 @@ const DUH_CALCS = [
 ].join("\n");
 
 const setUp = async (options: { researchFolder?: string; dataDir?: string } = {}) => {
+  /** Whose the changes found in notes/ are. */
+  const wrote: { by: NoteAuthor } = { by: { _tag: "Disk" } };
+  const told: Array<string> = [];
   const dataDir = options.dataDir ?? temp();
   const researchFolder = options.researchFolder ?? temp();
   const clock = { at: Date.UTC(2026, 11, 21, 9, 30) };
@@ -75,7 +78,8 @@ const setUp = async (options: { researchFolder?: string; dataDir?: string } = {}
   }
   const files = makeResearchFiles({
     researchFolder, store, stateFile: join(dataDir, "disk-versions.json"), writeDelayMs: 60_000,
-    attribute: (dossierId) => (dossierId === "DUH" ? agent : { _tag: "Disk" }),
+    attribute: (dossierId) => (dossierId === "DUH" ? agent : wrote.by),
+    onKept: (_dossierId, path) => void told.push(path),
     onWriteError: (path, error) => assert.fail(`${path}: ${String(error)}`),
   });
   files.sync();
@@ -100,7 +104,7 @@ const setUp = async (options: { researchFolder?: string; dataDir?: string } = {}
     return event!.value;
   };
   return {
-    store, researchFolder, dataDir, files, health, workspace, clock, put, run, stamp,
+    store, researchFolder, dataDir, files, health, workspace, clock, put, run, stamp, wrote, told,
     create: async (companies: ReadonlyArray<string> = [], pick?: { dossierId: string; pick: Extract<CitationPick, { _tag: "Passage" }> }) =>
       ok(await run(workspace.createAnalystNote({ companies, ...(pick ? { passage: { ...pick.pick, dossierId: pick.dossierId } } : {}) }, stamp()))).path,
     note: (path: string) => now1(workspace.watchNote(ANALYST_NOTES, path)),
@@ -482,4 +486,72 @@ test("Cite this passage's New Analyst note: a note about the company, quoting th
   const refused = await env.run(env.workspace.createAnalystNote({ companies: ["DUH"], passage: { ...passage, dossierId: "DUH", quote: "Not in it" } }, env.stamp()));
   assert.equal(refusal(refused), "AddCitationRefused: notInDocument");
   assert.equal((await env.list()).notes.length, before);
+});
+
+test("an editor's lock file, a link to nothing, stops neither the Host nor the other notes", async () => {
+  const researchFolder = temp();
+  mkdirSync(join(researchFolder, "notes"));
+  for (const name of [".#idea.md", "gone.md"]) symlinkSync(join(researchFolder, "nowhere"), join(researchFolder, "notes", name));
+  writeFileSync(join(researchFolder, "notes/idea.md"), "Mine.\n");
+  const env = await setUp({ researchFolder });
+  assert.deepEqual((await env.list()).notes.map((n) => n.path), ["notes/idea.md"]);
+  writeFileSync(join(researchFolder, "notes/idea.md"), "Mine, again.\n");
+  env.files.sync(ANALYST_NOTES);
+  assert.equal((await env.note("notes/idea.md")).text, "Mine, again.\n");
+});
+
+test("a session's own file in notes/ can go again; one with any of the analyst's text is put back", async () => {
+  const env = await setUp();
+  env.wrote.by = agent;
+  env.put("notes/tmp.md", "Scratch.\n");
+  env.files.sync(ANALYST_NOTES);
+  env.told.length = 0;
+  rmSync(join(env.researchFolder, "notes/tmp.md"));
+  env.files.sync(ANALYST_NOTES);
+  assert.deepEqual([env.onDisk("notes/tmp.md"), env.told], [false, []]);
+
+  env.put("notes/tmp2.md", "Scratch.\n");
+  env.files.sync(ANALYST_NOTES);
+  ok(await env.type("notes/tmp2.md", "Mine.\n"));
+  env.files.flush();
+  rmSync(join(env.researchFolder, "notes/tmp2.md"));
+  env.files.sync(ANALYST_NOTES);
+  assert.equal(env.disk("notes/tmp2.md"), "Scratch.\nMine.\n");
+});
+
+test("the picker says which of a company's sources and calcs are verified, as in the company's own note", async () => {
+  const env = await setUp();
+  const path = await env.create(["DUH"]);
+  for (let i = 0; i < 200 && env.health.results("DUH", evidence)?.byId.get("c1")?.state !== "verified"; i++) await new Promise((r) => setTimeout(r, 10));
+  const verified = async (dossierId: string, file: string) => {
+    const { candidates } = ok(await env.run(env.workspace.citeCandidates({ dossierId, path: file })));
+    return candidates.filter((c) => c.verified).map((c) => `${c.title} ${c.detail.split(" ·")[0]}`).sort();
+  };
+  const own = await verified("DUH", evidence);
+  assert.ok(own.some((c) => c.startsWith("Liabilities, again")), own.join());
+  assert.ok(own.some((c) => c.startsWith("Annual report")), own.join());
+  assert.deepEqual(await verified(ANALYST_NOTES, path), own);
+});
+
+test("typing at the start of a note without front matter, as its first company is added, leaves the front matter first", async () => {
+  // Which of two insertions at one place comes first is up to the merge: several times, to meet both.
+  for (let i = 0; i < 12; i++) {
+    const env = await setUp();
+    env.put("notes/idea.md", "Mine.\n");
+    env.files.sync(ANALYST_NOTES);
+    const { version } = await env.note("notes/idea.md");
+    ok(await env.setCompanies("notes/idea.md", ["DUH"], version));
+    const typed = ok(await env.run(env.workspace.editNote({ dossierId: ANALYST_NOTES, path: "notes/idea.md", base: version, changes: [{ from: 0, to: 0, insert: "My " }] }, env.stamp())));
+    ok(await env.run(env.workspace.editNote({ dossierId: ANALYST_NOTES, path: "notes/idea.md", base: typed.version, changes: [{ from: 3, to: 3, insert: "view: " }] }, env.stamp())));
+    const { text, companies } = await env.note("notes/idea.md");
+    assert.deepEqual(companies!.map((c) => c.dossierId), ["DUH"], text);
+    assert.match(text, /^---\ncompanies:\n  - DUH\n---\n+My view: Mine\.\n$/);
+  }
+});
+
+test("a company with no Dossier here is named as such", async () => {
+  const env = await setUp();
+  env.put("notes/idea.md", "---\ncompanies: [DUH, GONE]\n---\nMine.\n");
+  env.files.sync(ANALYST_NOTES);
+  assert.deepEqual((await env.note("notes/idea.md")).companies, [{ dossierId: "DUH", name: "Duh AD" }, { dossierId: "GONE", name: "GONE", noDossier: true }]);
 });

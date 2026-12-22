@@ -81,7 +81,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       const dir = join(directoryOf(dossierId), kind);
       if (!existsSync(dir)) continue;
       for (const file of readdirSync(dir)) {
-        if (home.isNoteFile(file) && statSync(join(dir, file)).isFile()) found.push(`${kind}/${file}`);
+        // Gone since it was listed, or a link to nothing: not a file (some editors lock a file they have open with one).
+        if (home.isNoteFile(file) && statSync(join(dir, file), { throwIfNoEntry: false })?.isFile()) found.push(`${kind}/${file}`);
       }
     }
     return found.sort();
@@ -405,8 +406,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       try {
         const author = options.attribute(dossierId, path, new Date());
         const text = store.fileText(dossierId, path);
-        if (noteHome(dossierId).analystsOwn && author._tag === "Agent" && text !== undefined) {
-          // Not a deletion in its history: the note never went.
+        if (noteHome(dossierId).analystsOwn && author._tag === "Agent" && text !== undefined && store.authorship(dossierId, path).some((r) => r.author._tag !== "Agent")) {
+          // Some of it isn't a session's, so it's put back. Not a deletion in its history: the note never went.
           if (place(dossierId, path, text, author)) tellKept(dossierId, path, author, text.length);
           continue;
         }
@@ -421,7 +422,15 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   };
 
   const sync = (dossierId?: string) => {
-    for (const id of dossierId === undefined ? [...store.dossierIds(), ANALYST_NOTES] : [dossierId]) syncDossier(id);
+    for (const id of dossierId === undefined ? [...store.dossierIds(), ANALYST_NOTES] : [dossierId]) {
+      // One that can't be read is tried again; it stops neither the Host nor the others.
+      try {
+        syncDossier(id);
+      } catch (error) {
+        options.onWriteError?.(directoryOf(id), error);
+        resync(id);
+      }
+    }
   };
 
   const watch = ({ debounceMs = 200 } = {}) => {

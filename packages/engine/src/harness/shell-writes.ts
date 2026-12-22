@@ -31,13 +31,15 @@ const COPIERS = new Set(["cp", "mv", "rsync", "install"]);
 /** The option that makes these change the files they're given. */
 const IN_PLACE = new Map<string, RegExp>([
   ["sed", /^(-[a-zA-Z]*i|--in-place)/],
-  ["perl", /^-[a-zA-Z]*i/],
+  ["perl", /^-[acnpswlW0-9]*i/],
   ["yq", /^(-i|--inplace)$/],
   ["awk", /^inplace$/],
   ["gawk", /^inplace$/],
 ]);
 /** These run the command that follows them. */
-const WRAPPERS = new Set(["sudo", "env", "time", "nohup", "command", "exec", "xargs", "export", "then", "do", "else", "!", "{"]);
+const WRAPPERS = new Set(["sudo", "env", "time", "nohup", "command", "exec", "xargs", "export", "if", "elif", "while", "until", "then", "do", "else", "!", "{"]);
+/** Where a `cd` to a path that can't be told leads. */
+const UNKNOWN = "/\0";
 const SHELLS = new Set(["bash", "sh", "zsh"]);
 
 // A comment, an operator (with the number of the output it redirects), or a word with its quotes.
@@ -64,6 +66,7 @@ export const writesIn = (folder: ProtectedFolder, command: string, cwd: string):
   const variables = new Map([["HOME", process.env["HOME"] ?? "/"]]);
   let here = cwd;
   const outer: Array<string> = [];
+  const pushed: Array<string> = [];
 
   const expand = (word: string) =>
     word
@@ -87,7 +90,14 @@ export const writesIn = (folder: ProtectedFolder, command: string, cwd: string):
     const args = words.slice(at + 1);
     const paths = args.filter((a) => !a.startsWith("-"));
     if (name === "cd" || name === "pushd") {
-      here = resolve(here, paths[0] ?? variables.get("HOME")!);
+      if (name === "pushd") pushed.push(here);
+      const to = paths[0] ?? variables.get("HOME")!;
+      // Somewhere the command works out: paths from there can't be told, so they aren't the folder's.
+      here = /[$`]/.test(to) ? UNKNOWN : resolve(here, to);
+      return false;
+    }
+    if (name === "popd") {
+      here = pushed.pop() ?? here;
       return false;
     }
     if (SHELLS.has(name)) return args.includes("-c") && writesIn(folder, args[args.indexOf("-c") + 1] ?? "", here);
@@ -120,9 +130,10 @@ export const writesIn = (folder: ProtectedFolder, command: string, cwd: string):
     } else if (op !== undefined && /[<>]/.test(op)) redirect = op;
     else if (op !== undefined) {
       redirect = undefined;
-      if (op.includes("(")) outer.push(here);
       if (writes(words)) return true;
       words = [];
+      // After the words before it: `cd $(…)` goes somewhere itself.
+      if (op.includes("(")) outer.push(here);
       // A subshell's `cd` ends with it.
       if (op.includes(")")) here = outer.pop() ?? here;
     }

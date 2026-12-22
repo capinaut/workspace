@@ -965,11 +965,13 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     authorOf: (dossierId, path, at, text) => {
       const time = at.getTime();
       const until = now().getTime() - WRITE_WINDOW_MS;
+      // Several sessions can match: a call that names the file, then one still running, then the last to end.
+      let best: { readonly record: SessionRecord; readonly rank: readonly [number, number, number] } | undefined;
       for (const [id, state] of live) {
         const record = records.get(id);
         // Any session can reach the analyst's own notes.
         if (record === undefined || (dossierId !== ANALYST_NOTES && record.dossierId !== dossierId)) continue;
-        const wrote = state.writes.some((w) => {
+        const wrote = state.writes.filter((w) => {
           // Found while writing the analyst's edits before a call: older than the calls not let
           // through yet. One let through earlier may be writing (parallel calls, subagents).
           if (state.flushing && w.end === undefined && (state.flushingFor === undefined || w.id === state.flushingFor || !state.allowed.has(w.id))) return false;
@@ -984,9 +986,14 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           // A `Bash` call: the file changed while it ran, or just after.
           return w.start - CLOCK_SKEW_MS <= time && time <= ended + WRITE_WINDOW_MS;
         });
-        if (wrote) return { _tag: "Agent", harness: record.harness, sessionId: record.id };
+        for (const w of wrote) {
+          const rank = [w.path === undefined ? 0 : 1, w.end ?? Infinity, w.start] as const;
+          const other = best?.rank;
+          const differs = other === undefined ? 0 : rank.findIndex((r, i) => r !== other[i]);
+          if (other === undefined || (differs >= 0 && rank[differs]! > other[differs]!)) best = { record, rank };
+        }
       }
-      return undefined;
+      return best && { _tag: "Agent", harness: best.record.harness, sessionId: best.record.id };
     },
 
     notice: (sessionId, text) => {
