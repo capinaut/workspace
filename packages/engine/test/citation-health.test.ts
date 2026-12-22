@@ -1,13 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { DocumentReader } from "../src/citation-check.ts";
 import { makeCitationHealth } from "../src/citation-health.ts";
 import { openStore } from "../src/store.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
-const temp = () => mkdtempSync(join(tmpdir(), "capinaut-health-"));
+const temp = () => tempDir("capinaut-health-");
 const agent = { _tag: "Agent", harness: "claude-code" } as const;
 const page = "Total: 33,784 and 42,604. Leases 21,612.";
 

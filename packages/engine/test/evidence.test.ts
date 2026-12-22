@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scanEvidence } from "../src/evidence.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 const playbooks = [
   { path: "methods/playbooks/capital.md", name: "Capital, Leverage & Solvency" },
@@ -35,7 +35,7 @@ const capitalNote = note(
 );
 
 const folder = () => {
-  const root = mkdtempSync(join(tmpdir(), "capinaut-evidence-"));
+  const root = tempDir("capinaut-evidence-");
   mkdirSync(join(root, "dossiers", "MICB", "notes"), { recursive: true });
   mkdirSync(join(root, "dossiers", "MICB", "calcs"), { recursive: true });
   return root;
@@ -90,7 +90,7 @@ test("a note whose front matter names no Playbook matches by its file name", () 
 });
 
 test("a Dossier without notes yet has nothing collected", () => {
-  const root = mkdtempSync(join(tmpdir(), "capinaut-evidence-"));
+  const root = tempDir("capinaut-evidence-");
   const scan = scanEvidence(root, "MICB", playbooks, since);
   assert.equal(scan.playbooks.every((p) => p.notePath === undefined), true);
   assert.deepEqual(scan.collected, { notes: 0, calcs: 0, citations: 0, openQuestions: 0, contradictions: 0 });
