@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -54,7 +54,7 @@ const DUH_CALCS = [
   "[^s1]: provider=ceewire; doc=d1; title=Annual report 2025; page=4", "",
 ].join("\n");
 
-const setUp = async (options: { researchFolder?: string; dataDir?: string } = {}) => {
+const setUp = async (options: { researchFolder?: string; dataDir?: string; onWriteError?: (path: string) => void } = {}) => {
   /** Whose the changes found in notes/ are. */
   const wrote: { by: NoteAuthor } = { by: { _tag: "Disk" } };
   const told: Array<string> = [];
@@ -80,7 +80,7 @@ const setUp = async (options: { researchFolder?: string; dataDir?: string } = {}
     researchFolder, store, stateFile: join(dataDir, "disk-versions.json"), writeDelayMs: 60_000,
     attribute: (dossierId) => (dossierId === "DUH" ? agent : wrote.by),
     onKept: (_dossierId, path) => void told.push(path),
-    onWriteError: (path, error) => assert.fail(`${path}: ${String(error)}`),
+    onWriteError: options.onWriteError ?? ((path, error) => assert.fail(`${path}: ${String(error)}`)),
   });
   files.sync();
   const health = makeCitationHealth({ store, reader, dataDir, now });
@@ -612,19 +612,26 @@ test("fixing a Dossier's calc file from an Analyst note offers only the notes th
   assert.equal(refusal(refused), "AddCitationRefused: notRecorded");
 });
 
-test("a note that can't be read for now isn't taken for a deleted one: typing not on disk yet stays", async () => {
-  const env = await setUp();
-  env.put("notes/idea.md", "Mine.\n");
-  env.files.sync(ANALYST_NOTES);
-  ok(await env.type("notes/idea.md", "Just typed.\n"));
-  const full = join(env.researchFolder, "notes/idea.md");
+test("a note that can't be read for now, or its folder, isn't taken for a deleted one: typing not on disk yet stays, and is written later", async () => {
   // Too long a name to look up: an error that, like a missing permission, doesn't say it's gone (root has every permission).
-  rmSync(full);
-  symlinkSync("x".repeat(300), full);
-  env.files.sync(ANALYST_NOTES);
-  assert.deepEqual([(await env.note("notes/idea.md")).text, (await env.note("notes/idea.md")).removed], ["Mine.\nJust typed.\n", false]);
-  rmSync(full);
-  env.put("notes/idea.md", "Mine.\n");
-  env.files.flush();
-  assert.equal(env.disk("notes/idea.md"), "Mine.\nJust typed.\n");
+  for (const broken of ["notes/idea.md", "notes"]) {
+    const reported: Array<string> = [];
+    const env = await setUp({ onWriteError: (path) => void reported.push(path) });
+    env.put("notes/idea.md", "Mine.\n");
+    env.files.sync(ANALYST_NOTES);
+    ok(await env.type("notes/idea.md", "Just typed.\n"));
+    const full = join(env.researchFolder, broken);
+    renameSync(full, `${full}.away`);
+    symlinkSync("x".repeat(300), full);
+    env.files.sync(ANALYST_NOTES);
+    assert.equal(env.files.flush(), false, broken);
+    const { text, removed } = await env.note("notes/idea.md");
+    assert.deepEqual([text, removed], ["Mine.\nJust typed.\n", false], broken);
+    assert.ok(reported.length > 0, broken);
+    rmSync(full);
+    renameSync(`${full}.away`, full);
+    assert.equal(env.files.flush(), true, broken);
+    assert.equal(env.disk("notes/idea.md"), "Mine.\nJust typed.\n", broken);
+    env.files.close();
+  }
 });
