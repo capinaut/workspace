@@ -127,7 +127,8 @@ export function VersionBar({
   useEffect(() => {
     if (!asking) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      // ⌘K's own Esc, opened over the question.
+      if (event.key !== "Escape" || (event.target instanceof Element && event.target.closest('[role="dialog"]'))) return;
       event.stopPropagation();
       setAsking(false);
     };

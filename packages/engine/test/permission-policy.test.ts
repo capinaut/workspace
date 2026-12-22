@@ -94,6 +94,7 @@ test("a session reads the analyst's notes, from the shell too", () => {
     "cat < notes/idea.md",
     "cd dossiers/MICB && ln -s ../../notes/a.md",
     "touch --reference notes/a.md dossiers/MICB/x",
+    "chmod --reference notes/a.md dossiers/MICB/x",
     "truncate -r notes/a.md dossiers/MICB/x",
     "sed -ffilter.sed notes/a.md",
     "ln -s notes/a.md dossiers/MICB/.scratch/ref.md",
@@ -177,5 +178,12 @@ test("a link in the Dossier doesn't lead a session's write to the analyst's note
   symlinkSync(join(researchFolder, "dossiers/MICB/thesis.md"), join(researchFolder, "dossiers/MICB/link.md"));
   writeFileSync(join(researchFolder, "dossiers/MICB/thesis.md"), "Mine.\n");
   assert.equal(decidePermission({ tool: "Write", input: { file_path: "dossiers/MICB/link.md" } }, at).kind, "deny");
+  // Nor to one that isn't there yet, which the write would make.
+  symlinkSync("../../notes/new.md", join(researchFolder, "dossiers/MICB/to-new.md"));
+  symlinkSync("field-notes/new.md", join(researchFolder, "dossiers/MICB/to-field-note.md"));
+  symlinkSync("loop.md", join(researchFolder, "dossiers/MICB/loop.md"));
+  for (const path of ["dossiers/MICB/to-new.md", "dossiers/MICB/to-field-note.md"]) assert.equal(decidePermission({ tool: "Write", input: { file_path: path } }, at).kind, "deny", path);
+  assert.equal(decidePermission({ tool: "Bash", input: { command: "echo x > dossiers/MICB/to-new.md" } }, at).kind, "deny");
+  assert.equal(decidePermission({ tool: "Write", input: { file_path: "dossiers/MICB/loop.md" } }, at).kind, "allow");
   assert.equal(decidePermission({ tool: "Write", input: { file_path: "dossiers/MICB/notes/own.md" } }, at).kind, "allow");
 });

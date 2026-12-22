@@ -88,8 +88,8 @@ export const writesIn = (folder: ProtectedFolder, command: string, cwd: string):
     }
     const name = basename(words[at] ?? "");
     const args = words.slice(at + 1);
-    // `touch -r` only reads the file it's given the time of, and `truncate -r` the size.
-    const paths = args.filter((a, i) => !a.startsWith("-") && !(/^(touch|truncate)$/.test(name) && /^(-r|--reference)$/.test(args[i - 1] ?? "")));
+    // Only read: the file `touch -r` takes the time of, `truncate -r` the size, `chmod --reference` the mode.
+    const paths = args.filter((a, i) => !a.startsWith("-") && !(args[i - 1] === "--reference" || (args[i - 1] === "-r" && /^(touch|truncate)$/.test(name))));
     if (name === "cd" || name === "pushd") {
       if (name === "pushd") pushed.push(here);
       const to = paths[0] ?? variables.get("HOME")!;
