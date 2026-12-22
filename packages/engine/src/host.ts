@@ -121,7 +121,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     store,
     attribute: (dossierId, path, mtime, text) => sessionsRef?.authorOf(dossierId, path, mtime, text) ?? { _tag: "Disk" },
     stateFile: join(options.dataDir, "disk-versions.json"),
-    onWriteError: (path, error) => Effect.runFork(Effect.logWarning(`Couldn't write ${path}: ${String(error)}`)),
+    onWriteError: (path, error) => Effect.runFork(Effect.logWarning(`Couldn't sync ${path}, will try again: ${String(error)}`)),
     onKept: (dossierId, path, author, characters) => {
       const sessionId = author._tag === "Agent" ? author.sessionId : undefined;
       try {

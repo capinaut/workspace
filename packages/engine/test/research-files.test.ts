@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import { openStore } from "../src/store.ts";
 const temp = (name: string) => mkdtempSync(join(tmpdir(), `capinaut-${name}-`));
 const agent: NoteAuthor = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" };
 
-const setUp = async (dirs: { researchFolder?: string; dataDir?: string; writeDelayMs?: number } = {}) => {
+const setUp = async (dirs: { researchFolder?: string; dataDir?: string; writeDelayMs?: number; onWriteError?: (path: string, error: unknown) => void } = {}) => {
   const researchFolder = dirs.researchFolder ?? temp("research");
   const dataDir = dirs.dataDir ?? temp("data");
   const store = await openStore(dataDir);
@@ -30,6 +30,7 @@ const setUp = async (dirs: { researchFolder?: string; dataDir?: string; writeDel
     store,
     stateFile: join(dataDir, "disk-versions.json"),
     writeDelayMs: dirs.writeDelayMs ?? 30,
+    ...(dirs.onWriteError ? { onWriteError: dirs.onWriteError } : {}),
     attribute: (dossierId, path, mtime) => {
       seen.push({ dossierId, path, mtime: mtime.getTime() });
       return author;
@@ -111,6 +112,104 @@ test("a link to itself, there at the start or made while watching, stops nothing
 
 const analyst: NoteAuthor = { _tag: "Analyst", device: "dev-1" };
 const until = async (ready: () => boolean) => { for (let i = 0; i < 100 && !ready(); i++) await new Promise((r) => setTimeout(r, 10)); };
+const refused = () => Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+
+test("a Dossier that can't be read for a while is synced again until it can, with no event to say so", async (t) => {
+  const told: Array<string> = [];
+  const { store, files, researchFolder, write } = await setUp({ onWriteError: (path) => told.push(path) });
+  const dir = join(researchFolder, "dossiers", "MICB", "notes");
+  write("MICB/notes/idea.md", "one\n");
+  files.sync();
+  const stop = files.watch({ debounceMs: 20 });
+  t.after(stop);
+  const { readdirSync } = fs;
+  t.mock.method(fs, "readdirSync", ((path: string, ...rest: Array<never>) => {
+    if (path === dir) throw refused();
+    return readdirSync(path, ...rest);
+  }) as typeof readdirSync);
+  syncBuiltinESMExports();
+  t.after(() => (t.mock.restoreAll(), syncBuiltinESMExports()));
+  write("MICB/notes/idea.md", "two\n");
+  writeFileSync(join(dir, "new.md"), "new\n");
+  await until(() => told.length >= 3);
+  assert.ok(told.length >= 3);
+  assert.deepEqual(store.files("MICB"), ["notes/idea.md"]);
+  t.mock.restoreAll();
+  syncBuiltinESMExports();
+  await until(() => store.fileText("MICB", "notes/new.md") !== undefined);
+  assert.equal(store.fileText("MICB", "notes/idea.md"), "two\n");
+  assert.equal(store.fileText("MICB", "notes/new.md"), "new\n");
+  files.close();
+  stop();
+  await store.close();
+});
+
+test("a watcher that fails is told once, and watches again with what changed meanwhile", async (t) => {
+  const told: Array<string> = [];
+  const { store, files, researchFolder, write } = await setUp({ onWriteError: (path) => told.push(path) });
+  write("MICB/notes/idea.md", "one\n");
+  write("MICB/notes/old.md", "old\n");
+  files.sync();
+  const { watch } = fs;
+  const open = new Map<string, fs.FSWatcher>();
+  let refuse = false;
+  t.mock.method(fs, "watch", ((path: string, ...rest: Array<never>) => {
+    if (refuse) throw refused();
+    const watcher = (watch as (...args: Array<unknown>) => fs.FSWatcher)(path, ...rest);
+    open.set(path, watcher);
+    return watcher;
+  }) as typeof watch);
+  syncBuiltinESMExports();
+  t.after(() => (t.mock.restoreAll(), syncBuiltinESMExports()));
+  const stop = files.watch({ debounceMs: 20 });
+  t.after(stop);
+  refuse = true;
+  open.get(researchFolder)!.emit("error", refused());
+  write("MICB/notes/idea.md", "two\n");
+  rmSync(join(researchFolder, "dossiers", "MICB", "notes", "old.md"));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(told, [researchFolder]);
+  assert.equal(store.fileText("MICB", "notes/idea.md"), "one\n");
+  refuse = false;
+  await until(() => store.files("MICB").length === 1);
+  assert.equal(store.fileText("MICB", "notes/idea.md"), "two\n");
+  assert.deepEqual(store.files("MICB"), ["notes/idea.md"]);
+  writeFileSync(join(researchFolder, "dossiers", "MICB", "notes", "later.md"), "later\n");
+  await until(() => store.fileText("MICB", "notes/later.md") !== undefined);
+  assert.equal(store.fileText("MICB", "notes/later.md"), "later\n");
+  files.close();
+  stop();
+  await store.close();
+});
+
+for (const [name, folder, id] of [["a Dossier's notes", join("dossiers", "MICB", "notes"), "MICB"], ["Analyst notes", "notes", ANALYST_NOTES], ["every Dossier", "dossiers", "MICB"]] as const) {
+  test(`changes on disk arrive after the folder of ${name} was unreadable for a while`, { skip: process.getuid?.() === 0 && "root reads everything" }, async (t) => {
+    const told: Array<string> = [];
+    const { store, files, researchFolder } = await setUp({ onWriteError: (path) => told.push(path) });
+    const dir = join(researchFolder, folder);
+    const notes = join(researchFolder, id === ANALYST_NOTES ? "notes" : join("dossiers", "MICB", "notes"));
+    mkdirSync(notes, { recursive: true });
+    writeFileSync(join(notes, "idea.md"), "one\n");
+    files.sync();
+    const stop = files.watch({ debounceMs: 20 });
+    t.after(stop);
+    chmodSync(dir, 0);
+    t.after(() => chmodSync(dir, 0o755));
+    await until(() => told.length > 0);
+    assert.ok(told.length > 0);
+    chmodSync(dir, 0o755);
+    await new Promise((r) => setTimeout(r, 100));
+    writeFileSync(join(notes, "idea.md"), "two\n");
+    writeFileSync(join(notes, "new.md"), "new\n");
+    await until(() => store.fileText(id, "notes/new.md") !== undefined && store.fileText(id, "notes/idea.md") === "two\n");
+    assert.equal(store.fileText(id, "notes/idea.md"), "two\n");
+    assert.equal(store.fileText(id, "notes/new.md"), "new\n");
+    files.close();
+    stop();
+    await store.close();
+  });
+}
+
 const note = "notes/2026-12-08-capital.md", key = `MICB/${note}`;
 
 test("analyst edits write marked, ignore read-back, strip harness markers, and merge with disk edits", async () => {
