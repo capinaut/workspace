@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type CalcMismatch, calcRefOf, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, placeOf, quoteOf, quotePlaces, researchPathOf } from "@capinaut/contracts";
+import { type CalcMismatch, calcRefOf, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, placeOf, quoteOf, quotePlaces, researchPathOf, textPlaceOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 
@@ -24,12 +24,15 @@ export interface CheckResult {
    * source), which a fix changes and `found` belongs to.
    */
   readonly source?: FootnoteRef;
+  /** The provider of it, or of something it rests on, couldn't be reached: worth checking again though nothing changed. */
+  readonly unreachable?: true;
   readonly checkedAt: string;
 }
 
 export type ReadResult =
   | ({ readonly ok: true } & Omit<DocumentText, "nextCursor">)
-  | { readonly ok: false; readonly reason: "not-found" | "unreachable"; readonly message: string };
+  /** `refused`: the provider answered, and won't read this document, or not at this locator. */
+  | { readonly ok: false; readonly reason: "not-found" | "unreachable" | "refused"; readonly message: string };
 
 export interface DocumentReader {
   /** The text at `locator`, or the whole document when there's none. */
@@ -41,6 +44,25 @@ export interface DocumentReader {
     options?: { readonly urgent?: boolean },
   ) => Promise<ReadResult>;
 }
+
+/**
+ * Reads a source's document at its place in the text (`textPlaceOf`), else whole: when the locator names
+ * none, or the provider won't open it (`refusal`, in its words). `place` is where the text was read.
+ */
+export const readSource = async (
+  read: DocumentReader["read"],
+  provider: string,
+  doc: string,
+  locator: Record<string, string | number> | undefined,
+): Promise<{ readonly text: ReadResult; readonly place: Record<string, string | number> | undefined; readonly refusal?: string }> => {
+  const place = textPlaceOf(locator);
+  const text = await read(provider, doc, place);
+  if (place === undefined || text.ok || text.reason !== "refused") return { text, place };
+  return { text: await read(provider, doc), place: undefined, refusal: text.message };
+};
+
+/** Why a source's document can't be shown or checked, as the check and the viewer say it. */
+export const wontOpen = (provider: string, message: string) => `${provider} won’t open this document: ${message}`;
 
 /** The reader of a Host with no Data Providers set up: every document is out of reach. */
 export const noProviders: DocumentReader = {
@@ -475,8 +497,11 @@ export const isDataset = (fields: Map<string, string>) => {
 
 const ORDER: Record<CheckState, number> = { verified: 0, couldntCheck: 1, toCheck: 2, broken: 3 };
 
-const worstOf = <R extends CheckResult>(results: ReadonlyArray<R>): R =>
-  results.reduce((a, b) => (ORDER[b.state] > ORDER[a.state] ? b : a));
+/** The worst of them; still to check again when any couldn't be reached. */
+const worstOf = <R extends CheckResult>(results: ReadonlyArray<R>): R => {
+  const worst = results.reduce((a, b) => (ORDER[b.state] > ORDER[a.state] ? b : a));
+  return results.some((r) => r.unreachable) ? { ...worst, unreachable: true } : worst;
+};
 
 export interface Checker {
   /** A provider citation's source block, with the figures it vouches for. */
@@ -519,10 +544,20 @@ export const makeChecker = (options: CheckOptions): Checker => {
     return pending;
   };
 
+  // And one look for the figures in it: a filing is hundreds of pages, and many citations are looked for in all of it.
+  const tokensByText = new Map<string, ReturnType<typeof figureTokens>>();
+  const tokensIn = (text: string) => {
+    let tokens = tokensByText.get(text);
+    if (tokens === undefined) tokensByText.set(text, (tokens = figureTokens(text)));
+    return tokens;
+  };
+
   const failed = (provider: string, read: Extract<ReadResult, { ok: false }>) =>
     read.reason === "not-found"
       ? result("broken", `${provider} doesn’t know this document.`)
-      : result("couldntCheck", `Couldn’t reach ${provider}: ${read.message}`);
+      : read.reason === "refused"
+        ? result("couldntCheck", wontOpen(provider, read.message))
+        : { ...result("couldntCheck", `Couldn’t reach ${provider}: ${read.message}`), unreachable: true as const };
 
   const checkSource = async (fields: Map<string, string>, figures: ReadonlyArray<string>): Promise<CheckResult> => {
     const provider = fields.get("provider")!;
@@ -531,11 +566,12 @@ export const makeChecker = (options: CheckOptions): Checker => {
     if (doc === undefined || isDataset(fields)) return result("couldntCheck", "No document to read: the source is a dataset.");
     const locator = locatorOf(fields);
     const where = describeLocator(locator);
-    const atLocator = await read(provider, doc, locator);
+    const { text: atLocator, place, refusal } = await readSource(read, provider, doc, locator);
     if (!atLocator.ok) return failed(provider, atLocator);
     const quote = quoteOf(fields);
 
     if (quote === undefined && figures.length === 0) {
+      if (refusal !== undefined) return result("couldntCheck", `${provider} can’t open ${where}: ${refusal}`);
       return atLocator.text.trim() === ""
         ? result("broken", `Nothing at ${where} in this document.`)
         : result("verified", `The cited ${where === "the document" ? "document" : where} exists; no figure to match.`);
@@ -543,39 +579,45 @@ export const makeChecker = (options: CheckOptions): Checker => {
     /** Where in `text` the quote, or one of the figures, is. */
     const find = (text: string): { from: number; to: number } | undefined => {
       if (quote !== undefined) return placeQuote(text, quote);
-      const token = figureTokens(text).find((t) => figures.some((f) => hasFigure(f, [t.token])));
+      const token = tokensIn(text).find((t) => figures.some((f) => hasFigure(f, [t.token])));
       return token === undefined ? undefined : { from: token.index, to: token.index + token.token.length };
     };
     /** What was found in `text`: the quote, or the first figure it shows. */
     const foundThere = (text: string) =>
-      quote !== undefined ? "The quoted passage" : figures.find((f) => hasFigure(f, numbersIn(text)));
+      quote !== undefined ? "The quoted passage" : figures.find((f) => hasFigure(f, tokensIn(text).map((t) => t.token)));
     const shown =
       quote !== undefined
         ? "The quoted passage"
         : figures.length > 3
           ? `${figures.slice(0, 3).join(", ")} and ${figures.length - 3} more`
           : figures.join(", ");
-    // A structured fact (XBRL) needn't appear in the document's text as written.
+    // A structured fact (XBRL) needn't appear in the document's text as written. Without its concept, its
+    // locator says so: it names a data cell and no place in the text.
+    const fact = fields.get("concept") ?? (textPlaceOf(locator) === undefined ? locator?.["row"] ?? locator?.["cell"] ?? locator?.["column"] : undefined);
     const missing = () =>
-      fields.has("concept")
-        ? result("couldntCheck", `${shown} is a structured fact (${fields.get("concept")}); facts aren’t checked against the document’s text yet.`)
+      fact !== undefined
+        ? result("couldntCheck", `${shown} is a structured fact (${fact}); facts aren’t checked against the document’s text yet.`)
         : result("broken", `${shown} not found in the document.`);
-    if (find(atLocator.text) !== undefined) return result("verified", `${foundThere(atLocator.text)} found on ${where}.`);
-    if (locator === undefined) return missing();
+    if (refusal === undefined && find(atLocator.text) !== undefined) {
+      const found = foundThere(atLocator.text);
+      return result("verified", place === undefined && locator !== undefined ? `${found} found in the document, but ${where} can’t be opened on its own to check.` : `${found} found on ${where}.`);
+    }
+    if (refusal === undefined && place === undefined) return missing();
 
-    const wholeDocument = await read(provider, doc, undefined);
+    const wholeDocument = refusal === undefined ? await read(provider, doc, undefined) : atLocator;
     if (!wholeDocument.ok) return failed(provider, wholeDocument);
+    const isnt = (preposition: "on" | "at") => (refusal === undefined ? `${shown} isn’t ${preposition} ${where}; found` : `${provider} can’t open ${where}; ${shown} found`);
     const cited = new Set<number>();
-    if (typeof locator["page"] === "number") {
-      for (let p = locator["page"]; p <= Number(locator["page_end"] ?? locator["page"]); p++) cited.add(p);
+    if (refusal === undefined && typeof place?.["page"] === "number") {
+      for (let p = place["page"]; p <= Number(place["page_end"] ?? place["page"]); p++) cited.add(p);
     }
     for (const page of pagesOf(wholeDocument.text)) {
       if (page.page !== undefined && cited.has(page.page)) continue;
       const spot = find(page.text);
       if (spot === undefined) continue;
-      if (page.page !== undefined) return result("toCheck", `${shown} isn’t on ${where}; found on p. ${page.page}.`, { page: page.page });
+      if (page.page !== undefined) return result("toCheck", `${isnt("on")} on p. ${page.page}.`, { page: page.page });
       const passage = passageAround(wholeDocument.text, page.start + spot.from, page.start + spot.to);
-      return result("toCheck", `${shown} isn’t at ${where}; found at characters ${passage.start}–${passage.end}.`, {
+      return result("toCheck", `${isnt("at")} at characters ${passage.start}–${passage.end}.`, {
         charStart: passage.start,
         charEnd: passage.end,
       });
@@ -627,9 +669,10 @@ export const makeChecker = (options: CheckOptions): Checker => {
     const checks = await Promise.all(inputs.map(async (input) => ({ input, check: await checkCalc(`${path}#${input}`, next) })));
     const counted = checks.filter((c): c is { input: string; check: CheckResult } => c.check !== undefined);
     if (counted.length === 0) return result("verified", "Rests only on stated assumptions; nothing to check.");
-    const bad = counted.reduce((a, b) => (ORDER[b.check.state] > ORDER[a.check.state] ? b : a));
-    if (bad.check.state === "verified") return result("verified", `Every input checked: ${counted.map((c) => c.input).join(", ")}.`);
-    return { ...bad.check, detail: `${bad.input}: ${bad.check.detail}` };
+    const bad = worstOf(counted.map(({ input, check }) => ({ ...check, input })));
+    if (bad.state === "verified") return result("verified", `Every input checked: ${counted.map((c) => c.input).join(", ")}.`);
+    const { input, ...check } = bad;
+    return { ...check, detail: `${input}: ${check.detail}` };
   };
 
   const worst = (checks: ReadonlyArray<CheckResult | undefined>): CheckResult | undefined => {

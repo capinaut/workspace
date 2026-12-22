@@ -142,3 +142,54 @@ test("an unreachable provider says each marker's own last check, by the marker, 
   health.close();
   await store.close();
 });
+
+/** Checks `text` with a provider that's down for `doc=down` and refuses `doc=closed`, then once it's up; the reads each time. */
+const retried = async (text: string, calc?: string) => {
+  const { store } = await setUp();
+  let down = true;
+  let reads = 0;
+  const reader: DocumentReader = {
+    read: async (_provider, doc) => {
+      reads++;
+      if (doc === "closed") return { ok: false, reason: "refused", message: "Not in your plan." };
+      if (doc === "down" && down) return { ok: false, reason: "unreachable", message: "connection refused" };
+      return { ok: true, text: page };
+    },
+  };
+  if (calc !== undefined) store.writeFile("MICB", "calcs/debt.md", calc, agent);
+  store.writeFile("MICB", "notes/debt.md", text, agent);
+  const health = makeCitationHealth({ store, reader, dataDir: temp(), retryMs: 20 });
+  await health.idle();
+  const first = { reads, byId: new Map(health.results("MICB", "notes/debt.md")!.byId) };
+  down = false;
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  await health.idle();
+  const after = { reads: reads - first.reads, byId: health.results("MICB", "notes/debt.md")!.byId };
+  health.close();
+  await store.close();
+  return { first, after };
+};
+
+test("a source the provider refuses isn't checked again until its note changes", async () => {
+  const { first, after } = await retried("Loans 33,784.[^s1]\n\n[^s1]: provider=ceewire; doc=closed; as_of=x\n");
+  assert.equal(first.byId.get("s1")?.state, "couldntCheck");
+  assert.equal(after.reads, 0);
+});
+
+test("a calc whose input couldn't be reached is checked again, also behind an input that was refused", async () => {
+  const calc = calcs("21,612").replace("| [^s1] |\n| i2", "| [^s0] |\n| i2").replace("doc=d1", "doc=down") + "[^s0]: provider=ceewire; doc=closed; as_of=x\n";
+  const { first, after } = await retried("Debt with leases.[^c1]\n\n[^c1]: calc=calcs/debt.md#c1\n", calc);
+  assert.equal(first.byId.get("c1")?.state, "couldntCheck");
+  assert.ok(after.reads > 0);
+  const alone = await retried("Debt with leases.[^c1]\n\n[^c1]: calc=calcs/debt.md#c1\n", calcs("21,612").replaceAll("doc=d1", "doc=down"));
+  assert.match(alone.first.byId.get("c1")!.detail, /^i1: Couldn’t reach/);
+  assert.equal(alone.after.byId.get("c1")?.state, "verified");
+});
+
+test("a marker that couldn't be reached is checked again, though another marker of its footnote is broken", async () => {
+  // The first marker differs from its calc, which needs no provider; the second needs the one that's down.
+  const calc = calcs("21,612").replaceAll("doc=d1", "doc=down").replace("| i1 + i2 | x |", "| i1 + i2 | 55,396 |");
+  const { first, after } = await retried("Debt was 99,999.[^c1] So it grew.[^c1]\n\n[^c1]: calc=calcs/debt.md#c1\n", calc);
+  assert.deepEqual(first.byId.get("c1")?.markers?.map((m) => m.state), ["broken", "couldntCheck"]);
+  assert.deepEqual(after.byId.get("c1")?.markers?.map((m) => m.state), ["broken", "verified"]);
+});

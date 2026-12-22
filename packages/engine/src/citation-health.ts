@@ -61,7 +61,7 @@ export interface CitationHealthOptions {
 }
 
 /** Bumped when the checks change, so saved results from older checks are redone. */
-const CHECKS_VERSION = "7";
+const CHECKS_VERSION = "8";
 
 interface Saved {
   readonly version: string;
@@ -88,9 +88,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
 
   // Notes with a citation the provider couldn't be reached for: checked again at
   // start and every `retryMs`, though nothing changed.
-  const unreachable = (entry: Saved | undefined) =>
-    entry !== undefined &&
-    Object.values(entry.byId).some((r) => r.state === "couldntCheck" && r.detail.startsWith("Couldn’t reach"));
+  const unreachable = (entry: Saved) => Object.values(entry.byId).some((r) => r.unreachable === true);
   const retry = new Set<string>();
   const markRetries = () => {
     if (options.reader === undefined) return; // nothing to reach: retrying can't help
@@ -139,7 +137,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     // A provider that can't be reached says what the last check found.
     const previous = saved.get(key)?.byId ?? {};
     const withLast = (result: CheckResult, before: CheckResult | undefined): CheckResult =>
-      result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.detail.startsWith("Couldn’t reach")
+      result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.unreachable === true
         ? { ...result, detail: `${result.detail} Last check ${formatTime(before.checkedAt)}: ${before.state}.` }
         : result;
     const byId: Record<string, FootnoteCheck> = {};

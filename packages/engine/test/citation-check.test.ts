@@ -474,3 +474,63 @@ test("a [^id] in a code span or block isn't a marker", () => {
   const text = ["Write `[^s1]` after 1,234.", "", "~~~", "Loans 5,678.[^s1]", "~~~", "", "Loans were 33,784.[^s1]", "", "[^s1]: provider=ceewire; doc=d1"].join("\n");
   assert.deepEqual(markersIn(text, "s1").map((m) => [m.at, m.figures]), [[text.indexOf("33,784.[^s1]") + "33,784.".length, ["33,784"]]]);
 });
+
+/**
+ * EDGAR as capinaut-sec serves it: no pages, and a table cell is data, not text. `down` can't be reached;
+ * `closed` won't open at all.
+ */
+const filing = `${"Item 7. Liquidity.\n\n".repeat(40)}We are targeting a total of $2.60 in declared dividends.\n\n${"Item 8.\n\n".repeat(40)}Operating income 2,214 million.`;
+const edgar: DocumentReader = {
+  read: async (_provider, doc, locator) => {
+    if (doc === "down") return { ok: false, reason: "unreachable", message: "connection refused" };
+    if (doc === "closed") return { ok: false, reason: "refused", message: "Not in your plan." };
+    const refused = Object.keys(locator ?? {}).filter((key) => ["page", "table", "row", "column", "cell"].includes(key));
+    if (refused.length > 0) return { ok: false, reason: "refused", message: `can't follow a locator with ${refused.join(", ")}` };
+    return { ok: true, text: locator?.["char_start"] === undefined ? filing : filing.slice(Number(locator["char_start"]), Number(locator["char_end"])) };
+  },
+};
+const onEdgar = async (figure: string, source: string) =>
+  (await checkNote(`It is ${figure}.[^s1]\n\n[^s1]: provider=capinaut-sec; ${source}`, { reader: edgar, calcFile: () => undefined, now })).get("s1")!;
+
+test("a source with a character range is checked there, whatever table or page it also names", async () => {
+  const range = `char_start=${filing.indexOf("We are")}; char_end=${filing.indexOf("Item 8")}`;
+  for (const also of ['section="Item 7"; table="MD&A - Cash Dividends"; ', "page=41; ", ""]) {
+    const s1 = await onEdgar("2.60", `doc=10-k; ${also}${range}`);
+    assert.equal(s1.state, "verified", also);
+  }
+  // Only the range vouches: the same figure's absence there is still seen.
+  assert.equal((await onEdgar("2,214", `doc=10-k; table="Income"; ${range}`)).state, "toCheck");
+});
+
+test("a source naming only a data cell is checked against the whole document, and says the cell wasn't", async () => {
+  const cell = 'doc=10-k; table="XBRL financial data"; row=us-gaap:OperatingIncomeLoss; column=2025-01-01/2025-12-31';
+  const s1 = await onEdgar("2,214", cell);
+  assert.equal(s1.state, "verified");
+  assert.match(s1.detail, /2,214 found in the document, but table “XBRL financial data” can’t be opened/);
+  // Not in the text as written: a structured fact, not a broken citation, with or without its concept.
+  for (const concept of ["", "; concept=us-gaap:OperatingIncomeLoss"]) {
+    const missing = await onEdgar("9,876", cell + concept);
+    assert.equal(missing.state, "couldntCheck");
+    assert.match(missing.detail, /structured fact \(us-gaap:OperatingIncomeLoss\)/);
+  }
+});
+
+test("a place the provider won't open: the figure is looked for in the document, and its spot offered", async () => {
+  const s1 = await onEdgar("2.60", "doc=10-k; page=41");
+  assert.equal(s1.state, "toCheck");
+  assert.match(s1.detail, /^capinaut-sec can’t open p\. 41; 2\.60 found at characters/);
+  assert.match(filing.slice(s1.found!.charStart, s1.found!.charEnd), /total of \$2\.60/);
+  assert.equal((await onEdgar("9,876", "doc=10-k; page=41")).state, "broken");
+  // Nothing to look for: it says why, in the provider's words.
+  const bare = await onEdgar("unsecured", "doc=10-k; page=41");
+  assert.equal(bare.state, "couldntCheck");
+  assert.match(bare.detail, /^capinaut-sec can’t open p\. 41: can't follow a locator with page/);
+});
+
+test("a refusal isn't 'couldn't reach', and only a provider that can't be reached is marked to try again", async () => {
+  const closed = await onEdgar("2.60", "doc=closed");
+  assert.equal(closed.state, "couldntCheck");
+  assert.equal(closed.detail, "capinaut-sec won’t open this document: Not in your plan.");
+  assert.equal(closed.unreachable, undefined);
+  assert.equal((await onEdgar("2.60", "doc=down")).unreachable, true);
+});

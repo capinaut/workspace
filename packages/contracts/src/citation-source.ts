@@ -36,6 +36,22 @@ export const locatorOf = (fields: Fields): Record<string, string | number> | und
   return Object.keys(locator).length === 0 ? undefined : locator;
 };
 
+/** The keys naming a table's cell: data (an XBRL fact), or a label for the reader, not a place in the text. */
+const CELL_KEYS = new Set(["table", "row", "column", "cell"]);
+
+/**
+ * The part of a locator that's a place in the document's text, which is what a provider is asked for: its
+ * character range alone when it has one, the finest there is; else its page, chunk and section. Undefined when
+ * it names only a table's cell: a provider can refuse a whole locator for one key it can't follow.
+ */
+export const textPlaceOf = (locator: Record<string, string | number> | undefined): Record<string, string | number> | undefined => {
+  if (locator === undefined) return undefined;
+  const { char_start, char_end } = locator;
+  if (char_start !== undefined && char_end !== undefined) return { char_start, char_end };
+  const place = Object.fromEntries(Object.entries(locator).filter(([key]) => !CELL_KEYS.has(key)));
+  return Object.keys(place).length === 0 ? undefined : place;
+};
+
 /** `p. 4`, `pp. 4–5`, `table “…”`, `section “…”`, or `the cited spot`. */
 export const describeLocator = (locator: Record<string, string | number> | undefined) => {
   if (locator === undefined) return "the document";
