@@ -138,10 +138,11 @@ export function Palette({ onClose }: { onClose: () => void }) {
     }
     else if (event.key === "ArrowDown") {
       event.preventDefault();
-      setMoved(Math.min(selected + 1, items.length - 1));
+      // Nothing to move in yet: the first company is still selected when they come in.
+      if (items.length > 0) setMoved(Math.min(selected + 1, items.length - 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setMoved(Math.max(selected - 1, 0));
+      if (items.length > 0) setMoved(Math.max(selected - 1, 0));
     } else if (event.key === "Enter" && items[selected] !== undefined && settled) {
       event.preventDefault();
       run(items[selected]);

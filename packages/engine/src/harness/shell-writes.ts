@@ -88,8 +88,8 @@ export const writesIn = (folder: ProtectedFolder, command: string, cwd: string):
     }
     const name = basename(words[at] ?? "");
     const args = words.slice(at + 1);
-    // `touch -r` only reads the file it's given the time of.
-    const paths = args.filter((a, i) => !a.startsWith("-") && !(name === "touch" && args[i - 1] === "-r"));
+    // `touch -r` only reads the file it's given the time of, and `truncate -r` the size.
+    const paths = args.filter((a, i) => !a.startsWith("-") && !(/^(touch|truncate)$/.test(name) && /^(-r|--reference)$/.test(args[i - 1] ?? "")));
     if (name === "cd" || name === "pushd") {
       if (name === "pushd") pushed.push(here);
       const to = paths[0] ?? variables.get("HOME")!;
@@ -110,7 +110,8 @@ export const writesIn = (folder: ProtectedFolder, command: string, cwd: string):
     if (CHANGERS.has(name) && paths.some((p) => inFolder(p) || (TAKERS.has(name) && folder.under(resolve(here, p))))) return true;
     if (COPIERS.has(name)) {
       const option = args.findIndex((a) => a === "-t" || a.startsWith("--target-directory"));
-      const target = option < 0 ? paths.at(-1) : args[option]!.includes("=") ? args[option]!.split("=")[1] : args[option + 1];
+      // `ln` with one path puts the link where it runs.
+      const target = option < 0 ? (name === "ln" && paths.length === 1 ? "." : paths.at(-1)) : args[option]!.includes("=") ? args[option]!.split("=")[1] : args[option + 1];
       // The folder itself, or a copy of one by its name put where it is.
       return target !== undefined && (inFolder(target) || paths.some((p) => p !== target && inFolder(join(target, basename(p)))));
     }

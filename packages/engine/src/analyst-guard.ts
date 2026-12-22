@@ -451,7 +451,10 @@ const withoutHead = (written: string, head: string): string => {
     const at = written.indexOf(known);
     if (at >= 0) return written.slice(0, at) + written.slice(at + known.length).replace(/^\r?\n/, "");
   }
-  return written;
+  // Changed as well: the block that starts as it does.
+  const [, first = ""] = head.split(/\r?\n/);
+  const block = /^---\r?\n([^\r\n]*)\r?\n(?:[\s\S]*?\r?\n)?---(?:\r?\n|$)/m.exec(written);
+  return block !== null && first !== "" && block[1] === first ? written.slice(0, block.index) + written.slice(block.index + block[0].length) : written;
 };
 
 /**
