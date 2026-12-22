@@ -99,7 +99,7 @@ const setUp = async (
       gatewayConfigPath,
       gatewayCommand: ["capinaut-gateway"],
       idleEndMs: 50,
-      onFilesWritten: (dossierId) => files.sync(dossierId),
+      onFilesWritten: (dossierId) => [dossierId, ANALYST_NOTES].forEach((id) => files.sync(id)),
       beforeTool: (dossierId) => files.flush(dossierId),
       ...(options.cap !== undefined ? { cap: options.cap } : {}),
     }).then((s) => (current = s));
@@ -802,4 +802,17 @@ test("with two sessions, a change in the analyst's notes is the one's whose call
     return author?._tag === "Agent" && author.sessionId === second;
     // Within the 5 s in which the first one's call still counts.
   }, "the second session's change", 4000);
+});
+
+test("what's found as a session's call ends is that session's, though another's call is still running", async (t) => {
+  // The first session to get here waits; the next one writes.
+  const command = "if mkdir taken 2>/dev/null; then sleep 6; else python3 -c \"open('notes/idea.md','w').write('x')\"; fi";
+  const { sessions, store, researchFolder } = await setUp({ script: [{ tool: "Bash", input: { command }, run: true }, { sleep: 8000 }], cap: 2 });
+  t.after(() => sessions.close());
+  mkdirSync(join(researchFolder, "notes"));
+  await start(sessions);
+  await waitFor(() => existsSync(join(researchFolder, "taken")), "the first call");
+  const second = await start(sessions);
+  await waitFor(() => store.fileText(ANALYST_NOTES, "notes/idea.md") !== undefined, "the note", 4000);
+  assert.deepEqual(store.fileHistory(ANALYST_NOTES, "notes/idea.md").map((c) => c.author), [{ _tag: "Agent", harness: "claude-code", sessionId: second }]);
 });

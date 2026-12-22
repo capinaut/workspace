@@ -54,7 +54,9 @@ export function Palette({ onClose }: { onClose: () => void }) {
     const timer = setTimeout(() => {
       void connection.findCompany(q).then((result) => {
         if (!current) return;
-        setMoved(undefined);
+        // The companies come in above the notes: what was moved to stays selected.
+        const above = result.ok ? result.value.matches.length : 0;
+        setMoved((at) => (at === undefined ? undefined : at + above));
         if (result.ok) setSearch({ kind: "found", result: result.value });
         else setSearch({ kind: "failed", message: describeError(result.error) });
       });
@@ -128,7 +130,12 @@ export function Palette({ onClose }: { onClose: () => void }) {
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === "Escape") onClose();
+    if (event.key === "Escape") {
+      // Only the palette closes, not what's open under it.
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }
     else if (event.key === "ArrowDown") {
       event.preventDefault();
       setMoved(Math.min(selected + 1, items.length - 1));

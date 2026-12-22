@@ -289,6 +289,9 @@ function CompanyList({ named, onClose, onAdd }: { named: ReadonlyArray<NoteCompa
   const q = query.trim().toLowerCase();
   const choices = (all ?? []).filter((c) => !named.some((n) => n.dossierId === c.dossierId) && `${c.dossierId} ${c.name}`.toLowerCase().includes(q));
   const active = Math.min(selected, Math.max(0, choices.length - 1));
+  useEffect(() => {
+    box.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [active]);
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "Escape") onClose();
     else if (event.key === "ArrowDown") setSelected(Math.min(active + 1, choices.length - 1));

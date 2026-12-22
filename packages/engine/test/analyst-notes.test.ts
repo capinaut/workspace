@@ -522,7 +522,7 @@ test("a session's own file in notes/ can go again; one with any of the analyst's
 test("the picker says which of a company's sources and calcs are verified, as in the company's own note", async () => {
   const env = await setUp();
   const path = await env.create(["DUH"]);
-  for (let i = 0; i < 200 && env.health.results("DUH", evidence)?.byId.get("c1")?.state !== "verified"; i++) await new Promise((r) => setTimeout(r, 10));
+  await env.health.idle();
   const verified = async (dossierId: string, file: string) => {
     const { candidates } = ok(await env.run(env.workspace.citeCandidates({ dossierId, path: file })));
     return candidates.filter((c) => c.verified).map((c) => `${c.title} ${c.detail.split(" ·")[0]}`).sort();
@@ -554,4 +554,40 @@ test("a company with no Dossier here is named as such", async () => {
   env.put("notes/idea.md", "---\ncompanies: [DUH, GONE]\n---\nMine.\n");
   env.files.sync(ANALYST_NOTES);
   assert.deepEqual((await env.note("notes/idea.md")).companies, [{ dossierId: "DUH", name: "Duh AD" }, { dossierId: "GONE", name: "GONE", noDossier: true }]);
+});
+
+test("a note a session took is back before its next tool call, with the edits waiting to be written", async () => {
+  const env = await setUp();
+  env.put("notes/idea.md", "Mine.\n");
+  env.files.sync(ANALYST_NOTES);
+  ok(await env.type("notes/idea.md", "More.\n"));
+  env.wrote.by = agent;
+  rmSync(join(env.researchFolder, "notes/idea.md"));
+  assert.equal(env.files.flush(ANALYST_NOTES), true);
+  assert.equal(env.disk("notes/idea.md"), "Mine.\nMore.\n");
+});
+
+test("an Analyst note's text is taken as it is: a marker pasted into it is the analyst's own text", async () => {
+  const env = await setUp();
+  const text = "Pasted.<!-- analyst 2026-12-08 --> Mine.<!-- /analyst -->\n";
+  env.put("notes/idea.md", text);
+  env.files.sync(ANALYST_NOTES);
+  assert.equal((await env.note("notes/idea.md")).text, text);
+});
+
+test("fixing a Dossier's calc file from an Analyst note offers only the notes that file may cite; the folder's README is never one", async () => {
+  const env = await setUp();
+  env.put(`dossiers/DUH/${calcs}`, DUH_CALCS.replace("page=4", "page=107"));
+  env.files.sync("DUH");
+  for (const id of ["DUH", "MICB"]) env.put(`dossiers/${id}/field-notes/2026-12-01-call.md`, `# Call ${id}\n`);
+  env.put("notes/README.md", "About this folder.\n");
+  const path = await env.create(["DUH", "MICB"]);
+  ok(await env.type(path, `Liabilities 2,028,569.[^c1]\n\n[^c1]: calc=${calcs}#c1; x_dossier=DUH\n`));
+  await env.health.idle();
+  const offered = async (fixing?: { citationId: string }) =>
+    ok(await env.run(env.workspace.citeCandidates({ dossierId: ANALYST_NOTES, path, ...(fixing ? { fixing } : {}) }))).candidates.filter((c) => c.group === "note").map((c) => c.title).sort();
+  assert.deepEqual(await offered(), ["Call DUH", "Call MICB"]);
+  assert.deepEqual(await offered({ citationId: "c1" }), ["Call DUH"]);
+  const refused = await env.run(env.workspace.addCitation({ dossierId: ANALYST_NOTES, path, pick: { _tag: "Note", researchPath: "notes/README.md" } }, env.stamp()));
+  assert.equal(refusal(refused), "AddCitationRefused: notRecorded");
 });

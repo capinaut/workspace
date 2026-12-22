@@ -206,6 +206,7 @@ test("body-only buffer handles front-matter-only notes (Enter, save-then-delete,
   assert.equal(fmOnly.applyLocal([{ from: 0, to: 0, insert: "\n" }]), "---\nkind: note\n---\n\n");
   assert.equal(fmOnly.applyLocal([{ from: 1, to: 1, insert: "foo" }]), "---\nkind: note\n---\n\nfoo");
   assert.equal(bodyStartOf(fmOnly.hostText()), "---\nkind: note\n---\n".length);
+  assert.equal(bodyStartOf("---\n---\nMine.\n"), 8);
   assert.deepEqual(fmOnly.applyRemote([{ from: 23, to: 23, insert: "!" }]), [{ from: 4, to: 4, insert: "!" }]);
   assert.equal(fmOnly.editorBody(), "\nfoo!");
   assert.equal(fmOnly.applyLocal([{ from: 0, to: 5, insert: "" }]), "---\nkind: note\n---\n");

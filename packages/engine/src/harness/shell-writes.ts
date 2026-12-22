@@ -23,14 +23,14 @@ export interface ProtectedFolder {
 }
 
 /** These change every file they're given. */
-const CHANGERS = new Set(["rm", "mv", "rmdir", "unlink", "shred", "touch", "truncate", "tee", "ln", "chmod", "chown"]);
+const CHANGERS = new Set(["rm", "mv", "rmdir", "unlink", "shred", "touch", "truncate", "tee", "chmod", "chown"]);
 /** These take a folder with what's in it. */
 const TAKERS = new Set(["rm", "mv"]);
 /** These write where they copy to. */
-const COPIERS = new Set(["cp", "mv", "rsync", "install"]);
+const COPIERS = new Set(["cp", "mv", "rsync", "install", "ln"]);
 /** The option that makes these change the files they're given. */
 const IN_PLACE = new Map<string, RegExp>([
-  ["sed", /^(-[a-zA-Z]*i|--in-place)/],
+  ["sed", /^(-[nErsuz]*i|--in-place)/],
   ["perl", /^-[acnpswlW0-9]*i/],
   ["yq", /^(-i|--inplace)$/],
   ["awk", /^inplace$/],
@@ -55,7 +55,7 @@ const withoutHeredocs = (command: string): string => {
   const lines = command.split("\n");
   for (let i = 0; i < lines.length; i++) {
     kept.push(lines[i]!);
-    for (const [, dash, , end] of lines[i]!.matchAll(/(?<!<)<<(-?)\s*(["']?)([A-Za-z_][\w-]*)\2/g)) {
+    for (const [, dash, , end] of lines[i]!.matchAll(/(?<!<)<<(-?)\s*\\?(["']?)([A-Za-z_][\w-]*)\2/g)) {
       while (++i < lines.length && (dash ? lines[i]!.trimStart() : lines[i]) !== end);
     }
   }
@@ -88,7 +88,8 @@ export const writesIn = (folder: ProtectedFolder, command: string, cwd: string):
     }
     const name = basename(words[at] ?? "");
     const args = words.slice(at + 1);
-    const paths = args.filter((a) => !a.startsWith("-"));
+    // `touch -r` only reads the file it's given the time of.
+    const paths = args.filter((a, i) => !a.startsWith("-") && !(name === "touch" && args[i - 1] === "-r"));
     if (name === "cd" || name === "pushd") {
       if (name === "pushd") pushed.push(here);
       const to = paths[0] ?? variables.get("HOME")!;

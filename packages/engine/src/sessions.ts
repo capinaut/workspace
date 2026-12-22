@@ -256,6 +256,16 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
 
   // ---- State ---------------------------------------------------------------
   const records = new Map<string, SessionRecord>();
+  /** The session whose files are being read now, as a call of its ended. */
+  let readingFor: string | undefined;
+  const filesWritten = (record: SessionRecord) => {
+    readingFor = record.id;
+    try {
+      options.onFilesWritten?.(record.dossierId);
+    } finally {
+      readingFor = undefined;
+    }
+  };
   const live = new Map<string, Live>();
   const evidence = new Map<string, EvidenceScan>();
   const hubs = new Map<string, SubscriptionHub<SessionView>>();
@@ -585,7 +595,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             ...(event.output !== "" ? { output: event.output } : {}),
           };
           if (["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"].includes(entry.name)) {
-            options.onFilesWritten?.(record.dossierId);
+            filesWritten(record);
             scanFor(record);
           }
         }
@@ -676,7 +686,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         break;
       }
       case "exit": {
-        options.onFilesWritten?.(record.dossierId);
+        filesWritten(record);
         live.delete(record.id);
         if (state.killTimer !== undefined) clearTimeout(state.killTimer);
         if (state.idleTimer !== undefined) clearTimeout(state.idleTimer);
@@ -965,16 +975,17 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     authorOf: (dossierId, path, at, text) => {
       const time = at.getTime();
       const until = now().getTime() - WRITE_WINDOW_MS;
-      // Several sessions can match: a call that names the file, then one still running, then the last to end.
-      let best: { readonly record: SessionRecord; readonly rank: readonly [number, number, number] } | undefined;
+      // Several sessions can match: a call that names the file, then the session whose call just ended
+      // (its files are being read), then one still running, then the last to end.
+      let best: { readonly record: SessionRecord; readonly rank: ReadonlyArray<number> } | undefined;
       for (const [id, state] of live) {
         const record = records.get(id);
         // Any session can reach the analyst's own notes.
         if (record === undefined || (dossierId !== ANALYST_NOTES && record.dossierId !== dossierId)) continue;
         const wrote = state.writes.filter((w) => {
-          // Found while writing the analyst's edits before a call: older than the calls not let
-          // through yet. One let through earlier may be writing (parallel calls, subagents).
-          if (state.flushing && w.end === undefined && (state.flushingFor === undefined || w.id === state.flushingFor || !state.allowed.has(w.id))) return false;
+          // Not let through yet (or, while the analyst's edits are written before a call the harness
+          // didn't name, any that hasn't ended): it can't have written anything.
+          if (w.end === undefined && (!state.allowed.has(w.id) || (state.flushing && state.flushingFor === undefined))) return false;
           // A call that was denied or stopped, or still waits for an answer, hasn't changed anything.
           if (state.denied.has(w.id) || state.notRun.has(w.id) || state.needs.some((n) => n.toolUseId === w.id)) return false;
           const ended = w.end ?? Infinity;
@@ -987,7 +998,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           return w.start - CLOCK_SKEW_MS <= time && time <= ended + WRITE_WINDOW_MS;
         });
         for (const w of wrote) {
-          const rank = [w.path === undefined ? 0 : 1, w.end ?? Infinity, w.start] as const;
+          const rank = [w.path === undefined ? 0 : 1, id === readingFor ? 1 : 0, w.end ?? Infinity, w.start];
           const other = best?.rank;
           const differs = other === undefined ? 0 : rank.findIndex((r, i) => r !== other[i]);
           if (other === undefined || (differs >= 0 && rank[differs]! > other[differs]!)) best = { record, rank };

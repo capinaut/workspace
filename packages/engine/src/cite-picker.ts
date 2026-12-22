@@ -267,7 +267,8 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         }
       }
     }
-    for (const p of notesOf(dossierId, path)) {
+    // Those the file the fix goes to may cite; not the note being written itself.
+    for (const p of notesOf(dossierId, fix?.file ?? path).filter((p) => p !== researchPathOf(dossierId, path))) {
       const text = noteText(p);
       // A note has no citation health of its own: it ranks by the figures it states.
       const contains = figures.filter((f) => showsFigure(f, text));
@@ -316,7 +317,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       }
       case "Note": {
         const match = NOTE_PATH.exec(pick.researchPath);
-        if (match === null || (match[1] !== undefined && !dossiersFor(dossierId, file).includes(match[1]))) return undefined;
+        if (match === null || (match[1] === undefined && !isAnalystNoteFile(pick.researchPath.slice("notes/".length))) || (match[1] !== undefined && !dossiersFor(dossierId, file).includes(match[1]))) return undefined;
         if (pick.researchPath === researchPathOf(dossierId, file)) return undefined;
         const full = join(researchFolder, pick.researchPath);
         if (!existsSync(full)) return undefined;
