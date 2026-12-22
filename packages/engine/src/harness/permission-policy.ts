@@ -77,17 +77,21 @@ const writesAnalystNotes = (command: string, { researchFolder, cwd }: PolicyCont
 
 const allow: PermissionDecision = { kind: "allow" };
 
-/** What the shell is told by a script's text, not only as a path: `field-notes/private`, `"field-notes", "private"`. */
-const NAMES_PRIVATE = /field-notes(?:["'\s]*[/,+]["'\s./]*)+private\b/i;
-/** A glob that leaves files out. */
-const LEAVES_OUT = /![^\s'"]*/g;
+/**
+ * The shell command a tool is given: `Bash`'s, `Monitor`'s, or another's by the same name. Undefined for
+ * those whose `command` is a skill's name, and for tools that take none.
+ */
+export const shellCommandOf = (tool: string, input: Record<string, unknown>): string | undefined =>
+  NOT_SHELLS.has(tool) || typeof input["command"] !== "string" ? undefined : input["command"];
+const NOT_SHELLS = new Set([...READS, ...WRITES, ...SUBAGENTS, ...QUESTIONS, "Skill", "SlashCommand"]);
 
 /** A path as a tool takes it: from where the harness is, `~` the home folder. */
 const pathFrom = (from: string, path: string) => resolve(from, path.replace(/^~(?=\/|$)/, process.env["HOME"] ?? "~"));
 
-/** How a tool call reaches the hidden files; undefined when it doesn't, as far as it tells. */
-const reachOf = (hidden: HiddenFiles, tool: string, input: Record<string, unknown>, from: string): Reach | undefined => {
-  if (tool === "Bash") return typeof input["command"] === "string" ? readsIn(hidden, input["command"], from) : undefined;
+/** How a tool call reaches the hidden files; undefined when it doesn't, as far as it tells. `sure`: a shell command must be told not to. */
+const reachOf = (hidden: HiddenFiles, tool: string, input: Record<string, unknown>, from: string, sure = false): Reach | undefined => {
+  const command = shellCommandOf(tool, input);
+  if (command !== undefined) return readsIn(hidden, command, from, sure);
   const given = pathOf(input);
   const path = pathFrom(from, given ?? ".");
   if (!READS.has(tool)) return given !== undefined && hidden.holds(path) ? { by: "name" } : undefined;
@@ -105,11 +109,18 @@ const reachOf = (hidden: HiddenFiles, tool: string, input: Record<string, unknow
 /** Refuses a call that would read what a session never does: private Field Notes, and the Host's own files. */
 const readRefused = (tool: string, input: Record<string, unknown>, { researchFolder, dossierId, dataDir, cwd }: PolicyContext): string | undefined => {
   const from = cwd ?? researchFolder;
-  const notes = reachOf(privateFieldNotes(researchFolder), tool, input, from);
-  const command = tool === "Bash" && typeof input["command"] === "string" ? input["command"] : "";
-  if (notes?.by === "name" || NAMES_PRIVATE.test(command.replace(LEAVES_OUT, ""))) return "Private Field Notes are never sent to the agent.";
+  const hidden = privateFieldNotes(researchFolder);
+  const notes = reachOf(hidden, tool, input, from, hidden.files.length > 0);
+  const own = `dossiers/${dossierId}`;
+  if (notes?.by === "name") return "Private Field Notes are never sent to the agent.";
+  if (notes?.by === "unclear") {
+    return (
+      `There are private Field Notes here, never sent to the agent, and what this command would read can't be told from its text: ${notes.why}. ` +
+      `Name the files or folders in the command itself, such as cat ${own}/notes/<file>.md, rg <words> ${own}/notes ${own}/calcs, or for f in ${own}/notes/*.md; ` +
+      `in code, open('${own}/calcs/<file>.md') or a file given as an argument; with git, the paths after --. The Read and Grep tools take a path each.`
+    );
+  }
   if (notes !== undefined) {
-    const own = `dossiers/${dossierId}`;
     return (
       `There are private Field Notes in what this would search or copy, and they're never sent to the agent. Name the folders you need instead, ` +
       `such as ${own}/notes, ${own}/calcs and notes, or ${own}/field-notes/*.md; with Grep or rg, the glob !**/private/** leaves them out.`
@@ -161,7 +172,8 @@ export const decidePermission = (
     return allow;
   }
 
-  if (tool === "Bash" && typeof input["command"] === "string" && writesAnalystNotes(input["command"], context)) {
+  const command = shellCommandOf(tool, input);
+  if (command !== undefined && writesAnalystNotes(command, context)) {
     return {
       kind: "deny",
       message: "Only the analyst writes notes/ at the top of the research folder, and a Dossier's field-notes/. Read them with Read or Grep; write in this Dossier's notes/, calcs/ or proposals/ instead.",

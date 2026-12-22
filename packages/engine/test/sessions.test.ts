@@ -827,3 +827,14 @@ test("what's found as a session's call ends is that session's, though another's 
   await waitFor(() => store.fileText(ANALYST_NOTES, "notes/idea.md") !== undefined, "the note", 4000);
   assert.deepEqual(store.fileHistory(ANALYST_NOTES, "notes/idea.md").map((c) => c.author), [{ _tag: "Agent", harness: "claude-code", sessionId: second }]);
 });
+
+test("a file changed by another tool that runs shell commands is the session's, as with Bash", async (t) => {
+  const command = "python3 -c \"open('notes/idea.md','w').write('x')\"";
+  const { sessions, store, researchFolder } = await setUp({ script: [{ tool: "Monitor", input: { description: "the build", command }, run: true }, { sleep: 500 }] });
+  t.after(() => sessions.close());
+  mkdirSync(join(researchFolder, "notes"));
+  const id = await start(sessions);
+  const done = await statusIs(sessions, id, "finished");
+  assert.deepEqual(done.transcript.flatMap((e) => (e._tag === "Tool" ? [e.summary] : [])), [`Shell: ${command}`]);
+  assert.deepEqual(store.fileHistory(ANALYST_NOTES, "notes/idea.md").map((c) => c.author), [{ _tag: "Agent", harness: "claude-code", sessionId: id }]);
+});

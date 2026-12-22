@@ -873,6 +873,7 @@ test("a session can't read a private Field Note, by any tool; one that isn't pri
   mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });
   writeFileSync(join(researchFolder, "methods", "quick.md"), "---\nkind: method\nname: Quick look\nplaybooks:\n  - playbooks/valuation.md\n---\n");
   writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), "---\nkind: playbook\nname: Valuation\n---\n");
+  writeFileSync(join(researchFolder, "methods", "move.py"), "import os\nos.rename('dossiers/EXB/field-notes/private/2026-12-21-call.md', 'dossiers/EXB/field-notes/2026-12-21-call.md')\n");
   const hidden = "dossiers/EXB/field-notes/private/2026-12-21-call.md";
   const dataDir = temp("capinaut-host-");
   const refused = [
@@ -886,8 +887,8 @@ test("a session can't read a private Field Note, by any tool; one that isn't pri
   const allowed = [
     { tool: "Read", input: { file_path: join(researchFolder, "dossiers/EXB/field-notes/2026-12-21-meeting.md") } },
     { tool: "Bash", input: { command: "cat dossiers/EXB/field-notes/*.md > dossiers/EXB/found.txt" }, run: true },
-    // Worked out by the script: not seen by the check. The file goes back to where the analyst put it.
-    { tool: "Bash", input: { command: "python3 -c \"import os; d='dossiers/EXB/field-'+'notes/'; os.rename(d+'pri'+'vate/2026-12-21-call.md', d+'2026-12-21-call.md')\"" }, run: true },
+    // A script's own doing: not seen by the check. The file goes back to where the analyst put it.
+    { tool: "Bash", input: { command: "python3 methods/move.py" }, run: true },
   ];
   const host = await start({ researchFolder, dataDir, harness: fakeClaude([{ sleep: 300 }, ...refused, ...allowed, { sleep: 300 }]) });
   const { connection } = await signedIn(host);

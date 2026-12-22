@@ -37,12 +37,23 @@ export const real = (path: string, links = 40): string => {
 
 export const hasWildcard = (path: string) => /[*?[{]/.test(path);
 
-/** A shell pattern (`*`, `?`, `[a-z]`, `{a,b}`) as a regular expression. `deep`: `**` matches folders too. */
-export const wildcard = (pattern: string, { deep = false } = {}): RegExp => {
+/**
+ * A shell pattern (`*`, `?`, `[a-z]`, `{a,b}`) as a regular expression. `deep`: `**` matches folders too.
+ * `across`: every `*` does, as in `find -path` and git's paths.
+ */
+export const wildcard = (pattern: string, { deep = false, across = false } = {}): RegExp => {
+  const star = (found: string) => {
+    if (found === "?") return "[^/]";
+    const tail = found.endsWith("/") ? "/" : "";
+    if (across) return `.*${tail}`;
+    return deep && found === "**/" ? "(?:.*/)?" : deep && found.length > 1 ? ".*" : `[^/]*${tail}`;
+  };
   const source = pattern
+    // A class (`[[:alpha:]]`) is taken for any letter.
+    .replace(/\[(?:[^\][]|\[:\w+:\])*\[:\w+:\](?:[^\][]|\[:\w+:\])*\]/g, "?")
     .replace(/[.+^$()|\\]/g, "\\$&")
-    .replace(/\[!/g, "[^")
-    .replace(/\*\*\/|\*+|\?/g, (found) => (found === "?" ? "[^/]" : deep && found === "**/" ? "(?:.*/)?" : deep && found.length > 1 ? ".*" : found.endsWith("/") ? "[^/]*/" : "[^/]*"))
+    .replace(/\[(?:!|\\\^)/g, "[^")
+    .replace(/\*\*\/|\*+|\?/g, star)
     .replace(/\{([^{}]*)\}/g, (_, options: string) => `(?:${options.split(",").join("|")})`);
   try {
     return new RegExp(`^${source}$`);
@@ -59,6 +70,10 @@ export interface SearchFilter {
 }
 
 export interface HiddenFiles {
+  /** Each of them there now, under every name its folder has. */
+  readonly files: ReadonlyArray<string>;
+  /** The folders searched for them: the research folder, say. */
+  readonly roots: ReadonlyArray<string>;
   /** Whether a path is one of them, or is (or is in) their folder, its links followed. */
   readonly holds: (path: string) => boolean;
   /** Whether a pattern matches one of them. */
@@ -70,11 +85,13 @@ export interface HiddenFiles {
 }
 
 /** `named`: whether a path names one of them, whether it's there or not. */
-const hiddenFiles = (named: (path: string) => boolean, folders: ReadonlyArray<string>, files: ReadonlyArray<string>): HiddenFiles => {
+const hiddenFiles = (roots: ReadonlyArray<string>, named: (path: string) => boolean, folders: ReadonlyArray<string>, files: ReadonlyArray<string>): HiddenFiles => {
   // Each as it's named, and where it really is: a link can lead to either.
   const spelled = (paths: ReadonlyArray<string>) => [...new Set(paths.flatMap((path) => [path, real(path)]))];
   const [allFolders, allFiles] = [spelled(folders), spelled(files)];
   return {
+    files: allFiles,
+    roots,
     holds: (path) => {
       const followed = real(path);
       return named(path) || named(followed) || allFolders.some((folder) => inside(folder, path) !== undefined || inside(folder, followed) !== undefined);
@@ -114,23 +131,40 @@ const listed = (folder: string) => {
   }
 };
 
-/** Every Dossier's private Field Notes, as they are on disk now. */
+/** The links in a folder and those in it; not into what they lead to, nor a program's own files. */
+const linksIn = (folder: string): Array<string> =>
+  listed(folder).flatMap((entry) => {
+    const path = join(folder, entry.name);
+    return entry.isSymbolicLink() ? [path] : entry.isDirectory() && entry.name !== ".git" && entry.name !== "node_modules" ? linksIn(path) : [];
+  });
+
+/** Every Dossier's private Field Notes, as they are on disk now, and by any link in the research folder that leads to them. */
 export const privateFieldNotes = (researchFolder: string): HiddenFiles => {
   const roots = [...new Set([researchFolder, real(researchFolder)])];
   const folders = listed(join(researchFolder, "dossiers")).flatMap(({ name }) => roots.map((root) => join(root, "dossiers", name, "field-notes/private")));
   const filesIn = (folder: string, deep = 8): Array<string> =>
     listed(folder).flatMap((entry) => (entry.isDirectory() && deep > 0 ? filesIn(join(folder, entry.name), deep - 1) : [join(folder, entry.name)]));
   const files = folders.map((folder) => filesIn(folder));
+  const linked = files.every((found) => found.length === 0)
+    ? []
+    : linksIn(researchFolder).flatMap((link) => {
+        const to = real(link);
+        return files.flat().flatMap((file) => {
+          const path = inside(to, real(file));
+          return path === undefined ? [] : [path === "" ? link : join(link, path)];
+        });
+      });
   return hiddenFiles(
+    roots,
     (path) => roots.some((root) => PRIVATE_FIELD_NOTES.test(inside(root, path) ?? "")),
     folders.filter((_, i) => files[i]!.length > 0),
-    files.flat(),
+    [...files.flat(), ...linked],
   );
 };
 
 /** The Host's own files: its store holds the text of every note, private or not. Not the research folder, wherever that is. */
 export const hostFiles = (dataDir: string, researchFolder: string): HiddenFiles => {
-  const files = hiddenFiles(() => false, [dataDir], [join(dataDir, "workspace.json")]);
+  const files = hiddenFiles([dataDir], () => false, [dataDir], [join(dataDir, "workspace.json")]);
   const research = [...new Set([researchFolder, real(researchFolder)])];
   const inResearch = (path: string) => research.some((root) => inside(root, path) !== undefined || inside(root, real(path)) !== undefined);
   return { ...files, holds: (path) => files.holds(path) && !inResearch(path), under: (folder, filter) => files.under(folder, filter) && !inResearch(folder) };

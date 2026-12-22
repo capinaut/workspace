@@ -32,7 +32,7 @@ import { stripMarkers } from "./analyst-markers.ts";
 import { type EvidenceScan, scanEvidence } from "./evidence.ts";
 import { deepDivePrompt, resumePrompt } from "./harness/deep-dive-prompt.ts";
 import type { Harness, HarnessEvent, HarnessRun } from "./harness/harness.ts";
-import { decidePermission } from "./harness/permission-policy.ts";
+import { decidePermission, shellCommandOf } from "./harness/permission-policy.ts";
 import { listMethods, readMethod } from "./methods.ts";
 import type { Stamp, Store } from "./store.ts";
 import { makeSubscriptionHub, type SubscriptionHub } from "./subscription-hub.ts";
@@ -71,7 +71,7 @@ export interface SessionsOptions {
 
 /**
  * A change is a session's only when that session wrote the file: a Write or Edit call names it and
- * the file changed during the call, or it changed during a `Bash` call or this long after it.
+ * the file changed during the call, or it changed during a shell command or this long after it.
  * Chosen while building slice 2.
  */
 export const WRITE_WINDOW_MS = 5_000;
@@ -193,7 +193,7 @@ interface Live {
   readonly denied: Set<string>;
   /** Messages that came while the harness was ending; they start the next run. */
   readonly later: string[];
-  /** The run's file-writing tool calls: the file a Write or Edit names (from the research folder; none for `Bash`), and when it ran. */
+  /** The run's file-writing tool calls: the file a Write or Edit names (from the research folder; none for a shell command), and when it ran. */
   // `wrote`: for a Write or Edit, what it leaves in the file.
   readonly writes: Array<{ readonly id: string; readonly path?: string; readonly wrote?: Wrote; readonly start: number; end?: number }>;
   /**
@@ -442,6 +442,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         .join(" ");
       return `${name.slice(`mcp__${DATA_PROVIDER_SERVER}__`.length)}${args ? ` ${args}` : ""}`;
     }
+    const command = shellCommandOf(name, input);
+    if (command !== undefined) return `Shell: ${command}`;
     switch (name) {
       case "Read":
       case "Write":
@@ -449,8 +451,6 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       case "MultiEdit":
       case "NotebookEdit":
         return `${name} ${shown}`;
-      case "Bash":
-        return `Shell: ${str(input["command"])}`;
       case "WebFetch":
         return `Fetch ${str(input["url"])}`;
       case "WebSearch":
@@ -473,9 +473,9 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
 
   const approvalText = (tool: string, input: Record<string, unknown>) => {
     const path = str(input["file_path"] ?? input["notebook_path"] ?? input["path"]);
+    const command = shellCommandOf(tool, input);
+    if (command !== undefined) return { summary: "Run a shell command", detail: command };
     switch (tool) {
-      case "Bash":
-        return { summary: "Run a shell command", detail: str(input["command"]) };
       case "WebFetch":
         return { summary: "Fetch a web page", detail: str(input["url"]) };
       case "WebSearch":
@@ -567,7 +567,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         }
         return;
       case "tool-start": {
-        if (event.name === "Bash") state.writes.push({ id: event.id, start: now().getTime() });
+        if (shellCommandOf(event.name, event.input) !== undefined) state.writes.push({ id: event.id, start: now().getTime() });
         else if (FILE_WRITES.has(event.name)) {
           const path = researchPathIn(record.dossierId, str(event.input["file_path"] ?? event.input["notebook_path"] ?? event.input["path"]));
           if (path !== undefined) state.writes.push({ id: event.id, path, wrote: wroteBy(event.name, event.input), start: now().getTime() });
@@ -595,7 +595,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             status: state.denied.has(event.id) ? "denied" : event.ok ? "ok" : "error",
             ...(event.output !== "" ? { output: event.output } : {}),
           };
-          if (["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"].includes(entry.name)) {
+          if (write !== undefined || FILE_WRITES.has(entry.name)) {
             filesWritten(record);
             scanFor(record);
           }
@@ -995,7 +995,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             const has = text === undefined || wroteIn(w.wrote, text);
             return w.path === researchPathOf(dossierId, path) && has && ended >= until && w.start - CLOCK_SKEW_MS <= time && time <= ended + CLOCK_SKEW_MS;
           }
-          // A `Bash` call: the file changed while it ran, or just after.
+          // A shell command: the file changed while it ran, or just after.
           return w.start - CLOCK_SKEW_MS <= time && time <= ended + WRITE_WINDOW_MS;
         });
         for (const w of wrote) {
