@@ -586,6 +586,7 @@ test("fixing a Dossier's calc file from an Analyst note offers only the notes th
   env.put(`dossiers/DUH/${calcs}`, DUH_CALCS.replace("page=4", "page=107"));
   env.files.sync("DUH");
   for (const id of ["DUH", "MICB"]) env.put(`dossiers/${id}/field-notes/2026-12-01-call.md`, `# Call ${id}\n`);
+  env.files.sync();
   env.put("notes/README.md", "About this folder.\n");
   const path = await env.create(["DUH", "MICB"]);
   ok(await env.type(path, `Liabilities 2,028,569.[^c1]\n\n[^c1]: calc=${calcs}#c1; x_dossier=DUH\n`));

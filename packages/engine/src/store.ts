@@ -59,6 +59,8 @@ interface FileDoc {
   kind: "file";
   dossierId: string;
   path: string;
+  /** Where the file is, from the Dossier's folder, when that isn't `path`: a private Field Note. */
+  at?: string;
   text: string;
   removed: boolean;
   /** Counts the analyst's review marks, so marking a note that is already reviewed is still a change. */
@@ -111,8 +113,17 @@ export interface Store {
   /** Paths of the Dossier's files, relative to its folder, sorted; `removed`: with those deleted on disk. */
   readonly files: (dossierId: string, options?: { readonly removed?: boolean }) => ReadonlyArray<string>;
   readonly fileText: (dossierId: string, path: string) => string | undefined;
-  /** Records the file's new text as a change by `author`; false when the text is the same. */
-  readonly writeFile: (dossierId: string, path: string, text: string, author: NoteAuthor, at?: Date) => boolean;
+  /** Where a file is, from its Dossier's folder: at its path, unless it moved. */
+  readonly fileAt: (dossierId: string, path: string) => string;
+  /** The path of the file that is (or, deleted, was) at a place in the Dossier's folder. */
+  readonly pathAt: (dossierId: string, at: string) => string | undefined;
+  /** Records that the file moved, as a change by `author`; its path stays. */
+  readonly moveFile: (dossierId: string, path: string, to: string, author: NoteAuthor, options?: { readonly at?: Date; readonly requestId?: string }) => void;
+  /** Records the file's new text as a change by `author`; false when the text is the same. `place`: where a new file is, when not at its path. */
+  readonly writeFile: (
+    dossierId: string, path: string, text: string, author: NoteAuthor, at?: Date,
+    options?: { readonly place?: string; readonly requestId?: string },
+  ) => boolean;
   readonly removeFile: (dossierId: string, path: string, author: NoteAuthor, at?: Date) => void;
   readonly fileHeads: (dossierId: string, path: string) => ReadonlyArray<string> | undefined;
   readonly fileRevision: (dossierId: string, path: string) => number | undefined;
@@ -412,7 +423,23 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       const doc = fileHandles.get(fileKey(dossierId, path))?.doc();
       return doc === undefined || doc.removed ? undefined : doc.text;
     },
-    writeFile: (dossierId, path, text, author, at) => {
+    fileAt: (dossierId, path) => fileDoc(dossierId, path)?.at ?? path,
+    pathAt: (dossierId, at) => {
+      if (fileHandles.has(`${dossierId}/${at}`) && fileDoc(dossierId, at)?.at === undefined) return at;
+      const prefix = `${dossierId}/`;
+      for (const [key, handle] of fileHandles) if (key.startsWith(prefix) && handle.doc().at === at) return key.slice(prefix.length);
+      return undefined;
+    },
+    moveFile: (dossierId, path, to, author, { at, requestId } = {}) => {
+      const handle = fileHandles.get(fileKey(dossierId, path));
+      if (!handle) throw new Error(`No file ${dossierId}/${path}`);
+      if ((handle.doc().at ?? path) === to) return;
+      handle.change((d) => {
+        if (to === path) delete d.at;
+        else d.at = to;
+      }, changeOptions(author, at, { moved: to, requestId }));
+    },
+    writeFile: (dossierId, path, text, author, at, { place, requestId } = {}) => {
       const key = fileKey(dossierId, path);
       const existing = fileHandles.get(key);
       if (existing !== undefined) {
@@ -429,10 +456,11 @@ export const openStore = async (dataDir: string): Promise<Store> => {
         d.kind = "file";
         d.dossierId = dossierId;
         d.path = path;
+        if (place !== undefined && place !== path) d.at = place;
         d.removed = false;
         d.text = "";
         Automerge.updateText(d, ["text"], text);
-      }, changeOptions(author, at));
+      }, changeOptions(author, at, { requestId }));
       fileHandles.set(key, handle);
       handle.on("change", notify);
       root.change(

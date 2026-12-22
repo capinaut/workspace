@@ -21,14 +21,14 @@ import type { Store } from "./store.ts";
 export const isAnalystNoteFile = (name: string) => name.endsWith(".md") && !name.startsWith(".") && name.toLowerCase() !== "readme.md";
 
 const ANALYST_NOTE = /^notes\/[^/\\]+\.md$/;
-const DOSSIER_FILE = /^(notes|calcs)\/[^/\\]+\.md$/;
+const DOSSIER_FILE = /^(notes|calcs|field-notes)\/[^/\\]+\.md$/;
 
 /** Whether a path names an Analyst note's file (not one of a Dossier's). */
 export const isAnalystNote = (dossierId: string, path: string) => dossierId === ANALYST_NOTES && ANALYST_NOTE.test(path);
 
 /**
- * What a Client may name in a Dossier, or under `ANALYST_NOTES`: a note or
- * calc file directly in its folder. From the Analyst notes, a Dossier's file
+ * What a Client may name in a Dossier, or under `ANALYST_NOTES`: a note, calc
+ * file or Field Note directly in its folder (a private one by the same path). From the Analyst notes, a Dossier's file
  * by its path from the research folder too. The store then holds it or not:
  * no path from a Client reaches the disk.
  */
@@ -94,7 +94,7 @@ export const newNotePath = (companies: ReadonlyArray<string>, date: string, n: n
 
 const TITLE_LENGTH = 80;
 
-/** An Analyst note's title: its first heading, else its first line in plain words. The file's name says nothing the analyst wrote. */
+/** An Analyst note's or Field Note's title: its first heading, else its first line in plain words. The file's name says nothing the analyst wrote. */
 export const analystNoteTitle = (text: string): string => {
   const own = stringField(readFrontMatter(text), "title");
   if (own !== undefined) return own;

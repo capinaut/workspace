@@ -1,6 +1,8 @@
-import { ANALYST_NOTES, placeOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, isFieldNote, placeOf } from "@capinaut/contracts";
 import { analystNoteTitle, isAnalystNoteFile } from "./analyst-notes.ts";
+import { FIELD_NOTE_FOLDERS, fieldNotePathOf, isFieldNoteFile } from "./field-notes.ts";
 import { describeNote } from "./notes.ts";
+import type { Store } from "./store.ts";
 
 // Notes and calcs are in a Dossier, or are the analyst's own at the top of the
 // research folder, under `ANALYST_NOTES` in place of a Dossier's id. What
@@ -9,20 +11,36 @@ import { describeNote } from "./notes.ts";
 export interface NoteHome {
   /** Where it is, from the research folder. */
   readonly directory: string;
-  /** The kinds of files in it, each in a directory of that name. */
-  readonly kinds: ReadonlyArray<string>;
+  /** The folders its files are in, from there. */
+  readonly folders: ReadonlyArray<string>;
   readonly isNoteFile: (name: string) => boolean;
-  /** All of its text is the analyst's: files carry no analyst markers, and a session's write can't undo any of it. */
-  readonly analystsOwn: boolean;
+  /** Files whose text is all the analyst's: they carry no analyst markers, and a session's write can't undo any of it. */
+  readonly analystsOwn: (path: string) => boolean;
 }
 
-const analystNotes: NoteHome = { directory: "", kinds: ["notes"], isNoteFile: isAnalystNoteFile, analystsOwn: true };
+const analystNotes: NoteHome = { directory: "", folders: ["notes"], isNoteFile: isAnalystNoteFile, analystsOwn: () => true };
 
 export const noteHome = (dossierId: string): NoteHome =>
   dossierId === ANALYST_NOTES
     ? analystNotes
-    : { directory: `dossiers/${dossierId}`, kinds: ["notes", "calcs"], isNoteFile: (name) => name.endsWith(".md"), analystsOwn: false };
+    : {
+        directory: `dossiers/${dossierId}`,
+        folders: ["notes", "calcs", ...FIELD_NOTE_FOLDERS],
+        isNoteFile: (name) => name.endsWith(".md"),
+        analystsOwn: isFieldNote,
+      };
 
-/** What a note or calc file is called; an Analyst note may name a Dossier's file, by its path from the research folder. */
-export const noteTitle = (dossierId: string, path: string, text: string): string =>
-  dossierId === ANALYST_NOTES && placeOf(path).dossierId === ANALYST_NOTES ? analystNoteTitle(text) : describeNote(path, text).title;
+/**
+ * The note a `note=` footnote names, by its path from the research folder. A Field Note's file can have
+ * moved since it was cited (made private, or no longer): it's the same note.
+ */
+export const noteNamed = (store: Store, researchPath: string): { readonly dossierId: string; readonly path: string } => {
+  const { dossierId, path } = placeOf(researchPath);
+  return { dossierId, path: store.pathAt(dossierId, path) ?? (dossierId !== ANALYST_NOTES && isFieldNoteFile(path) ? fieldNotePathOf(path) : path) };
+};
+
+/** What a note or calc file is called: the analyst's own by what they wrote. An Analyst note may name a Dossier's file, by its path from the research folder. */
+export const noteTitle = (dossierId: string, path: string, text: string): string => {
+  const place = dossierId === ANALYST_NOTES ? placeOf(path) : { dossierId, path };
+  return noteHome(place.dossierId).analystsOwn(place.path) ? analystNoteTitle(text) : describeNote(path, text).title;
+};

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ANALYST_NOTES, type CitationHealth, researchPathOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, type CitationHealth, isNotePath, researchPathOf } from "@capinaut/contracts";
 import { checkNote, footnotes, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck, noProviders } from "./citation-check.ts";
 import type { Store } from "./store.ts";
 
@@ -175,7 +175,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     let added = false;
     for (const dossierId of [...store.dossierIds(), ANALYST_NOTES]) {
       for (const path of store.files(dossierId)) {
-        if (!path.startsWith("notes/")) continue;
+        if (!isNotePath(path)) continue;
         const key = `${dossierId}/${path}`;
         const version = versionOf(dossierId, path);
         if (version === undefined || queued.get(key) === version) continue;

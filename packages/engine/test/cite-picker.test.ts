@@ -155,9 +155,9 @@ test("the picker ranks the Dossier's recorded sources and calcs by the figure be
   health.set(notePath, { s1: { state: "verified" }, s2: { state: "toCheck" }, s3: { state: "verified" }, s4: { state: "couldntCheck" } });
   mkdirSync(join(researchFolder, "notes"), { recursive: true });
   writeFileSync(join(researchFolder, "notes", "doverie-dividends.md"), "---\ntitle: Doverie dividends\nupdated: 2026-06-05\n---\n\nText.\n");
-  mkdirSync(join(researchFolder, "dossiers", "DUH", "field-notes", "private"), { recursive: true });
-  writeFileSync(join(researchFolder, "dossiers", "DUH", "field-notes", "2026-12-01-call.md"), "# Call with the CFO\n\nText.\n");
-  writeFileSync(join(researchFolder, "dossiers", "DUH", "field-notes", "private", "secret.md"), "# Private\n");
+  const disk = { _tag: "Disk" } as const;
+  store.writeFile("DUH", "field-notes/2026-12-01-call.md", "# Call with the CFO\n\nText.\n", disk);
+  store.writeFile("DUH", "field-notes/secret.md", "# Private\n", disk, undefined, { place: "field-notes/private/secret.md" });
 
   const found = await candidates({ before: "Deposits were 617,636" });
   assert.deepEqual(found.figures, ["617,636"]);
@@ -195,8 +195,7 @@ test("an Analyst note or a Field Note that states the figure ranks with the sour
   });
   mkdirSync(join(researchFolder, "notes"), { recursive: true });
   writeFileSync(join(researchFolder, "notes", "doverie-dividends.md"), "---\ntitle: Doverie dividends\n---\n\nNo deposits here.\n");
-  mkdirSync(join(researchFolder, "dossiers", "DUH", "field-notes"), { recursive: true });
-  writeFileSync(join(researchFolder, "dossiers", "DUH", "field-notes", "2026-12-01-call.md"), "# Call with the CFO\n\nDeposits were 617.6 million.\n");
+  store.writeFile("DUH", "field-notes/2026-12-01-call.md", "# Call with the CFO\n\nDeposits were 617.6 million.\n", { _tag: "Disk" });
   const found = await candidates({ before: "Deposits were 617,636" });
   assert.deepEqual(
     found.candidates.map((c) => [c.group, c.title, c.contains]),

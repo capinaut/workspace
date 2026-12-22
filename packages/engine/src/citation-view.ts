@@ -27,6 +27,7 @@ import {
   pagesOf,
 } from "./citation-check.ts";
 import { type CitationHealthService, healthOf, markerResult } from "./citation-health.ts";
+import { noteNamed } from "./note-home.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
@@ -73,6 +74,11 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
   // Someone is waiting on the viewer: its reads go ahead of queued checks.
   const reader: DocumentReader = { read: (provider, doc, locator) => shared.read(provider, doc, locator, { urgent: true }) };
   const now = options.now ?? (() => new Date());
+  /** The note a footnote names, by the path it opens at: a Field Note's file can have moved since. */
+  const notePathOf = (named: string) => {
+    const { dossierId, path } = noteNamed(store, named);
+    return researchPathOf(dossierId, path);
+  };
 
   return {
     read: async (dossierId, path, citationId, opened = {}) => {
@@ -120,7 +126,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
 
       if (described.kind === "note" || described.kind === "analyst") {
         const note = fields.get("note");
-        return { _tag: "Analyst", citation: described, ...(note ? { notePath: note } : {}) };
+        return { _tag: "Analyst", citation: described, ...(note ? { notePath: notePathOf(note) } : {}) };
       }
 
       const cited = calcRefOf((key) => fields.get(key));

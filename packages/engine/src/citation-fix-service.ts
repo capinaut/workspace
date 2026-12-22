@@ -1,4 +1,4 @@
-import { ANALYST_NOTES, placeOf, researchPathOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, isNotePath, placeOf, researchPathOf } from "@capinaut/contracts";
 import type { CitationFixPreview, CitationFixRefused, CitePick, FoundSpot, PreviewFixPayload, TextChange } from "@capinaut/contracts";
 import {
   type Checker,
@@ -160,7 +160,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     return [at.dossierId, ANALYST_NOTES].flatMap((id) =>
       store
         .files(id)
-        .filter((p) => p.startsWith("notes/"))
+        .filter(isNotePath)
         .flatMap((p) => {
           const text = store.fileText(id, p);
           return text === undefined ? [] : [{ path: researchPathOf(id, p), text, calcPath: id === ANALYST_NOTES ? researchPathOf(at.dossierId, at.path) : at.path }];
