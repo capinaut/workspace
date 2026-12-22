@@ -18,8 +18,10 @@ import { writesIn } from "./shell-writes.ts";
 // Nothing puts a read right afterwards, so reading a private Field Note is
 // refused by every way a call can be told to: by its path, however it's
 // written or linked to; by a search or a copy of a folder it's in, while there
-// is one there; and from the shell (shell-reads.ts). The Host's own files hold
-// every note's text, so they're refused the same.
+// is one there; and by a shell command whose reads can't be told from its text
+// (shell-reads.ts). The Host's own files hold every note's text, so they're
+// refused by name and by a search too. It isn't a sandbox: what's still open is
+// in docs/ui/slice-2.md ("Chosen while building slice 2").
 
 export interface PolicyContext {
   readonly researchFolder: string;
