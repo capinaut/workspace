@@ -339,8 +339,11 @@ function ViewBody({
       return (
         <div className="px-5 py-5 text-[13px]">
           <p className="mb-4 text-analyst">
-            {view.notePath ? "Your own note: it cites judgement, not a document." : "Your own statement: it cites judgement, not a document."}
+            {view.citation.kind === "note" ? "Your own note: it cites judgement, not a document." : "Your own statement: it cites judgement, not a document."}
           </p>
+          {view.citation.kind === "note" && view.notePath === undefined && (
+            <p className="mb-4 text-muted">Another note has had this name since, so which one it cites can't be told.</p>
+          )}
           {/* Its path starts at the research folder. */}
           {view.notePath !== undefined && isNotePath(placeOf(view.notePath).path) && isOwn(placeOf(view.notePath)) && (
             <p className="mb-4">

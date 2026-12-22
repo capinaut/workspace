@@ -492,6 +492,45 @@ test("a note's citation of a Field Note still opens it when it's made private; t
   assert.deepEqual((await h.note(path)).fieldNote?.citedBy.length, 1);
 });
 
+test("a citation of a Field Note opens that note wherever it went since, never another that has its name", async () => {
+  const h = await setUp();
+  const cite = async (path: string) => {
+    const place = h.store.fileAt("MICB", path);
+    return ok(await h.run(h.workspace.addCitation({ dossierId: "MICB", path: evidence, pick: { _tag: "Note", researchPath: `dossiers/MICB/${place}` } }, h.stamp()))).label;
+  };
+  const opens = async (citationId: string) => {
+    const view = ok(await h.run(h.workspace.readCitation({ dossierId: "MICB", path: evidence, citationId })));
+    return view._tag === "Analyst" ? view.notePath?.replace("dossiers/MICB/", "") : undefined;
+  };
+  const mine = await h.capture({ text: "Mine.", private: true });
+  // Someone's own file takes the name mine would have.
+  h.put("dossiers/MICB/field-notes/2026-12-21-call.md", "Theirs.\n");
+  h.files.sync();
+  const theirs = "field-notes/2026-12-21-call-2.md";
+  ok(await h.setPrivate(mine, false));
+  assert.equal(h.store.fileAt("MICB", mine), "field-notes/2026-12-21-call-2.md");
+  const [toMine, toTheirs] = [await cite(mine), await cite(theirs)];
+  assert.deepEqual([await opens(toMine), await opens(toTheirs)], [mine, theirs]);
+  ok(await h.setPrivate(mine, true));
+  assert.deepEqual([await opens(toMine), await opens(toTheirs)], [mine, theirs]);
+  assert.deepEqual([(await h.note(mine)).fieldNote?.citedBy.length, (await h.note(theirs)).fieldNote?.citedBy.length], [1, 1]);
+  // Nor does a note get a name another was cited by: the other's going back, or a new one.
+  ok(await h.setPrivate(theirs, true));
+  ok(await h.setPrivate(theirs, false));
+  const later = [await h.capture({ text: "Later." }), await h.capture({ text: "Later still." })];
+  assert.deepEqual(later, ["field-notes/2026-12-21-call-3.md", "field-notes/2026-12-21-call-4.md"]);
+  assert.deepEqual([await opens(toMine), await opens(toTheirs)], [mine, theirs]);
+  // A file put there by hand: which of the two was meant can't be told any more.
+  h.put("dossiers/MICB/field-notes/2026-12-21-call-2.md", "Another.\n");
+  h.files.sync();
+  assert.deepEqual([await opens(toMine), await opens(toTheirs)], [undefined, theirs]);
+  assert.deepEqual((await h.note(mine)).fieldNote?.citedBy, []);
+  // The same after a restart.
+  const again = await restarted(h);
+  const reopened = ok(await again.run(again.workspace.readCitation({ dossierId: "MICB", path: evidence, citationId: toTheirs })));
+  assert.equal(reopened._tag === "Analyst" && reopened.notePath, `dossiers/MICB/${theirs}`);
+});
+
 test("citing in a Field Note that isn't saved yet: the same picks, and the footnote each writes", async () => {
   const h = await setUp();
   const { candidates } = ok(await h.run(h.workspace.citeCandidates({ dossierId: "MICB", before: "Deposits of 617,636" })));

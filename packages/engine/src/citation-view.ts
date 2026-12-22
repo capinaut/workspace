@@ -75,9 +75,9 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
   const reader: DocumentReader = { read: (provider, doc, locator) => shared.read(provider, doc, locator, { urgent: true }) };
   const now = options.now ?? (() => new Date());
   /** The note a footnote names, by the path it opens at: a Field Note's file can have moved since. */
-  const notePathOf = (named: string) => {
-    const { dossierId, path } = noteNamed(store, named);
-    return researchPathOf(dossierId, path);
+  const notePathOf = (named: string): string | undefined => {
+    const note = noteNamed(store, named);
+    return note && researchPathOf(note.dossierId, note.path);
   };
 
   return {
@@ -126,7 +126,8 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
 
       if (described.kind === "note" || described.kind === "analyst") {
         const note = fields.get("note");
-        return { _tag: "Analyst", citation: described, ...(note ? { notePath: notePathOf(note) } : {}) };
+        const notePath = note ? notePathOf(note) : undefined;
+        return { _tag: "Analyst", citation: described, ...(notePath ? { notePath } : {}) };
       }
 
       const cited = calcRefOf((key) => fields.get(key));

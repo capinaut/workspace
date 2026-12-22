@@ -644,7 +644,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     if (store.fileHeads(dossierId, path) !== undefined) return false;
     if (file === undefined) return place(dossierId, path, text, author, requestId);
     const key = `${dossierId}/${path}`;
-    // Someone's file in either place has the name.
+    // Someone's file in either place has the name, or another note had it.
+    if (store.pathsEverAt(dossierId, path).length > 0 || store.pathsEverAt(dossierId, file).length > 0) return false;
     if (existsSync(join(directoryOf(dossierId), path)) || existsSync(join(directoryOf(dossierId), file))) return false;
     newPlaces.set(key, file);
     try {
@@ -664,10 +665,14 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     }
     if (isPrivateFile(store.fileAt(dossierId, path)) === isPrivate) return true;
     const from = fullOf(dossierId, path);
-    const free = (file: string) => store.pathAt(dossierId, file) === undefined && !existsSync(join(directoryOf(dossierId), file));
-    let n = 1;
-    while (!free(numbered(fieldNoteFileOf(path, isPrivate), n))) n++;
-    const place = numbered(fieldNoteFileOf(path, isPrivate), n);
+    // Nor where another was: what cites that one by its place would open this.
+    const free = (file: string) => store.pathsEverAt(dossierId, file).every((p) => p === path) && !existsSync(join(directoryOf(dossierId), file));
+    // Back where it was, when that's free.
+    let place = store.placesOf(dossierId, path).find((file) => isPrivateFile(file) === isPrivate && free(file));
+    for (let n = 1; place === undefined; n++) {
+      const file = numbered(fieldNoteFileOf(path, isPrivate), n);
+      if (free(file)) place = file;
+    }
     const to = join(directoryOf(dossierId), place);
     removeTemp(from);
     mkdirSync(dirname(to), { recursive: true });

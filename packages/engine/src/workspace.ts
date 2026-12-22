@@ -520,7 +520,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const cites = entry?.description.citations.some((c) => {
             if (c.kind !== "note") return false;
             const named = noteNamed(store, c.fields["note"] ?? "");
-            return named.dossierId === dossierId && named.path === path;
+            return named?.dossierId === dossierId && named.path === path;
           });
           return cites ? [{ dossierId: id, path: p, title: entry!.summary.title }] : [];
         }),

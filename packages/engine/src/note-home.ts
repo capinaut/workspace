@@ -1,6 +1,6 @@
 import { ANALYST_NOTES, isFieldNote, placeOf } from "@capinaut/contracts";
 import { analystNoteTitle, isAnalystNoteFile } from "./analyst-notes.ts";
-import { FIELD_NOTE_FOLDERS, fieldNotePathOf, isFieldNoteFile } from "./field-notes.ts";
+import { FIELD_NOTE_FOLDERS, fieldNoteFileOf, fieldNotePathOf, isFieldNoteFile, isPrivateFile } from "./field-notes.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
@@ -32,11 +32,17 @@ export const noteHome = (dossierId: string): NoteHome =>
 
 /**
  * The note a `note=` footnote names, by its path from the research folder. A Field Note's file can have
- * moved since it was cited (made private, or no longer): it's the same note.
+ * moved since it was cited (made private, or no longer): it's the note that was there. Undefined when more
+ * than one was, by someone's own file taking the name: which of them was meant can't be told.
  */
-export const noteNamed = (store: Store, researchPath: string): { readonly dossierId: string; readonly path: string } => {
+export const noteNamed = (store: Store, researchPath: string): { readonly dossierId: string; readonly path: string } | undefined => {
   const { dossierId, path } = placeOf(researchPath);
-  return { dossierId, path: store.pathAt(dossierId, path) ?? (dossierId !== ANALYST_NOTES && isFieldNoteFile(path) ? fieldNotePathOf(path) : path) };
+  if (dossierId === ANALYST_NOTES || !isFieldNoteFile(path)) return { dossierId, path };
+  for (const place of [path, fieldNoteFileOf(path, !isPrivateFile(path))]) {
+    const [note, ...others] = store.pathsEverAt(dossierId, place);
+    if (note !== undefined) return others.length > 0 ? undefined : { dossierId, path: note };
+  }
+  return { dossierId, path: fieldNotePathOf(path) };
 };
 
 /** What a note or calc file is called: the analyst's own by what they wrote. An Analyst note may name a Dossier's file, by its path from the research folder. */

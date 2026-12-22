@@ -185,6 +185,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
   /** A note's text as the Host has it, with edits not on disk yet; an Analyst note it doesn't have yet, from the disk. */
   const noteText = (researchPath: string) => {
     const at = noteNamed(store, researchPath);
+    if (at === undefined) return "";
     return store.fileText(at.dossierId, at.path) ?? (at.dossierId === ANALYST_NOTES ? readFileSync(join(researchFolder, researchPath), "utf8") : "");
   };
 
@@ -342,6 +343,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         // Only what's offered: not itself, not a private Field Note, nor another Dossier's.
         if (!notesOf(dossierId, file).includes(pick.researchPath)) return undefined;
         const at = noteNamed(store, pick.researchPath);
+        if (at === undefined) return undefined;
         const text = noteText(pick.researchPath);
         const fm = readFrontMatter(text);
         const title = titleOfNote(pick.researchPath, text);
