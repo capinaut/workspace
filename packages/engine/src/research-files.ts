@@ -4,6 +4,7 @@ import { dirname, join, sep } from "node:path";
 import { ANALYST_NOTES, type NoteAuthor, placeOf } from "@capinaut/contracts";
 import { applyChanges, guardAnalystNote, guardSessionWrite, type Version } from "./analyst-guard.ts";
 import { renderMarkers, stripMarkers } from "./analyst-markers.ts";
+import { backoff } from "./backoff.ts";
 import { watchFolder } from "./folder-watch.ts";
 import { noteHome } from "./note-home.ts";
 import { describeNote } from "./notes.ts";
@@ -33,6 +34,7 @@ export interface ResearchFilesOptions {
   readonly attribute: (dossierId: string, path: string, mtime: Date, text?: string) => NoteAuthor;
   readonly stateFile?: string;
   readonly writeDelayMs?: number;
+  /** A file or folder couldn't be written, read or watched; it's tried again. */
   readonly onWriteError?: (path: string, error: unknown) => void;
   /**
    * A session's write would have deleted or changed `kept` characters of the analyst's text; they were kept.
@@ -107,7 +109,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const home = noteHome(dossierId);
     for (const kind of home.kinds) {
       const dir = join(directoryOf(dossierId), kind);
-      // One that can't be looked at stops the sync, which is tried once more.
+      // One that can't be looked at stops the sync, which is tried again.
       if (statOf(dir) === undefined) continue;
       for (const file of readdirSync(dir)) {
         if (home.isNoteFile(file) && isNote(join(dir, file))) found.push(`${kind}/${file}`);
@@ -405,20 +407,18 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     return ok;
   };
 
-  // A Dossier with a file that failed to sync is synced again later, so a disk change isn't left out.
-  const resyncs = new Map<string, ReturnType<typeof setTimeout>>();
+  // A Dossier that failed to sync, or a file in it, is synced again until it works, so a disk change isn't left out.
+  const resyncs = new Map<string, { readonly wait: ReturnType<typeof backoff>; timer?: ReturnType<typeof setTimeout> | undefined }>();
   const resync = (dossierId: string) => {
-    if (closed || resyncs.has(dossierId)) return;
-    const timer = setTimeout(() => {
-      resyncs.delete(dossierId);
-      try {
-        syncDossier(dossierId);
-      } catch (error) {
-        options.onWriteError?.(directoryOf(dossierId), error);
-      }
-    }, options.writeDelayMs ?? 700);
-    timer.unref?.();
-    resyncs.set(dossierId, timer);
+    const entry = resyncs.get(dossierId) ?? { wait: backoff(options.writeDelayMs ?? 700) };
+    if (closed || entry.timer !== undefined) return;
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined;
+      sync(dossierId);
+      if (entry.timer === undefined) resyncs.delete(dossierId);
+    }, entry.wait.next());
+    entry.timer.unref?.();
+    resyncs.set(dossierId, entry);
   };
   const syncDossier = (dossierId: string) => {
     if (!exists(dossierId)) return;
@@ -473,23 +473,25 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       timer = undefined;
       const ids = [...pending];
       pending.clear();
-      for (const id of ids) {
-        try {
-          syncDossier(id);
-        } catch (error) {
-          options.onWriteError?.(directoryOf(id), error);
-        }
-      }
+      for (const id of ids) sync(id);
     };
-    // Without a research folder nothing is watched: sessions still sync when they write.
-    const stop = watchFolder(researchFolder, (path) => {
-      const parts = path.split(sep);
-      if (parts.at(-1)!.endsWith(TEMP)) return;
-      if (noteHome(ANALYST_NOTES).kinds.includes(parts[0]!)) pending.add(ANALYST_NOTES);
-      else if (parts[0] !== "dossiers" || parts[1] === undefined || (parts.length > 2 && !noteHome(parts[1]).kinds.includes(parts[2]!))) return;
-      else pending.add(parts[1]);
-      timer ??= setTimeout(flush, debounceMs);
-    });
+    const stop = watchFolder(
+      researchFolder,
+      (path) => {
+        const parts = path.split(sep);
+        if (parts.at(-1)!.endsWith(TEMP)) return;
+        if (path === "" || path === "dossiers") {
+          // Any Dossier may have changed. With the whole folder gone, none is taken for emptied.
+          if (isGone(join(researchFolder, "dossiers"))) return;
+          for (const id of store.dossierIds()) pending.add(id);
+          if (path === "") pending.add(ANALYST_NOTES);
+        } else if (noteHome(ANALYST_NOTES).kinds.includes(parts[0]!)) pending.add(ANALYST_NOTES);
+        else if (parts[0] !== "dossiers" || (parts.length > 2 && !noteHome(parts[1]!).kinds.includes(parts[2]!))) return;
+        else pending.add(parts[1]!);
+        timer ??= setTimeout(flush, debounceMs);
+      },
+      { onError: (path, error) => options.onWriteError?.(path, error), ...(options.writeDelayMs ? { retryMs: options.writeDelayMs } : {}) },
+    );
     return () => {
       if (timer !== undefined) clearTimeout(timer);
       stop();
@@ -590,7 +592,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const close = () => {
     closed = true;
     for (const key of [...writes.keys()]) cancelWrite(key);
-    for (const timer of resyncs.values()) clearTimeout(timer);
+    for (const { timer } of resyncs.values()) clearTimeout(timer);
     resyncs.clear();
   };
 
