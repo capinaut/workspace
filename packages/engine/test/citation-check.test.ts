@@ -279,6 +279,52 @@ test("the check records the spot where it found the figure: a page when there is
   assert.ok(dense[spot.charStart! - 1] === "\n" && dense[spot.charEnd!] === "\n");
 });
 
+test("a one-digit figure is placed only where it's written as itself, never in any number with enough zeros", async () => {
+  const cover = "Commission file number: 001-37580\n\nGoogle LLC";
+  const document = (whole: string, chunk = "Chunk text without the figure."): DocumentReader => ({
+    read: async (_provider, _doc, locator) => ({ ok: true, text: locator === undefined ? whole : chunk }),
+  });
+  const file = [
+    "## Inputs",
+    "",
+    "| id | input | value | unit | period | source |",
+    "|---|---|---|---|---|---|",
+    "| i1 | Shares repurchased | 1,000 | USD m | 2025 | [^s1] |",
+    "",
+    "## Calculations",
+    "",
+    "| id | what | formula | result | unit |",
+    "|---|---|---|---|---|",
+    "| c1 | Buyback | i1 | 1,000 | USD m |",
+    "",
+    "[^s1]: provider=capinaut-sec; doc=10-k; chunk_id=1b961de0-7331-443d-b16e-6cccf5e015b1; as_of=x",
+  ].join("\n");
+  const check = async (whole: string, chunk?: string) =>
+    (await checkNote("Buyback 1,000.[^c1]\n\n[^c1]: calc=calcs/b.md#c1", { reader: document(whole, chunk), calcFile: () => file, now })).get("c1")!;
+
+  // `001` is 1,000 in thousands, but a file number isn't the figure: it can't be placed, and no spot is offered.
+  const unplaced = await check(cover);
+  assert.equal(unplaced.state, "toCheck");
+  assert.equal(unplaced.found, undefined);
+  assert.match(unplaced.detail, /Can’t place 1,000/);
+  // Nor does the file number vouch for it at the cited place.
+  assert.equal((await check(cover, cover)).state, "toCheck");
+  assert.equal((await check(cover, "Repurchases: 1,000")).state, "verified");
+
+  // Written as itself further on, it's placed there, past the file number.
+  const written = `${cover}\n\nWe repurchased $1,000 million of Class C stock.`;
+  const placed = await check(written);
+  assert.equal(placed.state, "toCheck");
+  assert.equal(written.slice(placed.found!.charStart, placed.found!.charEnd), "We repurchased $1,000 million of Class C stock.");
+
+  // A page marker isn't the document's words: a figure only there isn't in it.
+  const paged: DocumentReader = {
+    read: async (_provider, _doc, locator) => ({ ok: true, text: locator === undefined ? "<!-- PAGE:100 -->\nNothing here." : "Nothing here." }),
+  };
+  const nowhere = await checkNote("It is 100.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; page=3", { reader: paged, calcFile: () => undefined, now });
+  assert.equal(nowhere.get("s1")!.state, "broken");
+});
+
 test("a figure that differs from the result of the calc it cites, beyond rounding, doesn't match its calc", async () => {
   const body = [
     "Debt was 33,786.5,[^c1] about 33,787,[^c1] or EUR 33.8m.[^c1] Debt was 34,786.5.[^c1] Debt rose.[^c1]",

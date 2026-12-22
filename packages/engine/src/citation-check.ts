@@ -344,18 +344,28 @@ const hasFigure = (figure: string, numbers: ReadonlyArray<string>): boolean => {
   return numbers.some((token) => significant(token) >= Math.min(4, needleDigits) && sameValue(figure, token));
 };
 
+/**
+ * Whether a document's number places a figure, so the check may say it's there. A figure with one
+ * significant digit (`1,000`, `0.05`) is any number with enough zeros at some scale (`001` is 1,000 in
+ * thousands): it's placed only where written as itself, the same value with at least its digits.
+ */
+const placesFigure = (figure: string, token: string): boolean =>
+  significant(figure) > 1
+    ? hasFigure(figure, [token])
+    : digits(token).replace(/^0+/, "").length >= digits(figure).replace(/^0+/, "").length && sameValue(figure, token, [1]);
+
 /** Whether a text, such as a calc's result, shows a figure: one of its numbers is that value (any length). */
 export const showsFigure = (figure: string, text: string): boolean => hasFigure(figure, [...text.matchAll(NUMBER)].map((m) => m[0]));
 
 /** Whether two written numbers are the same value, in any of the usual reporting scales, within the rounding either side shows. */
-const sameValue = (figure: string, token: string): boolean => {
+const sameValue = (figure: string, token: string, scales: ReadonlyArray<number> = SCALES): boolean => {
   const needles = readingsOf(figure);
   return readingsOf(token).some((page) =>
     needles.some((needle) =>
       // A zero is only a zero: no scale makes it another number, or another number round to it.
       needle.value === 0 || page.value === 0
         ? needle.value === page.value
-        : SCALES.some((scale) => {
+        : scales.some((scale) => {
             const scaled = page.value * scale;
             const slack = Math.max(0.5 * 10 ** -needle.decimals, 0.5 * 10 ** -page.decimals * scale) * (1 + 1e-9);
             return Math.abs(Math.abs(scaled) - Math.abs(needle.value)) <= slack;
@@ -592,12 +602,12 @@ export const makeChecker = (options: CheckOptions): Checker => {
     /** Where in `text` the quote, or one of the figures, is. */
     const find = (text: string): { from: number; to: number } | undefined => {
       if (quote !== undefined) return placeQuote(text, quote);
-      const token = tokensIn(text).find((t) => figures.some((f) => hasFigure(f, [t.token])));
+      const token = tokensIn(text).find((t) => figures.some((f) => placesFigure(f, t.token)));
       return token === undefined ? undefined : { from: token.index, to: token.index + token.token.length };
     };
     /** What was found in `text`: the quote, or the first figure it shows. */
     const foundThere = (text: string) =>
-      quote !== undefined ? "The quoted passage" : figures.find((f) => hasFigure(f, tokensIn(text).map((t) => t.token)));
+      quote !== undefined ? "The quoted passage" : figures.find((f) => tokensIn(text).some((t) => placesFigure(f, t.token)));
     const shown =
       quote !== undefined
         ? "The quoted passage"
@@ -607,15 +617,22 @@ export const makeChecker = (options: CheckOptions): Checker => {
     // A structured fact (XBRL) needn't appear in the document's text as written. Without its concept, its
     // locator says so: it names a data cell and no place in the text.
     const fact = fields.get("concept") ?? (textPlaceOf(locator) === undefined ? locator?.["row"] ?? locator?.["cell"] ?? locator?.["column"] : undefined);
-    const missing = () =>
-      fact !== undefined
+    const missing = (text: string) => {
+      // A figure with one significant digit, there only as other numbers that may be it (`001` for 1,000): it can't be placed.
+      const loose = quote === undefined ? tokensIn(withoutPageMarks(text)).find((t) => figures.some((f) => hasFigure(f, [t.token]))) : undefined;
+      if (loose !== undefined) {
+        const figure = figures.find((f) => hasFigure(f, [loose.token]))!;
+        return result("toCheck", `Can’t place ${figure}: it has one significant digit, and the document has it only as other numbers (${loose.token}).`);
+      }
+      return fact !== undefined
         ? result("couldntCheck", `${shown} is a structured fact (${fact}); facts aren’t checked against the document’s text yet.`)
         : result("broken", `${shown} not found in the document.`);
+    };
     if (refusal === undefined && find(atLocator.text) !== undefined) {
       const found = foundThere(atLocator.text);
       return result("verified", place === undefined && locator !== undefined ? `${found} found in the document, but ${where} can’t be opened on its own to check.` : `${found} found on ${where}.`);
     }
-    if (refusal === undefined && place === undefined) return missing();
+    if (refusal === undefined && place === undefined) return missing(atLocator.text);
 
     const wholeDocument = refusal === undefined ? await read(provider, doc, undefined) : atLocator;
     if (!wholeDocument.ok) return failed(provider, wholeDocument);
@@ -635,7 +652,7 @@ export const makeChecker = (options: CheckOptions): Checker => {
         charEnd: passage.end,
       });
     }
-    return missing();
+    return missing(wholeDocument.text);
   };
 
   // Calcs: a calc row rests on the rows its formula names; an input on its source.
