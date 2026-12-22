@@ -193,7 +193,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
   const fixingOf = async (dossierId: string, text: string, fixing: NonNullable<CiteCandidatesPayload["fixing"]>, path: string, checker: Checker) => {
     const fields = footnotes(text).get(fixing.citationId);
     if (fields === undefined) return undefined;
-    const markers = markersIn(text, fixing.citationId);
+    const markers = markersIn(text, fixing.citationId, (p) => store.fileText(dossierId, p));
     const opened = fixing.marker === undefined ? undefined : markers.find((m) => m.key === fixing.marker);
     const footnote = stored(dossierId, path, fixing.citationId);
     const source = (opened === undefined ? footnote : markerResult(footnote, opened.key))?.source;

@@ -107,6 +107,18 @@ export const sourceFields = (body: string): Map<string, string> => {
   return fields;
 };
 
+/**
+ * What a footnote cites: a provider's document (`source`), a calc row (`calc`), both checked, or the
+ * analyst's judgement (an Analyst note or statement, or a mark with no footnote), which isn't.
+ */
+type Cited = { readonly kind: "source" } | { readonly kind: "calc"; readonly ref: string } | { readonly kind: "judgement" };
+
+const citedBy = (fields: ReadonlyMap<string, string> | undefined): Cited => {
+  const ref = fields === undefined ? undefined : calcRefOf((key) => fields.get(key));
+  if (ref !== undefined) return { kind: "calc", ref };
+  return fields?.has("provider") === true ? { kind: "source" } : { kind: "judgement" };
+};
+
 // ---- Figures -------------------------------------------------------------------
 
 const DATE = /\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?\b/g;
@@ -114,6 +126,8 @@ const NUMBER =
   /(?<![\p{L}\d.,])(?:\d{1,3}(?:[,.   '’]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)(?!\d)/gu;
 
 const digits = (token: string) => token.replace(/\D/g, "");
+/** A written number's digits from its first non-zero one (`001` → `1`). */
+const unpadded = (token: string) => digits(token).replace(/^0+/, "");
 
 const isYear = (token: string) => /^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099;
 const isFigure = (token: string) => digits(token).length >= 3 && !isYear(token);
@@ -174,6 +188,8 @@ const QUALIFIED =
 const CLAUSE_END = /;\s|(?<!\b(?:vs|cf|ca|approx|incl|excl|e\.g|i\.e|no|pp?|c|est))[.!?]["”’')\]]*\s+(?=[A-Z(])/g;
 const ATTACHED_RANGE = new RegExp(`(${NUMBER.source})\\s*%?\\s*(?:–|-|to)\\s*(${NUMBER.source})$`, "u");
 const ATTACHED = new RegExp(`(${NUMBER.source})$`, "u");
+/** What follows a number tagged as computed: its unit or scale, or a word ("12,294,000,000 shares"), then "(computed)". */
+const COMPUTED = /^[%*_]?(?:\s?(?:k|m|bn|mn|x)\b)?(?:\s+\p{L}+)?\s*\(computed\)/iu;
 
 /** A stretch up to the number attached to its mark: dates blanked, its tail (unit, `%`, closing marks) taken off. */
 const headOf = (stretch: string) => withoutDates(stretch).replace(TAIL, "");
@@ -208,27 +224,27 @@ const valuesIn = (text: string): Array<string> =>
     .filter((token) => !isYear(token));
 
 /**
- * Each marker of a footnote, in the order they appear, with the figures it
- * vouches for: in running text, those between the previous mark (or the line
- * start) and this one, for the first of a stack of marks, or a source stacked
- * only after marks that aren't checked (Analyst notes and statements) (the others
- * share its values and passage, but have no figures of their own); in a table, those in its cell, or when the cell has
- * none (a "reported[^s1]" column) those in the row's cells that carry no mark
- * of their own. Definition lines, and marks in code, aren't searched.
+ * Each marker of a footnote, in the order they appear, with the figures it vouches for.
+ *
+ * In running text, they are the figures between the previous mark (or the line start) and this one. Marks
+ * stacked together (`[^a][^b]`) share that stretch, its values and passage, and only the stack's first mark
+ * gets its figures. A source after marks that aren't checked (an Analyst note or statement) gets them all, as
+ * if it led. A source after a calc gets those of the calc's clause that aren't computed: not tagged
+ * "(computed)", and, given the calc files (`calcFile`), not the calc's result alone. A source after another
+ * source gets none.
+ *
+ * In a table, they are the figures in the mark's cell, or when the cell has none (a "reported[^s1]" column)
+ * those in the row's cells that carry no mark of their own.
+ *
+ * Definition lines, and marks in code, aren't searched.
  */
-export const markersIn = (text: string, id: string): Array<Marker> => {
+export const markersIn = (text: string, id: string, calcFile?: CheckOptions["calcFile"]): Array<Marker> => {
   const found: Array<Marker> = [];
   const inCode = codeAt(text);
   const repeats = new Map<string, number>();
   const needle = `[^${id}]`;
   const defined = footnotes(text);
-  const calcOf = (label: string) => {
-    const fields = defined.get(label);
-    return fields === undefined ? undefined : calcRefOf((key) => fields.get(key));
-  };
-  /** Checked at all: a source or a calc, not an Analyst note or statement (or a mark with no footnote). */
-  const isChecked = (label: string) => defined.get(label)?.has("provider") === true || calcOf(label) !== undefined;
-  const isSource = defined.get(id)?.has("provider") === true && calcOf(id) === undefined;
+  const isSource = citedBy(defined.get(id)).kind === "source";
   let lineStart = 0;
   for (const line of text.split(/\n/)) {
     const start = lineStart;
@@ -241,8 +257,8 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
       // A mark stacked right after others (`[^a][^b]`, `[^a] [^b]`) shares the stack leader's stretch.
       const before = line.slice(0, at).replace(STACK_BEFORE, "");
       const follower = before.length < at;
-      // In running text a source after marks that aren't checked at all leads the stack in their place.
-      const leads = !follower || (isSource && ![...line.slice(before.length, at).matchAll(marker)].some((m) => isChecked(m[1]!)));
+      /** What the marks it's stacked after cite. */
+      const ahead = [...line.slice(before.length, at).matchAll(marker)].map((m) => citedBy(defined.get(m[1]!)));
       const stacked = follower || STACK_AFTER.test(line.slice(at + needle.length));
       let figures: Array<string>;
       /** The mark's stretch: since the previous stack of marks, or the line (in a table, the cell) start. */
@@ -259,10 +275,16 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
       } else {
         stretch = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);
         // Which of the stretch's figures a stacked source vouches for can't be told: the leader is checked
-        // against them all, as before; a follower's own figures would flag those vouching for another part.
-        // A source after an Analyst note or statement (`[^n1][^s1]`) leads in its place. Not after a calc: the
-        // figures there are mostly computed (`… (computed)[^c9][^s2]`), and the source vouches for an input.
-        figures = leads ? numbersIn(withoutMarkers(stretch)) : [];
+        // against them all; a later source's own figures would flag those another source vouches for.
+        // A source after an Analyst note or statement (`[^n1][^s1]`) leads in its place. After a calc, it's
+        // checked against the figures of the calc's clause the calc didn't compute (`3,372 (reported), a
+        // shortfall of 272 (computed).[^c51][^s8]`); with none left, it vouches for an input: judged by its spot.
+        const calcs = ahead.flatMap((mark) => (mark.kind === "calc" ? [mark.ref] : []));
+        figures =
+          !follower ? numbersIn(withoutMarkers(stretch))
+          : !isSource || ahead.some((mark) => mark.kind === "source") ? []
+          : calcs.length === 0 ? numbersIn(withoutMarkers(stretch))
+          : notComputed(stretch, calcs, calcFile);
         // Compared only when a number is attached to the mark; then any number in its clause may be the result
         // ("MDL 880.7m vs MDL 816.2m, +7.9%"), or in its whole stretch when marks stacked after it share that.
         const attached = attachedValues(stretch);
@@ -283,13 +305,38 @@ export const markersIn = (text: string, id: string): Array<Marker> => {
   return found;
 };
 
+/**
+ * What a source stacked after calcs (`refs`) is checked against: the figures of the calcs' clause not
+ * tagged "(computed)". None when, given the calc files, they are only the calcs' results: the source
+ * vouches for an input. Alongside another figure, a result is checked too, as a source may report both.
+ */
+const notComputed = (stretch: string, refs: ReadonlyArray<string>, calcFile: CheckOptions["calcFile"] | undefined): Array<string> => {
+  const clause = clauseOf(stretch);
+  const figures = figureTokens(clause)
+    .filter(({ token, index }) => !COMPUTED.test(clause.slice(index + token.length)))
+    .map((t) => t.token);
+  const results = calcFile === undefined ? [] : refs.flatMap((ref) => calcResultsOf(ref, calcFile));
+  return figures.every((figure) => results.some((result) => sameValue(figure, result))) ? [] : figures;
+};
+
+/** The numbers a calc row's result is written with (its result and exact cells); none for an input or a row that isn't there. */
+const calcResultsOf = (ref: string, calcFile: CheckOptions["calcFile"]): Array<string> => {
+  const [path = "", id = ""] = ref.split("#");
+  const file = calcFile(path);
+  const row = file === undefined ? undefined : calcRowsOf(file).get(id);
+  if (row?.kind !== "calc") return [];
+  const { value, exact } = rowValue(row);
+  return [value, exact].flatMap((cell) => [...cell.matchAll(NUMBER)].map((m) => m[0]));
+};
+
 /** The marks a mark is stacked right after, at the end of the text before it. */
 const STACK_BEFORE = /(?:\[\^[A-Za-z0-9][A-Za-z0-9_-]*\][ \t]*)+$/;
 /** A mark stacked right after this one, at the start of the text after it. */
 const STACK_AFTER = /^[ \t]*\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]/;
 
-/** The figures every marker of a footnote vouches for. */
-export const figuresIn = (body: string, id: string): Array<string> => unique(markersIn(body, id).flatMap((m) => m.figures));
+/** The figures every marker of a footnote vouches for (`markersIn`). */
+export const figuresIn = (body: string, id: string, calcFile?: CheckOptions["calcFile"]): Array<string> =>
+  unique(markersIn(body, id, calcFile).flatMap((m) => m.figures));
 
 // ---- Matching in a document -----------------------------------------------------
 
@@ -330,42 +377,53 @@ const readingsOf = (token: string): Array<Reading> => {
 };
 
 /** Significant digits, so a coarse page number can't vouch for a precise figure. */
-const significant = (token: string) => digits(token).replace(/^0+/, "").replace(/0+$/, "").length;
+const significant = (token: string) => unpadded(token).replace(/0+$/, "").length;
 
 // A note may state a figure in units where the document reports thousands or millions.
 const SCALES = [1, 1e3, 1e6, 1e9, 1e-3, 1e-6, 1e-9];
 
 /**
- * Whether a figure from the note is among a text's numbers: the same value,
- * in any of the usual reporting scales, within the rounding either side shows.
+ * Whether a figure from the note is among some numbers: the same value, in any of the usual reporting
+ * scales, within the rounding either side shows, and written with enough significant digits. Loose: a
+ * one-digit figure is in any number with enough zeros (`placesFigure` is strict about that).
  */
 const hasFigure = (figure: string, numbers: ReadonlyArray<string>): boolean => {
   const needleDigits = significant(figure);
   return numbers.some((token) => significant(token) >= Math.min(4, needleDigits) && sameValue(figure, token));
 };
 
-/**
- * Whether a document's number places a figure, so the check may say it's there. A figure with one
- * significant digit (`1,000`, `0.05`) is any number with enough zeros at some scale (`001` is 1,000 in
- * thousands): it's placed only where written as itself, the same value with at least its digits.
- */
-const placesFigure = (figure: string, token: string): boolean =>
-  significant(figure) > 1
-    ? hasFigure(figure, [token])
-    : digits(token).replace(/^0+/, "").length >= digits(figure).replace(/^0+/, "").length && sameValue(figure, token, [1]);
+/** A scale written right after a number (`$10.0 billion`). */
+const SCALE_WORD = /^\s*(?:thousand|million|billion|trillion|bn|mn|m|k)\b/i;
 
-/** Whether a text, such as a calc's result, shows a figure: one of its numbers is that value (any length). */
+/**
+ * Whether a document's number is where a figure is written, so the check may say it's there: `hasFigure`.
+ * A figure with one significant digit (`1,000`, `0.05`) is any number with enough zeros at some scale (`001`
+ * is 1,000 in thousands), and common as itself too (`$1,000 per share`): it's placed only at the cited place
+ * (`after`, the text after the number there), written as itself with at least its digits, or in another
+ * scale that the word after it names (`$10.0 billion` for 10,000 in millions).
+ */
+const placesFigure = (figure: string, token: string, after: string | undefined): boolean => {
+  if (significant(figure) > 1) return hasFigure(figure, [token]);
+  if (after === undefined) return false;
+  const asItself = unpadded(token).length >= unpadded(figure).length && sameValue(figure, token, { rescaled: false });
+  return asItself || (SCALE_WORD.test(after) && sameValue(figure, token));
+};
+
+/** Whether a text, such as a calc's result, shows a figure: `hasFigure` against all its numbers, short ones too. */
 export const showsFigure = (figure: string, text: string): boolean => hasFigure(figure, [...text.matchAll(NUMBER)].map((m) => m[0]));
 
-/** Whether two written numbers are the same value, in any of the usual reporting scales, within the rounding either side shows. */
-const sameValue = (figure: string, token: string, scales: ReadonlyArray<number> = SCALES): boolean => {
+/**
+ * Whether two written numbers are the same value, within the rounding either side shows: in any of the
+ * usual reporting scales, or only as written (`rescaled: false`).
+ */
+const sameValue = (figure: string, token: string, { rescaled = true }: { readonly rescaled?: boolean } = {}): boolean => {
   const needles = readingsOf(figure);
   return readingsOf(token).some((page) =>
     needles.some((needle) =>
       // A zero is only a zero: no scale makes it another number, or another number round to it.
       needle.value === 0 || page.value === 0
         ? needle.value === page.value
-        : scales.some((scale) => {
+        : (rescaled ? SCALES : [1]).some((scale) => {
             const scaled = page.value * scale;
             const slack = Math.max(0.5 * 10 ** -needle.decimals, 0.5 * 10 ** -page.decimals * scale) * (1 + 1e-9);
             return Math.abs(Math.abs(scaled) - Math.abs(needle.value)) <= slack;
@@ -568,10 +626,11 @@ export const makeChecker = (options: CheckOptions): Checker => {
   };
 
   // And one look for the figures in it: a filing is hundreds of pages, and many citations are looked for in all of it.
+  // Page markers aren't the document's words: their numbers aren't figures in it.
   const tokensByText = new Map<string, ReturnType<typeof figureTokens>>();
   const tokensIn = (text: string) => {
     let tokens = tokensByText.get(text);
-    if (tokens === undefined) tokensByText.set(text, (tokens = figureTokens(text)));
+    if (tokens === undefined) tokensByText.set(text, (tokens = figureTokens(withoutPageMarks(text))));
     return tokens;
   };
 
@@ -599,15 +658,18 @@ export const makeChecker = (options: CheckOptions): Checker => {
         ? result("broken", `Nothing at ${where} in this document.`)
         : result("verified", `The cited ${where === "the document" ? "document" : where} exists; no figure to match.`);
     }
+    /** The figure a number of `text` places; `atPlace`: the text is the cited place's, not the whole document's. */
+    const placedBy = (text: string, atPlace: boolean, { token, index }: { token: string; index: number }) =>
+      figures.find((f) => placesFigure(f, token, atPlace ? text.slice(index + token.length, index + token.length + 12) : undefined));
     /** Where in `text` the quote, or one of the figures, is. */
-    const find = (text: string): { from: number; to: number } | undefined => {
+    const find = (text: string, atPlace: boolean): { from: number; to: number } | undefined => {
       if (quote !== undefined) return placeQuote(text, quote);
-      const token = tokensIn(text).find((t) => figures.some((f) => placesFigure(f, t.token)));
+      const token = tokensIn(text).find((t) => placedBy(text, atPlace, t) !== undefined);
       return token === undefined ? undefined : { from: token.index, to: token.index + token.token.length };
     };
     /** What was found in `text`: the quote, or the first figure it shows. */
-    const foundThere = (text: string) =>
-      quote !== undefined ? "The quoted passage" : figures.find((f) => tokensIn(text).some((t) => placesFigure(f, t.token)));
+    const foundThere = (text: string, atPlace: boolean) =>
+      quote !== undefined ? "The quoted passage" : figures.find((f) => tokensIn(text).some((t) => placedBy(text, atPlace, t) === f));
     const shown =
       quote !== undefined
         ? "The quoted passage"
@@ -617,19 +679,27 @@ export const makeChecker = (options: CheckOptions): Checker => {
     // A structured fact (XBRL) needn't appear in the document's text as written. Without its concept, its
     // locator says so: it names a data cell and no place in the text.
     const fact = fields.get("concept") ?? (textPlaceOf(locator) === undefined ? locator?.["row"] ?? locator?.["cell"] ?? locator?.["column"] : undefined);
-    const missing = (text: string) => {
-      // A figure with one significant digit, there only as other numbers that may be it (`001` for 1,000): it can't be placed.
-      const loose = quote === undefined ? tokensIn(withoutPageMarks(text)).find((t) => figures.some((f) => hasFigure(f, [t.token]))) : undefined;
-      if (loose !== undefined) {
-        const figure = figures.find((f) => hasFigure(f, [loose.token]))!;
-        return result("toCheck", `Can’t place ${figure}: it has one significant digit, and the document has it only as other numbers (${loose.token}).`);
+    /** A one-digit figure there only loosely: away from the cited place, or in other numbers that may be it (`001` for 1,000). */
+    const looselyIn = (text: string): { figure: string; token: string } | undefined => {
+      if (quote !== undefined) return undefined;
+      for (const { token } of tokensIn(text)) {
+        const figure = figures.find((f) => hasFigure(f, [token]));
+        if (figure !== undefined) return { figure, token };
       }
-      return fact !== undefined
-        ? result("couldntCheck", `${shown} is a structured fact (${fact}); facts aren’t checked against the document’s text yet.`)
-        : result("broken", `${shown} not found in the document.`);
+      return undefined;
     };
-    if (refusal === undefined && find(atLocator.text) !== undefined) {
-      const found = foundThere(atLocator.text);
+    const missing = (text: string) => {
+      if (fact !== undefined) return result("couldntCheck", `${shown} is a structured fact (${fact}); facts aren’t checked against the document’s text yet.`);
+      const loose = looselyIn(text);
+      if (loose !== undefined) {
+        return result("toCheck", `Can’t place ${loose.figure}: with one significant digit, it’s placed only at the cited place, and the document has it elsewhere or as other numbers (${loose.token}).`);
+      }
+      return result("broken", `${shown} not found in the document.`);
+    };
+    // Read at its place in the text, not whole: a one-digit figure may be placed there.
+    const atPlace = place !== undefined;
+    if (refusal === undefined && find(atLocator.text, atPlace) !== undefined) {
+      const found = foundThere(atLocator.text, atPlace);
       return result("verified", place === undefined && locator !== undefined ? `${found} found in the document, but ${where} can’t be opened on its own to check.` : `${found} found on ${where}.`);
     }
     if (refusal === undefined && place === undefined) return missing(atLocator.text);
@@ -643,7 +713,7 @@ export const makeChecker = (options: CheckOptions): Checker => {
     }
     for (const page of pagesOf(wholeDocument.text)) {
       if (page.page !== undefined && cited.has(page.page)) continue;
-      const spot = find(page.text);
+      const spot = find(page.text, false);
       if (spot === undefined) continue;
       if (page.page !== undefined) return result("toCheck", `${isnt("on")} on p. ${page.page}.`, { page: page.page });
       const passage = passageAround(wholeDocument.text, page.start + spot.from, page.start + spot.to);
@@ -684,10 +754,10 @@ export const makeChecker = (options: CheckOptions): Checker => {
         labels.map(async (label) => {
           const fields = notes.get(label);
           if (fields === undefined) return result("broken", `[^${label}] has no definition in ${path}.`);
-          const calc = calcRefOf((key) => fields.get(key));
+          const cited = citedBy(fields);
           // From an Analyst note, `path` starts at the research folder: the calc is in the same Dossier.
-          if (calc !== undefined) return checkCalc(researchPathOf(placeOf(path).dossierId, calc), next);
-          if (fields.get("provider") === undefined) return undefined; // the analyst's note or statement
+          if (cited.kind === "calc") return checkCalc(researchPathOf(placeOf(path).dossierId, cited.ref), next);
+          if (cited.kind === "judgement") return undefined; // the analyst's note or statement
           const checked = await checkSource(fields, numbersIn(row.cells[2] ?? "").length > 0 ? [row.cells[2]!] : []);
           return { ...checked, source: { path, citationId: label } };
         }),
@@ -759,8 +829,9 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
   const entries = [...footnotes(text).entries()];
   const checked = await Promise.all(
     entries.map(async ([id, fields]): Promise<readonly [string, FootnoteCheck] | undefined> => {
-      const calc = calcRefOf((key) => fields.get(key));
-      if (calc === undefined && fields.get("provider") === undefined) return undefined; // Analyst notes and statements cite judgement: not checked.
+      const cited = citedBy(fields);
+      if (cited.kind === "judgement") return undefined; // Analyst notes and statements cite judgement: not checked.
+      const calc = cited.kind === "calc" ? cited.ref : undefined;
       // Markers with the same figures share a check.
       const byFigures = new Map<string, Promise<CheckResult>>();
       const judge = (figures: ReadonlyArray<string>, values: ReadonlyArray<string>) => {
@@ -779,7 +850,7 @@ export const checkNote = async (text: string, options: CheckOptions): Promise<Ma
         }
         return pending;
       };
-      const marks = markersIn(text, id);
+      const marks = markersIn(text, id, options.calcFile);
       const markers = await Promise.all(marks.map(async (m) => ({ ...(await judge(m.figures, m.values)), key: m.key })));
       const { key: _key, ...footnote } = markers.length > 0 ? worstOf(markers) : { ...(await judge([], [])), key: "" };
       return [id, { ...footnote, markers }] as const;
