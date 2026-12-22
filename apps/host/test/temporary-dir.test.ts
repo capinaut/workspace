@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { temporaryRootOf } from "../src/temporary-dir.ts";
+import { tempDir } from "../../../packages/gateway/test/temp-dir.ts";
 
 // A fake temporary root and a fake lasting folder, both real folders so links resolve.
-const sandbox = realpathSync(mkdtempSync(join(tmpdir(), "capinaut-tmpcheck-")));
+const sandbox = realpathSync(tempDir("capinaut-tmpcheck-"));
 const root = join(sandbox, "tmp");
 const lasting = join(sandbox, "home");
 mkdirSync(root);

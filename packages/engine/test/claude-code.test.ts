@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeArgs, harnessEnv, makeClaudeCode, translateClaudeMessage } from "../src/harness/claude-code.ts";
 import type { HarnessEvent, HarnessRun } from "../src/harness/harness.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "fake-claude.ts");
 const fakeCommand = [process.execPath, FAKE];
@@ -197,7 +197,7 @@ const collect = (
   onEvent?: (event: HarnessEvent, run: HarnessRun) => void,
   options?: { readonly model?: string; readonly effort?: "low" | "medium" | "high" | "xhigh" | "max" },
 ) => {
-  const cwd = mkdtempSync(join(tmpdir(), "capinaut-claude-"));
+  const cwd = tempDir("capinaut-claude-");
   const log = join(cwd, "argv.jsonl");
   const harness = makeClaudeCode({
     command: fakeCommand,

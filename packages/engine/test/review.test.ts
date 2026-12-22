@@ -1,8 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
@@ -13,10 +10,11 @@ import { fieldChange } from "../src/front-matter.ts";
 import { openStore } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 import { fakeGateway } from "./fake-providers.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 // Mark reviewed (docs/ui/slice-2.md#4-mark-reviewed).
 
-const temp = () => mkdtempSync(join(tmpdir(), "capinaut-review-"));
+const temp = () => tempDir("capinaut-review-");
 const path = "notes/2026-12-08-business-model.md";
 const session = { _tag: "Agent", harness: "claude-code", sessionId: "s_bbbbbbbbbb" } as const;
 const note = (body: string, status = "draft") =>

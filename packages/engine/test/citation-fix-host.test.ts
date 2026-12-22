@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -13,12 +12,13 @@ import { makeCitationFixer } from "../src/citation-fix-service.ts";
 import { makeResearchFiles } from "../src/research-files.ts";
 import { openStore, type Store } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 // Fixing a flagged citation (docs/ui/slice-2.md#5-fix-a-flagged-citation): the
 // Host's preview read and fix command over a store, a paged document and
 // citation health set by hand.
 
-const temp = () => mkdtempSync(join(tmpdir(), "capinaut-fix-"));
+const temp = () => tempDir("capinaut-fix-");
 const path = "notes/2026-12-08-business-model.md";
 const calcPath = "calcs/2026-12-08-business-model.md";
 const session = { _tag: "Agent", harness: "claude-code", sessionId: "s_bbbbbbbbbb" } as const;
