@@ -321,7 +321,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
         if (match === null || (match[1] === undefined && !isAnalystNoteFile(pick.researchPath.slice("notes/".length))) || (match[1] !== undefined && !dossiersFor(dossierId, file).includes(match[1]))) return undefined;
         if (pick.researchPath === researchPathOf(dossierId, file)) return undefined;
         const full = join(researchFolder, pick.researchPath);
-        if (!statSync(full, { throwIfNoEntry: false })?.isFile()) return undefined;
+        if (!existsSync(full) || !statSync(full).isFile()) return undefined;
         const text = noteText(pick.researchPath);
         const fm = readFrontMatter(text);
         const title = titleOfNote(pick.researchPath, text);

@@ -78,8 +78,9 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const isFile = (full: string) => {
     try {
       return statSync(full).isFile();
-    } catch {
-      return false;
+    } catch (error) {
+      // One that can't be looked at now is still there: taken for gone, its note would be deleted.
+      return !["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "");
     }
   };
   const onDisk = (dossierId: string) => {

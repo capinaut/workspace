@@ -153,6 +153,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-4 pt-[12vh]" onMouseDown={onClose}>
       <div
         role="dialog"
+        aria-modal="true"
         aria-label="Find a company or note"
         className="w-full max-w-xl overflow-hidden rounded-[10px] border border-line bg-panel shadow-2xl"
         onMouseDown={(event) => event.stopPropagation()}
