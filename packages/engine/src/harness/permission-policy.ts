@@ -1,5 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { isFieldNote } from "@capinaut/contracts";
+import { FIELD_NOTE_FOLDERS, inFieldNotes } from "../field-notes.ts";
 import { type HiddenFiles, hostFiles, inside, keptByGlobs, privateFieldNotes, real, wildcard } from "./hidden-files.ts";
 import { type Reach, readsIn } from "./shell-reads.ts";
 import { writesIn } from "./shell-writes.ts";
@@ -42,7 +44,7 @@ const SUBAGENTS = new Set(["Agent", "Task"]);
 const QUESTIONS = new Set(["AskUserQuestion"]);
 
 /** Analyst-only parts of a Dossier (format v0 §2). */
-const ANALYST_ONLY = [/^thesis\.md$/, /^history\//, /^decisions\//, /^field-notes\//];
+const isAnalystOnly = (path: string) => /^(thesis\.md$|history\/|decisions\/)/.test(path) || isFieldNote(path);
 
 const pathOf = (input: Record<string, unknown>) => {
   for (const key of ["file_path", "notebook_path", "path"]) {
@@ -52,20 +54,18 @@ const pathOf = (input: Record<string, unknown>) => {
   return undefined;
 };
 
-const FIELD_NOTES = /^dossiers\/[^/]+\/field-notes(\/|$)/;
-
 /** Whether a shell command would write in the analyst's own notes, or in a Dossier's Field Notes. */
 const writesAnalystNotes = (command: string, { researchFolder, cwd }: PolicyContext): boolean => {
   const roots = [...new Set([researchFolder, real(researchFolder)])];
   const dossiers = existsSync(join(researchFolder, "dossiers")) ? readdirSync(join(researchFolder, "dossiers")) : [];
-  const fieldNotes = dossiers.map((id) => `dossiers/${id}/field-notes`).filter((folder) => existsSync(join(researchFolder, folder)));
+  const fieldNotes = dossiers.map((id) => `dossiers/${id}/${FIELD_NOTE_FOLDERS[0]}`).filter((folder) => existsSync(join(researchFolder, folder)));
   const notes = [...new Set(["notes", ...fieldNotes].flatMap((folder) => [...roots.map((root) => join(root, folder)), real(join(researchFolder, folder))]))];
   const within = (folder: string, path: string) => inside(folder, path) !== undefined;
   // Also where there's no folder of them yet.
-  const inFieldNotes = (path: string) => roots.some((root) => FIELD_NOTES.test(inside(root, path) ?? ""));
+  const isFieldNotes = (path: string) => roots.some((root) => inFieldNotes(inside(root, path) ?? ""));
   return writesIn(
     {
-      holds: (path) => [path, real(path)].some((p) => inFieldNotes(p) || notes.some((folder) => within(folder, p))),
+      holds: (path) => [path, real(path)].some((p) => isFieldNotes(p) || notes.some((folder) => within(folder, p))),
       under: (path) => notes.some((folder) => within(path, folder)),
       // As many of its parts as the folder has: `./*`, `not*/x.md`.
       matches: (path) => notes.some((folder) => wildcard(path.split(sep).slice(0, folder.split(sep).length).join(sep)).test(folder)),
@@ -165,7 +165,7 @@ export const decidePermission = (
         return { kind: "deny", message: `Write only inside ${prefix}. The rest of the research folder belongs to the analyst.` };
       }
       const inDossier = rel.slice(prefix.length);
-      if (ANALYST_ONLY.some((pattern) => pattern.test(inDossier))) {
+      if (isAnalystOnly(inDossier)) {
         return { kind: "deny", message: `Only the analyst writes ${inDossier}. Write a proposal in proposals/ instead.` };
       }
     }

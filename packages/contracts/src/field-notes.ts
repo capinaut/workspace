@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { CitePick } from "./cite-picker.ts";
 import { commandPayload } from "./command.ts";
-import { aboutFieldNote, FieldNoteType, HealthCounts, TextChange } from "./note.ts";
+import { fieldNoteFields, FieldNoteType, HealthCounts, TextChange } from "./note.ts";
 import { subscriptionEvent } from "./subscription.ts";
 
 /**
@@ -29,7 +29,7 @@ export const FieldNoteSummary = Schema.Struct({
   /** From the Dossier's folder, `field-notes/<file>.md`. */
   path: Schema.String,
   title: Schema.String,
-  ...aboutFieldNote,
+  ...fieldNoteFields,
   writtenAt: Schema.String,
   updatedAt: Schema.String,
   /** Its markers of provider citations and calcs: what `health` counts. */
@@ -37,6 +37,15 @@ export const FieldNoteSummary = Schema.Struct({
   health: HealthCounts,
 });
 export type FieldNoteSummary = typeof FieldNoteSummary.Type;
+
+/** What the order of the analyst's own notes goes by: an Analyst note has no `date`. */
+export type HappenedNote = Pick<FieldNoteSummary, "path" | "writtenAt"> & Partial<Pick<FieldNoteSummary, "date" | "happenedAt">>;
+/** The analyst's own notes by when they happened, the latest first; one that doesn't say, by when it was written. */
+export const latestFirst = (a: HappenedNote, b: HappenedNote): number => {
+  const day = (n: HappenedNote) => n.date ?? n.writtenAt.slice(0, 10);
+  const time = (n: HappenedNote) => n.happenedAt ?? n.writtenAt;
+  return day(b).localeCompare(day(a)) || time(b).localeCompare(time(a)) || b.path.localeCompare(a.path);
+};
 
 export const FieldNotesView = Schema.Struct({
   /** Every Dossier's Field Notes, the latest to happen first. */

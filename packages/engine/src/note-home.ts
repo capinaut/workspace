@@ -1,5 +1,5 @@
 import { ANALYST_NOTES, isFieldNote, placeOf } from "@capinaut/contracts";
-import { analystNoteTitle, isAnalystNoteFile } from "./analyst-notes.ts";
+import { isAnalystNoteFile, ownNoteTitle } from "./analyst-notes.ts";
 import { FIELD_NOTE_FOLDERS, fieldNoteFileOf, fieldNotePathOf, isFieldNoteFile, isPrivateFile } from "./field-notes.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
@@ -48,5 +48,5 @@ export const noteNamed = (store: Store, researchPath: string): { readonly dossie
 /** What a note or calc file is called: the analyst's own by what they wrote. An Analyst note may name a Dossier's file, by its path from the research folder. */
 export const noteTitle = (dossierId: string, path: string, text: string): string => {
   const place = dossierId === ANALYST_NOTES ? placeOf(path) : { dossierId, path };
-  return noteHome(place.dossierId).analystsOwn(place.path) ? analystNoteTitle(text) : describeNote(path, text).title;
+  return noteHome(place.dossierId).analystsOwn(place.path) ? ownNoteTitle(text) : describeNote(path, text).title;
 };

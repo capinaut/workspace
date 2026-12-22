@@ -1,5 +1,6 @@
 import { readdirSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { FIELD_NOTE_FOLDERS, inPrivateFieldNotes } from "../field-notes.ts";
 
 // Files a session never reads, and which paths and searches reach them: one
 // named, by whatever path or link; one a pattern matches; one in a folder
@@ -120,8 +121,6 @@ const hiddenFiles = (roots: ReadonlyArray<string>, named: (path: string) => bool
   };
 };
 
-const PRIVATE_FIELD_NOTES = /^dossiers\/[^/]+\/field-notes\/private(\/|$)/i;
-
 /** The names in a folder; none when it isn't there. */
 const listed = (folder: string) => {
   try {
@@ -141,7 +140,7 @@ const linksIn = (folder: string): Array<string> =>
 /** Every Dossier's private Field Notes, as they are on disk now, and by any link in the research folder that leads to them. */
 export const privateFieldNotes = (researchFolder: string): HiddenFiles => {
   const roots = [...new Set([researchFolder, real(researchFolder)])];
-  const folders = listed(join(researchFolder, "dossiers")).flatMap(({ name }) => roots.map((root) => join(root, "dossiers", name, "field-notes/private")));
+  const folders = listed(join(researchFolder, "dossiers")).flatMap(({ name }) => roots.map((root) => join(root, "dossiers", name, FIELD_NOTE_FOLDERS[1])));
   const filesIn = (folder: string, deep = 8): Array<string> =>
     listed(folder).flatMap((entry) => (entry.isDirectory() && deep > 0 ? filesIn(join(folder, entry.name), deep - 1) : [join(folder, entry.name)]));
   const files = folders.map((folder) => filesIn(folder));
@@ -156,7 +155,7 @@ export const privateFieldNotes = (researchFolder: string): HiddenFiles => {
       });
   return hiddenFiles(
     roots,
-    (path) => roots.some((root) => PRIVATE_FIELD_NOTES.test(inside(root, path) ?? "")),
+    (path) => roots.some((root) => inPrivateFieldNotes(inside(root, path) ?? "")),
     folders.filter((_, i) => files[i]!.length > 0),
     [...files.flat(), ...linked],
   );

@@ -185,7 +185,7 @@ export type FieldNoteType = typeof FieldNoteType.Type;
 export const FIELD_NOTE_TYPES: Record<FieldNoteType, string> = { meeting: "Meeting", call: "Call", "channel-check": "Channel check", "site-visit": "Site visit", other: "Other" };
 
 /** What a Field Note says of itself. One written in another editor may leave out its date or type. */
-export const aboutFieldNote = {
+export const fieldNoteFields = {
   /** The day it happened, on the analyst's calendar: `2026-12-21`. */
   date: Schema.optional(Schema.String),
   /** The time it happened, UTC. */
@@ -197,7 +197,7 @@ export const aboutFieldNote = {
 
 /** On an open Field Note. */
 export const FieldNoteInfo = Schema.Struct({
-  ...aboutFieldNote,
+  ...fieldNoteFields,
   /**
    * The notes that cite it. Their footnotes stay as written when it's made private, and a session can
    * read them. The Host's say only its kind and day; `keepsWords`: one says more, as its own title, so
@@ -343,9 +343,9 @@ export const HistoryVersion = Schema.Struct({
    * - `deleted`: the file was deleted, on disk or by the analyst (an Analyst note, a Field Note); `putBack`: a deleted file came back;
    * - `restored`: the analyst put an earlier version's text back;
    * - `reviewed`, `markedDraft`: the analyst marked the note reviewed, or set it back to draft;
-   * - `madePrivate`, `madePublic`: a Field Note was made private, or no longer is.
+   * - `madePrivate`, `noLongerPrivate`: a Field Note was made private, or isn't any more.
    */
-  kind: Schema.Literals(["created", "edited", "deleted", "putBack", "restored", "reviewed", "markedDraft", "madePrivate", "madePublic"]),
+  kind: Schema.Literals(["created", "edited", "deleted", "putBack", "restored", "reviewed", "markedDraft", "madePrivate", "noLongerPrivate"]),
   passages: PassageCounts,
   /** For a restore: the version it put back, and when that version was. */
   restoredFrom: Schema.optional(Schema.Struct({ id: Schema.String, at: Schema.String })),

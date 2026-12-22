@@ -1,4 +1,5 @@
 import { ANALYST_NOTES, lineBreakOf, placeOf, type TextChange } from "@capinaut/contracts";
+import { isFieldNoteFile, isPrivateFile } from "./field-notes.ts";
 import { fieldChange, fieldRange, frontMatterEnd, LIST_ITEM, listField, listItem, readFrontMatter, stringField } from "./front-matter.ts";
 import type { Store } from "./store.ts";
 
@@ -21,7 +22,7 @@ import type { Store } from "./store.ts";
 export const isAnalystNoteFile = (name: string) => name.endsWith(".md") && !name.startsWith(".") && name.toLowerCase() !== "readme.md";
 
 const ANALYST_NOTE = /^notes\/[^/\\]+\.md$/;
-const DOSSIER_FILE = /^(notes|calcs|field-notes)\/[^/\\]+\.md$/;
+const isDossierFile = (path: string) => /^(notes|calcs)\/[^/\\]+\.md$/.test(path) || (isFieldNoteFile(path) && !isPrivateFile(path));
 
 /** Whether a path names an Analyst note's file (not one of a Dossier's). */
 export const isAnalystNote = (dossierId: string, path: string) => dossierId === ANALYST_NOTES && ANALYST_NOTE.test(path);
@@ -33,9 +34,9 @@ export const isAnalystNote = (dossierId: string, path: string) => dossierId === 
  * no path from a Client reaches the disk.
  */
 export const isReadablePath = (dossierId: string, path: string): boolean => {
-  if (dossierId !== ANALYST_NOTES) return DOSSIER_FILE.test(path);
+  if (dossierId !== ANALYST_NOTES) return isDossierFile(path);
   const place = placeOf(path);
-  return place.dossierId === ANALYST_NOTES ? ANALYST_NOTE.test(path) : DOSSIER_FILE.test(place.path);
+  return place.dossierId === ANALYST_NOTES ? ANALYST_NOTE.test(path) : isDossierFile(place.path);
 };
 
 /** Whether a path, from a Dossier's folder or the research folder, is a calc file. */
@@ -95,7 +96,7 @@ export const newNotePath = (companies: ReadonlyArray<string>, date: string, n: n
 const TITLE_LENGTH = 80;
 
 /** An Analyst note's or Field Note's title: its first heading, else its first line in plain words. The file's name says nothing the analyst wrote. */
-export const analystNoteTitle = (text: string): string => {
+export const ownNoteTitle = (text: string): string => {
   const own = stringField(readFrontMatter(text), "title");
   if (own !== undefined) return own;
   const body = text.slice(frontMatterEnd(text));

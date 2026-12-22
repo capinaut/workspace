@@ -24,14 +24,33 @@ import { readFrontMatter, stringField } from "./front-matter.ts";
 
 const PRIVATE = `${FIELD_NOTES}private/`;
 
+// Every way their paths are told is here: a file's, from its Dossier's folder;
+// from the research folder, as sessions and searches name them; and in code.
 const FIELD_NOTE_FILE = /^field-notes\/(?:private\/)?[^/\\]+\.md$/;
+const IN_FIELD_NOTES = /^dossiers\/[^/]+\/field-notes(\/|$)/;
+const IN_PRIVATE = /^dossiers\/[^/]+\/field-notes\/private(\/|$)/i;
+/** `field-notes/private`, and as code joins it: `"field-notes", "private"`. */
+const NAMES_PRIVATE = /field-notes(?:["'\s]*[/,+]["'\s./]*)+private\b/i;
 
 /** Whether a file, from its Dossier's folder, is a Field Note's. */
 export const isFieldNoteFile = (file: string) => FIELD_NOTE_FILE.test(file);
 export const isPrivateFile = (file: string) => file.startsWith(PRIVATE);
 
-/** The folders a Field Note's file can be in, from its Dossier's. */
+/** The folders a Field Note's file can be in, from its Dossier's: any, and the private ones'. */
 export const FIELD_NOTE_FOLDERS = [FIELD_NOTES.slice(0, -1), PRIVATE.slice(0, -1)] as const;
+
+/** Whether a path from the research folder is a Dossier's `field-notes/` or in it, and whether it's the private folder or in that. */
+export const inFieldNotes = (researchPath: string) => IN_FIELD_NOTES.test(researchPath);
+export const inPrivateFieldNotes = (researchPath: string) => IN_PRIVATE.test(researchPath);
+/** Whether code or a command's text names private Field Notes; `!glob`s, which leave them out, don't. */
+export const namesPrivate = (text: string): boolean => NAMES_PRIVATE.test(text.replace(/![^\s'"]*/g, ""));
+/** The `field-notes/` folder over a private one's file; for a file elsewhere (a link to one), its own. */
+export const fieldNotesOver = (file: string) => {
+  const at = file.lastIndexOf(`/${PRIVATE}`);
+  return file.slice(0, at < 0 ? file.lastIndexOf("/") : at + FIELD_NOTES.length);
+};
+/** Every Dossier's private ones, as the harness's own rules for its tools take it. */
+export const PRIVATE_FIELD_NOTES_GLOB = `./dossiers/*/${PRIVATE}**`;
 
 const nameOf = (file: string) => file.slice(file.lastIndexOf("/") + 1);
 
@@ -66,12 +85,14 @@ export const newFieldNoteText = (
 
 const isType = Schema.is(FieldNoteType);
 
+/** A day, as front matter should write it: in another editor it can say anything. */
+const isDay = (value: string | undefined): value is string => value !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
 const dayInName = (path: string) => /^\d{4}-\d{2}-\d{2}(?=-)/.exec(nameOf(path))?.[0];
 
 /** What a Field Note's front matter says of it; without a date there, its file's name can say (FORMAT.md §2.3). */
 export const aboutFieldNote = (path: string, text: string): { readonly date?: string; readonly happenedAt?: string; readonly type?: FieldNoteType } => {
   const fm = readFrontMatter(text);
-  const date = stringField(fm, "date") ?? dayInName(path);
+  const date = [stringField(fm, "date"), dayInName(path)].find(isDay);
   const happenedAt = stringField(fm, "happened_at");
   const type = stringField(fm, "type");
   return {
@@ -81,19 +102,15 @@ export const aboutFieldNote = (path: string, text: string): { readonly date?: st
   };
 };
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
 /**
  * What a footnote says of a Field Note: its kind and day, and when it last changed. None of the analyst's
  * words, which sessions would read there after the note is made private. `changed`: the day, as the Host knows it.
  */
 export const fieldNoteFootnote = (path: string, text: string, changed: string | undefined): Array<[key: string, value: string]> => {
   const { type, date } = aboutFieldNote(path, text);
-  // Its front matter can say anything, when it's written in another editor.
-  const day = [date, dayInName(path)].find((d) => d !== undefined && DAY.test(d));
-  const updated = [stringField(readFrontMatter(text), "updated"), changed].find((d) => d !== undefined && DAY.test(d));
+  const updated = [stringField(readFrontMatter(text), "updated"), changed].find(isDay);
   const kind = type === undefined || type === "other" ? "Field Note" : FIELD_NOTE_TYPES[type];
-  return [["title", day === undefined ? kind : `${kind}, ${day}`], ...(updated ? [["updated", updated] as [string, string]] : []), ["origin", "as_filed"]];
+  return [["title", date === undefined ? kind : `${kind}, ${date}`], ...(updated ? [["updated", updated] as [string, string]] : []), ["origin", "as_filed"]];
 };
 
 const OWN_TITLE = new RegExp(`^(?:Field Note|${Object.values(FIELD_NOTE_TYPES).join("|")})(?:, \\d{4}-\\d{2}-\\d{2})?$`);
@@ -103,5 +120,5 @@ export const keepsWords = (fields: Readonly<Record<string, string>>): boolean =>
   Object.entries(fields).some(([key, value]) => {
     if (key === "note") return false;
     if (key === "title") return !OWN_TITLE.test(value);
-    return key === "updated" ? !DAY.test(value) : key !== "origin" || value !== "as_filed";
+    return key === "updated" ? !isDay(value) : key !== "origin" || value !== "as_filed";
   });

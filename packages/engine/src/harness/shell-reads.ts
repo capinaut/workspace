@@ -1,9 +1,10 @@
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { namesPrivate } from "../field-notes.ts";
 import { findCommand } from "./find-command.ts";
 import { gitCommand, gitReads, gitTop } from "./git-reads.ts";
 import { hasWildcard, type HiddenFiles, keptByGlobs, real, type SearchFilter, wildcard } from "./hidden-files.ts";
-import { filesIn, inlineCode, namesPrivate, scriptCode, scriptReads } from "./inline-code.ts";
+import { filesIn, inlineCode, scriptCode, scriptReads } from "./inline-code.ts";
 import { FOUND, type Input, isUnknown, NUMBER, type ShellCommand, someCommand, UNENDED, UNKNOWN } from "./shell-commands.ts";
 
 // Whether a shell command reads files a session never does (private Field

@@ -78,7 +78,7 @@ export const versionLine = (
                   ? `set this ${file} back to draft`
                   : version.kind === "madePrivate"
                   ? `made this ${file} private`
-                  : version.kind === "madePublic"
+                  : version.kind === "noLongerPrivate"
                   ? `made this ${file} no longer private`
                   : passagesDone(passages, "edited", file);
       return { who: "You", what, ...(device ? { device } : {}), kind: "analyst" };
@@ -98,7 +98,7 @@ export const versionLine = (
               ? ["Put back on disk", "outside Capinaut"]
               : version.kind === "madePrivate"
               ? ["Made private on disk", "outside Capinaut"]
-              : version.kind === "madePublic"
+              : version.kind === "noLongerPrivate"
               ? ["Made no longer private on disk", "outside Capinaut"]
               : ["Changed on disk", `outside Capinaut, ${passagesOnDisk(passages)}`];
       return { who, what, kind: "disk" };

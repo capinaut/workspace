@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AnalystNoteSummary, Citation, HistoryVersion } from "@capinaut/contracts";
-import { analystNoteProblem, citedCalcFiles, findAnalystNotes, keptHeading, paletteNotes, parseViewerQuery, removedHeading, versionLine, viewerQuery, writingCursorAt } from "../src/index.ts";
+import { citedCalcFiles, findAnalystNotes, keptHeading, ownNoteProblem, paletteNotes, parseViewerQuery, removedHeading, versionLine, viewerQuery, writingCursorAt } from "../src/index.ts";
 
 const none = { verified: 0, toCheck: 0, broken: 0, couldntCheck: 0, checking: 0 };
 const note = (path: string, title: string, companies: Array<[string, string]> = []): AnalystNoteSummary => ({
@@ -56,9 +56,9 @@ test("a calc cited from an Analyst note is its Dossier's file, in the viewer's U
 });
 
 test("why an Analyst note wasn't made, changed or deleted, in plain words", () => {
-  assert.equal(analystNoteProblem({ _tag: "Disconnected" }), "The Host isn’t connected.");
-  assert.equal(analystNoteProblem({ _tag: "NoteEditRefused", reason: "removed" }), "The note was deleted. Restore the file first.");
-  assert.match(analystNoteProblem({ _tag: "AddCitationRefused", reason: "tooLong" }), /500/);
+  assert.equal(ownNoteProblem({ _tag: "Disconnected" }), "The Host isn’t connected.");
+  assert.equal(ownNoteProblem({ _tag: "NoteEditRefused", reason: "removed" }), "The note was deleted. Restore the file first.");
+  assert.match(ownNoteProblem({ _tag: "AddCitationRefused", reason: "tooLong" }), /500/);
 });
 
 test("the cursor of an Analyst note opened to write is where the writing goes on: after its text, before its sources", () => {

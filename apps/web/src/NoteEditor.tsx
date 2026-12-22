@@ -12,7 +12,7 @@ import {
   type NoteSync, writingCursorAt,
 } from "@capinaut/client-runtime";
 import { ANALYST_NOTES, type AuthorshipRange, type Citation, type CitedPassage, type CitePick, type NoteView, type TextChange } from "@capinaut/contracts";
-import { AnalystMeta } from "./AnalystNotes.tsx";
+import { OwnNoteMeta } from "./AnalystNotes.tsx";
 import { CitePicker } from "./CitePicker.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
@@ -182,7 +182,7 @@ export function NoteEditor({
         <RemovedBanner note={note} />
         <KeptNotice note={note} />
         {/* What an Analyst note or a Field Note adds is here too, as it opens in the editor. */}
-        <AnalystMeta note={note} saving={saveState._tag === "Saving"} {...(onHistory ? { onHistory } : {})} />
+        <OwnNoteMeta note={note} saving={saveState._tag === "Saving"} {...(onHistory ? { onHistory } : {})} />
         <p className="mb-4 pl-[30px] text-[12.5px] text-muted">
           {sessionWorking
             ? "A session is working in this Dossier · its changes land here as it writes, and yours are kept."

@@ -2,7 +2,7 @@ import {
   type AnalystNotesView, type CaptureFieldNotePayload, type CaptureFieldNoteResult, type Citation, codeAt, type CompanyMatch, FIELD_NOTE_TYPES, type FieldNoteInfo, type FieldNotesView, type FieldNoteSummary, type FieldNoteType,
   footnoteDefinitions, type NoteCompany, type RequestId,
 } from "@capinaut/contracts";
-import { analystNoteProblem, findAnalystNotes, type FoundAnalystNote } from "./analyst-notes.ts";
+import { findAnalystNotes, type FoundAnalystNote, notesFound } from "./analyst-notes.ts";
 import { newRequestId } from "./command.ts";
 
 // Field Notes on a Client (docs/ui/slice-2.md#9-field-note-capture): what the
@@ -28,19 +28,9 @@ export interface FoundFieldNote {
   readonly deleted: boolean;
 }
 
-/** The Field Notes with every word typed in their title, company, kind, day or file name: those there, then deleted ones. Nothing typed: the latest. */
-export const findFieldNotes = (view: FieldNotesView | undefined, query: string): ReadonlyArray<FoundFieldNote> => {
-  if (view === undefined) return [];
-  const words = query.toLowerCase().split(/\s+/).filter((w) => w !== "");
-  const holds = (note: FieldNoteSummary) => {
-    const text = [note.title, note.path, note.dossierId, note.dossierName, fieldNoteKind(note.type), note.date ?? ""].join("\n").toLowerCase();
-    return words.every((w) => text.includes(w));
-  };
-  return [
-    ...view.notes.filter(holds).map((note) => ({ note, deleted: false })),
-    ...(words.length === 0 ? [] : view.deleted.filter(holds).map((note) => ({ note, deleted: true }))),
-  ];
-};
+/** Field Notes by their title, company, kind, day or file name. */
+export const findFieldNotes = (view: FieldNotesView | undefined, query: string): ReadonlyArray<FoundFieldNote> =>
+  notesFound(view, query, (note) => [note.title, note.path, note.dossierId, note.dossierName, fieldNoteKind(note.type), note.date ?? ""]);
 
 export type FoundYourNote = ({ readonly kind: "analyst" } & FoundAnalystNote) | ({ readonly kind: "field" } & FoundFieldNote);
 
@@ -50,9 +40,6 @@ export const findYourNotes = (analyst: AnalystNotesView | undefined, fields: Fie
     ...findAnalystNotes(analyst, query).map((f) => ({ kind: "analyst" as const, ...f })),
     ...findFieldNotes(fields, query).map((f) => ({ kind: "field" as const, ...f })),
   ].sort((a, b) => Number(a.deleted) - Number(b.deleted) || Date.parse(b.note.writtenAt) - Date.parse(a.note.writtenAt));
-
-/** Why the Host didn't change or delete a Field Note. */
-export const fieldNoteProblem = analystNoteProblem;
 
 /** On a private note: what sessions may still read of it, in the footnotes of notes that cite it. None when those say only its kind and day, as the Host writes them. */
 export const privateCitedLine = (citedBy: FieldNoteInfo["citedBy"]): string | undefined => {

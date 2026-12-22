@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   type AddCitationRefused,
   ANALYST_NOTES,
@@ -110,7 +110,7 @@ const GROUPS = ["source", "calc", "note"] as const;
 /** `calcs/2026-12-08-business-model.md` → `2026-12-08-business-model`. */
 const fileName = (path: string) => {
   const at = placeOf(path);
-  const name = at.path.replace(/^(notes|calcs|field-notes)\//, "").replace(/\.md$/, "");
+  const name = basename(at.path, ".md");
   // From an Analyst note, which can name several companies: whose it is.
   return at.dossierId === ANALYST_NOTES ? name : `${at.dossierId} · ${name}`;
 };

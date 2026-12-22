@@ -214,7 +214,7 @@ test("switching privacy moves the file; the note keeps its path, history, versio
   ok(await h.setPrivate(path, false));
   assert.deepEqual(h.onDisk(), ["field-notes/2026-12-21-call.md"]);
   assert.equal((await h.note(path)).fieldNote?.private, false);
-  assert.deepEqual(await kinds(h, path), ["madePublic", "edited", "madePrivate", "edited", "created"]);
+  assert.deepEqual(await kinds(h, path), ["noLongerPrivate", "edited", "madePrivate", "edited", "created"]);
   // Already so: nothing changes.
   ok(await h.setPrivate(path, false));
   assert.equal((await kinds(h, path)).length, 5);
@@ -497,6 +497,8 @@ test("a footnote the Host writes for a Field Note says its kind and day, never t
   // Written in another editor: its front matter can say anything.
   h.put("dossiers/MICB/field-notes/2026-12-01-lunch.md", "---\nkind: field-note\ntitle: The CFO is leaving\ndate: just before Christmas\nupdated: when he called\n---\n\nOrders are down.\n");
   h.files.sync();
+  // What isn't a day isn't taken for one.
+  assert.equal((await h.dossier()).fieldNotes.find((n) => n.path.endsWith("lunch.md"))?.date, "2026-12-01");
   const pick = (to: string) => ({ _tag: "Note", researchPath: `dossiers/MICB/${to}` }) as const;
   const footnotes = () => h.store.fileText("MICB", evidence)!.split("\n").filter((line) => line.startsWith("[^n"));
   for (const to of [path, "field-notes/2026-12-01-lunch.md"]) ok(await h.run(h.workspace.addCitation({ dossierId: "MICB", path: evidence, pick: pick(to) }, h.stamp())));

@@ -29,6 +29,7 @@ import { makeCitePicker } from "./cite-picker.ts";
 import { providerReader } from "./document-reader.ts";
 import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
+import { PRIVATE_FIELD_NOTES_GLOB } from "./field-notes.ts";
 import { type ClaudeEffort, makeClaudeCode } from "./harness/claude-code.ts";
 import { makeNoteNotices } from "./note-notices.ts";
 import type { Harness } from "./harness/harness.ts";
@@ -149,7 +150,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     harness:
       options.harness ??
       makeClaudeCode({
-        disallowedTools: ["Read(./dossiers/*/field-notes/private/**)"],
+        disallowedTools: [`Read(${PRIVATE_FIELD_NOTES_GLOB})`],
         ...(options.claudeModel !== undefined ? { model: options.claudeModel } : {}),
         ...(options.claudeEffort !== undefined ? { effort: options.claudeEffort } : {}),
       }),

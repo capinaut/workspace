@@ -46,7 +46,7 @@ import {
   type VersionChange,
 } from "@capinaut/contracts";
 import { health as healthTokens } from "@capinaut/tokens";
-import { analystHistoryPath, AnalystMeta, isOwn, opensToWrite, useNewAnalystNote } from "./AnalystNotes.tsx";
+import { isOwn, opensToWrite, ownHistoryPath, OwnNoteMeta, useNewAnalystNote } from "./AnalystNotes.tsx";
 import { useCalcFixes } from "./CalcFixes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection, useWatch, useWatchIf } from "./connection.tsx";
@@ -402,7 +402,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   );
   const editorHistory = useCallback(() => {
     onDoneEditing?.();
-    navigate(analystHistoryPath(note));
+    navigate(ownHistoryPath(note));
   }, [onDoneEditing, note]);
   const openFromEditor = useCallback((citationId: string) => open({ path: note.path, citationId }), [open, note.path]);
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
@@ -663,7 +663,7 @@ function MetaLine({
   const line = healthLine(note.health);
   return (
     <>
-    <AnalystMeta note={note} />
+    <OwnNoteMeta note={note} />
     <p className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
       {!isOwn(note) && <ReviewStatus note={note} onOpen={onOpenVersion} />}
       <span>

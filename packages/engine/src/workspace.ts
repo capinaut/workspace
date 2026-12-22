@@ -49,6 +49,7 @@ import {
   type FindCompanyResult,
   isFieldNote,
   isNotePath,
+  latestFirst,
   lineBreakOf,
   placeOf,
   researchPathOf,
@@ -322,6 +323,14 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const ownFileAt = (dossierId: string, path: string) =>
       dossierId === ANALYST_NOTES && !isAnalystNote(dossierId, path) ? Effect.fail(new NoteNotFound({ dossierId, path })) : fileAt(dossierId, path);
 
+    /** Deletes one of the analyst's own notes; nothing when it's deleted already. */
+    const deleteOwn = (dossierId: string, path: string, stamp: Stamp) => {
+      if (store.fileText(dossierId, path) === undefined) return;
+      const author: NoteAuthor = { _tag: "Analyst", device: stamp.deviceId };
+      if (options.removeFile) options.removeFile(dossierId, path, author);
+      else store.removeFile(dossierId, path, author, now());
+    };
+
     // Parsing a note and reading its history is cached until the file changes.
     const described = new Map<
       string,
@@ -475,7 +484,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const { title, writtenAt, updatedAt, citationCount, health } = summary;
           return [{ path, title, companies: companiesOf(text), writtenAt, updatedAt, citationCount, health }];
         })
-        .sort((a, b) => b.writtenAt.localeCompare(a.writtenAt) || b.path.localeCompare(a.path));
+        .sort(latestFirst);
     const analystNotesView = (): AnalystNotesView => ({
       notes: analystNotesWhere(false),
       deleted: analystNotesWhere(true),
@@ -486,12 +495,6 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         .sort((a, b) => a.name.localeCompare(b.name)),
     });
 
-    /** Field Notes by when they happened, the latest first; one that doesn't say, by when it was written. */
-    const latestFirst = (a: FieldNoteSummary, b: FieldNoteSummary) => {
-      const day = (n: FieldNoteSummary) => n.date ?? n.writtenAt.slice(0, 10);
-      const time = (n: FieldNoteSummary) => n.happenedAt ?? n.writtenAt;
-      return day(b).localeCompare(day(a)) || time(b).localeCompare(time(a)) || b.path.localeCompare(a.path);
-    };
     /** A Dossier's Field Notes: those there, or those deleted. */
     const fieldNotesWhere = (record: DossierRecord, deleted: boolean): Array<FieldNoteSummary> =>
       store.files(record.id, { removed: true }).flatMap((path) => {
@@ -600,7 +603,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
             : version.review !== undefined
               ? version.review === "reviewed" ? "reviewed" : "markedDraft"
               : version.moved !== undefined
-              ? isPrivateFile(version.moved) ? "madePrivate" : "madePublic"
+              ? isPrivateFile(version.moved) ? "madePrivate" : "noLongerPrivate"
               : diff.removed && !diff.removedBefore
                 ? "deleted"
                 : diff.removedBefore && !diff.removed
@@ -1146,12 +1149,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
 
       deleteAnalystNote: ({ path }, stamp) =>
         Effect.gen(function* () {
-          const dossierId = ANALYST_NOTES;
-          if (!isAnalystNote(dossierId, path) || textOf(dossierId, path) === undefined) return yield* new NoteNotFound({ dossierId, path });
-          if (store.fileText(dossierId, path) === undefined) return;
-          const author: NoteAuthor = { _tag: "Analyst", device: stamp.deviceId };
-          if (options.removeFile) options.removeFile(dossierId, path, author);
-          else store.removeFile(dossierId, path, author, now());
+          if (!isAnalystNote(ANALYST_NOTES, path) || textOf(ANALYST_NOTES, path) === undefined) return yield* new NoteNotFound({ dossierId: ANALYST_NOTES, path });
+          deleteOwn(ANALYST_NOTES, path, stamp);
         }),
 
       watchFieldNotes: (resume) => fieldNotes.subscribe(resume),
@@ -1194,11 +1193,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       deleteFieldNote: ({ dossierId, path }, stamp) =>
         Effect.gen(function* () {
           if (!isFieldNote(path)) return yield* new NoteNotFound({ dossierId, path });
-          const { text } = yield* fileAt(dossierId, path);
-          if (text === undefined) return;
-          const author: NoteAuthor = { _tag: "Analyst", device: stamp.deviceId };
-          if (options.removeFile) options.removeFile(dossierId, path, author);
-          else store.removeFile(dossierId, path, author, now());
+          yield* fileAt(dossierId, path);
+          deleteOwn(dossierId, path, stamp);
         }),
 
       draftCitation: ({ dossierId, text, pick }) =>

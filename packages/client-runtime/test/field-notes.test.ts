@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { FieldNoteSummary, HistoryVersion } from "@capinaut/contracts";
 import {
-  captureBlocked, captureWhen, citesCalcs, companyMatchesFor, draftCitations, fieldNoteKind, fieldNoteProblem, fieldNoteWhen, findFieldNotes, findYourNotes, localMinute, makeFieldNoteCapture,
+  captureBlocked, captureWhen, citesCalcs, companyMatchesFor, draftCitations, fieldNoteKind, fieldNoteWhen, findFieldNotes, findYourNotes, localMinute, makeFieldNoteCapture,
   privateCitedLine, type CaptureInput, versionLine,
 } from "../src/index.ts";
 
@@ -87,9 +87,9 @@ test("History says when a note was made private, and by whom", () => {
     id: "v", author, startedAt: "2026-12-21T09:30:00Z", at: "2026-12-21T09:30:00Z", kind, passages: { changed: 0, added: 0, removed: 0 },
   });
   assert.deepEqual(versionLine(version("madePrivate", { _tag: "Analyst" })), { who: "You", what: "made this note private", kind: "analyst" });
-  assert.deepEqual(versionLine(version("madePublic", { _tag: "Analyst" })), { who: "You", what: "made this note no longer private", kind: "analyst" });
+  assert.deepEqual(versionLine(version("noLongerPrivate", { _tag: "Analyst" })), { who: "You", what: "made this note no longer private", kind: "analyst" });
   assert.deepEqual(versionLine(version("madePrivate", { _tag: "Disk" })), { who: "Made private on disk", what: "outside Capinaut", kind: "disk" });
-  assert.deepEqual(versionLine(version("madePublic", { _tag: "Disk" })), { who: "Made no longer private on disk", what: "outside Capinaut", kind: "disk" });
+  assert.deepEqual(versionLine(version("noLongerPrivate", { _tag: "Disk" })), { who: "Made no longer private on disk", what: "outside Capinaut", kind: "disk" });
 });
 
 test("a private note that others cite says what sessions still read of it", () => {
@@ -102,11 +102,6 @@ test("a private note that others cite says what sessions still read of it", () =
     privateCitedLine([by("notes/a.md", "Funding", true), by("notes/b.md", "Capital", true)]),
     "2 notes cite this one, and their footnotes may hold some of its words. Sessions can read those.",
   );
-});
-
-test("why a Field Note wasn't changed, in plain words", () => {
-  assert.equal(fieldNoteProblem({ _tag: "Disconnected" }), "The Host isn’t connected.");
-  assert.equal(fieldNoteProblem({ _tag: "NoteEditRefused", reason: "removed" }), "The note was deleted. Restore the file first.");
 });
 
 test("the capture's company search offers Dossiers first, and a company with none by what makes one", () => {

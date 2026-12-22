@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fieldNotesOver } from "../field-notes.ts";
 import { hasWildcard, type HiddenFiles, inside, wildcard } from "./hidden-files.ts";
 import { isUnknown } from "./shell-commands.ts";
 
@@ -73,7 +74,7 @@ export const gitReads = (hidden: HiddenFiles, args: ReadonlyArray<string>, cwd: 
     if (hidden.holds(path)) return true;
     const pattern = hasWildcard(path) ? wildcard(path, { across: true }) : undefined;
     return hidden.files.some((file) => {
-      const folder = file.replace(/\/private\/.*$/, "");
+      const folder = fieldNotesOver(file);
       return pattern ? pattern.test(file) || pattern.test(join(folder, file.slice(file.lastIndexOf("/") + 1))) || file.split("/").some((_, i, parts) => pattern.test(parts.slice(0, i + 1).join("/"))) : inside(path, file) !== undefined || inside(folder, path) !== undefined;
     });
   };

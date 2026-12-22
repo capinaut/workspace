@@ -32,6 +32,7 @@ import { stripMarkers } from "./analyst-markers.ts";
 import { type EvidenceScan, scanEvidence } from "./evidence.ts";
 import { deepDivePrompt, resumePrompt } from "./harness/deep-dive-prompt.ts";
 import type { Harness, HarnessEvent, HarnessRun } from "./harness/harness.ts";
+import { inFieldNotes } from "./field-notes.ts";
 import { decidePermission, shellCommandOf } from "./harness/permission-policy.ts";
 import { listMethods, readMethod } from "./methods.ts";
 import type { Stamp, Store } from "./store.ts";
@@ -421,7 +422,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     if (path === "") return undefined;
     for (const root of new Set([researchFolder, realResearchFolder])) {
       const rel = relative(root, resolve(researchFolder, path)).split(sep).join("/");
-      if (rel.startsWith(`dossiers/${dossierId}/`) || rel.startsWith("notes/") || /^dossiers\/[^/]+\/field-notes\//.test(rel)) return rel;
+      if (rel.startsWith(`dossiers/${dossierId}/`) || rel.startsWith("notes/") || inFieldNotes(rel)) return rel;
     }
     return undefined;
   };

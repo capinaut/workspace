@@ -6,9 +6,6 @@ import { type Input, UNKNOWN } from "./shell-commands.ts";
 // it names in full, can be told. For any other the answer is why not: what it
 // builds a path from, walks or runs isn't worked out here.
 
-/** Whether code or a command's text names private Field Notes: `field-notes/private`, `"field-notes", "private"`. */
-export const namesPrivate = (text: string): boolean => /field-notes(?:["'\s]*[/,+]["'\s./]*)+private\b/i.test(text.replace(/![^\s'"]*/g, ""));
-
 type Language = "python" | "javascript" | "perl" | "other";
 
 const LANGUAGES: ReadonlyArray<{ readonly program: RegExp; readonly language: Language; /** The option its code follows. */ readonly option: RegExp }> = [
