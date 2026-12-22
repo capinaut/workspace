@@ -92,6 +92,9 @@ test("a session reads the analyst's notes, from the shell too", () => {
     "echo 'it > notes/idea.md' # rm notes/idea.md",
     "awk '$1 > 5' notes/idea.md 2>&1",
     "cat < notes/idea.md",
+    "cd dossiers/MICB && ln -s ../../notes/a.md",
+    "touch --reference notes/a.md dossiers/MICB/x",
+    "truncate -r notes/a.md dossiers/MICB/x",
     "sed -ffilter.sed notes/a.md",
     "ln -s notes/a.md dossiers/MICB/.scratch/ref.md",
     "touch -r notes/a.md dossiers/MICB/.scratch/out.md",
@@ -147,6 +150,7 @@ test("a session's plain writes to the analyst's notes are refused, from the shel
     "echo $(echo x > notes/idea.md)",
     "ls dossiers | xargs -I{} cp {} notes/",
     "ln -s /tmp/x.md notes/x.md",
+    "cd notes && ln -s /tmp/x.md",
     "cat <<EOF > notes/idea.md\nhello\nEOF",
   ]) assert.equal(shell(command), "deny", command);
   assert.equal(shell("echo x > idea.md", "/home/a/research/notes"), "deny");

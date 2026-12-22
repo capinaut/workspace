@@ -234,5 +234,6 @@ test("front matter a session's write moves off the first line isn't copied into 
   for (const [written, expected] of [
     [`# Title\n\n${text}`, `${head}# Title\n\n\nMine.\n`],
     [text.slice(4), text],
+    [`# Title\n\n${text.replace("  - DUH", "  - DUH\n  - MICB")}`, `${head}# Title\n\n\nMine.\n`],
   ] as const) assert.equal(applyChanges(text, guardAnalystNote(note, written).changes), expected);
 });

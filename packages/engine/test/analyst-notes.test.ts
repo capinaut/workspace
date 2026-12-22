@@ -492,6 +492,7 @@ test("an editor's lock file, a link to nothing, stops neither the Host nor the o
   const researchFolder = temp();
   mkdirSync(join(researchFolder, "notes"));
   for (const name of [".#idea.md", "gone.md"]) symlinkSync(join(researchFolder, "nowhere"), join(researchFolder, "notes", name));
+  symlinkSync("loop.md", join(researchFolder, "notes/loop.md"));
   writeFileSync(join(researchFolder, "notes/idea.md"), "Mine.\n");
   const env = await setUp({ researchFolder });
   assert.deepEqual((await env.list()).notes.map((n) => n.path), ["notes/idea.md"]);

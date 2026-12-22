@@ -74,6 +74,14 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const written = (dossierId: string, path: string, text: string) =>
     noteHome(dossierId).analystsOwn ? text : renderMarkers(text, store.authorship(dossierId, path), describeNote(path, text).bodyStart);
 
+  /** Not one gone since it was listed, or a link to nothing (an editor's lock) or to itself. */
+  const isFile = (full: string) => {
+    try {
+      return statSync(full).isFile();
+    } catch {
+      return false;
+    }
+  };
   const onDisk = (dossierId: string) => {
     const found: Array<string> = [];
     const home = noteHome(dossierId);
@@ -81,8 +89,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       const dir = join(directoryOf(dossierId), kind);
       if (!existsSync(dir)) continue;
       for (const file of readdirSync(dir)) {
-        // Gone since it was listed, or a link to nothing: not a file (some editors lock a file they have open with one).
-        if (home.isNoteFile(file) && statSync(join(dir, file), { throwIfNoEntry: false })?.isFile()) found.push(`${kind}/${file}`);
+        if (home.isNoteFile(file) && isFile(join(dir, file))) found.push(`${kind}/${file}`);
       }
     }
     return found.sort();
