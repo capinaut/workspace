@@ -1,11 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type DossierRecord, openStore } from "../src/store.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
-const tempDir = () => mkdtempSync(join(tmpdir(), "capinaut-store-"));
+const newDir = () => tempDir("capinaut-store-");
 
 const micb: DossierRecord = {
   id: "MICB",
@@ -18,7 +17,7 @@ const micb: DossierRecord = {
 };
 
 test("a created Dossier is stored, found by issuer, and kept across a restart", async () => {
-  const dir = tempDir();
+  const dir = newDir();
   const store = await openStore(dir);
   store.createDossier(micb, { deviceId: "dev-1", requestId: "r_1" });
   assert.equal(store.dossier("MICB")?.name, "Moldindconbank");
@@ -33,7 +32,7 @@ test("a created Dossier is stored, found by issuer, and kept across a restart", 
 });
 
 test("every change records who made it, from which device, for which request", async () => {
-  const store = await openStore(tempDir());
+  const store = await openStore(newDir());
   store.createDossier(micb, { deviceId: "dev-1", requestId: "r_1" });
   const [created] = store.history("MICB");
   assert.deepEqual({ ...created, time: 0 }, { who: "analyst", device: "dev-1", request: "r_1", time: 0 });
@@ -41,7 +40,7 @@ test("every change records who made it, from which device, for which request", a
 });
 
 test("pinning and unpinning keep the order, and pinning twice changes nothing", async () => {
-  const store = await openStore(tempDir());
+  const store = await openStore(newDir());
   store.createDossier(micb, { deviceId: "d" });
   store.createDossier({ ...micb, id: "VAKBN", issuerIds: ["ceewire:iss_2"] }, { deviceId: "d" });
   let changes = 0;
@@ -57,7 +56,7 @@ test("pinning and unpinning keep the order, and pinning twice changes nothing", 
 });
 
 test("a Dossier id can only be used once", async () => {
-  const store = await openStore(tempDir());
+  const store = await openStore(newDir());
   store.createDossier(micb, { deviceId: "d" });
   assert.throws(() => store.createDossier(micb, { deviceId: "d" }));
   await store.close();
@@ -69,7 +68,7 @@ const agent = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789"
 const disk = { _tag: "Disk" } as const;
 
 test("a Dossier's files are kept as text with who wrote each change, across a restart", async () => {
-  const dir = tempDir();
+  const dir = newDir();
   const store = await openStore(dir);
   store.createDossier(micb, { deviceId: "dev-1" });
   assert.equal(store.writeFile("MICB", "notes/2026-12-08-capital.md", "CET1 was 18.2%.\n", agent, new Date("2026-12-08T10:00:00Z")), true);
@@ -89,7 +88,7 @@ test("a Dossier's files are kept as text with who wrote each change, across a re
 });
 
 test("authorship gives each run of text the change that wrote it", async () => {
-  const store = await openStore(tempDir());
+  const store = await openStore(newDir());
   store.createDossier(micb, { deviceId: "dev-1" });
   const path = "notes/x.md";
   store.writeFile("MICB", path, "Alpha. Gamma.", agent, new Date("2026-12-08T10:00:00Z"));
@@ -104,7 +103,7 @@ test("authorship gives each run of text the change that wrote it", async () => {
 });
 
 test("a removed file leaves the list but keeps its history", async () => {
-  const store = await openStore(tempDir());
+  const store = await openStore(newDir());
   store.createDossier(micb, { deviceId: "dev-1" });
   store.writeFile("MICB", "notes/x.md", "x", agent);
   store.removeFile("MICB", "notes/x.md", disk);
@@ -118,7 +117,7 @@ test("a removed file leaves the list but keeps its history", async () => {
 });
 
 const openNote = async (text: string, author: Parameters<Awaited<ReturnType<typeof openStore>>["writeFile"]>[3] = { _tag: "Disk" }) => {
-  const store = await openStore(tempDir());
+  const store = await openStore(newDir());
   store.createDossier(micb, { deviceId: "d" });
   store.writeFile("MICB", "notes/x.md", text, author);
   return store;
@@ -147,7 +146,7 @@ test("edits and writes at older versions merge, validate heads, and are idempote
   await s2.close();
 
   // A retry after a Host restart is still recognised by its requestId.
-  const d3 = tempDir();
+  const d3 = newDir();
   let s3 = await openStore(d3);
   s3.createDossier(micb, { deviceId: "d" });
   s3.writeFile("MICB", f, "Margins held.\n", { _tag: "Disk" });
@@ -164,7 +163,7 @@ test("edits and writes at older versions merge, validate heads, and are idempote
 
 test("edits at an older version after a restart keep the live text right", async () => {
   // Automerge's changeAt on a document loaded from storage could leave the live text wrong.
-  const dir = tempDir(), f = "notes/x.md";
+  const dir = newDir(), f = "notes/x.md";
   let store = await openStore(dir);
   store.createDossier(micb, { deviceId: "d" });
   store.writeFile("MICB", f, "Margins held.\n", { _tag: "Disk" });
@@ -279,7 +278,7 @@ test("a file's versions: a session's write, a change on disk, a sitting of the a
 });
 
 test("a version's id stays the same while its sitting grows, and across a restart", async () => {
-  const dir = tempDir();
+  const dir = newDir();
   const f = "notes/x.md", mac = { _tag: "Analyst" as const, device: "mac" };
   const store = await openStore(dir);
   store.createDossier(micb, { deviceId: "d" });
@@ -302,7 +301,7 @@ test("a past version's authorship names the versions as the file groups them, th
   const f = "notes/x.md", mac = { _tag: "Analyst" as const, device: "mac" };
   // The clone of a past view may order concurrent changes otherwise: a few runs to catch it.
   for (let run = 0; run < 6; run++) {
-    const store = await openStore(tempDir());
+    const store = await openStore(newDir());
     store.createDossier(micb, { deviceId: "d" });
     store.writeFile("MICB", f, "Alpha.\n\nOmega.\n", agent);
     const a = store.editFile("MICB", f, store.fileHeads("MICB", f)!, [{ from: 6, to: 6, insert: " Beta." }], mac, { sitting: "s1" });

@@ -1,16 +1,23 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { once } from "node:events";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tempDir } from "../../../packages/gateway/test/temp-dir.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const children: Array<ChildProcess> = [];
-after(() => {
-  for (const child of children) child.kill("SIGTERM");
-});
+// Waits for each Host to end, so none writes to a folder the test process removes on exit.
+after(() =>
+  Promise.all(children.map((child) => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const ended = once(child, "exit");
+    child.kill("SIGTERM");
+    return ended;
+  })));
 
 const startCli = (dataDir: string, extraArgs: ReadonlyArray<string> = []) =>
   new Promise<{ output: string; child: ChildProcess }>((resolve, reject) => {
@@ -37,7 +44,7 @@ const startCli = (dataDir: string, extraArgs: ReadonlyArray<string> = []) =>
 const linkIn = (output: string) => output.match(/http:\/\/127\.0\.0\.1:\d+\/#token=[\w-]+/)?.[0];
 
 test("start prints a one-time link to this machine; link prints another", async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "capinaut-cli-"));
+  const dataDir = tempDir("capinaut-cli-");
   const { output } = await startCli(dataDir);
   assert.match(output, /Capinaut Host "test-box" is running on this machine only/);
   assert.match(output, /Data Providers: +none yet\. Finding companies needs .*no-gateway\.json/);
@@ -53,7 +60,7 @@ test("start prints a one-time link to this machine; link prints another", async 
 });
 
 test("link without a running Host says how to start one", () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "capinaut-cli-"));
+  const dataDir = tempDir("capinaut-cli-");
   assert.throws(
     () => execFileSync(process.execPath, [cli, "link", "--data-dir", dataDir], { encoding: "utf8", stdio: "pipe" }),
     (error: { stderr: string }) => error.stderr.includes("Start one with: capinaut-host"),
@@ -61,7 +68,7 @@ test("link without a running Host says how to start one", () => {
 });
 
 test("a gateway configuration names the Data Providers and the research folder", async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "capinaut-cli-"));
+  const dataDir = tempDir("capinaut-cli-");
   const config = join(dataDir, "gateway.json");
   writeFileSync(config, JSON.stringify({
     data_dir: join(dataDir, "gw"),
@@ -84,7 +91,7 @@ test("a gateway configuration names the Data Providers and the research folder",
 });
 
 test("an invalid gateway configuration stops the Host with the reason", () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "capinaut-cli-"));
+  const dataDir = tempDir("capinaut-cli-");
   const config = join(dataDir, "gateway.json");
   writeFileSync(config, JSON.stringify({ providers: [] }));
   assert.throws(
@@ -104,7 +111,7 @@ const refusal = (args: Array<string>) => {
 };
 
 test("a data directory in a temporary directory is refused, with how to fix it", () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "capinaut-cli-"));
+  const dataDir = tempDir("capinaut-cli-");
   const { status, stderr } = refusal(["--data-dir", dataDir, "--gateway-config", join(dataDir, "none.json")]);
   assert.equal(status, 1);
   assert.match(stderr, /The Host's data directory .*capinaut-cli-.* is inside the temporary directory/);
@@ -122,7 +129,7 @@ const lastingDataDir = () => {
 
 test("a research folder in a temporary directory is refused, naming where it came from", () => {
   const dataDir = lastingDataDir();
-  const research = mkdtempSync(join(tmpdir(), "capinaut-research-"));
+  const research = tempDir("capinaut-research-");
   const flag = refusal(["--data-dir", dataDir, "--gateway-config", join(research, "none.json"), "--research-folder", research]);
   assert.equal(flag.status, 1);
   assert.match(flag.stderr, /The Host's research folder .*capinaut-research-.* is inside the temporary directory/);
@@ -142,7 +149,7 @@ test("a research folder in a temporary directory is refused, naming where it cam
 });
 
 test("model and effort flags override the Claude Code defaults and reject invalid effort levels", async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "capinaut-cli-"));
+  const dataDir = tempDir("capinaut-cli-");
   const { output } = await startCli(dataDir, ["--model", "sonnet", "--effort", "high"]);
   assert.match(output, /Claude Code: +sonnet \(effort: high\)/);
 

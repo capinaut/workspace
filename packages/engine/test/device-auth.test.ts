@@ -1,14 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { openDeviceAuth } from "../src/device-auth.ts";
+import { tempDir } from "../../gateway/test/temp-dir.ts";
 
-const tempDir = () => mkdtempSync(join(tmpdir(), "capinaut-auth-"));
+const newDir = () => tempDir("capinaut-auth-");
 
 test("a link token trades once for a device session", () => {
-  const auth = openDeviceAuth(tempDir());
+  const auth = openDeviceAuth(newDir());
   const token = auth.issueLinkToken();
   const grant = auth.exchange(token);
   assert.ok(grant);
@@ -16,14 +16,14 @@ test("a link token trades once for a device session", () => {
 });
 
 test("a reused link token is refused", () => {
-  const auth = openDeviceAuth(tempDir());
+  const auth = openDeviceAuth(newDir());
   const token = auth.issueLinkToken();
   assert.ok(auth.exchange(token));
   assert.equal(auth.exchange(token), undefined);
 });
 
 test("a wrong link token is refused", () => {
-  const auth = openDeviceAuth(tempDir());
+  const auth = openDeviceAuth(newDir());
   auth.issueLinkToken();
   assert.equal(auth.exchange("not-a-token"), undefined);
   assert.equal(auth.exchange(""), undefined);
@@ -31,19 +31,19 @@ test("a wrong link token is refused", () => {
 
 test("an expired link token is refused", () => {
   let now = 1_000_000;
-  const auth = openDeviceAuth(tempDir(), { now: () => now, linkTokenTtlMs: 60_000 });
+  const auth = openDeviceAuth(newDir(), { now: () => now, linkTokenTtlMs: 60_000 });
   const token = auth.issueLinkToken();
   now += 60_001;
   assert.equal(auth.exchange(token), undefined);
 });
 
 test("an unknown session secret is refused", () => {
-  const auth = openDeviceAuth(tempDir());
+  const auth = openDeviceAuth(newDir());
   assert.equal(auth.verify("nope"), undefined);
 });
 
 test("devices and link tokens survive a restart, and the link CLI shares the store", () => {
-  const dir = tempDir();
+  const dir = newDir();
   const first = openDeviceAuth(dir);
   const grant = first.exchange(first.issueLinkToken());
   assert.ok(grant);
@@ -55,7 +55,7 @@ test("devices and link tokens survive a restart, and the link CLI shares the sto
 });
 
 test("secrets are stored hashed, in files only the user can read", () => {
-  const dir = tempDir();
+  const dir = newDir();
   const auth = openDeviceAuth(dir);
   const grant = auth.exchange(auth.issueLinkToken());
   assert.ok(grant);

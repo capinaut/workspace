@@ -95,7 +95,7 @@ describe("protocol conformance suite against the gateway", () => {
   const available = existsSync(cli) && existsSync(join(protocolDir, "conformance", "node_modules"));
 
   test("passes with the gateway fronting two providers", { skip: available ? false : `set CAPINAUT_PROTOCOL_DIR to a capinaut/protocol checkout with conformance/node_modules (looked in ${protocolDir})` }, async () => {
-    const gw = await startConformanceGateway();
+    const gw = await startConformanceGateway(0, tempDir("capinaut-gw-conformance-"));
     try {
       const config = join(tempDir(), "suite.json");
       writeFileSync(config, JSON.stringify({ url: gw.url, fixtures: FIXTURES }));
