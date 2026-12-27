@@ -176,8 +176,27 @@ export interface Marker {
   readonly passage: string;
 }
 
-/** What may stand between a number and the mark it's attached to: a unit or scale, `%`, closing marks, "(computed)". */
-const TAIL = /(?:\s+|[%*_)\]"'”’.,;:]+|\((?:computed|reported|estimated?|est\.?)\)|(?<=\d\s?)(?:k|m|bn|mn|x)\b)+$/iu;
+/**
+ * One piece of what may stand between a number and the mark it's attached to: a space, a unit or scale, `%`,
+ * a closing mark, "(computed)". At most one starts at any point of a text.
+ */
+const TAIL_PART = /\s|[%*_)\]"'”’.,;:]|\((?:computed|reported|estimated?|est\.?)\)|(?<=\d\s?)(?:k|m|bn|mn|x)\b/iuy;
+/**
+ * Where a text's tail starts: the first point from which the rest is all tail pieces (the text's length when
+ * there's none). Found from the end in one pass, as one regex for the whole tail backtracks exponentially on a
+ * run of spaces (blanked dates) followed by more text.
+ */
+const tailStart = (text: string): number => {
+  const reachesEnd = new Array<boolean>(text.length + 1).fill(false);
+  reachesEnd[text.length] = true;
+  let start = text.length;
+  for (let at = text.length - 1; at >= 0; at--) {
+    TAIL_PART.lastIndex = at;
+    const part = TAIL_PART.exec(text);
+    if (part !== null && reachesEnd[at + part[0].length]) [reachesEnd[at], start] = [true, at];
+  }
+  return start;
+};
 /** A number said loosely ("more than 50%") isn't a claim of equality. */
 const QUALIFIED =
   /(?:\b(?:more than|less than|over|above|below|under|at least|at most|about|around|nearly|almost|roughly|approximately|up to|some|c\.)|~|>|<)\s*(?:[A-Z]{3}\s*|[$€£]\s*)?$/i;
@@ -192,7 +211,10 @@ const ATTACHED = new RegExp(`(${NUMBER.source})$`, "u");
 const COMPUTED = /^[%*_]?(?:\s?(?:k|m|bn|mn|x)\b)?(?:\s+\p{L}+)?\s*\(computed\)/iu;
 
 /** A stretch up to the number attached to its mark: dates blanked, its tail (unit, `%`, closing marks) taken off. */
-const headOf = (stretch: string) => withoutDates(stretch).replace(TAIL, "");
+const headOf = (stretch: string) => {
+  const blanked = withoutDates(stretch);
+  return blanked.slice(0, tailStart(blanked));
+};
 
 /**
  * The number a mark in running text is attached to ("EUR 119.18m.[^c5]",
