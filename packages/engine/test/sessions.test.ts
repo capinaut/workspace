@@ -45,7 +45,7 @@ interface Fixture {
 }
 
 const setUp = async (
-  options: { script?: unknown[]; resumeScript?: unknown[]; cap?: number; signedOut?: boolean } = {},
+  options: { script?: unknown[]; resumeScript?: unknown[]; cap?: number; signedOut?: boolean; gatewayConfig?: object } = {},
 ): Promise<Fixture> => {
   const dataDir = temp("host");
   const researchFolder = temp("research");
@@ -57,7 +57,7 @@ const setUp = async (
   writeFileSync(join(researchFolder, "methods", "playbooks", "capital.md"), '---\nkind: playbook\nname: "Capital, Leverage & Solvency"\n---\n');
   writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), '---\nkind: playbook\nname: "Valuation"\n---\n');
   const gatewayConfigPath = join(dataDir, "gateway.json");
-  writeFileSync(gatewayConfigPath, "{}");
+  writeFileSync(gatewayConfigPath, JSON.stringify(options.gatewayConfig ?? {}));
   const log = join(dataDir, "claude-argv.jsonl");
   const store = await openStore(dataDir);
   store.createDossier(
@@ -125,6 +125,17 @@ const waitFor = async <A>(read: () => A | undefined | false, what: string, ms = 
 const view = (sessions: Sessions, id: string) => sessions.view(id)!;
 const statusIs = (sessions: Sessions, id: string, status: SessionView["status"]) =>
   waitFor(() => view(sessions, id).status === status && view(sessions, id), `status ${status}`);
+
+test("a session's gateway writes calc files under the Host's research folder, not the gateway configuration's", async (t) => {
+  const elsewhere = temp("configured-research");
+  const { sessions, researchFolder, log } = await setUp({ gatewayConfig: { research_folder: elsewhere }, script: [{ text: "Nothing to do." }] });
+  t.after(() => sessions.close());
+  await statusIs(sessions, await start(sessions), "finished");
+
+  const [run] = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.argv.includes("-p"));
+  const { args } = JSON.parse(readFileSync(run.argv[run.argv.indexOf("--mcp-config") + 1], "utf8")).mcpServers.capinaut;
+  assert.equal(args[args.indexOf("--research-folder") + 1], researchFolder);
+});
 
 test("a deep dive runs the Method; its tool calls need no one; notes show under Results", async (t) => {
   const { sessions, researchFolder, log } = await setUp({
