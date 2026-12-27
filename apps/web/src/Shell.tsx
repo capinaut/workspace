@@ -11,9 +11,9 @@ import { overlayOpen, paletteKey, useKey, usePaletteKey } from "./keys.ts";
 import { NoteScreen } from "./Note.tsx";
 import { Link } from "./NoteBanners.tsx";
 import { Palette } from "./Palette.tsx";
-import { dossierPath, libraryPath, navigate, notePath, parseRoute, sessionPath, usePathname, type Route } from "./router.ts";
+import { dossierPath, libraryPath, navigate, notePath, parseRoute, usePathname, type Route } from "./router.ts";
 import { SessionScreen } from "./Session.tsx";
-import { NeedsBadge, SessionList } from "./SessionList.tsx";
+import { NeedsBadge, SessionList, sessionOpens } from "./SessionList.tsx";
 
 /**
  * The compact shell: sidebar, breadcrumb top bar, main area. Slice 1 has
@@ -152,14 +152,14 @@ function Sidebar({ snapshot, route, onFind }: { snapshot: ConnectionSnapshot; ro
               <NavItem
                 key={s.id}
                 active={route.name === "session" && route.sessionId === s.id}
-                onClick={() => navigate(sessionPath(s.id))}
+                onClick={() => navigate(sessionOpens(s))}
                 icon={<span className="w-12 shrink-0 truncate font-mono text-[11.5px] text-muted">{s.ticker ?? s.dossierId}</span>}
                 badge={
                   s.needsYou > 0 ? (
                     <NeedsBadge count={s.needsYou} />
                   ) : s.status !== "running" ? (
                     <span className="shrink-0 text-[11px] text-muted">{s.status === "queued" ? "queued" : "limit"}</span>
-                  ) : (
+                  ) : s.sideQuestion !== undefined ? undefined : (
                     <span className="shrink-0 text-[11px] text-muted">
                       {s.playbooksDone}/{s.playbooksTotal}
                     </span>

@@ -11,18 +11,20 @@ import {
   reachedFrom,
   sourceLabel,
   type CalcFixes,
+  type MarkInText,
+  type SearchPart,
   viewStamp,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
 import { ANALYST_NOTES, isNotePath, placeOf } from "@capinaut/contracts";
 import type { CalcView, Citation, CitationHealth, CitationView, CitedPassage, DocumentPage } from "@capinaut/contracts";
 import { CitePassageCard, type CitePassage, type NewNoteFromPassage } from "./CitePassage.tsx";
-import { Kbd } from "./components/Kbd.tsx";
 import { Banner, useCitationFix, type CitationFix } from "./FixBanner.tsx";
 import { isOwn } from "./AnalystNotes.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay, formatTime } from "./format.ts";
 import { navigate, notePath } from "./router.ts";
+import { PanelBar, SearchInstead } from "./SidePanel.tsx";
 
 /**
  * The document viewer (docs/ui/notes-and-citations.md#the-document-viewer):
@@ -44,6 +46,12 @@ export interface ViewerProps {
   readonly onOpen: (target: ViewerTarget) => void;
   readonly onStep: (delta: 1 | -1) => void;
   readonly onClose: () => void;
+  /** ← Back to what the panel held before this replaced it (browser Back). Undefined when it replaced nothing in the app. */
+  readonly onBack?: (() => void) | undefined;
+  /** Opened by Navigate to source on a selection that touches more than one citation: each of them, listed above it. */
+  readonly inSelection?: { readonly marks: ReadonlyArray<MarkInText>; readonly onOpen: (mark: MarkInText) => void } | undefined;
+  /** Opened by Navigate to source from a selection: Search instead, for candidate sources, of these parts of it. */
+  readonly searchInstead?: { readonly parts: ReadonlyArray<SearchPart>; readonly onSearch: (part: SearchPart) => void } | undefined;
   /** Opens the next flagged citation in the note: ⏎ after a fix is applied. Undefined when nothing is flagged. */
   readonly onNextFlagged: (() => void) | undefined;
   /** What the note says where the mark is, for the document page's rail. */
@@ -165,49 +173,40 @@ export function Viewer(props: ViewerProps) {
   return (
     <section className="flex h-full min-w-0 flex-col bg-bg" aria-label="Document viewer">
       <header className="shrink-0 border-b border-line px-3 pt-2 pb-2 text-[12.5px]">
-        <div className="flex flex-wrap items-center gap-2">
-          {mode === "page" && props.onBeside !== undefined && (
-            <button type="button" onClick={props.onBeside} className="viewer-button">
-              ⇤ Show the note beside it
-            </button>
-          )}
-          {props.position !== undefined && (
-            <span className="flex shrink-0 items-center gap-1 text-muted">
-              <button type="button" className="viewer-icon" onClick={() => props.onStep(-1)} title="Previous citation (K)" aria-label="Previous citation">
-                ‹
-              </button>
-              <span className="tabular-nums">
-                {props.position.index + 1} of {props.position.total}
+        <PanelBar
+          controls={{ mode, onBeside: props.onBeside, onPage: props.onPage, onBack: props.onBack ?? (nested ? () => history.back() : undefined), onClose: props.onClose }}
+          lead={
+            props.position !== undefined && (
+              <span className="flex shrink-0 items-center gap-1 text-muted">
+                <button type="button" className="viewer-icon" onClick={() => props.onStep(-1)} title="Previous citation (K)" aria-label="Previous citation">
+                  ‹
+                </button>
+                <span className="tabular-nums">
+                  {props.position.index + 1} of {props.position.total}
+                </span>
+                <button type="button" className="viewer-icon" onClick={() => props.onStep(1)} title="Next citation (J)" aria-label="Next citation">
+                  ›
+                </button>
               </span>
-              <button type="button" className="viewer-icon" onClick={() => props.onStep(1)} title="Next citation (J)" aria-label="Next citation">
-                ›
-              </button>
-            </span>
-          )}
-          {nested && (
-            <button type="button" className="viewer-button" onClick={() => history.back()} title="Back (browser Back)">
-              ← Back
-            </button>
-          )}
-          <span className="flex-1" />
-          {citation?.health && <StatePill health={citation.health} />}
-          <button type="button" onClick={props.onPage} className="viewer-icon" title={mode === "page" ? "Show the note beside it" : "Open as the document page"}>
-            ⤢
-          </button>
-          {view?._tag === "Document" && view.url && (
-            <a href={view.url} target="_blank" rel="noreferrer noopener" className="viewer-button">
-              Provider page ↗
-            </a>
-          )}
-          <button type="button" onClick={props.onClose} className="viewer-button">
-            Close <Kbd>Esc</Kbd>
-          </button>
-        </div>
+            )
+          }
+          pills={citation?.health && <StatePill health={citation.health} />}
+          links={
+            view?._tag === "Document" &&
+            view.url && (
+              <a href={view.url} target="_blank" rel="noreferrer noopener" className="viewer-button">
+                Provider page ↗
+              </a>
+            )
+          }
+        />
         <p className="mt-1.5 line-clamp-2 leading-snug" title={headerTitle(view, citation)}>
           <span className="font-semibold">{headerTitle(view, citation)}</span>
           {view?._tag === "Document" && <span className="text-muted"> · {view.where}</span>}
         </p>
       </header>
+      {props.inSelection !== undefined && <InSelection marks={props.inSelection.marks} target={target} onOpen={props.inSelection.onOpen} />}
+      {props.searchInstead !== undefined && <SearchInstead {...props.searchInstead} />}
       {view?._tag === "Document" && <SourceStrip view={view} citation={citation} />}
       <div className="flex min-h-0 flex-1">
         {mode === "page" && (
@@ -231,6 +230,35 @@ export function Viewer(props: ViewerProps) {
         </div>
       </div>
     </section>
+  );
+}
+
+/** The citations a selection touches, the open one marked: Navigate to source opened the first. */
+function InSelection({ marks, target, onOpen }: { marks: ReadonlyArray<MarkInText>; target: ViewerTarget; onOpen: (mark: MarkInText) => void }) {
+  return (
+    <nav className="shrink-0 border-b border-line px-3 py-2 text-[12.5px]" aria-label="Citations in the selection">
+      <h3 className="mb-1 text-[11px] uppercase tracking-wide text-muted">In the selection</h3>
+      <ol className="space-y-0.5">
+        {marks.map((mark) => {
+          const open = mark.citation.id === target.citationId && (target.marker === undefined || mark.key === target.marker);
+          const label = sourceLabel(mark.citation);
+          return (
+            <li key={mark.key ?? mark.citation.id}>
+              <button
+                type="button"
+                aria-current={open || undefined}
+                onClick={open ? undefined : () => onOpen(mark)}
+                className={`flex w-full gap-2 border-l-2 pl-2 text-left leading-snug ${open ? "border-accent" : "border-transparent hover:bg-panel"}`}
+              >
+                <span className="font-mono font-semibold">{mark.citation.number || "–"}</span>
+                <span className={`min-w-0 truncate ${mark.citation.kind === "note" || mark.citation.kind === "analyst" ? "text-analyst" : ""}`}>{label.title}</span>
+                {label.detail && <span className="min-w-0 truncate text-muted">{label.detail}</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
   );
 }
 
@@ -412,7 +440,7 @@ function DocumentText({ view, citing, newNote }: { view: Extract<CitationView, {
 const translationLabel = (view: Extract<CitationView, { _tag: "Document" }>, into: string) =>
   `${into} · ${view.translationOrigin?.method ? `translation, ${view.translationOrigin.method}` : "translation"}`;
 
-function PageBlock({
+export function PageBlock({
   page,
   kind,
   columns,

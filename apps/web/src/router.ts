@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { ANALYST_NOTES, placeOf } from "@capinaut/contracts";
+import { sideQuestionQuery } from "@capinaut/client-runtime";
 
 /**
  * Every screen has its own URL, so browser Back works and a link opens on
@@ -7,8 +8,10 @@ import { ANALYST_NOTES, placeOf } from "@capinaut/contracts";
  *   /                          Sessions
  *   /dossiers/<id>             a Dossier, on Evidence
  *   /dossiers/<id>/sessions    a Dossier, on Sessions
- *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer,
- *                              `?history` its History, `?history&v=<id>` a past version (also calcs/<f>,
+ *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer (`&sel=120-348`
+ *                              when Navigate to source opened it from a selection),
+ *                              `?find=120-348` candidate sources for a selection, `?ask=120-348` a Side question
+ *                              about it, `?side=<session>` once asked, `?history` its History, `?history&v=<id>` a past version (also calcs/<f>,
  *                              and field-notes/<f>, the same address whether the Field Note is private or not)
  *   /library                   the Library, on Notes (its first page)
  *   /notes/<f>                 an Analyst note, with the same queries as a Dossier's note
@@ -66,11 +69,39 @@ const notify = () => {
 };
 window.addEventListener("popstate", notify);
 
-/** `path` may carry a query string, e.g. a note with a citation open. */
-export const navigate = (path: string) => {
+/**
+ * `path` may carry a query string, e.g. a note with a citation open. With
+ * `replace`, it takes the place of this entry, so Back skips what it replaced.
+ */
+export const navigate = (path: string, { replace = false }: { replace?: boolean } = {}) => {
   if (path === window.location.pathname + window.location.search) return;
-  history.pushState(null, "", path);
+  // Each entry keeps the one it was opened from, so a screen can tell what it replaced (`cameFrom`).
+  if (replace) history.replaceState(history.state, "", path);
+  else history.pushState({ from: window.location.pathname + window.location.search }, "", path);
   notify();
+};
+
+/** The note a Side question was asked about, with it in the side panel and the passage highlighted. */
+export const askedAtPath = (sessionId: string, asked: { readonly context: { readonly note: { readonly dossierId: string; readonly path: string } } }) =>
+  notePath(asked.context.note.dossierId, asked.context.note.path) + sideQuestionQuery({ _tag: "Asked", sessionId });
+
+/**
+ * An in-app link's click: opens `path` in place, unless a modifier key asks
+ * the browser for a new tab or window, which it then does its own way.
+ */
+export const followLink = (event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; preventDefault: () => void }, path: string, open: (path: string) => void = navigate) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+  event.preventDefault();
+  open(path);
+};
+
+/**
+ * The URL (path and query) this entry was opened from in the app, where browser Back goes; undefined when it
+ * was opened by a link or a reload. An entry `navigate` replaced keeps the one it replaced came from.
+ */
+export const cameFrom = (): string | undefined => {
+  const from = (history.state as { from?: unknown } | null)?.from;
+  return typeof from === "string" ? from : undefined;
 };
 
 const subscribe = (listener: () => void) => {

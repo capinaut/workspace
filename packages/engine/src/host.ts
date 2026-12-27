@@ -23,6 +23,7 @@ import { createGatewayFromFile } from "@capinaut/gateway";
 import packageJson from "../package.json" with { type: "json" };
 import { makeCitationHealth } from "./citation-health.ts";
 import { makeCommandLog } from "./command-log.ts";
+import { makeCandidateSources } from "./candidate-sources.ts";
 import { makeCitationViewer } from "./citation-view.ts";
 import { makeCitationFixer } from "./citation-fix-service.ts";
 import { makeCitePicker } from "./cite-picker.ts";
@@ -169,6 +170,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const reader = dataProviders === undefined ? undefined : providerReader(dataProviders);
   const health = makeCitationHealth({ store, reader, dataDir: options.dataDir });
   const citations = makeCitationViewer({ store, reader, health });
+  const candidates = makeCandidateSources({ store, providers: dataProviders, reader });
   const picker = makeCitePicker({ store, reader, health, researchFolder: options.researchFolder, analyst: options.analystName });
   const fixer = makeCitationFixer({ store, reader, health, picker });
 
@@ -184,6 +186,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       researchFolder: options.researchFolder,
       health,
       citations,
+      candidates,
       fixer,
       picker,
       onNoteEdited: (dossierId, path) => researchFiles.edited(dossierId, path),
@@ -268,6 +271,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "company.find": ({ query }) => workspace.findCompany(query),
             "citation.read": ({ dossierId, path, citationId, figure, marker }) =>
               workspace.readCitation({ dossierId, path, citationId, figure, marker }),
+            "document.search": (payload) => workspace.searchDocuments(payload),
+            "document.read": (payload) => workspace.readPassage(payload),
             "citation.previewFix": (payload) => workspace.previewFix(payload),
             "citation.candidates": (payload) => workspace.citeCandidates(payload),
             "citation.draft": (payload) => workspace.draftCitation(payload),
@@ -305,6 +310,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),
             "session.start": ({ requestId, dossierId, methodPath, harness }) =>
               once(requestId, sessions.start({ dossierId, methodPath, harness }, stamp(requestId))),
+            "session.askSideQuestion": ({ requestId, dossierId, question, context }) =>
+              once(requestId, sessions.askSideQuestion({ dossierId, question, context }, stamp(requestId))),
             "session.answer": ({ requestId, sessionId, needId, answer }) =>
               once(requestId, sessions.answer(sessionId, needId, answer, stamp(requestId))),
             "session.message": ({ requestId, sessionId, text }) =>

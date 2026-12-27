@@ -39,6 +39,15 @@ export const calcRefOf = (get: (key: string) => string | undefined): string | un
   return calc === undefined || dossier === undefined ? calc : researchPathOf(dossier, calc);
 };
 
+/**
+ * The Dossiers a note is about: its own; for an Analyst note, which is in
+ * none, each company it names that has a Dossier on this Host, in the order
+ * named. What a Side question is asked under, and whose documents Navigate to
+ * source searches (docs/ui/notes-and-citations.md#selecting-text-in-a-note).
+ */
+export const dossiersOfNote = (note: { readonly dossierId: string; readonly companies?: ReadonlyArray<NoteCompany> | undefined }): ReadonlyArray<string> =>
+  note.dossierId !== ANALYST_NOTES ? [note.dossierId] : (note.companies ?? []).filter((c) => c.noDossier !== true).map((c) => c.dossierId);
+
 /** An Analyst note as lists show it. */
 export const AnalystNoteSummary = Schema.Struct({
   /** From the research folder, `notes/<file>.md`. */

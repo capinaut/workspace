@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { CompanyMatch, Listing, Price, ProviderProblem } from "@capinaut/contracts";
-import { loadConfig } from "@capinaut/gateway";
+import { loadConfig, parseNamespaced } from "@capinaut/gateway";
 
 /**
  * What the Host asks of the user's Data Providers, through the gateway
@@ -29,7 +29,28 @@ export interface DataProviders {
     documentId: string,
     options?: { readonly locator?: Record<string, string | number>; readonly cursor?: string; readonly maxChars?: number },
   ) => Promise<DocumentText>;
+  /**
+   * Passages of documents that match `query` (protocol `search_documents`). With `issuerId`, that issuer's
+   * documents at its provider; else every provider's. A provider that fails among several is in `problems`.
+   */
+  readonly searchDocuments: (
+    query: string,
+    options?: { readonly issuerId?: string; readonly limit?: number },
+  ) => Promise<{ readonly passages: ReadonlyArray<FoundPassage>; readonly problems: ReadonlyArray<FailedProvider> }>;
   readonly close: () => Promise<void>;
+}
+
+/** A passage a search found: in which document, where, as the provider returned it. */
+export interface FoundPassage {
+  readonly provider: string;
+  /** The gateway's document id, `<provider>:<id>`. */
+  readonly documentId: string;
+  readonly text: string;
+  readonly locator?: Record<string, string | number>;
+  readonly title?: string;
+  readonly url?: string;
+  readonly language?: string;
+  readonly filedAt?: string;
 }
 
 /** Every provider asked failed; `problems` says which and why. */
@@ -58,11 +79,24 @@ export interface GatewayLike {
 
 type Json = Record<string, any>;
 
-const providerOf = (namespacedId: string) => namespacedId.slice(0, Math.max(0, namespacedId.indexOf(":"))) || "gateway";
+/** The provider a namespaced id (`<provider>:<id>`, ADR 0008) is from; "gateway" for one without. */
+export const providerOf = (namespacedId: string) => parseNamespaced(namespacedId)?.provider ?? "gateway";
 
-const problemsIn = (data: Json): Array<ProviderProblem> =>
+/** A provider that failed among several, and for `rate_limited`, how long it asked to wait. */
+export interface FailedProvider extends ProviderProblem {
+  readonly retryAfterSeconds?: number;
+}
+
+const problemsIn = (data: Json): Array<FailedProvider> =>
   Array.isArray(data.gateway_errors)
-    ? data.gateway_errors.map((e: Json) => ({ provider: String(e.provider), message: String(e.error?.message ?? e.error?.code) }))
+    ? data.gateway_errors.map((e: Json) => {
+        const retryAfter = e.error?.code === "rate_limited" ? (e.error?.details?.retry_after_seconds ?? e.error?.retry_after_seconds) : undefined;
+        return {
+          provider: String(e.provider),
+          message: String(e.error?.message ?? e.error?.code),
+          ...(typeof retryAfter === "number" ? { retryAfterSeconds: retryAfter } : {}),
+        };
+      })
     : [];
 
 const listingOf = (l: Json): Listing => ({
@@ -150,7 +184,7 @@ export const gatewayDataProviders = (gateway: GatewayLike, now: () => Date = () 
         provider: providerOf(String(m.issuer.issuer_id)),
         listings: (m.listings ?? []).map(listingOf),
       }));
-      return { matches, problems: problemsIn(data) };
+      return { matches, problems: problemsIn(data).map(({ provider, message }) => ({ provider, message })) };
     },
     issuer: async (issuerId) => {
       const { issuer } = await call("get_issuer", { issuer_id: issuerId });
@@ -201,6 +235,28 @@ export const gatewayDataProviders = (gateway: GatewayLike, now: () => Date = () 
           ? { translation: { text: data.translation.text, ...(translationOrigin ? { origin: translationOrigin } : {}) } }
           : {}),
       };
+    },
+    searchDocuments: async (query, options = {}) => {
+      const data = await call("search_documents", {
+        query,
+        ...(options.issuerId ? { issuer_id: options.issuerId } : {}),
+        ...(options.limit ? { limit: options.limit } : {}),
+      });
+      const passages = (data.passages ?? []).map((p: Json): FoundPassage => {
+        const source: Json = p.source ?? {};
+        const documentId = String(p.document_id);
+        return {
+          provider: String(p.gateway_provider ?? providerOf(documentId)),
+          documentId,
+          text: String(p.text ?? ""),
+          ...(source.locator ? { locator: source.locator } : {}),
+          ...(source.title ? { title: String(source.title) } : {}),
+          ...(source.url ? { url: String(source.url) } : {}),
+          ...(p.language ?? source.language ? { language: String(p.language ?? source.language) } : {}),
+          ...(source.filed_at ? { filedAt: String(source.filed_at) } : {}),
+        };
+      });
+      return { passages, problems: problemsIn(data) };
     },
     close: () => gateway.close(),
   };

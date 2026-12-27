@@ -64,8 +64,11 @@ const setUp = async (
     {
       id: "MICB",
       name: "Moldindconbank",
+      legalName: "B.C. Moldindconbank S.A.",
+      country: "MD",
+      lei: "254900PYNM3EF0UBU393",
       issuerIds: ["ceewire:iss_1"],
-      listings: [{ listingId: "ceewire:lst_1", mic: "XMOL", ticker: "MICB" }],
+      listings: [{ listingId: "ceewire:lst_1", mic: "XMOL", ticker: "MICB", isin: "MD14MICB1008" }],
       primaryListingId: "ceewire:lst_1",
       createdAt: "2026-12-08T10:00:00.000Z",
     },
@@ -862,4 +865,183 @@ test("a file changed by another tool that runs shell commands is the session's, 
   const done = await statusIs(sessions, id, "finished");
   assert.deepEqual(done.transcript.flatMap((e) => (e._tag === "Tool" ? [e.summary] : [])), [`Shell: ${command}`]);
   assert.deepEqual(store.fileHistory(ANALYST_NOTES, "notes/idea.md").map((c) => c.author), [{ _tag: "Agent", harness: "claude-code", sessionId: id }]);
+});
+
+// ---- Side questions --------------------------------------------------------------
+
+const capitalCalcs = [
+  "## Inputs",
+  "",
+  "| id | input | value | unit | period | source |",
+  "|---|---|---|---|---|---|",
+  "| i1 | CET1 capital | 1820 | MDL m | FY2025 | [^s1] |",
+  "| i2 | Risk-weighted assets | 10000 | MDL m | FY2025 | [^s1] |",
+  "",
+  "## Calculations",
+  "",
+  "| id | what | formula | result | unit | exact |",
+  "|---|---|---|---|---|---|",
+  "| c1 | CET1 ratio | i1 / i2 | 18.2 | % | 18.2 |",
+].join("\n");
+
+const citedNote = capitalNote.replace("CET1 was 18.2%[^s1].", "CET1 was 18.2%[^s1], well above peers[^c1].") + "\n[^c1]: calc=calcs/2026-12-08-capital.md#c1\n";
+
+const sideContext = {
+  note: { dossierId: "MICB", path: "notes/2026-12-08-capital.md", kind: "evidence" as const, title: "Capital, Leverage & Solvency", version: ["abc123"] },
+  heading: "Capital",
+  selection: { text: "well above peers", from: 120, to: 136 },
+  paragraph: "CET1 was 18.2%, well above peers.",
+  cites: ["c1", "s1"],
+};
+
+const ask = (sessions: Sessions, question = "What supports this?", context: unknown = sideContext) =>
+  Effect.runPromise(sessions.askSideQuestion({ dossierId: "MICB", question, context: context as typeof sideContext }, analyst)).then((r) => r.sessionId);
+
+const withCitedNote = (fixture: Fixture) => {
+  const dossier = join(fixture.researchFolder, "dossiers", "MICB");
+  mkdirSync(join(dossier, "notes"), { recursive: true });
+  mkdirSync(join(dossier, "calcs"), { recursive: true });
+  writeFileSync(join(dossier, "notes", "2026-12-08-capital.md"), citedNote);
+  writeFileSync(join(dossier, "calcs", "2026-12-08-capital.md"), capitalCalcs);
+  fixture.files.sync();
+  return dossier;
+};
+
+test("a Side question starts from a question and its context, reads, and is refused every write", async (t) => {
+  const fixture = await setUp({
+    script: [
+      { echoPrompt: true },
+      { tool: "mcp__capinaut__read_document", input: { document_id: "doc_1" }, output: "CET1 18.2%" },
+      { tool: "Read", input: { file_path: "dossiers/MICB/notes/2026-12-08-capital.md" }, output: "CET1 was 18.2%" },
+      {
+        tool: "Write",
+        input: { file_path: "dossiers/MICB/notes/2026-12-27-answer.md", content: "Peers are lower." },
+        writeFile: { path: "dossiers/MICB/notes/2026-12-27-answer.md", content: "Peers are lower." },
+      },
+      { tool: "Bash", input: { command: "echo x > /tmp/side.txt" }, output: "" },
+      { text: "The 2025 annual report, p. 12, puts peers at 14%." },
+    ],
+  });
+  const { sessions, log } = fixture;
+  t.after(() => sessions.close());
+  const dossier = withCitedNote(fixture);
+  writeFileSync(join(dossier, "thesis.md"), '---\nkind: thesis\nstatus: signed\nmandate: "Quality value"\nverdict: buy\n---\nLong prose the session reads on demand.\n');
+  const id = await ask(sessions);
+  const done = await statusIs(sessions, id, "finished");
+
+  // It answers from the documents and the Dossier's notes; nothing it tried to write was written.
+  assert.deepEqual(done.transcript.flatMap((e) => (e._tag === "Tool" ? [[e.name, e.status]] : [])), [
+    ["mcp__capinaut__read_document", "ok"],
+    ["Read", "ok"],
+    ["Write", "denied"],
+    ["Bash", "denied"],
+  ]);
+  assert.equal(existsSync(join(dossier, "notes", "2026-12-27-answer.md")), false);
+  assert.equal(done.transcript[0]?._tag === "Analyst" && done.transcript[0].text, "What supports this?");
+
+  // It starts primed: the question, the selection and where it came from, the company, and what the selection cites, resolved.
+  const prompt = done.transcript.find((e) => e._tag === "Text")!;
+  assert.equal(prompt._tag, "Text");
+  const text = prompt._tag === "Text" ? prompt.text : "";
+  for (const expected of [
+    "What supports this?",
+    "well above peers",
+    "CET1 was 18.2%, well above peers.",
+    "dossiers/MICB/notes/2026-12-08-capital.md",
+    "Capital, Leverage & Solvency",
+    "Moldindconbank",
+    "ceewire:iss_1",
+    "provider=ceewire; doc=doc_1",
+    "| c1 | CET1 ratio | i1 / i2 | 18.2 | % | 18.2 |",
+    "| i1 | CET1 capital | 1820 | MDL m | FY2025 | [^s1] |",
+    "read-only",
+    'mandate: "Quality value"',
+  ])
+    assert.equal(text.includes(expected), true, expected);
+  assert.equal(text.includes("Long prose"), false);
+
+  // It runs on the Host's harness, with only the Host's Data Providers.
+  const [run] = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.argv.includes("-p"));
+  assert.equal(run.argv.includes("--strict-mcp-config"), true);
+
+  // The session list shows it as a Side question, its context kept to link back to the passage.
+  const listed = sessions.list().sessions.find((s) => s.id === id)!;
+  assert.equal(listed.harness, "claude-code");
+  assert.equal(listed.methodName, "Side question");
+  assert.deepEqual(listed.sideQuestion, { question: "What supports this?", context: sideContext });
+  assert.equal(listed.playbooksTotal, 0);
+  assert.deepEqual(done.playbooks, []);
+});
+
+test("a Side question starts with the company's Issuer details, its live Thesis and that Thesis's Mandate; an unsigned Thesis isn't live", async (t) => {
+  const fixture = await setUp({ script: [{ echoPrompt: true }] });
+  t.after(() => fixture.sessions.close());
+  const dossier = withCitedNote(fixture);
+  mkdirSync(join(fixture.researchFolder, "mandates"), { recursive: true });
+  writeFileSync(
+    join(fixture.researchFolder, "mandates", "quality-value.md"),
+    '---\nkind: mandate\nname: "Banks: Long-Term Quality Value"\n---\n\n# Banks: Long-Term Quality Value\n\nAvoid any bank with CET1 below 8.5%.\n',
+  );
+  const promptOf = async () => {
+    const id = await ask(fixture.sessions);
+    const done = await statusIs(fixture.sessions, id, "finished");
+    const echoed = done.transcript.find((e) => e._tag === "Text");
+    return echoed?._tag === "Text" ? echoed.text : "";
+  };
+
+  writeFileSync(join(dossier, "thesis.md"), "---\nkind: thesis\nstatus: proposed\nmandate: mandates/quality-value.md\nverdict: sell\n---\n");
+  const unsigned = await promptOf();
+  for (const expected of ["Moldindconbank", "B.C. Moldindconbank S.A.", "MD", "254900PYNM3EF0UBU393", "ceewire:iss_1", "MICB", "XMOL", "MD14MICB1008"])
+    assert.equal(unsigned.includes(expected), true, expected);
+  assert.equal(unsigned.includes("verdict: sell"), false, "a Thesis not signed isn't live");
+  assert.equal(unsigned.includes("CET1 below 8.5%"), false);
+  assert.match(unsigned, /no live Thesis/);
+
+  writeFileSync(join(dossier, "thesis.md"), "---\nkind: thesis\nstatus: signed\nmandate: mandates/quality-value.md\nverdict: buy\n---\n");
+  const signed = await promptOf();
+  for (const expected of ["verdict: buy", "mandates/quality-value.md", "Banks: Long-Term Quality Value", "Avoid any bank with CET1 below 8.5%."])
+    assert.equal(signed.includes(expected), true, expected);
+
+  // A Mandate named, not given as its file: found by its name.
+  writeFileSync(join(dossier, "thesis.md"), '---\nkind: thesis\nstatus: signed\nmandate: "Banks: Long-Term Quality Value"\nverdict: buy\n---\n');
+  assert.equal((await promptOf()).includes("Avoid any bank with CET1 below 8.5%."), true, "the Mandate by its name");
+});
+
+test("a Side question keeps its context across a Host restart, and a message continues it read-only", async (t) => {
+  const fixture = await setUp({
+    script: [{ text: "Looking." }],
+    resumeScript: [{ tool: "Edit", input: { file_path: "dossiers/MICB/notes/2026-12-08-capital.md", old_string: "CET1", new_string: "Core" } }],
+  });
+  withCitedNote(fixture);
+  const id = await ask(fixture.sessions);
+  await statusIs(fixture.sessions, id, "finished");
+  await fixture.sessions.close();
+  const again = await fixture.reopen();
+  t.after(() => again.close());
+  assert.deepEqual(again.list().sessions.find((s) => s.id === id)?.sideQuestion, { question: "What supports this?", context: sideContext });
+  await Effect.runPromise(again.message(id, "And the peers?", analyst));
+  const done = await waitFor(() => {
+    const v = view(again, id);
+    return v.status === "finished" && v.transcript.some((e) => e._tag === "Tool") && v;
+  }, "the follow-up to finish");
+  assert.deepEqual(done.transcript.flatMap((e) => (e._tag === "Tool" ? [[e.name, e.status]] : [])), [["Edit", "denied"]]);
+});
+
+test("a Side question needs a known Dossier and note, and never sends a private Field Note", async (t) => {
+  const fixture = await setUp();
+  const { sessions, researchFolder, files } = fixture;
+  t.after(() => sessions.close());
+  withCitedNote(fixture);
+  const failure = async (dossierId: string, context: unknown) => {
+    const exit = await Effect.runPromiseExit(sessions.askSideQuestion({ dossierId, question: "Why?", context: context as typeof sideContext }, analyst));
+    return Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "succeeded";
+  };
+  assert.match(await failure("NOPE", sideContext), /DossierNotFound/);
+  assert.match(await failure("MICB", { ...sideContext, note: { ...sideContext.note, path: "notes/missing.md" } }), /NoteNotFound/);
+  mkdirSync(join(researchFolder, "dossiers/MICB/field-notes/private"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers/MICB/field-notes/private/2026-12-02-call.md"), "---\nkind: field-note\ncompany: MICB\ndate: 2026-12-02\ntype: call\n---\nThe CFO is leaving.\n");
+  files.sync();
+  const privateNote = { ...sideContext, note: { dossierId: "MICB", path: "field-notes/2026-12-02-call.md", kind: "field" as const, title: "Call" }, cites: [] };
+  assert.match(await failure("MICB", privateNote), /SideQuestionRefused/);
+  assert.deepEqual(sessions.list().sessions, []);
 });

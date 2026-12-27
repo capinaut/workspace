@@ -22,7 +22,11 @@ import {
   type FieldNotesView,
   type DossierNotFound,
   type CitationNotFound,
+  type CandidateSources,
   type CitationView,
+  type PassageView,
+  type ReadPassagePayload,
+  type SearchDocumentsPayload,
   type CitationFixPreview,
   type CitationFixRefused,
   type FixCitationResult,
@@ -44,6 +48,7 @@ import {
   type HostInfo,
   type HostStatus,
   type DataProvidersNotSetUp,
+  type NoCompanyToSearch,
   type ProvidersFailed,
   type Answer,
   type HarnessId,
@@ -54,6 +59,8 @@ import {
   type SessionOptions,
   type SessionStateConflict,
   type SessionView,
+  type SideQuestion,
+  type SideQuestionRefused,
   type Resume,
   type SidebarView,
   type SubscriptionEvent,
@@ -114,6 +121,12 @@ export interface HostConnection {
     /** The marker opened, by its key (`MarkerHealth.key`): the view carries its own health and found spot. */
     readonly marker?: string | undefined;
   }) => Promise<Result<CitationView, DossierNotFound | NoteNotFound | CitationNotFound | Disconnected>>;
+  /** Navigate to source on uncited text: candidate sources in the Dossier Issuer's documents, those the note cites first. */
+  readonly searchDocuments: (
+    input: SearchDocumentsPayload,
+  ) => Promise<Result<CandidateSources, DossierNotFound | NoteNotFound | NoCompanyToSearch | DataProvidersNotSetUp | Disconnected>>;
+  /** A provider document at a search passage (a candidate source), with no citation. */
+  readonly readPassage: (input: ReadPassagePayload) => Promise<Result<PassageView, DataProvidersNotSetUp | Disconnected>>;
   /** What fixing the opened flagged citation would change (the footnote lines, and a calc file's reach), before it's applied. */
   readonly previewFix: (input: PreviewFixPayload) => Promise<Result<CitationFixPreview, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
   /** Applies the fix a preview showed, at its `base`, as the analyst's change to the note or calc file. */
@@ -170,6 +183,10 @@ export interface HostConnection {
     readonly methodPath: string;
     readonly harness: HarnessId;
   }) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | MethodNotFound | HarnessNotReady | Disconnected>>;
+  /** Starts a read-only Side question on the Host's default harness. */
+  readonly askSideQuestion: (
+    input: SideQuestion & { readonly dossierId: string },
+  ) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | NoteNotFound | SideQuestionRefused | HarnessNotReady | Disconnected>>;
   readonly answer: (
     sessionId: string,
     needId: string,
@@ -436,6 +453,8 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       read((client) =>
         client["citation.read"]({ dossierId, path, citationId, ...(figure !== undefined ? { figure } : {}), ...(marker !== undefined ? { marker } : {}) }),
       ),
+    searchDocuments: ({ dossierId, path, query }) => read((client) => client["document.search"]({ dossierId, path, query })),
+    readPassage: ({ documentId, locator, passage }) => read((client) => client["document.read"]({ documentId, locator, passage })),
     previewFix: ({ dossierId, path, citationId, marker, how }) =>
       read((client) => client["citation.previewFix"]({ dossierId, path, citationId, how, ...(marker !== undefined ? { marker } : {}) })),
     fixCitation: ({ dossierId, path, citationId, marker, how, base, fingerprint }) =>
@@ -481,6 +500,7 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     deleteFieldNote: (dossierId, path) => command((client, payload) => client["fieldNote.delete"](payload), { dossierId, path }),
     sessionOptions: (dossierId) => read((client) => client["session.options"]({ dossierId })),
     startSession: (input) => command((client, payload) => client["session.start"](payload), { ...input }),
+    askSideQuestion: (input) => command((client, payload) => client["session.askSideQuestion"](payload), { ...input }),
     answer: (sessionId, needId, answer) =>
       command((client, payload) => client["session.answer"](payload), { sessionId, needId, answer }),
     message: (sessionId, text) => command((client, payload) => client["session.message"](payload), { sessionId, text }),

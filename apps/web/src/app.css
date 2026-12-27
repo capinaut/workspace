@@ -261,6 +261,11 @@ body {
   background: var(--cp-bg);
   white-space: nowrap;
 }
+/* The choice that is on, e.g. what Search instead searched for. */
+.viewer-button[aria-pressed="true"] {
+  border-color: var(--cp-fg);
+  color: var(--cp-fg);
+}
 .viewer-button:hover,
 .viewer-icon:hover {
   background: var(--cp-selected);
@@ -409,6 +414,13 @@ body {
   background: var(--cp-accent-bg);
   color: inherit;
   box-shadow: 0 0 0 1.5px var(--cp-accent);
+}
+
+/* The passage a Side question in the side panel is about (the CSS Custom Highlight API: no element is added). */
+::highlight(side-question) {
+  background-color: var(--cp-accent-bg);
+  text-decoration: underline 1.5px var(--cp-accent);
+  text-underline-offset: 3px;
 }
 
 /* The note's paragraph the open citation is in, and its flash on return. */

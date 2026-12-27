@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { isFieldNote } from "@capinaut/contracts";
+import { DATA_PROVIDER_TOOLS } from "@capinaut/gateway";
 import { FIELD_NOTE_FOLDERS, inFieldNotes } from "../field-notes.ts";
 import { type HiddenFiles, hostFiles, inside, keptByGlobs, privateFieldNotes, real, wildcard } from "./hidden-files.ts";
 import { type Reach, readsIn } from "./shell-reads.ts";
@@ -32,6 +33,8 @@ export interface PolicyContext {
   readonly cwd?: string | undefined;
   /** Where the Host keeps its own files. */
   readonly dataDir?: string | undefined;
+  /** A Side question's: it only reads, through the Data Provider tools and the file tools that read. */
+  readonly readOnly?: boolean | undefined;
 }
 
 export type PermissionDecision =
@@ -134,14 +137,39 @@ const readRefused = (tool: string, input: Record<string, unknown>, { researchFol
   return undefined;
 };
 
+/** A subagent that would fork the parent transcript, rather than start fresh. */
+const forks = (tool: string, input: Record<string, unknown>) =>
+  SUBAGENTS.has(tool) && typeof input["subagent_type"] === "string" && input["subagent_type"].trim().toLowerCase() === "fork";
+
+/** The harness's own bookkeeping, which writes nothing of the analyst's: its plan, and loading a tool's definition. */
+const HARNESS_OWN = new Set(["TodoWrite", "ToolSearch"]);
+
+const READ_ONLY =
+  "A Side question is read-only: it writes nothing, in the Dossier or anywhere else, and runs no shell or web tools. " +
+  "Read files with Read, Grep and Glob, use the Data Provider tools, and give the answer in your reply.";
+
+/**
+ * A Side question's policy (docs/ui/notes-and-citations.md#ask-a-side-question): an allow-list, so a
+ * tool that could write is refused even when it isn't known here. A subagent's calls come here too.
+ */
+const decideReadOnly = (tool: string, input: Record<string, unknown>, context: PolicyContext): PermissionDecision => {
+  const dataProvider = tool.startsWith(`mcp__${context.dataProviderServer}__`) && DATA_PROVIDER_TOOLS.includes(tool.slice(`mcp__${context.dataProviderServer}__`.length));
+  if (dataProvider || HARNESS_OWN.has(tool)) return allow;
+  if (SUBAGENTS.has(tool)) return forks(tool, input) ? { kind: "deny", message: READ_ONLY } : allow;
+  if (!READS.has(tool)) return { kind: "deny", message: READ_ONLY };
+  const message = readRefused(tool, input, context);
+  return message === undefined ? allow : { kind: "deny", message };
+};
+
 export const decidePermission = (
   call: { readonly tool: string; readonly input: Record<string, unknown> },
   context: PolicyContext,
 ): PermissionDecision => {
   const { tool, input } = call;
   if (QUESTIONS.has(tool)) return { kind: "ask" };
+  if (context.readOnly === true) return decideReadOnly(tool, input, context);
 
-  if (SUBAGENTS.has(tool) && typeof input["subagent_type"] === "string" && input["subagent_type"].trim().toLowerCase() === "fork") {
+  if (forks(tool, input)) {
     return {
       kind: "deny",
       message: `Do not fork the parent transcript for subagents; launch a fresh general-purpose subagent that reads dossiers/${context.dossierId}/.scratch/ instead.`,

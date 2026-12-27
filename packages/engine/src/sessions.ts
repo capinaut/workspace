@@ -15,7 +15,9 @@ import {
   MethodNotFound,
   type NeedsYou,
   type NoteAuthor,
+  NoteNotFound,
   type PlaybookRef,
+  PRIVATE_FIELD_NOTE_REFUSED,
   researchPathOf,
   type Resume,
   SessionNotFound,
@@ -25,6 +27,9 @@ import {
   type SessionStatus,
   type SessionSummary,
   type SessionView,
+  SIDE_QUESTION_NAME,
+  type SideQuestion,
+  SideQuestionRefused,
   type SubscriptionEvent,
   type TranscriptEntry,
 } from "@capinaut/contracts";
@@ -32,14 +37,16 @@ import { stripMarkers } from "./analyst-markers.ts";
 import { type EvidenceScan, scanEvidence } from "./evidence.ts";
 import { deepDivePrompt, resumePrompt } from "./harness/deep-dive-prompt.ts";
 import type { Harness, HarnessEvent, HarnessRun } from "./harness/harness.ts";
-import { inFieldNotes } from "./field-notes.ts";
+import { inFieldNotes, isPrivateFile } from "./field-notes.ts";
+import { liveThesis } from "./thesis.ts";
+import { citedIn, sideQuestionPrompt, sideQuestionResumePrompt } from "./harness/side-question-prompt.ts";
 import { decidePermission, shellCommandOf } from "./harness/permission-policy.ts";
 import { listMethods, readMethod } from "./methods.ts";
 import type { Stamp, Store } from "./store.ts";
 import { makeSubscriptionHub, type SubscriptionHub } from "./subscription-hub.ts";
 
 // Harness sessions on this Host (docs/ui/sessions.md): one session runs one
-// Method on one company. The Host spawns the harness, answers what the
+// Method on one company, or answers one Side question, read-only. The Host spawns the harness, answers what the
 // policy allows, holds what needs the analyst as Needs you cards, and keeps
 // at most `cap` sessions running; the rest queue. A usage limit stops the
 // session with the harness's reset time and pauses the queue: nothing
@@ -126,6 +133,11 @@ export interface Sessions {
     stamp: Stamp,
   ) => Effect.Effect<void, SessionNotFound | SessionStateConflict | HarnessNotReady>;
   readonly stop: (sessionId: string, stamp: Stamp) => Effect.Effect<void, SessionNotFound>;
+  /** Starts a Side question on the Host's harness: no Method, and every write refused. */
+  readonly askSideQuestion: (
+    input: SideQuestion & { readonly dossierId: string },
+    stamp: Stamp,
+  ) => Effect.Effect<{ readonly sessionId: string }, DossierNotFound | NoteNotFound | SideQuestionRefused | HarnessNotReady>;
   readonly resume: (
     sessionId: string,
     when: "now" | "reset",
@@ -163,6 +175,8 @@ interface SessionRecord {
   readonly playbooks: ReadonlyArray<PlaybookRef>;
   readonly harness: HarnessId;
   readonly createdAt: string;
+  /** Set on a Side question: it runs no Method, and only reads. */
+  readonly sideQuestion?: SideQuestion;
   status: SessionStatus;
   statusDetail?: string;
   resetsAt?: string;
@@ -329,6 +343,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       dossierName: record.dossierName,
       ...(record.ticker ? { ticker: record.ticker } : {}),
       methodName: record.methodName,
+      ...(record.sideQuestion ? { sideQuestion: record.sideQuestion } : {}),
       harness: record.harness,
       hostName: options.hostName,
       status: record.status,
@@ -529,6 +544,16 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     }, idleEndMs);
   };
 
+  const policyOf = (record: SessionRecord) => ({
+    researchFolder,
+    dataDir: options.dataDir,
+    dossierId: record.dossierId,
+    dataProviderServer: DATA_PROVIDER_SERVER,
+    readOnly: record.sideQuestion !== undefined,
+  });
+  /** What a session is sent when it starts again with nothing from the analyst. */
+  const continuePrompt = (record: SessionRecord) => (record.sideQuestion !== undefined ? sideQuestionResumePrompt : resumePrompt(record.dossierId));
+
   const onEvent = (record: SessionRecord, state: Live, event: HarnessEvent) => {
     // Any sign of life postpones closing the input.
     if (state.idleTimer !== undefined && event.type !== "usage") {
@@ -552,7 +577,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         if (event.tool !== undefined) {
           const decision = decidePermission(
             { tool: event.tool, input: event.input ?? {} },
-            { researchFolder, dataDir: options.dataDir, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: event.cwd },
+            { ...policyOf(record), cwd: event.cwd },
           );
           if (decision.kind === "deny") {
             if (event.id !== undefined) {
@@ -608,7 +633,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       case "permission": {
         const decision = decidePermission(
           { tool: event.tool, input: event.input },
-          { researchFolder, dataDir: options.dataDir, dossierId: record.dossierId, dataProviderServer: DATA_PROVIDER_SERVER, cwd: state.cwds.get(event.toolUseId ?? "") },
+          { ...policyOf(record), cwd: state.cwds.get(event.toolUseId ?? "") },
         );
         if (decision.kind === "allow") {
           state.run.decide(event.requestId, { allow: true, updatedInput: event.input });
@@ -747,7 +772,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     const queued = [...records.values()].filter((r) => r.status === "queued").sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     for (const record of queued) {
       if (live.size >= cap) break;
-      launch(record, record.nextPrompt ?? resumePrompt(record.dossierId));
+      launch(record, record.nextPrompt ?? continuePrompt(record));
     }
   };
 
@@ -771,7 +796,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         // The analyst chose this time; the reset has passed, so the limit has too.
         if (limitUntil !== undefined && new Date(limitUntil).getTime() <= now().getTime()) limitUntil = undefined;
         queuePaused = false;
-        enqueue(record, resumePrompt(record.dossierId));
+        enqueue(record, continuePrompt(record));
         pump();
       }, delay),
     );
@@ -845,6 +870,49 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             method,
             target: { dossierId: dossier.id, name: dossier.name, ticker: listing?.ticker, mic: listing?.mic },
             cutoff: at().slice(0, 10),
+            dataProviderServer: mcpConfigPath === undefined ? undefined : DATA_PROVIDER_SERVER,
+          }),
+        );
+        return { sessionId: record.id };
+      }),
+
+    askSideQuestion: ({ dossierId, question, context }, stamp) =>
+      Effect.gen(function* () {
+        const dossier = store.dossier(dossierId);
+        if (dossier === undefined) return yield* Effect.fail(new DossierNotFound({ dossierId }));
+        const { note } = context;
+        const noteText = store.fileText(note.dossierId, note.path);
+        if (noteText === undefined) return yield* Effect.fail(new NoteNotFound({ dossierId: note.dossierId, path: note.path }));
+        if (isFieldNote(note.path) && isPrivateFile(store.fileAt(note.dossierId, note.path))) {
+          return yield* Effect.fail(new SideQuestionRefused({ message: PRIVATE_FIELD_NOTE_REFUSED }));
+        }
+        yield* requireReady;
+        const listing = dossier.listings.find((l) => l.listingId === dossier.primaryListingId) ?? dossier.listings[0];
+        const sideQuestion: SideQuestion = { question, context };
+        const record: SessionRecord = {
+          id: newSessionId(),
+          dossierId: dossier.id,
+          dossierName: dossier.name,
+          ...(listing?.ticker ? { ticker: listing.ticker } : {}),
+          methodPath: "",
+          methodName: SIDE_QUESTION_NAME,
+          playbooks: [],
+          // The analyst's default Harness: the one this Host runs.
+          harness: harness.id,
+          createdAt: at(),
+          sideQuestion,
+          status: "queued",
+          transcript: [],
+          usage: { inputTokens: 0, outputTokens: 0 },
+        };
+        add(record, { _tag: "Analyst", at: at(), text: question, deviceId: stamp.deviceId });
+        records.set(record.id, record);
+        enqueue(
+          record,
+          sideQuestionPrompt({
+            ask: sideQuestion,
+            company: { dossier, thesis: liveThesis(researchFolder, dossier.id) },
+            cited: citedIn({ dossierId: note.dossierId, text: stripMarkers(noteText) }, context.cites, (id, path) => store.fileText(id, path)),
             dataProviderServer: mcpConfigPath === undefined ? undefined : DATA_PROVIDER_SERVER,
           }),
         );
@@ -953,7 +1021,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         yield* requireReady;
         add(record, { _tag: "Analyst", at: at(), text: "Resumed", deviceId: stamp.deviceId });
         queuePaused = false;
-        enqueue(record, resumePrompt(record.dossierId));
+        enqueue(record, continuePrompt(record));
         pump();
       }),
 

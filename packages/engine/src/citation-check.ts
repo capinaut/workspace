@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type CalcMismatch, calcRefOf, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, placeOf, quoteOf, quotePlaces, researchPathOf, textPlaceOf } from "@capinaut/contracts";
+import { type CalcMismatch, calcRefOf, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, placeOf, quoteOf, quotePlaces, researchPathOf, type TextRange, textPlaceOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 
@@ -82,15 +82,19 @@ const definition = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:\s?(.*)$/;
 const marker = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]/g;
 
 /** Footnote definitions by label, with continuation lines (four spaces) joined (format v0 §4.2). */
-export const footnotes = (text: string): Map<string, Map<string, string>> => {
-  const out = new Map<string, Map<string, string>>();
+export const footnotes = (text: string): Map<string, Map<string, string>> =>
+  new Map([...footnoteBodies(text)].map(([label, body]) => [label, sourceFields(body)]));
+
+/** Each footnote definition's text as written, by its label: continuation lines (four spaces) joined. */
+export const footnoteBodies = (text: string): Map<string, string> => {
+  const out = new Map<string, string>();
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const def = definition.exec(lines[i]!);
     if (!def) continue;
     let body = def[2]!;
     while (i + 1 < lines.length && /^ {4}\S/.test(lines[i + 1]!)) body += ` ${lines[++i]!.trim()}`;
-    out.set(def[1]!, sourceFields(body));
+    out.set(def[1]!, body);
   }
   return out;
 };
@@ -174,6 +178,12 @@ export interface Marker {
    * stacked together; in a table, its row. It names the marker across edits elsewhere in the note.
    */
   readonly passage: string;
+  /**
+   * Where the text it vouches for is in the note (UTF-16 offsets, `to` exclusive): in running text, from
+   * the start of its stretch (shared by marks stacked together) to the end of its own `[^id]`; in a table,
+   * its row. What a selection in the note touches (docs/ui/notes-and-citations.md#navigate-to-source).
+   */
+  readonly stretch: TextRange;
 }
 
 /**
@@ -289,6 +299,7 @@ export const markersIn = (text: string, id: string, calcFile?: CheckOptions["cal
       /** The mark's stretch: since the previous stack of marks, or the line (in a table, the cell) start. */
       let stretch: string;
       let values: Array<string>;
+      let stretchFrom: number;
       if (/^\s*\|/.test(line)) {
         const from = line.lastIndexOf("|", at);
         const end = line.indexOf("|", at);
@@ -297,8 +308,10 @@ export const markersIn = (text: string, id: string, calcFile?: CheckOptions["cal
         figures = cell.length > 0 ? cell : numbersIn(line.split("|").filter((c) => !c.includes("[^")).join("|"));
         stretch = before.slice(Math.max(from, before.lastIndexOf("]")) + 1);
         values = valuesIn(stretch);
+        stretchFrom = start;
       } else {
-        stretch = before.slice(Math.max(before.lastIndexOf("]"), -1) + 1);
+        stretchFrom = start + Math.max(before.lastIndexOf("]"), -1) + 1;
+        stretch = before.slice(stretchFrom - start);
         // Which of the stretch's figures a stacked source vouches for can't be told: the leader is checked
         // against them all; a later source's own figures would flag those another source vouches for.
         // A source after an Analyst note or statement (`[^n1][^s1]`) leads in its place. After a calc, it's
@@ -324,7 +337,8 @@ export const markersIn = (text: string, id: string, calcFile?: CheckOptions["cal
       const repeat = repeats.get(hash) ?? 0;
       repeats.set(hash, repeat + 1);
       const key = `${id}#${hash}${repeat > 0 ? `.${repeat}` : ""}`;
-      found.push({ at: start + at, key, figures: unique(figures), values: unique(values), passage });
+      const stretchTo = /^\s*\|/.test(line) ? start + line.length : start + at + needle.length;
+      found.push({ at: start + at, key, figures: unique(figures), values: unique(values), passage, stretch: { from: stretchFrom, to: stretchTo } });
     }
   }
   return found;

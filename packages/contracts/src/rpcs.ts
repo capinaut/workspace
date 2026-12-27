@@ -31,6 +31,7 @@ import {
 } from "./field-notes.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
 import { CitationFixPreview, CitationFixRefused, FixCitationPayload, FixCitationResult, PreviewFixPayload } from "./citation-fix.ts";
+import { CandidateSources, NoCompanyToSearch, PassageView, ReadPassagePayload, SearchDocumentsPayload } from "./candidate-source.ts";
 import { CitationNotFound, CitationView, ReadCitationPayload } from "./citation-view.ts";
 import { AddCitationPayload, AddCitationRefused, AddCitationResult, CiteCandidates, CiteCandidatesPayload } from "./cite-picker.ts";
 import {
@@ -51,6 +52,7 @@ import {
 } from "./note.ts";
 import {
   AnswerPayload,
+  AskSideQuestionPayload,
   HarnessNotReady,
   MessagePayload,
   MethodNotFound,
@@ -62,6 +64,7 @@ import {
   SessionOptions,
   SessionOptionsPayload,
   SessionStateConflict,
+  SideQuestionRefused,
   StartSessionPayload,
   StopSessionPayload,
   WatchSessionPayload,
@@ -80,6 +83,18 @@ export const ReadCitationRpc = Rpc.make("citation.read", {
   payload: ReadCitationPayload,
   success: CitationView,
   error: Schema.Union([DossierNotFound, NoteNotFound, CitationNotFound]),
+});
+/** Navigate to source on uncited text: the Dossier Issuer's documents searched for candidate sources. */
+export const SearchDocumentsRpc = Rpc.make("document.search", {
+  payload: SearchDocumentsPayload,
+  success: CandidateSources,
+  error: Schema.Union([DossierNotFound, NoteNotFound, NoCompanyToSearch, DataProvidersNotSetUp]),
+});
+/** A provider document opened at a search passage, with no citation: a candidate source in the viewer. */
+export const ReadPassageRpc = Rpc.make("document.read", {
+  payload: ReadPassagePayload,
+  success: PassageView,
+  error: DataProvidersNotSetUp,
 });
 /** What fixing a flagged citation would change, before it's applied. */
 export const PreviewFixRpc = Rpc.make("citation.previewFix", {
@@ -256,6 +271,11 @@ export const StartSessionRpc = Rpc.make("session.start", {
   success: Schema.Struct({ sessionId: SessionId }),
   error: Schema.Union([DossierNotFound, MethodNotFound, HarnessNotReady]),
 });
+export const AskSideQuestionRpc = Rpc.make("session.askSideQuestion", {
+  payload: AskSideQuestionPayload,
+  success: Schema.Struct({ sessionId: SessionId }),
+  error: Schema.Union([DossierNotFound, NoteNotFound, SideQuestionRefused, HarnessNotReady]),
+});
 export const AnswerRpc = Rpc.make("session.answer", {
   payload: AnswerPayload,
   success: Schema.Void,
@@ -282,6 +302,8 @@ export class HostRpcs extends RpcGroup.make(
   HostInfoRpc,
   FindCompanyRpc,
   ReadCitationRpc,
+  SearchDocumentsRpc,
+  ReadPassageRpc,
   PreviewFixRpc,
   CiteCandidatesRpc,
   DraftCitationRpc,
@@ -311,6 +333,7 @@ export class HostRpcs extends RpcGroup.make(
   SessionListRpc,
   SessionRpc,
   StartSessionRpc,
+  AskSideQuestionRpc,
   AnswerRpc,
   MessageRpc,
   StopSessionRpc,

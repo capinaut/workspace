@@ -3,6 +3,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   addCitationProblem,
+  allowed,
   analystMarks,
   citedCalcFiles,
   flaggedInOrder,
@@ -19,11 +20,11 @@ import {
   openedHealth,
   openedFrom,
   openedIndex,
-  parseViewerQuery,
   passageChange,
   passageOf,
   plainWords,
   removalsBetween,
+  sidePanelOf,
   sourceLabel,
   stepFrom,
   viewerQuery,
@@ -57,6 +58,12 @@ import { markTitle } from "./mark-title.ts";
 import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { ReviewButton, ReviewedHere, ReviewStatus, useMarkReview } from "./Review.tsx";
 import { dossierPath, libraryPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
+import { CandidateSources } from "./CandidateSources.tsx";
+import { sectionLinks, sourceOffsets, type TreeNode } from "./rehype.ts";
+import { scrollToSection, useCandidateSearch, useNavigateToSource, usePanelBack, useSearchFor, useSideQuestion } from "./selection-actions.ts";
+import { SelectionMenu } from "./SelectionMenu.tsx";
+import { type PanelControls } from "./SidePanel.tsx";
+import { SideQuestionPanel } from "./SideQuestion.tsx";
 import { Viewer } from "./Viewer.tsx";
 
 const noop = () => {};
@@ -135,10 +142,15 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
 
   // The open citation lives in the URL, so Back works and a link opens it elsewhere.
   const search = useSearch();
-  const target = useMemo(() => parseViewerQuery(search, note.path), [search, note.path]);
+  // The side panel holds one thing at a time: a citation, candidate sources for a selection, or a Side question about it.
+  const panel = useMemo(() => sidePanelOf(search, note.path), [search, note.path]);
+  const target = panel?._tag === "Citation" ? panel.target : undefined;
   const base = notePath(note.dossierId, note.path);
   const open = useCallback((next: ViewerTarget) => navigate(base + viewerQuery(next, note.path)), [base, note.path]);
   const close = useCallback(() => navigate(base), [base]);
+  const finding = panel?._tag === "Search" ? panel.target : undefined;
+  const asking = panel?._tag === "SideQuestion" ? panel.target : undefined;
+  const panelOpen = panel !== undefined;
 
   // History, the margin's other tab, and a past version shown in place of the note.
   const historyRoute = useMemo(() => parseHistoryQuery(search), [search]);
@@ -232,7 +244,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   useKey("j", stepNext, !past);
   useKey("k", stepBack, !past);
   // Esc closes the viewer, or goes back to now from History.
-  useKey("Escape", close, target !== undefined || historyRoute.open);
+  useKey("Escape", close, panelOpen || historyRoute.open);
   useKey("e", onEdit ?? noop, onEdit !== undefined && !past && !editing);
   // Mark reviewed (⇧R): on a past version, only on the one the analyst reviewed while the note
   // changed since. There it marks today's version, and goes back to it.
@@ -341,6 +353,23 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
             />
           );
         }
+        // "(section N)" scrolls to the note's own heading numbered N (the sectionLinks plugin).
+        const section = record["data-section"] ?? record["dataSection"];
+        if (section !== undefined) {
+          return (
+            <a
+              href={href}
+              data-section={String(section)}
+              onClick={(event) => {
+                event.preventDefault();
+                scrollToSection(event.currentTarget.closest(".note-body"), String(section));
+              }}
+              className="text-accent underline decoration-accent/40"
+            >
+              {children}
+            </a>
+          );
+        }
         // Links in agent text open outside, never in place of the note.
         return (
           <a href={href} target="_blank" rel="noreferrer noopener" className="text-accent underline decoration-accent/40">
@@ -356,9 +385,18 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   );
 
   const rehypePlugins = useMemo(
-    () => [marginMarks(note.authorship, note.bodyStart, note.devices)],
+    // Offsets first: `sectionLinks` splits text that keeps its place.
+    () => [sourceOffsets(note.bodyStart), marginMarks(note.authorship, note.bodyStart, note.devices), sectionLinks],
     [note.authorship, note.bodyStart, note.devices],
   );
+
+  // The selection menu's actions (docs/ui/notes-and-citations.md#selecting-text-in-a-note), each opening in the side panel.
+  const noteBody = useRef<HTMLDivElement>(null);
+  const searchFor = useSearchFor(base);
+  const navigation = useNavigateToSource({ note, order, target, open, searchFor, noteBody });
+  const candidateSearch = useCandidateSearch({ note, order, base, finding, searchFor });
+  const sideQuestion = useSideQuestion({ note, order, base, asking, noteBody });
+  const onBack = usePanelBack(base, search, note.path);
   // Cite this passage's Into this note (docs/ui/slice-2.md#7-cite-from-a-document). While the note is edited, the
   // editor puts the marker at its cursor. Else the marker goes at the end of the paragraph the analyst came from,
   // in the note as they saw it.
@@ -408,10 +446,13 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
   const openSource = (id: string) => open({ path: note.path, citationId: id });
 
+  // What every side panel has: beside the note or as the page, ← Back, and Close.
+  const controls: PanelControls = { mode, onBeside: tooNarrow ? undefined : beside, onPage: () => (mode === "page" ? beside() : setPageChosen(true)), onBack, onClose: close };
+
   return (
     <div ref={container} className="relative flex h-full">
       {calcWatchers}
-      <div className={`min-w-0 flex-1 overflow-auto ${target !== undefined && mode === "page" ? "hidden" : ""}`}>
+      <div className={`min-w-0 flex-1 overflow-auto ${panelOpen && mode === "page" ? "hidden" : ""}`}>
         {onDoneEditing !== undefined ? (
           <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
             <NoteEditor
@@ -451,15 +492,24 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
                 />
                 <KeptNotice note={note} />
                 {/* Clicks on margin marks open History; the marks themselves are drawn by the plugin. */}
-                <div className="note-body" onClick={openMark}>
-                  <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
-                    {body}
-                  </Markdown>
+                <div className="relative">
+                  <div ref={noteBody} className="note-body" onClick={openMark}>
+                    <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
+                      {body}
+                    </Markdown>
+                  </div>
+                  <SelectionMenu
+                    body={noteBody}
+                    canAsk={sideQuestion.under}
+                    onAsk={sideQuestion.askAbout}
+                    canNavigate={navigation.canNavigate}
+                    onNavigate={navigation.navigateToSource}
+                  />
                 </div>
               </>
             )}
             {sources.length > 0 && !past && (
-              <section className={`mt-12 border-t border-line pt-4 ${target === undefined ? "xl:hidden" : ""}`} aria-label="Sources">
+              <section className={`mt-12 border-t border-line pt-4 ${panelOpen ? "" : "xl:hidden"}`} aria-label="Sources">
                 <h2 className="mb-2 text-[11px] uppercase tracking-wide text-muted">Sources</h2>
                 <Sources sources={sources} active={current} idPrefix="below" onOpen={openSource} />
               </section>
@@ -467,7 +517,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
           </article>
         )}
       </div>
-      {target !== undefined ? (
+      {panelOpen ? (
         <>
           {mode === "beside" && (
             <div
@@ -479,24 +529,46 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
             />
           )}
           <div className="min-w-0 shrink-0" style={mode === "page" ? { flex: 1 } : { width: shownWidth }}>
-            <Viewer
-              dossierId={note.dossierId}
-              notePath={note.path}
-              target={target}
-              noteCitation={target.path === note.path ? openedCitation(note.citations, order, target) : undefined}
-              position={index >= 0 ? { index, total: order.length } : undefined}
-              mode={mode}
-              onBeside={tooNarrow ? undefined : beside}
-              onPage={() => (mode === "page" ? beside() : setPageChosen(true))}
-              onOpen={open}
-              onStep={step}
-              onClose={close}
-              onNextFlagged={following !== undefined ? reviewNext : undefined}
-              calcFiles={calcFiles}
-              citePassage={citeIntoNote}
-              newNote={newNote}
-              passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
-            />
+            {asking !== undefined ? (
+              <SideQuestionPanel
+                under={sideQuestion.under}
+                draft={sideQuestion.draft}
+                asked={sideQuestion.asked}
+                passageFound={sideQuestion.passageFound}
+                onAsked={sideQuestion.onAsked}
+                controls={controls}
+              />
+            ) : candidateSearch !== undefined ? (
+              <CandidateSources
+                dossierId={note.dossierId}
+                notePath={note.path}
+                {...candidateSearch}
+                controls={controls}
+                onAsk={sideQuestion.under.ok ? allowed(() => sideQuestion.askAbout(candidateSearch.target.selection)) : sideQuestion.under}
+              />
+            ) : target === undefined ? null : (
+              <Viewer
+                dossierId={note.dossierId}
+                notePath={note.path}
+                target={target}
+                noteCitation={target.path === note.path ? openedCitation(note.citations, order, target) : undefined}
+                position={index >= 0 ? { index, total: order.length } : undefined}
+                mode={mode}
+                onBeside={controls.onBeside}
+                onPage={controls.onPage}
+                onOpen={open}
+                onStep={step}
+                onClose={close}
+                onBack={onBack}
+                inSelection={navigation.inSelection}
+                searchInstead={navigation.searchInstead}
+                onNextFlagged={following !== undefined ? reviewNext : undefined}
+                calcFiles={calcFiles}
+                citePassage={citeIntoNote}
+                newNote={newNote}
+                passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
+              />
+            )}
           </div>
         </>
       ) : editing ? null : (
@@ -837,27 +909,19 @@ const authorName = (author: NoteAuthor) =>
 
 // ---- Margin marks ------------------------------------------------------------
 
-interface HastNode {
-  type: string;
-  tagName?: string;
-  properties?: Record<string, unknown>;
-  children?: Array<HastNode>;
-  position?: { start: { offset?: number }; end: { offset?: number } };
-}
-
 /**
  * A rehype plugin: gives each top-level block (each item, for a list) a
  * margin mark from version history. Offsets in the tree are into the
  * body; version history's are into the whole file.
  */
-const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, devices: Readonly<Record<string, string>>) => () => (tree: HastNode) => {
-  const mark = (node: HastNode) => {
+const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, devices: Readonly<Record<string, string>>) => () => (tree: TreeNode) => {
+  const mark = (node: TreeNode) => {
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
     if (from === undefined || to === undefined) return node;
     const found = marginMark(ranges, bodyStart + from, bodyStart + to);
     if (found === undefined) return node;
-    const span: HastNode = {
+    const span: TreeNode = {
       type: "element",
       tagName: "span",
       properties: {
@@ -871,7 +935,7 @@ const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, 
     };
     // A table can't hold the mark; it goes on a wrapper that also scrolls wide tables.
     if (node.tagName === "table") {
-      const scroll: HastNode = { type: "element", tagName: "div", properties: { className: ["note-table-scroll"] }, children: [node] };
+      const scroll: TreeNode = { type: "element", tagName: "div", properties: { className: ["note-table-scroll"] }, children: [node] };
       return { type: "element", tagName: "div", properties: { className: ["note-table"] }, children: [span, scroll], position: node.position };
     }
     node.children = [span, ...(node.children ?? [])];
@@ -891,13 +955,13 @@ const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, 
 
 // ---- A past version's changes ---------------------------------------------------
 
-const element = (tagName: string, className: string, children: Array<HastNode>): HastNode => ({
+const element = (tagName: string, className: string, children: Array<TreeNode>): TreeNode => ({
   type: "element",
   tagName,
   properties: { className: [className] },
   children,
 });
-const textNode = (value: string) => ({ type: "text", value }) as unknown as HastNode;
+const textNode = (value: string) => ({ type: "text", value }) as unknown as TreeNode;
 
 /**
  * A rehype plugin: tints each block (each item, for a list) the version
@@ -906,12 +970,12 @@ const textNode = (value: string) => ({ type: "text", value }) as unknown as Hast
  */
 const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
 
-const changeTints = (text: string, bodyStart: number, changes: ReadonlyArray<VersionChange>) => () => (tree: HastNode) => {
+const changeTints = (text: string, bodyStart: number, changes: ReadonlyArray<VersionChange>) => () => (tree: TreeNode) => {
   const shown = visibleChanges(text, bodyStart, changes);
   if (shown.length === 0) return;
   // A list item's passage keeps its list, so a paragraph taken out above the list goes before the list.
-  const passages: Array<{ from: number; to: number; node: HastNode; parent: Array<HastNode>; list?: HastNode }> = [];
-  const collect = (node: HastNode, parent: Array<HastNode>, list?: HastNode) => {
+  const passages: Array<{ from: number; to: number; node: TreeNode; parent: Array<TreeNode>; list?: TreeNode }> = [];
+  const collect = (node: TreeNode, parent: Array<TreeNode>, list?: TreeNode) => {
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
     if (from !== undefined && to !== undefined) passages.push({ from: bodyStart + from, to: bodyStart + to, node, parent, ...(list ? { list } : {}) });

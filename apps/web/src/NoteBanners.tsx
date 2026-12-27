@@ -2,18 +2,14 @@ import { type ReactNode, useEffect, useState } from "react";
 import { keptHeading, removedHeading } from "@capinaut/client-runtime";
 import type { NoteView } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
-import { navigate, sessionPath } from "./router.ts";
+import { followLink, sessionPath } from "./router.ts";
 
 /** An in-app link, underlined quietly. */
 export function Link({ to, children }: { to: string; children: ReactNode }) {
   return (
     <a
       href={to}
-      onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-        event.preventDefault();
-        navigate(to);
-      }}
+      onClick={(event) => followLink(event, to)}
       className="text-fg underline decoration-line underline-offset-2 hover:decoration-fg"
     >
       {children}

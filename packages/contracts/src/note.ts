@@ -78,6 +78,10 @@ export const CitationHealth = Schema.Struct({
 });
 export type CitationHealth = typeof CitationHealth.Type;
 
+/** A range of a note's text: UTF-16 offsets into its Markdown, front matter included, `to` exclusive. */
+export const TextRange = Schema.Struct({ from: Schema.Number, to: Schema.Number });
+export type TextRange = typeof TextRange.Type;
+
 /**
  * One marker `[^id]` in the note's text, judged on its own by the figures next
  * to it. Every footnote's markers are listed, so each mark can be opened and
@@ -92,6 +96,12 @@ export const MarkerHealth = Schema.Struct({
    * opens a marker by it (`ReadCitationPayload.marker`).
    */
   key: Schema.String,
+  /**
+   * The text it vouches for (offsets into `text`, `to` exclusive): in running text, since the previous
+   * stack of marks (or the line start) up to the end of its own `[^id]`; in a table, its row. A selection
+   * that overlaps it touches the marker. None from a Host that doesn't send it.
+   */
+  stretch: Schema.optional(TextRange),
   /** None for a footnote health doesn't count (the analyst's note or statement), or on a Host that doesn't check. */
   health: Schema.optional(CitationHealth),
 });

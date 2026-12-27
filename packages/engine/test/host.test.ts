@@ -299,6 +299,100 @@ test("run a Method from a Dossier: the session asks, the analyst answers over th
   assert.equal(missing().error?._tag, "SessionNotFound");
 });
 
+test("Navigate to source on uncited text: candidate sources over the contract, each opening at its passage", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const host = await start({ researchFolder, dataProviders: fakeGateway([{ id: "ceewire", passages: 2 }]).dataProviders });
+  const { connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  mkdirSync(join(researchFolder, "dossiers", "EXB", "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers", "EXB", "notes", "2026-12-08-income.md"), "---\nkind: note\n---\n\n# Income\n\nNet interest income rose.\n");
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "the note on the Evidence tab");
+
+  const searched = await connection.searchDocuments({ dossierId: "EXB", path: "notes/2026-12-08-income.md", query: "Net interest income rose." });
+  assert.ok(searched.ok);
+  assert.deepEqual(searched.value.candidates.map((c) => [c.documentId, c.where]), [["ceewire:doc-1", "p. 41"], ["ceewire:doc-2", "p. 42"]]);
+  const [top] = searched.value.candidates;
+  const opened = await connection.readPassage({ documentId: top!.documentId, locator: top!.locator, passage: top!.passage });
+  assert.ok(opened.ok);
+  assert.equal(opened.value._tag, "Document");
+  assert.equal(opened.value._tag === "Document" && opened.value.pages[0]?.highlights.length, 1);
+
+  const elsewhere = await connection.searchDocuments({ dossierId: "NOPE", path: "notes/x.md", query: "x" });
+  assert.equal(!elsewhere.ok && elsewhere.error._tag, "DossierNotFound");
+});
+
+test("Navigate to source on an Analyst note searches the documents of the companies it names; naming none with a Dossier, it can't search", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const { dataProviders, calls } = fakeGateway([{ id: "ceewire", passages: 2 }]);
+  mkdirSync(join(researchFolder, "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "notes", "idea.md"), "---\nkind: analyst-note\ncompanies:\n  - NOPE\n  - EXB\n---\n\nNet interest income rose.\n");
+  writeFileSync(join(researchFolder, "notes", "musing.md"), "---\nkind: analyst-note\ncompanies:\n  - NOPE\n---\n\nRates fall.\n");
+  const host = await start({ researchFolder, dataProviders });
+  const { connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const idea = keep(connection.watchNote(ANALYST_NOTES, "notes/idea.md"));
+  const musing = keep(connection.watchNote(ANALYST_NOTES, "notes/musing.md"));
+  await until(() => idea().state.value !== undefined && musing().state.value !== undefined, "the notes");
+
+  const searched = await connection.searchDocuments({ dossierId: ANALYST_NOTES, path: "notes/idea.md", query: "Net interest income rose." });
+  assert.ok(searched.ok, JSON.stringify(searched));
+  assert.deepEqual(searched.value.candidates.map((c) => c.documentId), ["ceewire:doc-1", "ceewire:doc-2"]);
+  assert.equal(calls.find((c) => c.tool === "search_documents")?.args["issuer_id"], "iss-1", "under EXB's issuer");
+
+  const nowhere = await connection.searchDocuments({ dossierId: ANALYST_NOTES, path: "notes/musing.md", query: "Rates fall." });
+  assert.equal(!nowhere.ok && nowhere.error._tag, "NoCompanyToSearch");
+});
+
+test("ask a Side question over the contract: it runs read-only on the Host's harness and lists as a Side question", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const host = await start({
+    researchFolder,
+    harness: fakeClaude([
+      { tool: "Write", input: { file_path: "dossiers/EXB/notes/answer.md" }, writeFile: { path: "dossiers/EXB/notes/answer.md", content: "No." } },
+      { text: "The annual report says so." },
+    ]),
+  });
+  const { connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  mkdirSync(join(researchFolder, "dossiers", "EXB", "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers", "EXB", "notes", "2026-12-08-valuation.md"), "---\nkind: note\n---\n\n# Valuation\n\nP/B is 0.6x.\n");
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "the note on the Evidence tab");
+  const opened = keep(connection.watchNote("EXB", "notes/2026-12-08-valuation.md"));
+  await until(() => opened().state.value !== undefined, "the note");
+
+  const context = {
+    note: { dossierId: "EXB", path: "notes/2026-12-08-valuation.md", kind: "evidence" as const, title: "Valuation", version: [...opened().state.value!.version] },
+    heading: "Valuation",
+    selection: { text: "P/B is 0.6x.", from: 32, to: 44 },
+    paragraph: "P/B is 0.6x.",
+    cites: [],
+  };
+  const list = keep(connection.watchSessions());
+  const started = await connection.askSideQuestion({ dossierId: "EXB", question: "What supports this?", context });
+  assert.ok(started.ok);
+  const session = keep(connection.watchSession(started.value.sessionId));
+  await until(() => session().state.value?.status === "finished", "the Side question to finish");
+  const write = session().state.value!.transcript.find((e) => e._tag === "Tool" && e.name === "Write");
+  assert.equal(write?._tag === "Tool" && write.status, "denied");
+  assert.equal(existsSync(join(researchFolder, "dossiers", "EXB", "notes", "answer.md")), false);
+  await until(() => list().state.value?.sessions[0]?.id === started.value.sessionId, "the Side question in the list");
+  const listed = list().state.value!.sessions[0]!;
+  assert.equal(listed.methodName, "Side question");
+  assert.equal(listed.harness, "claude-code");
+  assert.deepEqual(listed.sideQuestion, { question: "What supports this?", context });
+
+  const missing = await connection.askSideQuestion({ dossierId: "EXB", question: "Why?", context: { ...context, note: { ...context.note, path: "notes/nope.md" } } });
+  assert.equal(!missing.ok && missing.error._tag, "NoteNotFound");
+});
+
 test("a note the harness writes shows on the Evidence tab and opens over the contract, credited to its session", async () => {
   const researchFolder = temp("capinaut-research-");
   mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });
