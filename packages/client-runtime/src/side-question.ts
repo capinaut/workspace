@@ -6,8 +6,10 @@
  */
 import { ANALYST_NOTES, dossiersOfNote, isFieldNote, PRIVATE_FIELD_NOTE_REFUSED, type NoteCompany, type NoteVersion, type SideQuestionContext } from "@capinaut/contracts";
 import type { MarkInText } from "./document-display.ts";
-import { plainWords } from "./history-display.ts";
-import { citedBy, type TextRange } from "./selection-source.ts";
+import { allowed, type Allowed, refused } from "./allowed.ts";
+import { headingText } from "./section-links.ts";
+import { citedBy, wordsOf } from "./selection-source.ts";
+import { parseRange, rangeParam, type TextRange } from "./text-range.ts";
 
 /** What of a note a Side question's context is built from. */
 export interface AskedNote {
@@ -19,14 +21,12 @@ export interface AskedNote {
   readonly version?: NoteVersion | undefined;
 }
 
-const HEADING = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
-
 /** The heading the text at `at` is under, if any. */
 const headingBefore = (text: string, at: number): string | undefined => {
   const lines = text.slice(0, at).split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
-    const heading = HEADING.exec(lines[i]!);
-    if (heading !== null) return heading[1]!.trim();
+    const heading = headingText(lines[i]!);
+    if (heading !== undefined) return heading;
   }
   return undefined;
 };
@@ -62,19 +62,19 @@ export const sideQuestionContext = (note: AskedNote, order: ReadonlyArray<MarkIn
 
 /**
  * The Dossier a Side question about `note` is asked under: its own, or for
- * an Analyst note, the first company it names that has one. Else why it
- * can't be asked: a private Field Note is never sent to the agent.
+ * an Analyst note, the first company it names that has one (`dossiersOfNote`).
+ * Else why it can't be asked: a private Field Note is never sent to the agent.
  */
 export const askedUnder = (note: {
   readonly dossierId: string;
   readonly path: string;
   readonly fieldNote?: { readonly private: boolean } | undefined;
   readonly companies?: ReadonlyArray<NoteCompany> | undefined;
-}): { readonly dossierId: string } | string => {
-  if (note.fieldNote?.private === true) return PRIVATE_FIELD_NOTE_REFUSED;
-  if (!note.path.startsWith("notes/") && !isFieldNote(note.path)) return "Side questions are asked about notes.";
+}): Allowed<string> => {
+  if (note.fieldNote?.private === true) return refused(PRIVATE_FIELD_NOTE_REFUSED);
+  if (!note.path.startsWith("notes/") && !isFieldNote(note.path)) return refused("Side questions are asked about notes.");
   const [dossierId] = dossiersOfNote(note);
-  return dossierId === undefined ? "This note names no company with a Dossier to ask about." : { dossierId };
+  return dossierId === undefined ? refused("This note names no company with a Dossier to ask about.") : allowed(dossierId);
 };
 
 /** The side panel's Side question: one about to be asked about a selection, or one asked, by its session. */
@@ -85,7 +85,7 @@ export type SideQuestionTarget =
 /** The note's URL query for a Side question in the side panel: `?ask=120-348`, or `?side=<session id>` once asked. */
 export const sideQuestionQuery = (target: SideQuestionTarget): string =>
   target._tag === "Draft"
-    ? `?${new URLSearchParams({ ask: `${target.selection.from}-${target.selection.to}` }).toString()}`
+    ? `?${new URLSearchParams({ ask: rangeParam(target.selection) }).toString()}`
     : `?${new URLSearchParams({ side: target.sessionId }).toString()}`;
 
 /** The Side question a note's URL opens, if it opens one. */
@@ -93,10 +93,8 @@ export const parseSideQuestionTarget = (search: string): SideQuestionTarget | un
   const params = new URLSearchParams(search);
   const sessionId = params.get("side");
   if (sessionId !== null && sessionId !== "") return { _tag: "Asked", sessionId };
-  const range = /^(\d+)-(\d+)$/.exec(params.get("ask") ?? "");
-  if (range === null) return undefined;
-  const selection = { from: Number(range[1]), to: Number(range[2]) };
-  return selection.from < selection.to ? { _tag: "Draft", selection } : undefined;
+  const selection = parseRange(params.get("ask"));
+  return selection === undefined ? undefined : { _tag: "Draft", selection };
 };
 
 /**
@@ -104,7 +102,7 @@ export const parseSideQuestionTarget = (search: string): SideQuestionTarget | un
  * now: where it was if it's unchanged, else the place its text is nearest to
  * where it was. Undefined when its text isn't in the note any more.
  */
-export const passageNow = (text: string, asked: { readonly text: string; readonly from: number; readonly to: number }): TextRange | undefined => {
+export const passageNow = (text: string, asked: TextRange & { readonly text: string }): TextRange | undefined => {
   if (text.slice(asked.from, asked.to) === asked.text) return { from: asked.from, to: asked.to };
   let nearest: number | undefined;
   for (let at = text.indexOf(asked.text); at >= 0; at = text.indexOf(asked.text, at + 1)) {
@@ -114,7 +112,7 @@ export const passageNow = (text: string, asked: { readonly text: string; readonl
 };
 
 /** A Side question's selection as it's quoted: its plain words, without Markdown or citation marks, on one line. */
-export const quotedSelection = (markdown: string): string => plainWords(markdown).replace(/\s+/g, " ").trim();
+export const quotedSelection = wordsOf;
 
 /**
  * How a Side question is named in lists and headers: what was asked, and the

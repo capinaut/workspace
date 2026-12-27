@@ -261,6 +261,11 @@ body {
   background: var(--cp-bg);
   white-space: nowrap;
 }
+/* The choice that is on, e.g. what Search instead searched for. */
+.viewer-button[aria-pressed="true"] {
+  border-color: var(--cp-fg);
+  color: var(--cp-fg);
+}
 .viewer-button:hover,
 .viewer-icon:hover {
   background: var(--cp-selected);

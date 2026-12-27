@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type CalcMismatch, calcRefOf, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, placeOf, quoteOf, quotePlaces, researchPathOf, textPlaceOf } from "@capinaut/contracts";
+import { type CalcMismatch, calcRefOf, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, placeOf, quoteOf, quotePlaces, researchPathOf, type TextRange, textPlaceOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 
@@ -183,7 +183,7 @@ export interface Marker {
    * the start of its stretch (shared by marks stacked together) to the end of its own `[^id]`; in a table,
    * its row. What a selection in the note touches (docs/ui/notes-and-citations.md#navigate-to-source).
    */
-  readonly stretch: { readonly from: number; readonly to: number };
+  readonly stretch: TextRange;
 }
 
 /** What may stand between a number and the mark it's attached to: a unit or scale, `%`, closing marks, "(computed)". */

@@ -70,6 +70,7 @@ export {
   passageFailedLine,
   searchFailedLine,
   searchOfSelection,
+  searchParts,
   searchProblemLine,
   searchTargetQuery,
   sourceOfSelection,
@@ -77,7 +78,6 @@ export {
   type SearchPart,
   type SearchTarget,
   type SelectionSource,
-  type TextRange,
 } from "./selection-source.ts";
 export {
   askedUnder,
@@ -90,3 +90,6 @@ export {
   type AskedNote,
   type SideQuestionTarget,
 } from "./side-question.ts";
+export { parseRange, rangeParam, type TextRange } from "./text-range.ts";
+export { replacesPanel, sidePanelOf, type SidePanel } from "./side-panel.ts";
+export { allowed, refused, type Allowed } from "./allowed.ts";

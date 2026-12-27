@@ -23,6 +23,10 @@ export const sectionAnchor = (number: string) => `section-${number.replaceAll(".
 const HEADING = /^h[1-6]$/;
 /** Text that is already a link, or code, is left as written. */
 const LEFT_AS_WRITTEN = new Set(["a", "code", "pre"]);
+/** An ATX heading line of the Markdown (`## 2. Debt Structure`, its closing `#`s left out): its text. */
+const HEADING_LINE = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+export const headingText = (line: string): string | undefined => HEADING_LINE.exec(line)?.[1]?.trim();
+
 /** A heading's number, e.g. "2.3" in "2.3 Covenants" or "2." in "2. Debt Structure". */
 export const NUMBERED = /^\s*(\d+(?:\.\d+)*)\.?(?:\s|$)/;
 /** A "(section N)" cross-reference: the label in the link, then N. */

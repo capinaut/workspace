@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { quotedSelection } from "@capinaut/client-runtime";
+import { type Allowed, quotedSelection } from "@capinaut/client-runtime";
 import type { SessionView, SideQuestionContext } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
+import { PanelBar, type PanelControls } from "./SidePanel.tsx";
 import { useConnection } from "./connection.tsx";
 import { describeError } from "./format.ts";
 import { followLink, sessionPath } from "./router.ts";
@@ -15,7 +16,7 @@ import { MessageBox, NeedCard, StatusPill, Transcript } from "./Session.tsx";
  */
 export interface SideQuestionPanelProps {
   /** Asking: the Dossier it's asked under, or why it can't be asked. */
-  readonly under: { readonly dossierId: string } | string;
+  readonly under: Allowed<string>;
   /** Not yet asked: what it starts with. Undefined when the selection isn't in the note any more. */
   readonly draft: SideQuestionContext | undefined;
   /** Once asked: its session, as the Host has it (undefined while it opens), or that it isn't on this Host. */
@@ -24,51 +25,32 @@ export interface SideQuestionPanelProps {
   readonly passageFound: boolean;
   /** The question was sent: its session takes the draft's place. */
   readonly onAsked: (sessionId: string) => void;
-  readonly mode: "beside" | "page";
-  readonly onBeside: (() => void) | undefined;
-  readonly onPage: () => void;
-  /** ← Back to what the panel held before (browser Back). Undefined when it replaced nothing in the app. */
-  readonly onBack: (() => void) | undefined;
-  readonly onClose: () => void;
+  readonly controls: PanelControls;
 }
 
 export function SideQuestionPanel(props: SideQuestionPanelProps) {
-  const { mode, asked } = props;
+  const { asked } = props;
   const session = asked?.session;
   const context = session?.sideQuestion?.context ?? props.draft;
   return (
     <section className="flex h-full min-w-0 flex-col bg-bg" aria-label="Side question">
       <header className="shrink-0 border-b border-line px-3 pt-2 pb-2 text-[12.5px]">
-        <div className="flex flex-wrap items-center gap-2">
-          {mode === "page" && props.onBeside !== undefined && (
-            <button type="button" onClick={props.onBeside} className="viewer-button">
-              ⇤ Show the note beside it
-            </button>
-          )}
-          {props.onBack !== undefined && (
-            <button type="button" className="viewer-button" onClick={props.onBack} title="Back (browser Back)">
-              ← Back
-            </button>
-          )}
-          <span className="flex-1" />
-          {session !== undefined && <StatusPill session={session} />}
-          <button type="button" onClick={props.onPage} className="viewer-icon" title={mode === "page" ? "Show the note beside it" : "Open as the document page"}>
-            ⤢
-          </button>
-          {session !== undefined && (
-            <a
-              href={sessionPath(session.id)}
-              onClick={(event) => followLink(event, sessionPath(session.id))}
-              className="viewer-button"
-              title="Open it as a session, with its transcript"
-            >
-              Session ↗
-            </a>
-          )}
-          <button type="button" onClick={props.onClose} className="viewer-button">
-            Close <Kbd>Esc</Kbd>
-          </button>
-        </div>
+        <PanelBar
+          controls={props.controls}
+          pills={session !== undefined && <StatusPill session={session} />}
+          links={
+            session !== undefined && (
+              <a
+                href={sessionPath(session.id)}
+                onClick={(event) => followLink(event, sessionPath(session.id))}
+                className="viewer-button"
+                title="Open it as a session, with its transcript"
+              >
+                Session ↗
+              </a>
+            )
+          }
+        />
         <p className="mt-1.5 font-semibold">Side question</p>
         <p className="mt-0.5 text-[11.5px] text-muted">Read-only: it reads the company’s documents and the Dossier, and writes nothing.</p>
       </header>
@@ -94,12 +76,12 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
             <MessageBox session={session} className="shrink-0 px-3 pb-3" />
           </>
         )
-      ) : typeof props.under === "string" ? (
-        <p className="px-5 py-6 text-muted">{props.under}</p>
+      ) : !props.under.ok ? (
+        <p className="px-5 py-6 text-muted">{props.under.reason}</p>
       ) : props.draft === undefined ? (
         <p className="px-5 py-6 text-muted">The selection isn’t in the note any more. Select the text again to ask about it.</p>
       ) : (
-        <Ask dossierId={props.under.dossierId} context={props.draft} onAsked={props.onAsked} />
+        <Ask dossierId={props.under.value} context={props.draft} onAsked={props.onAsked} />
       )}
     </section>
   );

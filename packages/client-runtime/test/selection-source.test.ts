@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
 import { marksInOrder } from "../src/document-display.ts";
 import { sectionLinks, type TreeNode } from "../src/section-links.ts";
-import { nothingFoundLine, parseSearchTarget, searchFailedLine, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection, sourceOffsets } from "../src/selection-source.ts";
+import { nothingFoundLine, parseSearchTarget, searchFailedLine, searchParts, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection, sourceOffsets } from "../src/selection-source.ts";
 
 // A small evidence note, with each marker's stretch as the Host sends it (`MarkerHealth.stretch`).
 const text = [
@@ -107,6 +107,12 @@ test("Search instead: all of a cited selection, its marks left out, or only its 
   assert.equal(searchOfSelection(text, order, selected, "all"), "(computed). Management sees it falling");
   assert.equal(searchOfSelection(text, order, selected, "uncited"), "Management sees it falling");
   assert.equal(searchOfSelection(text, order, span("Loans were 33,784."), "uncited"), undefined, "all of it is cited");
+});
+
+test("Search instead offers the uncited part beside the whole selection only when the selection touches citations and has text they don't vouch for", () => {
+  assert.deepEqual(searchParts(text, order, span("(computed).[^c1][^s2] Management sees it falling")), ["uncited", "all"]);
+  assert.deepEqual(searchParts(text, order, span("Loans were 33,784.")), ["all"], "all of it is cited");
+  assert.deepEqual(searchParts(text, order, span("Management sees it falling")), ["all"], "none of it is cited: the uncited part is the whole");
 });
 
 test("a selection that cuts a mark doesn't search for what's left of it", () => {

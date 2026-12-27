@@ -3,8 +3,8 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   addCitationProblem,
+  allowed,
   analystMarks,
-  askedUnder,
   citedCalcFiles,
   flaggedInOrder,
   nextFlagged,
@@ -17,33 +17,21 @@ import {
   markerPlace,
   markerProblem,
   marksInOrder,
-  nothingFoundLine,
   openedHealth,
   openedFrom,
   openedIndex,
-  parseSearchTarget,
-  parseSideQuestionTarget,
-  parseViewerQuery,
   passageChange,
-  passageNow,
   passageOf,
   plainWords,
   removalsBetween,
-  sectionAnchor,
   sectionLinks,
-  searchOfSelection,
-  searchTargetQuery,
-  sideQuestionContext,
-  sideQuestionQuery,
+  sidePanelOf,
   sourceOffsets,
-  sourceOfSelection,
   sourceLabel,
   stepFrom,
   viewerQuery,
   visibleChanges,
   type MarkInText,
-  type SearchPart,
-  type TextRange,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
 import {
@@ -71,9 +59,11 @@ import { useKey, useShiftKey } from "./keys.ts";
 import { markTitle } from "./mark-title.ts";
 import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { ReviewButton, ReviewedHere, ReviewStatus, useMarkReview } from "./Review.tsx";
-import { canGoBack, dossierPath, libraryPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
+import { dossierPath, libraryPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { CandidateSources } from "./CandidateSources.tsx";
-import { SelectionMenu, shownRange } from "./SelectionMenu.tsx";
+import { scrollToSection, useCandidateSearch, useNavigateToSource, usePanelBack, useSearchFor, useSideQuestion } from "./selection-actions.ts";
+import { SelectionMenu } from "./SelectionMenu.tsx";
+import { type PanelControls } from "./SidePanel.tsx";
 import { SideQuestionPanel } from "./SideQuestion.tsx";
 import { Viewer } from "./Viewer.tsx";
 
@@ -153,18 +143,15 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
 
   // The open citation lives in the URL, so Back works and a link opens it elsewhere.
   const search = useSearch();
-  const target = useMemo(() => parseViewerQuery(search, note.path), [search, note.path]);
+  // The side panel holds one thing at a time: a citation, candidate sources for a selection, or a Side question about it.
+  const panel = useMemo(() => sidePanelOf(search, note.path), [search, note.path]);
+  const target = panel?._tag === "Citation" ? panel.target : undefined;
   const base = notePath(note.dossierId, note.path);
   const open = useCallback((next: ViewerTarget) => navigate(base + viewerQuery(next, note.path)), [base, note.path]);
   const close = useCallback(() => navigate(base), [base]);
-  // Or a search for candidate sources, opened by Navigate to source on a selection: in the side panel too.
-  const finding = useMemo(() => (target === undefined ? parseSearchTarget(search) : undefined), [search, target]);
-  // Or a Side question about a selection: about to be asked, or asked.
-  const asking = useMemo(
-    () => (target === undefined && finding === undefined ? parseSideQuestionTarget(search) : undefined),
-    [search, target, finding],
-  );
-  const panelOpen = target !== undefined || finding !== undefined || asking !== undefined;
+  const finding = panel?._tag === "Search" ? panel.target : undefined;
+  const asking = panel?._tag === "SideQuestion" ? panel.target : undefined;
+  const panelOpen = panel !== undefined;
 
   // History, the margin's other tab, and a past version shown in place of the note.
   const historyRoute = useMemo(() => parseHistoryQuery(search), [search]);
@@ -376,8 +363,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
               data-section={String(section)}
               onClick={(event) => {
                 event.preventDefault();
-                const id = (href ?? "").slice(1);
-                event.currentTarget.closest(".note-body")?.querySelector(`#${CSS.escape(id)}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                scrollToSection(event.currentTarget.closest(".note-body"), String(section));
               }}
               className="text-accent underline decoration-accent/40"
             >
@@ -405,117 +391,13 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
     [note.authorship, note.bodyStart, note.devices],
   );
 
-  // Navigate to source for a selection in the note (docs/ui/notes-and-citations.md#navigate-to-source): the
-  // first citation it touches opens as a click on its mark does, with the selection in the URL so the panel
-  // lists the others above it; a "(section N)" scrolls to that heading. With neither, the company's documents
-  // are searched, and the panel shows candidate sources.
+  // The selection menu's actions (docs/ui/notes-and-citations.md#selecting-text-in-a-note), each opening in the side panel.
   const noteBody = useRef<HTMLDivElement>(null);
-  const canNavigate = useCallback(
-    (range: TextRange) =>
-      sourceOfSelection(note.text, order, range)._tag === "Uncited" && searchOfSelection(note.text, order, range, "all") === undefined
-        ? "Nothing in the selection to search for"
-        : true,
-    [note.text, order],
-  );
-  // With nothing cited, the company's documents are searched: candidate sources, never citations.
-  const searchFor = useCallback(
-    (range: TextRange, part: SearchPart) => navigate(base + searchTargetQuery({ selection: range, part, open: 0 })),
-    [base],
-  );
-  const navigateToSource = useCallback(
-    (range: TextRange) => {
-      const found = sourceOfSelection(note.text, order, range);
-      if (found._tag === "Uncited") searchFor(range, "all");
-      else if (found._tag === "Section") {
-        noteBody.current?.querySelector(`#${CSS.escape(sectionAnchor(found.section))}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-      } else if (found._tag === "Citations") {
-        const first = found.marks[0]!;
-        open({ path: note.path, citationId: first.citation.id, ...(first.key !== undefined ? { marker: first.key } : {}), selection: range });
-      }
-    },
-    [note.text, note.path, order, open, searchFor],
-  );
-  const selection = target?.path === note.path ? target.selection : undefined;
-  const searchInstead = useMemo(
-    () =>
-      selection === undefined
-        ? undefined
-        : { uncited: searchOfSelection(note.text, order, selection, "uncited") !== undefined, onSearch: (part: SearchPart) => searchFor(selection, part) },
-    [note.text, order, selection, searchFor],
-  );
-  const searchQuery = useMemo(
-    () => (finding === undefined ? undefined : searchOfSelection(note.text, order, finding.selection, finding.part)),
-    [note.text, order, finding],
-  );
-  // Whose text it is, said when the search finds nothing (step 5).
-  const nothingFound = useMemo(
-    () => (finding === undefined ? undefined : nothingFoundLine(note.text, note.authorship, order, finding)),
-    [note.text, note.authorship, order, finding],
-  );
-  const openCandidate = useCallback(
-    (index: number) => finding !== undefined && navigate(base + searchTargetQuery({ ...finding, open: index })),
-    [base, finding],
-  );
-  // Ask a side question (docs/ui/notes-and-citations.md#ask-a-side-question): the panel quotes the selection,
-  // with an empty input; nothing runs until a question is sent. Once asked, the panel shows its session.
-  const under = useMemo(() => askedUnder(note), [note]);
-  const askAbout = useCallback((range: TextRange) => navigate(base + sideQuestionQuery({ _tag: "Draft", selection: range })), [base]);
-  const draft = useMemo(
-    () =>
-      asking?._tag === "Draft" && asking.selection.to <= note.text.length && note.text.slice(asking.selection.from, asking.selection.to).trim() !== ""
-        ? sideQuestionContext(note, order, asking.selection)
-        : undefined,
-    [asking, note, order],
-  );
-  const askedId = asking?._tag === "Asked" ? asking.sessionId : undefined;
-  const askedSession = useWatchIf(askedId !== undefined, (c) => c.watchSession(askedId!), `session/${askedId}`);
-  const askedContext = askedSession.state.value?.sideQuestion?.context;
-  const asked = useCallback(
-    (sessionId: string) => navigate(base + sideQuestionQuery({ _tag: "Asked", sessionId }), { replace: true }),
-    [base],
-  );
-  // The passage it's about stays highlighted in the note: as it was when asked, wherever it is now.
-  const passageAsked = useMemo(
-    () =>
-      asking?._tag === "Draft"
-        ? draft && asking.selection
-        : askedContext !== undefined && askedContext.note.dossierId === note.dossierId && askedContext.note.path === note.path
-          ? passageNow(note.text, askedContext.selection)
-          : undefined,
-    [asking, draft, askedContext, note.dossierId, note.path, note.text],
-  );
-  const passageKey = passageAsked === undefined ? "" : `${passageAsked.from}-${passageAsked.to}`;
-  const scrolledTo = useRef("");
-  useEffect(() => {
-    const root = noteBody.current;
-    const range = root === null || passageAsked === undefined ? undefined : shownRange(root, passageAsked);
-    if (typeof CSS === "undefined" || !("highlights" in CSS)) return;
-    if (range === undefined) {
-      CSS.highlights.delete("side-question");
-      scrolledTo.current = "";
-      return;
-    }
-    CSS.highlights.set("side-question", new Highlight(range));
-    // Opened from the session list: scroll to the passage, once.
-    if (scrolledTo.current !== passageKey) {
-      scrolledTo.current = passageKey;
-      const box = range.getBoundingClientRect();
-      if (box.top < 0 || box.bottom > window.innerHeight) range.startContainer.parentElement?.scrollIntoView({ block: "center" });
-    }
-    return () => {
-      CSS.highlights.delete("side-question");
-    };
-  }, [passageAsked, passageKey, note]);
-  const inSelection = useMemo(() => {
-    if (selection === undefined) return [];
-    const found = sourceOfSelection(note.text, order, selection);
-    return found._tag === "Citations" ? found.marks : [];
-  }, [note.text, order, selection]);
-  const openInSelection = useCallback(
-    (mark: MarkInText) =>
-      open({ path: note.path, citationId: mark.citation.id, ...(mark.key !== undefined ? { marker: mark.key } : {}), ...(selection ? { selection } : {}) }),
-    [open, note.path, selection],
-  );
+  const searchFor = useSearchFor(base);
+  const navigation = useNavigateToSource({ note, order, target, open, searchFor, noteBody });
+  const candidateSearch = useCandidateSearch({ note, order, base, finding, searchFor });
+  const sideQuestion = useSideQuestion({ note, order, base, asking, noteBody });
+  const onBack = usePanelBack(base, search, note.path);
   // Cite this passage's Into this note (docs/ui/slice-2.md#7-cite-from-a-document). While the note is edited, the
   // editor puts the marker at its cursor. Else the marker goes at the end of the paragraph the analyst came from,
   // in the note as they saw it.
@@ -564,6 +446,9 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   const openFromEditor = useCallback((citationId: string) => open({ path: note.path, citationId }), [open, note.path]);
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
   const openSource = (id: string) => open({ path: note.path, citationId: id });
+
+  // What every side panel has: beside the note or as the page, ← Back, and Close.
+  const controls: PanelControls = { mode, onBeside: tooNarrow ? undefined : beside, onPage: () => (mode === "page" ? beside() : setPageChosen(true)), onBack, onClose: close };
 
   return (
     <div ref={container} className="relative flex h-full">
@@ -616,10 +501,10 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
                   </div>
                   <SelectionMenu
                     body={noteBody}
-                    canAsk={typeof under === "string" ? under : true}
-                    onAsk={askAbout}
-                    canNavigate={canNavigate}
-                    onNavigate={navigateToSource}
+                    canAsk={sideQuestion.under}
+                    onAsk={sideQuestion.askAbout}
+                    canNavigate={navigation.canNavigate}
+                    onNavigate={navigation.navigateToSource}
                   />
                 </div>
               </>
@@ -647,33 +532,22 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
           <div className="min-w-0 shrink-0" style={mode === "page" ? { flex: 1 } : { width: shownWidth }}>
             {asking !== undefined ? (
               <SideQuestionPanel
-                under={under}
-                draft={draft}
-                asked={askedId === undefined ? undefined : { session: askedSession.state.value, missing: askedSession.error !== undefined }}
-                passageFound={passageAsked !== undefined}
-                onAsked={asked}
-                mode={mode}
-                onBeside={tooNarrow ? undefined : beside}
-                onPage={() => (mode === "page" ? beside() : setPageChosen(true))}
-                onBack={canGoBack() ? () => window.history.back() : undefined}
-                onClose={close}
+                under={sideQuestion.under}
+                draft={sideQuestion.draft}
+                asked={sideQuestion.asked}
+                passageFound={sideQuestion.passageFound}
+                onAsked={sideQuestion.onAsked}
+                controls={controls}
               />
-            ) : target === undefined ? (
+            ) : candidateSearch !== undefined ? (
               <CandidateSources
                 dossierId={note.dossierId}
                 notePath={note.path}
-                target={finding!}
-                query={searchQuery}
-                nothingFound={nothingFound}
-                mode={mode}
-                onBeside={tooNarrow ? undefined : beside}
-                onPage={() => (mode === "page" ? beside() : setPageChosen(true))}
-                onOpen={openCandidate}
-                onBack={canGoBack() ? () => window.history.back() : undefined}
-                onClose={close}
-                onAsk={typeof under === "string" ? under : () => askAbout(finding!.selection)}
+                {...candidateSearch}
+                controls={controls}
+                onAsk={sideQuestion.under.ok ? allowed(() => sideQuestion.askAbout(candidateSearch.target.selection)) : sideQuestion.under}
               />
-            ) : (
+            ) : target === undefined ? null : (
               <Viewer
                 dossierId={note.dossierId}
                 notePath={note.path}
@@ -681,14 +555,14 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
                 noteCitation={target.path === note.path ? openedCitation(note.citations, order, target) : undefined}
                 position={index >= 0 ? { index, total: order.length } : undefined}
                 mode={mode}
-                onBeside={tooNarrow ? undefined : beside}
-                onPage={() => (mode === "page" ? beside() : setPageChosen(true))}
+                onBeside={controls.onBeside}
+                onPage={controls.onPage}
                 onOpen={open}
                 onStep={step}
                 onClose={close}
-                onBack={selection !== undefined && canGoBack() ? () => window.history.back() : undefined}
-                inSelection={inSelection.length > 1 ? { marks: inSelection, onOpen: openInSelection } : undefined}
-                searchInstead={searchInstead}
+                onBack={onBack}
+                inSelection={navigation.inSelection}
+                searchInstead={navigation.searchInstead}
                 onNextFlagged={following !== undefined ? reviewNext : undefined}
                 calcFiles={calcFiles}
                 citePassage={citeIntoNote}

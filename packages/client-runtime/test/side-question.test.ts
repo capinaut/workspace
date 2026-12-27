@@ -52,18 +52,21 @@ test("an uncited selection cites nothing, and is under its own section's heading
 });
 
 test("a side question is asked under the note's Dossier, or for an Analyst note, the first company it names that has one", () => {
-  assert.deepEqual(askedUnder({ dossierId: "duh", path: "notes/a.md" }), { dossierId: "duh" });
+  assert.deepEqual(askedUnder({ dossierId: "duh", path: "notes/a.md" }), { ok: true, value: "duh" });
   assert.deepEqual(
     askedUnder({ dossierId: ANALYST_NOTES, path: "notes/a.md", companies: [{ dossierId: "xyz", name: "XYZ", noDossier: true }, { dossierId: "duh", name: "DUH" }] }),
-    { dossierId: "duh" },
+    { ok: true, value: "duh" },
   );
 });
 
 test("a side question can't be asked about a private Field Note, a calc file, or an Analyst note about no covered company", () => {
-  assert.equal(typeof askedUnder({ dossierId: "duh", path: "field-notes/private/a.md", fieldNote: { private: true } }), "string");
-  assert.equal(typeof askedUnder({ dossierId: "duh", path: "calcs/debt.md" }), "string");
-  assert.equal(typeof askedUnder({ dossierId: ANALYST_NOTES, path: "notes/a.md", companies: [] }), "string");
-  assert.deepEqual(askedUnder({ dossierId: "duh", path: "field-notes/a.md", fieldNote: { private: false } }), { dossierId: "duh" });
+  assert.deepEqual(askedUnder({ dossierId: "duh", path: "field-notes/private/a.md", fieldNote: { private: true } }), {
+    ok: false,
+    reason: "This Field Note is private: it is never sent to the agent, so it can’t be asked about.",
+  });
+  assert.equal(askedUnder({ dossierId: "duh", path: "calcs/debt.md" }).ok, false);
+  assert.equal(askedUnder({ dossierId: ANALYST_NOTES, path: "notes/a.md", companies: [] }).ok, false);
+  assert.deepEqual(askedUnder({ dossierId: "duh", path: "field-notes/a.md", fieldNote: { private: false } }), { ok: true, value: "duh" });
 });
 
 test("a side question not yet asked is its selection in the URL; once asked, its session", () => {
