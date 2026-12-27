@@ -16,6 +16,7 @@ import {
   markerPlace,
   markerProblem,
   marksInOrder,
+  nothingFoundLine,
   openedHealth,
   openedFrom,
   openedIndex,
@@ -435,6 +436,11 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
     () => (finding === undefined ? undefined : searchOfSelection(note.text, order, finding.selection, finding.part)),
     [note.text, order, finding],
   );
+  // Whose text it is, said when the search finds nothing (step 5).
+  const nothingFound = useMemo(
+    () => (finding === undefined ? undefined : nothingFoundLine(note.text, note.authorship, order, finding)),
+    [note.text, note.authorship, order, finding],
+  );
   const openMatch = useCallback(
     (index: number) => finding !== undefined && navigate(base + searchTargetQuery({ ...finding, open: index })),
     [base, finding],
@@ -578,6 +584,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
                 notePath={note.path}
                 target={finding!}
                 query={searchQuery}
+                nothingFound={nothingFound}
                 mode={mode}
                 onBeside={tooNarrow ? undefined : beside}
                 onPage={() => (mode === "page" ? beside() : setPageChosen(true))}

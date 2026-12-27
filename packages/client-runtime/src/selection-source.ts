@@ -4,6 +4,7 @@
  * comes from, by recorded provenance; with none, what to search the
  * company's documents for (candidate sources, never citations).
  */
+import type { AuthorshipRange } from "@capinaut/contracts";
 import type { MarkInText } from "./document-display.ts";
 import { plainWords } from "./history-display.ts";
 import { NUMBERED, REFERENCE, type TreeNode } from "./section-links.ts";
@@ -98,17 +99,11 @@ const wordsOf = (markdown: string) =>
     .trim();
 
 /**
- * What to search the company's documents for, for `selected`: its words,
- * without Markdown or citation marks (a mark it cuts is left out whole). With
- * `uncited`, only the text outside the stretches of the citations it touches.
- * Undefined when that leaves nothing.
+ * The stretches of the note searched for `selected`: all of it, a mark it
+ * cuts taken whole; with `uncited`, only what lies outside the stretches of
+ * the citations it touches.
  */
-export const searchOfSelection = (
-  text: string,
-  order: ReadonlyArray<MarkInText>,
-  selected: TextRange,
-  part: SearchPart,
-): string | undefined => {
+const searchedPieces = (text: string, order: ReadonlyArray<MarkInText>, selected: TextRange, part: SearchPart): Array<TextRange> => {
   // A mark the selection cuts is taken whole, so no "[^s" is left to search for.
   let { from, to } = selected;
   for (const mark of text.matchAll(MARK)) {
@@ -130,11 +125,67 @@ export const searchOfSelection = (
       );
     }
   }
-  const words = pieces
+  return pieces;
+};
+
+/**
+ * What to search the company's documents for, for `selected`: its words,
+ * without Markdown or citation marks (a mark it cuts is left out whole). With
+ * `uncited`, only the text outside the stretches of the citations it touches.
+ * Undefined when that leaves nothing.
+ */
+export const searchOfSelection = (
+  text: string,
+  order: ReadonlyArray<MarkInText>,
+  selected: TextRange,
+  part: SearchPart,
+): string | undefined => {
+  const words = searchedPieces(text, order, selected, part)
     .map((piece) => wordsOf(text.slice(piece.from, piece.to)))
     .filter((w) => w !== "")
     .join(" ");
   return words === "" ? undefined : words;
+};
+
+const NONE_FOUND = "no document found that discusses this.";
+
+/**
+ * What the panel says when a search finds nothing (step 5): whose text was
+ * searched, from the note's authorship (version history, never the markers
+ * on disk).
+ */
+export const nothingFoundLine = (
+  text: string,
+  authorship: ReadonlyArray<AuthorshipRange>,
+  order: ReadonlyArray<MarkInText>,
+  target: Pick<SearchTarget, "selection" | "part">,
+  locale?: string,
+): string => {
+  const pieces = searchedPieces(text, order, target.selection, target.part);
+  const parts = { agent: { chars: 0, at: "" }, analyst: { chars: 0, at: "" }, disk: { chars: 0, at: "" } };
+  for (const range of authorship) {
+    for (const piece of pieces) {
+      const overlap = Math.min(range.to, piece.to) - Math.max(range.from, piece.from);
+      if (overlap <= 0) continue;
+      const part = parts[range.author._tag === "Agent" ? "agent" : range.author._tag === "Analyst" ? "analyst" : "disk"];
+      part.chars += overlap;
+      // Its latest change in what was searched.
+      if (range.at > part.at) part.at = range.at;
+    }
+  }
+  const day = (iso: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(new Date(iso));
+  const shares = (["agent", "analyst", "disk"] as const).filter((kind) => parts[kind].chars > 0).sort((a, b) => parts[b].chars - parts[a].chars);
+  if (shares.length === 0) return `No document found that discusses this.`;
+  if (shares.length === 1) {
+    const [only] = shares;
+    if (only === "agent") return `The agent’s own analysis: ${NONE_FOUND}`;
+    if (only === "analyst") return `Your own judgement, added ${day(parts.analyst.at)}. No document found.`;
+    return `Changed on disk outside Capinaut, on ${day(parts.disk.at)}: ${NONE_FOUND}`;
+  }
+  const name = (kind: (typeof shares)[number]) =>
+    kind === "agent" ? "the agent’s analysis" : kind === "analyst" ? `your edit on ${day(parts.analyst.at)}` : `a change on disk on ${day(parts.disk.at)}`;
+  const [most, ...rest] = shares.map(name);
+  return `Mostly ${most}, ${rest.map((part) => `partly ${part}`).join(", ")}. No document found.`;
 };
 
 /** The viewer's URL query for a search: `?find=120-348`, with `&part=uncited` and `&at=2` when they apply. */

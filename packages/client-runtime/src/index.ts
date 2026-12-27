@@ -65,6 +65,7 @@ export {
 export { sectionAnchor, sectionLinks, type TreeNode } from "./section-links.ts";
 export {
   CANDIDATE_SOURCE,
+  nothingFoundLine,
   parseSearchTarget,
   searchOfSelection,
   searchProblemLine,
