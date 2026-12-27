@@ -62,3 +62,4 @@ export {
   dayLabel, passageChange, plainWords, removalsBetween, timeOfDay, versionLine, versionsByDay, versionTime, visibleChanges,
   type PassageChange, type VersionLine,
 } from "./history-display.ts";
+export { sectionAnchor, sectionLinks, type TreeNode } from "./section-links.ts";
