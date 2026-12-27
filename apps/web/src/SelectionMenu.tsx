@@ -9,10 +9,15 @@ import type { TextRange } from "@capinaut/client-runtime";
  */
 export function SelectionMenu({
   body,
+  canAsk,
+  onAsk,
   canNavigate,
   onNavigate,
 }: {
   body: RefObject<HTMLElement | null>;
+  /** Whether a side question can be asked about this note; else why not. */
+  canAsk: true | string;
+  onAsk: (range: TextRange) => void;
   /** Whether Navigate to source has anything to follow for the range; else why not. */
   canNavigate: (range: TextRange) => true | string;
   onNavigate: (range: TextRange) => void;
@@ -58,7 +63,18 @@ export function SelectionMenu({
       className="absolute z-30 flex gap-1 rounded border border-line bg-bg p-1 text-[12.5px] shadow-lg"
       style={{ top: shown.top, left: shown.left, transform: `translate(-50%, ${shown.below ? "8px" : "calc(-100% - 8px)"})` }}
     >
-      <button type="button" role="menuitem" disabled title="Not available yet" className="rounded px-2 py-1 text-muted disabled:cursor-default">
+      <button
+        type="button"
+        role="menuitem"
+        disabled={canAsk !== true}
+        title={canAsk === true ? undefined : canAsk}
+        onClick={() => {
+          onAsk(shown.range);
+          window.getSelection()?.removeAllRanges();
+          setShown(undefined);
+        }}
+        className="rounded px-2 py-1 text-fg hover:bg-selected disabled:cursor-default disabled:text-muted disabled:hover:bg-transparent"
+      >
         Ask a side question
       </button>
       <button
@@ -124,4 +140,34 @@ const offsetIn = (node: Text, offset: number, edge: "start" | "end"): number | u
   before.selectNodeContents(holder);
   before.setEnd(node, offset);
   return from + Math.min(before.toString().length, to - from);
+};
+
+/**
+ * A range of the note's text in the rendered note, the other way from
+ * `selectedRange`: from the `data-from`/`data-to` of the text written in the
+ * note. Undefined when none of it is shown.
+ */
+export const shownRange = (root: HTMLElement, { from, to }: TextRange): Range | undefined => {
+  let start: { node: Text; offset: number } | undefined;
+  let end: { node: Text; offset: number } | undefined;
+  for (const holder of root.querySelectorAll<HTMLElement>("[data-text][data-from]")) {
+    const until = Number(holder.dataset["to"]);
+    let at = Number(holder.dataset["from"]);
+    if (until <= from || to <= at) continue;
+    // A "(section N)" link splits the text it's in: each piece follows on from the last.
+    const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode() as Text | null; node !== null; node = walker.nextNode() as Text | null) {
+      const after = at + node.length;
+      if (after > from && at < to) {
+        start ??= { node, offset: Math.max(0, from - at) };
+        end = { node, offset: Math.min(node.length, to - at) };
+      }
+      at = after;
+    }
+  }
+  if (start === undefined || end === undefined) return undefined;
+  const range = document.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  return range;
 };

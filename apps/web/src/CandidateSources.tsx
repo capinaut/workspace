@@ -29,6 +29,8 @@ export interface CandidateSourcesProps {
   /** ← Back to what the panel held before (browser Back). Undefined when it replaced nothing in the app. */
   readonly onBack: (() => void) | undefined;
   readonly onClose: () => void;
+  /** Ask a side question about the selection, offered when nothing is found; else why it can't be asked. */
+  readonly onAsk: (() => void) | string;
 }
 
 // Kept for the page's life: going back to a search, or to a match, costs no more credits or reads.
@@ -169,6 +171,7 @@ export function CandidateSources(props: CandidateSourcesProps) {
           <p className="px-5 py-6 text-muted">Searching the company’s documents for “{props.query}”…</p>
         ) : candidate === undefined ? (
           <NothingFound
+            onAsk={props.onAsk}
             line={
               found.problems.length > 0
                 ? "No document found by the providers that could search."
@@ -197,12 +200,18 @@ export function CandidateSources(props: CandidateSourcesProps) {
   );
 }
 
-/** The search found nothing: whose text it is, and Ask a side question about it (not wired yet). */
-function NothingFound({ line }: { line: string }) {
+/** The search found nothing: whose text it is, and Ask a side question about it. */
+function NothingFound({ line, onAsk }: { line: string; onAsk: (() => void) | string }) {
   return (
     <div className="px-5 py-6 text-[13px]">
       <p className="mb-3">{line}</p>
-      <button type="button" disabled title="Not available yet" className="viewer-button disabled:cursor-default disabled:text-muted">
+      <button
+        type="button"
+        disabled={typeof onAsk === "string"}
+        title={typeof onAsk === "string" ? onAsk : undefined}
+        onClick={typeof onAsk === "string" ? undefined : onAsk}
+        className="viewer-button disabled:cursor-default disabled:text-muted"
+      >
         Ask a side question
       </button>
     </div>

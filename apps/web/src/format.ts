@@ -64,7 +64,10 @@ export const describeError = (error: { readonly _tag: string }): string => {
     case "SessionNotFound":
       return "This session isn’t on this Host.";
     case "SessionStateConflict":
+    case "SideQuestionRefused":
       return String(e["message"]);
+    case "NoteNotFound":
+      return "This note isn’t on the Host any more.";
     default:
       return error._tag;
   }

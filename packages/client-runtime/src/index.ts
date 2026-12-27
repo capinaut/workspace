@@ -77,3 +77,13 @@ export {
   type SelectionSource,
   type TextRange,
 } from "./selection-source.ts";
+export {
+  askedUnder,
+  parseSideQuestionTarget,
+  passageNow,
+  quotedSelection,
+  sideQuestionContext,
+  sideQuestionQuery,
+  type AskedNote,
+  type SideQuestionTarget,
+} from "./side-question.ts";
