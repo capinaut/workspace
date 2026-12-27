@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { CompanyMatch, Listing, Price, ProviderProblem } from "@capinaut/contracts";
-import { loadConfig } from "@capinaut/gateway";
+import { loadConfig, parseNamespaced } from "@capinaut/gateway";
 
 /**
  * What the Host asks of the user's Data Providers, through the gateway
@@ -36,7 +36,7 @@ export interface DataProviders {
   readonly searchDocuments: (
     query: string,
     options?: { readonly issuerId?: string; readonly limit?: number },
-  ) => Promise<{ readonly passages: ReadonlyArray<FoundPassage>; readonly problems: ReadonlyArray<ProviderProblem> }>;
+  ) => Promise<{ readonly passages: ReadonlyArray<FoundPassage>; readonly problems: ReadonlyArray<FailedProvider> }>;
   readonly close: () => Promise<void>;
 }
 
@@ -79,11 +79,24 @@ export interface GatewayLike {
 
 type Json = Record<string, any>;
 
-const providerOf = (namespacedId: string) => namespacedId.slice(0, Math.max(0, namespacedId.indexOf(":"))) || "gateway";
+/** The provider a namespaced id (`<provider>:<id>`, ADR 0008) is from; "gateway" for one without. */
+export const providerOf = (namespacedId: string) => parseNamespaced(namespacedId)?.provider ?? "gateway";
 
-const problemsIn = (data: Json): Array<ProviderProblem> =>
+/** A provider that failed among several, and for `rate_limited`, how long it asked to wait. */
+export interface FailedProvider extends ProviderProblem {
+  readonly retryAfterSeconds?: number;
+}
+
+const problemsIn = (data: Json): Array<FailedProvider> =>
   Array.isArray(data.gateway_errors)
-    ? data.gateway_errors.map((e: Json) => ({ provider: String(e.provider), message: String(e.error?.message ?? e.error?.code) }))
+    ? data.gateway_errors.map((e: Json) => {
+        const retryAfter = e.error?.code === "rate_limited" ? (e.error?.details?.retry_after_seconds ?? e.error?.retry_after_seconds) : undefined;
+        return {
+          provider: String(e.provider),
+          message: String(e.error?.message ?? e.error?.code),
+          ...(typeof retryAfter === "number" ? { retryAfterSeconds: retryAfter } : {}),
+        };
+      })
     : [];
 
 const listingOf = (l: Json): Listing => ({
@@ -171,7 +184,7 @@ export const gatewayDataProviders = (gateway: GatewayLike, now: () => Date = () 
         provider: providerOf(String(m.issuer.issuer_id)),
         listings: (m.listings ?? []).map(listingOf),
       }));
-      return { matches, problems: problemsIn(data) };
+      return { matches, problems: problemsIn(data).map(({ provider, message }) => ({ provider, message })) };
     },
     issuer: async (issuerId) => {
       const { issuer } = await call("get_issuer", { issuer_id: issuerId });

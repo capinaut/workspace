@@ -95,3 +95,19 @@ test("a document the provider doesn't know is unavailable, said as such", async 
   assert.equal(view._tag, "Unavailable");
   assert.equal(view._tag === "Unavailable" && view.reason, "notFound");
 });
+
+test("a provider out of credits among several the gateway asked at once still says when they reset", async () => {
+  const { store, dataProviders } = await setUp();
+  const candidates = makeCandidateSources({
+    store,
+    // The gateway answered for one provider and reported the other's refusal alongside (`gateway_errors`).
+    providers: {
+      ...dataProviders,
+      searchDocuments: async () => ({ passages: [], problems: [{ provider: "sec", message: "Rate limit reached.", retryAfterSeconds: 90 }] }),
+    },
+    reader: undefined,
+    now: () => new Date("2026-12-08T12:00:00Z"),
+  });
+  const found = await candidates.search({ dossierId: "EXB", path: "notes/income.md" }, ["EXB"], "Net interest income");
+  assert.deepEqual(found.problems, [{ provider: "sec", message: "Rate limit reached.", resetsAt: "2026-12-08T12:01:30.000Z" }]);
+});

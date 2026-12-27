@@ -51,3 +51,13 @@ test("the latest close is the price shown", async () => {
   assert.match(price.close, /^\d+(\.\d+)?$/);
   assert.equal(price.provider, "ceewire");
 });
+
+test("a search across providers keeps, for one out of credits among them, how long until they reset", async () => {
+  const { dataProviders } = fakeGateway([{ id: "ceewire", passages: 1 }, { id: "sec", failTools: { search_documents: "rate_limited" } }]);
+  const { passages, problems } = await dataProviders.searchDocuments("Net interest income");
+  assert.equal(passages.length, 1);
+  assert.deepEqual(
+    problems.map((p) => [p.provider, p.retryAfterSeconds]),
+    [["sec", 30]],
+  );
+});
