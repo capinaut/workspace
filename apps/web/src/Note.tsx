@@ -24,12 +24,16 @@ import {
   passageOf,
   plainWords,
   removalsBetween,
+  sectionAnchor,
   sectionLinks,
+  sourceOffsets,
+  sourceOfSelection,
   sourceLabel,
   stepFrom,
   viewerQuery,
   visibleChanges,
   type MarkInText,
+  type TextRange,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
 import {
@@ -57,7 +61,8 @@ import { useKey, useShiftKey } from "./keys.ts";
 import { markTitle } from "./mark-title.ts";
 import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { ReviewButton, ReviewedHere, ReviewStatus, useMarkReview } from "./Review.tsx";
-import { dossierPath, libraryPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
+import { canGoBack, dossierPath, libraryPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
+import { SelectionMenu } from "./SelectionMenu.tsx";
 import { Viewer } from "./Viewer.tsx";
 
 const noop = () => {};
@@ -375,8 +380,41 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   );
 
   const rehypePlugins = useMemo(
-    () => [marginMarks(note.authorship, note.bodyStart, note.devices), sectionLinks],
+    // Offsets first: `sectionLinks` splits text that keeps its place.
+    () => [sourceOffsets(note.bodyStart), marginMarks(note.authorship, note.bodyStart, note.devices), sectionLinks],
     [note.authorship, note.bodyStart, note.devices],
+  );
+
+  // Navigate to source for a selection in the note (docs/ui/notes-and-citations.md#navigate-to-source): the
+  // first citation it touches opens as a click on its mark does, with the selection in the URL so the panel
+  // lists the others above it; a "(section N)" scrolls to that heading.
+  const noteBody = useRef<HTMLDivElement>(null);
+  const canNavigate = useCallback(
+    (range: TextRange) => (sourceOfSelection(note.text, order, range)._tag === "Uncited" ? "Nothing in the selection is cited" : true),
+    [note.text, order],
+  );
+  const navigateToSource = useCallback(
+    (range: TextRange) => {
+      const found = sourceOfSelection(note.text, order, range);
+      if (found._tag === "Section") {
+        noteBody.current?.querySelector(`#${CSS.escape(sectionAnchor(found.section))}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (found._tag === "Citations") {
+        const first = found.marks[0]!;
+        open({ path: note.path, citationId: first.citation.id, ...(first.key !== undefined ? { marker: first.key } : {}), selection: range });
+      }
+    },
+    [note.text, note.path, order, open],
+  );
+  const selection = target?.path === note.path ? target.selection : undefined;
+  const inSelection = useMemo(() => {
+    if (selection === undefined) return [];
+    const found = sourceOfSelection(note.text, order, selection);
+    return found._tag === "Citations" ? found.marks : [];
+  }, [note.text, order, selection]);
+  const openInSelection = useCallback(
+    (mark: MarkInText) =>
+      open({ path: note.path, citationId: mark.citation.id, ...(mark.key !== undefined ? { marker: mark.key } : {}), ...(selection ? { selection } : {}) }),
+    [open, note.path, selection],
   );
   // Cite this passage's Into this note (docs/ui/slice-2.md#7-cite-from-a-document). While the note is edited, the
   // editor puts the marker at its cursor. Else the marker goes at the end of the paragraph the analyst came from,
@@ -470,10 +508,13 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
                 />
                 <KeptNotice note={note} />
                 {/* Clicks on margin marks open History; the marks themselves are drawn by the plugin. */}
-                <div className="note-body" onClick={openMark}>
-                  <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
-                    {body}
-                  </Markdown>
+                <div className="relative">
+                  <div ref={noteBody} className="note-body" onClick={openMark}>
+                    <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
+                      {body}
+                    </Markdown>
+                  </div>
+                  <SelectionMenu body={noteBody} canNavigate={canNavigate} onNavigate={navigateToSource} />
                 </div>
               </>
             )}
@@ -510,6 +551,8 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
               onOpen={open}
               onStep={step}
               onClose={close}
+              onBack={selection !== undefined && canGoBack() ? () => window.history.back() : undefined}
+              inSelection={inSelection.length > 1 ? { marks: inSelection, onOpen: openInSelection } : undefined}
               onNextFlagged={following !== undefined ? reviewNext : undefined}
               calcFiles={calcFiles}
               citePassage={citeIntoNote}

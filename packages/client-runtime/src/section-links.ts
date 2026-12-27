@@ -13,6 +13,8 @@ export interface TreeNode {
   properties?: Record<string, unknown>;
   children?: Array<TreeNode>;
   value?: string;
+  /** Where it is in the Markdown it was rendered from, when it is there as written. */
+  position?: { start: { offset?: number }; end: { offset?: number } };
 }
 
 /** The id a heading numbered `number` gets, e.g. "section-2-3" for 2.3. */
@@ -21,8 +23,10 @@ export const sectionAnchor = (number: string) => `section-${number.replaceAll(".
 const HEADING = /^h[1-6]$/;
 /** Text that is already a link, or code, is left as written. */
 const LEFT_AS_WRITTEN = new Set(["a", "code", "pre"]);
-const NUMBERED = /^\s*(\d+(?:\.\d+)*)\.?(?:\s|$)/;
-const REFERENCE = /\((section (\d+(?:\.\d+)*))\)/gi;
+/** A heading's number, e.g. "2.3" in "2.3 Covenants" or "2." in "2. Debt Structure". */
+export const NUMBERED = /^\s*(\d+(?:\.\d+)*)\.?(?:\s|$)/;
+/** A "(section N)" cross-reference: the label in the link, then N. */
+export const REFERENCE = /\((section (\d+(?:\.\d+)*))\)/gi;
 
 const textOf = (node: TreeNode): string => (node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join(""));
 

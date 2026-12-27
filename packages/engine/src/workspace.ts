@@ -386,16 +386,16 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       const checking: CitationHealth = { state: "checking" };
       return citations.map((citation) => {
         if (options.health === undefined || !COUNTED.has(citation.kind)) {
-          return { ...citation, markers: (markers.get(citation.id) ?? []).map(({ at, key }) => ({ at, key })) };
+          return { ...citation, markers: (markers.get(citation.id) ?? []).map(({ at, key, stretch }) => ({ at, key, stretch })) };
         }
         const result = results?.byId.get(citation.id);
         const health = result === undefined ? checking : healthOf(result);
         return {
           ...citation,
           health,
-          markers: (markers.get(citation.id) ?? []).map(({ at, key }) => {
+          markers: (markers.get(citation.id) ?? []).map(({ at, key, stretch }) => {
             const own = markerResult(result, key);
-            return { at, key, health: own === undefined ? checking : healthOf(own) };
+            return { at, key, stretch, health: own === undefined ? checking : healthOf(own) };
           }),
         };
       });
