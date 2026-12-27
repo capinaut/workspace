@@ -24,6 +24,7 @@ import {
   passageOf,
   plainWords,
   removalsBetween,
+  sectionLinks,
   sourceLabel,
   stepFrom,
   viewerQuery,
@@ -341,6 +342,24 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
             />
           );
         }
+        // "(section N)" scrolls to the note's own heading numbered N (the sectionLinks plugin).
+        const section = record["data-section"] ?? record["dataSection"];
+        if (section !== undefined) {
+          return (
+            <a
+              href={href}
+              data-section={String(section)}
+              onClick={(event) => {
+                event.preventDefault();
+                const id = (href ?? "").slice(1);
+                event.currentTarget.closest(".note-body")?.querySelector(`#${CSS.escape(id)}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              className="text-accent underline decoration-accent/40"
+            >
+              {children}
+            </a>
+          );
+        }
         // Links in agent text open outside, never in place of the note.
         return (
           <a href={href} target="_blank" rel="noreferrer noopener" className="text-accent underline decoration-accent/40">
@@ -356,7 +375,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   );
 
   const rehypePlugins = useMemo(
-    () => [marginMarks(note.authorship, note.bodyStart, note.devices)],
+    () => [marginMarks(note.authorship, note.bodyStart, note.devices), sectionLinks],
     [note.authorship, note.bodyStart, note.devices],
   );
   // Cite this passage's Into this note (docs/ui/slice-2.md#7-cite-from-a-document). While the note is edited, the
