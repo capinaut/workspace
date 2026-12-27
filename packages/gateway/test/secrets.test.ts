@@ -1,19 +1,17 @@
 // Provider keys: read from env or a 0600 file, never in config, never in any
 // result, error or log line, never handed to another provider.
 import assert from "node:assert/strict";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, test } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ConfigError, parseConfig, readKey } from "../src/config.ts";
 import { createGateway } from "../src/index.ts";
 import { JsonlProvenanceLog } from "../src/provenance.ts";
 import { Redactor } from "../src/secrets.ts";
 import { McpUpstream, eachLine, type Upstream } from "../src/upstream.ts";
 import { handle } from "./fixtures/mock-provider.ts";
-import { harness, tempDir, type Harness } from "./helpers.ts";
+import { harness, stdioGateway, tempDir, type Harness } from "./helpers.ts";
 
 const KEY = "sk-live-TEST-9f8e7d6c5b4a3210";
 const OTHER_KEY = "other-provider-secret-1234567890";
@@ -152,24 +150,29 @@ describe("local (stdio) providers", () => {
   });
 
   test("the gateway itself serves over stdio (as a harness would spawn it)", async () => {
-    const dir = tempDir();
-    const configPath = join(dir, "gateway.json");
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        data_dir: join(dir, "data"),
-        providers: [{ id: "local", command: process.execPath, args: [new URL("./fixtures/mock-provider.ts", import.meta.url).pathname, "--stdio", "--id", "local"] }],
-      }),
-    );
-    const client = new Client({ name: "test-harness", version: "0" });
-    await client.connect(
-      new StdioClientTransport({ command: process.execPath, args: [new URL("../src/cli.ts", import.meta.url).pathname, "serve", "--config", configPath, "--stdio"], stderr: "pipe" }),
-    );
+    const client = await stdioGateway();
     try {
       const tools = (await client.listTools()).tools.map((t) => t.name);
       assert.ok(tools.includes("resolve") && tools.includes("list_events"));
       const r = (await client.callTool({ name: "resolve", arguments: { ticker: "EXB" } })) as any;
       assert.equal(r.structuredContent.matches[0].issuer.issuer_id, "local:iss-1");
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("serve --research-folder wins over the configuration's research_folder: calc writes under the folder given", async () => {
+    const configured = tempDir("capinaut-research-");
+    const given = tempDir("capinaut-research-");
+    const client = await stdioGateway({ extra: { research_folder: configured }, flags: ["--research-folder", given] });
+    try {
+      const r = (await client.callTool({
+        name: "calc",
+        arguments: { dossier: "EXB", file: "2026-11-21-margins", what: "Two", formula: "x * 2", inputs: { x: { value: "1", source: { assumption: "for the test" } } } },
+      })) as any;
+      assert.ok(!r.isError, JSON.stringify(r));
+      assert.equal(existsSync(join(given, "dossiers", "EXB", "calcs", "2026-11-21-margins.md")), true);
+      assert.equal(existsSync(join(configured, "dossiers")), false);
     } finally {
       await client.close();
     }

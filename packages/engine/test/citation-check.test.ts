@@ -612,8 +612,15 @@ const markersWithin = (ms: number, text: string, id: string) =>
       { eval: true, workerData: { module: new URL("../src/citation-check.ts", import.meta.url).href, text, id } },
     );
     const timer = setTimeout(() => void worker.terminate().then(() => reject(new Error(`markersIn took over ${ms} ms`))), ms);
-    worker.once("message", (markers) => (clearTimeout(timer), void worker.terminate(), resolve(markers)));
-    worker.once("error", (error) => (clearTimeout(timer), reject(error)));
+    worker.once("message", (markers) => {
+      clearTimeout(timer);
+      void worker.terminate();
+      resolve(markers);
+    });
+    worker.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
   });
 
 test("a stretch with several dates in a row, then more text, is read in linear time", async () => {

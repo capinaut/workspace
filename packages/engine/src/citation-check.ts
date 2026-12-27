@@ -193,7 +193,10 @@ const tailStart = (text: string): number => {
   for (let at = text.length - 1; at >= 0; at--) {
     TAIL_PART.lastIndex = at;
     const part = TAIL_PART.exec(text);
-    if (part !== null && reachesEnd[at + part[0].length]) [reachesEnd[at], start] = [true, at];
+    if (part !== null && reachesEnd[at + part[0].length]) {
+      reachesEnd[at] = true;
+      start = at;
+    }
   }
   return start;
 };

@@ -247,8 +247,9 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
               [DATA_PROVIDER_SERVER]: {
                 type: "stdio",
                 command: command[0],
-                // The Host's research folder wins over the configuration's, so calc files land beside the notes.
-                args: [...command.slice(1), "serve", "--config", options.gatewayConfigPath, "--research-folder", researchFolder, "--stdio"],
+                // The Host's research folder wins over the configuration's, so calcs land beside the notes. Paths are
+                // absolute, as the gateway runs inside the research folder.
+                args: [...command.slice(1), "serve", "--config", resolve(options.gatewayConfigPath), "--research-folder", resolve(researchFolder), "--stdio"],
               },
             },
           };

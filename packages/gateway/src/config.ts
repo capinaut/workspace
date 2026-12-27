@@ -74,7 +74,8 @@ export const RESERVED_IDS = new Set(["capinaut-gateway", "gateway"]);
 
 export class ConfigError extends Error {}
 
-function expand(path: string, base: string): string {
+/** A path from the configuration or the command line: `~/` is the home folder; a relative one resolves against `base`. */
+export function expand(path: string, base: string): string {
   const p = path.startsWith("~/") ? resolve(homedir(), path.slice(2)) : path;
   return isAbsolute(p) ? p : resolve(base, p);
 }
