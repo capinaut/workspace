@@ -62,7 +62,7 @@ export {
   dayLabel, passageChange, plainWords, removalsBetween, timeOfDay, versionLine, versionsByDay, versionTime, visibleChanges,
   type PassageChange, type VersionLine,
 } from "./history-display.ts";
-export { sectionAnchor, sectionLinks, type TreeNode } from "./section-links.ts";
+export { headingText, NUMBERED, REFERENCE, sectionAnchor } from "./section-links.ts";
 export {
   CANDIDATE_SOURCE,
   nothingFoundLine,
@@ -74,7 +74,6 @@ export {
   searchProblemLine,
   searchTargetQuery,
   sourceOfSelection,
-  sourceOffsets,
   type SearchPart,
   type SearchTarget,
   type SelectionSource,

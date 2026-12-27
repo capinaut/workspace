@@ -9,7 +9,7 @@ import { markPattern, type MarkInText } from "./document-display.ts";
 import { plainWords } from "./history-display.ts";
 import { NOT_CONNECTED, NOTE_GONE } from "./note-display.ts";
 import { parseRange, rangeParam, type TextRange } from "./text-range.ts";
-import { headingText, NUMBERED, REFERENCE, type TreeNode } from "./section-links.ts";
+import { headingText, NUMBERED, REFERENCE } from "./section-links.ts";
 
 
 export type SelectionSource =
@@ -248,35 +248,4 @@ export const searchProblemLine = (problem: { readonly provider: string; readonly
           ? `in ${Math.round(minutes / 60)} h`
           : `on ${problem.resetsAt.slice(0, 10)}`;
   return `${problem.provider} is out of search credits: they reset ${when}.`;
-};
-
-// ---- Offsets in the rendered note ----------------------------------------------
-
-/**
- * A rehype plugin: keeps in the rendered note where its text is in the
- * Markdown, so a selection in the reading view becomes a range of the note's
- * text. Each element written in the Markdown gets `data-from` and `data-to`
- * (offsets into the note; the tree's are into its body, which starts at
- * `bodyStart`); each piece of text is wrapped in a `span` that has them and
- * `data-text`. Text the renderer adds (a mark's number) has none. Runs before
- * `sectionLinks`, which then splits text inside the spans.
- */
-export const sourceOffsets = (bodyStart: number) => () => (tree: TreeNode) => {
-  const placeOf = (node: TreeNode) => {
-    const from = node.position?.start.offset;
-    const to = node.position?.end.offset;
-    return from === undefined || to === undefined ? undefined : { dataFrom: bodyStart + from, dataTo: bodyStart + to };
-  };
-  const walk = (node: TreeNode) => {
-    node.children = node.children?.map((child) => {
-      const place = placeOf(child);
-      if (child.type === "text") {
-        return place === undefined ? child : { type: "element", tagName: "span", properties: { ...place, dataText: true }, children: [child] };
-      }
-      if (child.type === "element" && place !== undefined) child.properties = { ...child.properties, ...place };
-      walk(child);
-      return child;
-    });
-  };
-  walk(tree);
 };

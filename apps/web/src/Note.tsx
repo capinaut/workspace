@@ -24,9 +24,7 @@ import {
   passageOf,
   plainWords,
   removalsBetween,
-  sectionLinks,
   sidePanelOf,
-  sourceOffsets,
   sourceLabel,
   stepFrom,
   viewerQuery,
@@ -61,6 +59,7 @@ import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { ReviewButton, ReviewedHere, ReviewStatus, useMarkReview } from "./Review.tsx";
 import { dossierPath, libraryPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { CandidateSources } from "./CandidateSources.tsx";
+import { sectionLinks, sourceOffsets, type TreeNode } from "./rehype.ts";
 import { scrollToSection, useCandidateSearch, useNavigateToSource, usePanelBack, useSearchFor, useSideQuestion } from "./selection-actions.ts";
 import { SelectionMenu } from "./SelectionMenu.tsx";
 import { type PanelControls } from "./SidePanel.tsx";
@@ -910,27 +909,19 @@ const authorName = (author: NoteAuthor) =>
 
 // ---- Margin marks ------------------------------------------------------------
 
-interface HastNode {
-  type: string;
-  tagName?: string;
-  properties?: Record<string, unknown>;
-  children?: Array<HastNode>;
-  position?: { start: { offset?: number }; end: { offset?: number } };
-}
-
 /**
  * A rehype plugin: gives each top-level block (each item, for a list) a
  * margin mark from version history. Offsets in the tree are into the
  * body; version history's are into the whole file.
  */
-const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, devices: Readonly<Record<string, string>>) => () => (tree: HastNode) => {
-  const mark = (node: HastNode) => {
+const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, devices: Readonly<Record<string, string>>) => () => (tree: TreeNode) => {
+  const mark = (node: TreeNode) => {
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
     if (from === undefined || to === undefined) return node;
     const found = marginMark(ranges, bodyStart + from, bodyStart + to);
     if (found === undefined) return node;
-    const span: HastNode = {
+    const span: TreeNode = {
       type: "element",
       tagName: "span",
       properties: {
@@ -944,7 +935,7 @@ const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, 
     };
     // A table can't hold the mark; it goes on a wrapper that also scrolls wide tables.
     if (node.tagName === "table") {
-      const scroll: HastNode = { type: "element", tagName: "div", properties: { className: ["note-table-scroll"] }, children: [node] };
+      const scroll: TreeNode = { type: "element", tagName: "div", properties: { className: ["note-table-scroll"] }, children: [node] };
       return { type: "element", tagName: "div", properties: { className: ["note-table"] }, children: [span, scroll], position: node.position };
     }
     node.children = [span, ...(node.children ?? [])];
@@ -964,13 +955,13 @@ const marginMarks = (ranges: ReadonlyArray<AuthorshipRange>, bodyStart: number, 
 
 // ---- A past version's changes ---------------------------------------------------
 
-const element = (tagName: string, className: string, children: Array<HastNode>): HastNode => ({
+const element = (tagName: string, className: string, children: Array<TreeNode>): TreeNode => ({
   type: "element",
   tagName,
   properties: { className: [className] },
   children,
 });
-const textNode = (value: string) => ({ type: "text", value }) as unknown as HastNode;
+const textNode = (value: string) => ({ type: "text", value }) as unknown as TreeNode;
 
 /**
  * A rehype plugin: tints each block (each item, for a list) the version
@@ -979,12 +970,12 @@ const textNode = (value: string) => ({ type: "text", value }) as unknown as Hast
  */
 const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
 
-const changeTints = (text: string, bodyStart: number, changes: ReadonlyArray<VersionChange>) => () => (tree: HastNode) => {
+const changeTints = (text: string, bodyStart: number, changes: ReadonlyArray<VersionChange>) => () => (tree: TreeNode) => {
   const shown = visibleChanges(text, bodyStart, changes);
   if (shown.length === 0) return;
   // A list item's passage keeps its list, so a paragraph taken out above the list goes before the list.
-  const passages: Array<{ from: number; to: number; node: HastNode; parent: Array<HastNode>; list?: HastNode }> = [];
-  const collect = (node: HastNode, parent: Array<HastNode>, list?: HastNode) => {
+  const passages: Array<{ from: number; to: number; node: TreeNode; parent: Array<TreeNode>; list?: TreeNode }> = [];
+  const collect = (node: TreeNode, parent: Array<TreeNode>, list?: TreeNode) => {
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
     if (from !== undefined && to !== undefined) passages.push({ from: bodyStart + from, to: bodyStart + to, node, parent, ...(list ? { list } : {}) });

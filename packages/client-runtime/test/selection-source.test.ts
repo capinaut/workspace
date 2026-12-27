@@ -2,8 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
 import { marksInOrder } from "../src/document-display.ts";
-import { sectionLinks, type TreeNode } from "../src/section-links.ts";
-import { nothingFoundLine, parseSearchTarget, searchFailedLine, searchParts, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection, sourceOffsets } from "../src/selection-source.ts";
+import { nothingFoundLine, parseSearchTarget, searchFailedLine, searchParts, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection } from "../src/selection-source.ts";
 
 // A small evidence note, with each marker's stretch as the Host sends it (`MarkerHealth.stretch`).
 const text = [
@@ -194,44 +193,6 @@ test("a provider out of credits says when they reset; another failure says why",
   assert.equal(line("2026-12-08T17:00:00Z"), "ceewire is out of search credits: they reset in 5 h.");
   assert.equal(line("2027-01-01T00:00:00Z"), "ceewire is out of search credits: they reset on 2027-01-01.");
   assert.equal(line(), "ceewire couldn’t search: Rate limit reached.");
-});
-
-// ---- Offsets in the rendered note ----------------------------------------------
-
-const at = (from: number, to: number) => ({ start: { offset: from }, end: { offset: to } });
-const node = (tagName: string, position: ReturnType<typeof at> | undefined, children: Array<TreeNode>): TreeNode => ({
-  type: "element",
-  tagName,
-  properties: {},
-  children,
-  ...(position ? { position } : {}),
-});
-const words = (value: string, position?: ReturnType<typeof at>): TreeNode => ({ type: "text", value, ...(position ? { position } : {}) });
-
-test("the rendered note keeps where each piece of its text is in the Markdown", () => {
-  // "Loans were 33,784.[^s1]" in a body that starts 40 characters into the note.
-  const mark = node("sup", at(18, 23), [node("a", undefined, [words("1")])]);
-  const tree: TreeNode = { type: "root", children: [node("p", at(0, 23), [words("Loans were 33,784.", at(0, 18)), mark])] };
-  sourceOffsets(40)()(tree);
-  const paragraph = tree.children![0]!;
-  assert.deepEqual(paragraph.properties, { dataFrom: 40, dataTo: 63 });
-  const [text, sup] = paragraph.children!;
-  assert.deepEqual(text, { type: "element", tagName: "span", properties: { dataFrom: 40, dataTo: 58, dataText: true }, children: [words("Loans were 33,784.", at(0, 18))] });
-  assert.deepEqual(sup!.properties, { dataFrom: 58, dataTo: 63 });
-  // The mark's number is the renderer's, not the note's text: it has no place of its own.
-  assert.deepEqual(sup!.children![0]!.children, [words("1")]);
-});
-
-test('"(section N)" still links inside text that keeps its place', () => {
-  const tree: TreeNode = {
-    type: "root",
-    children: [node("h2", at(0, 9), [words("2. Debt", at(3, 9))]), node("p", at(11, 31), [words("See above (section 2).", at(11, 33))])],
-  };
-  sourceOffsets(0)()(tree);
-  sectionLinks()(tree);
-  const span = tree.children![1]!.children![0]!;
-  assert.equal(span.properties!["dataFrom"], 11);
-  assert.deepEqual(span.children!.map((c) => c.tagName ?? c.value), ["See above (", "a", ")."]);
 });
 
 test("a search that couldn't run says so, never that nothing was found", () => {
