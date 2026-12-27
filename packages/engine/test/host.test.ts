@@ -299,6 +299,51 @@ test("run a Method from a Dossier: the session asks, the analyst answers over th
   assert.equal(missing().error?._tag, "SessionNotFound");
 });
 
+test("ask a Side question over the contract: it runs read-only on the Host's harness and lists as a Side question", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const host = await start({
+    researchFolder,
+    harness: fakeClaude([
+      { tool: "Write", input: { file_path: "dossiers/EXB/notes/answer.md" }, writeFile: { path: "dossiers/EXB/notes/answer.md", content: "No." } },
+      { text: "The annual report says so." },
+    ]),
+  });
+  const { connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  mkdirSync(join(researchFolder, "dossiers", "EXB", "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers", "EXB", "notes", "2026-12-08-valuation.md"), "---\nkind: note\n---\n\n# Valuation\n\nP/B is 0.6x.\n");
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "the note on the Evidence tab");
+  const opened = keep(connection.watchNote("EXB", "notes/2026-12-08-valuation.md"));
+  await until(() => opened().state.value !== undefined, "the note");
+
+  const context = {
+    note: { dossierId: "EXB", path: "notes/2026-12-08-valuation.md", kind: "evidence" as const, title: "Valuation", version: [...opened().state.value!.version] },
+    heading: "Valuation",
+    selection: { text: "P/B is 0.6x.", from: 32, to: 44 },
+    paragraph: "P/B is 0.6x.",
+    cites: [],
+  };
+  const list = keep(connection.watchSessions());
+  const started = await connection.askSideQuestion({ dossierId: "EXB", question: "What supports this?", context });
+  assert.ok(started.ok);
+  const session = keep(connection.watchSession(started.value.sessionId));
+  await until(() => session().state.value?.status === "finished", "the Side question to finish");
+  const write = session().state.value!.transcript.find((e) => e._tag === "Tool" && e.name === "Write");
+  assert.equal(write?._tag === "Tool" && write.status, "denied");
+  assert.equal(existsSync(join(researchFolder, "dossiers", "EXB", "notes", "answer.md")), false);
+  await until(() => list().state.value?.sessions[0]?.id === started.value.sessionId, "the Side question in the list");
+  const listed = list().state.value!.sessions[0]!;
+  assert.equal(listed.methodName, "Side question");
+  assert.equal(listed.harness, "claude-code");
+  assert.deepEqual(listed.sideQuestion, { question: "What supports this?", context });
+
+  const missing = await connection.askSideQuestion({ dossierId: "EXB", question: "Why?", context: { ...context, note: { ...context.note, path: "notes/nope.md" } } });
+  assert.equal(!missing.ok && missing.error._tag, "NoteNotFound");
+});
+
 test("a note the harness writes shows on the Evidence tab and opens over the contract, credited to its session", async () => {
   const researchFolder = temp("capinaut-research-");
   mkdirSync(join(researchFolder, "methods", "playbooks"), { recursive: true });

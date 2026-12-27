@@ -11,6 +11,8 @@ import { createInterface } from "node:readline";
 
 type Step =
   | { text: string }
+  /** Replies with the message it was given, word for word. */
+  | { echoPrompt: true }
   /** `run`: a Bash call's command really runs. `hold`: ms the call still runs after writing its file. `noAskPermission`: skip can_use_tool (like Claude's built-in Agent). */
   | { tool: string; input: Record<string, unknown>; output?: string; writeFile?: { path: string; content: string }; run?: true; hold?: number; noAskPermission?: boolean }
   | { question: { question: string; header?: string; options: Array<{ label: string }> } }
@@ -91,7 +93,7 @@ const init = () => send({ type: "system", subtype: "init", session_id: sessionId
 const tasks = (list: unknown[]) => send({ type: "system", subtype: "background_tasks_changed", tasks: list });
 let background: Promise<void> | undefined;
 
-const runSteps = async (steps: Step[]) => {
+const runSteps = async (steps: Step[], content: string) => {
   init();
   let nextReport: { totalCostUsd?: number; modelUsage?: Record<string, Record<string, number>> } | undefined;
   for (const step of steps) {
@@ -118,6 +120,7 @@ const runSteps = async (steps: Step[]) => {
         result(true, "Done", bgReport);
       })();
     } else if ("text" in step) assistant([{ type: "text", text: step.text }]);
+    else if ("echoPrompt" in step) assistant([{ type: "text", text: content }]);
     else if ("sleep" in step) await new Promise((r) => setTimeout(r, step.sleep));
     else if ("usage" in step) {
       send({ type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: step.resetsAt ?? 1796749200, rateLimitType: "five_hour", unifiedWindows: { five_hour: { utilization: step.usage, resetsAt: step.resetsAt ?? 1796749200, status: "allowed" }, seven_day: { utilization: 0.04, resetsAt: 1797210000, status: "allowed" } } } });
@@ -184,7 +187,7 @@ const pump = async () => {
   busy = true;
   while (queue.length > 0) {
     const content = queue.shift()!;
-    await runSteps(first && firstScript !== undefined ? firstScript : [{ text: `Heard: ${content}` }]);
+    await runSteps(first && firstScript !== undefined ? firstScript : [{ text: `Heard: ${content}` }], content);
     first = false;
   }
   busy = false;

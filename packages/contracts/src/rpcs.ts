@@ -51,6 +51,7 @@ import {
 } from "./note.ts";
 import {
   AnswerPayload,
+  AskSideQuestionPayload,
   HarnessNotReady,
   MessagePayload,
   MethodNotFound,
@@ -62,6 +63,7 @@ import {
   SessionOptions,
   SessionOptionsPayload,
   SessionStateConflict,
+  SideQuestionRefused,
   StartSessionPayload,
   StopSessionPayload,
   WatchSessionPayload,
@@ -256,6 +258,11 @@ export const StartSessionRpc = Rpc.make("session.start", {
   success: Schema.Struct({ sessionId: SessionId }),
   error: Schema.Union([DossierNotFound, MethodNotFound, HarnessNotReady]),
 });
+export const AskSideQuestionRpc = Rpc.make("session.askSideQuestion", {
+  payload: AskSideQuestionPayload,
+  success: Schema.Struct({ sessionId: SessionId }),
+  error: Schema.Union([DossierNotFound, NoteNotFound, SideQuestionRefused, HarnessNotReady]),
+});
 export const AnswerRpc = Rpc.make("session.answer", {
   payload: AnswerPayload,
   success: Schema.Void,
@@ -311,6 +318,7 @@ export class HostRpcs extends RpcGroup.make(
   SessionListRpc,
   SessionRpc,
   StartSessionRpc,
+  AskSideQuestionRpc,
   AnswerRpc,
   MessageRpc,
   StopSessionRpc,

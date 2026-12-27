@@ -305,6 +305,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),
             "session.start": ({ requestId, dossierId, methodPath, harness }) =>
               once(requestId, sessions.start({ dossierId, methodPath, harness }, stamp(requestId))),
+            "session.askSideQuestion": ({ requestId, dossierId, question, context }) =>
+              once(requestId, sessions.askSideQuestion({ dossierId, question, context }, stamp(requestId))),
             "session.answer": ({ requestId, sessionId, needId, answer }) =>
               once(requestId, sessions.answer(sessionId, needId, answer, stamp(requestId))),
             "session.message": ({ requestId, sessionId, text }) =>

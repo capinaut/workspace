@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { commandPayload } from "./command.ts";
 import { DossierId } from "./dossier.ts";
+import { NoteVersion } from "./note.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
 /**
@@ -161,12 +162,55 @@ export const TranscriptEntry = Schema.Union([
 ]);
 export type TranscriptEntry = typeof TranscriptEntry.Type;
 
+/**
+ * Where a Side question's selection came from (docs/ui/notes-and-citations.md#ask-a-side-question):
+ * the passage as it was when asked, so the session list can link back to it after the note changes.
+ */
+export const SideQuestionContext = Schema.Struct({
+  note: Schema.Struct({
+    /** The note's Dossier, or `ANALYST_NOTES` for an Analyst note. */
+    dossierId: Schema.String,
+    /** From that Dossier's folder (from the research folder for an Analyst note), as `note.watch` takes it. */
+    path: Schema.String,
+    kind: Schema.Literals(["evidence", "analyst", "field"]),
+    title: Schema.String,
+    /** The note's version when asked. */
+    version: Schema.optional(NoteVersion),
+  }),
+  /** The heading the selection is under, if any. */
+  heading: Schema.optional(Schema.String),
+  /** The selected text, and its UTF-16 range in the note's Markdown. */
+  selection: Schema.Struct({
+    text: Schema.String.check(Schema.isMinLength(1)),
+    from: Schema.Number,
+    to: Schema.Number,
+  }),
+  /** The paragraph around the selection. */
+  paragraph: Schema.String,
+  /** The footnote labels the selection cites, e.g. `s1`, `c2`; the Host resolves their source blocks and calcs. */
+  cites: Schema.Array(Schema.String),
+});
+export type SideQuestionContext = typeof SideQuestionContext.Type;
+
+/** A Side question: a short, read-only Harness session about what the analyst is looking at. */
+export const SideQuestion = Schema.Struct({
+  question: Schema.String,
+  context: SideQuestionContext,
+});
+export type SideQuestion = typeof SideQuestion.Type;
+
+/** What a Side question shows as its Method's name. */
+export const SIDE_QUESTION_NAME = "Side question";
+
 export const SessionSummary = Schema.Struct({
   id: SessionId,
   dossierId: DossierId,
   dossierName: Schema.String,
   ticker: Schema.optional(Schema.String),
+  /** The Method's name; `SIDE_QUESTION_NAME` for a Side question. */
   methodName: Schema.String,
+  /** Set on a Side question, which runs no Method: what was asked, and about what. */
+  sideQuestion: Schema.optional(SideQuestion),
   harness: HarnessId,
   hostName: Schema.String,
   status: SessionStatus,
@@ -183,6 +227,7 @@ export type SessionSummary = typeof SessionSummary.Type;
 
 export const SessionView = Schema.Struct({
   ...SessionSummary.fields,
+  /** Empty for a Side question. */
   methodPath: Schema.String,
   /** Why it stopped, failed or hit a limit, in the harness's words when it gave them. */
   statusDetail: Schema.optional(Schema.String),
@@ -226,6 +271,11 @@ export class HarnessNotReady extends Schema.TaggedError<HarnessNotReady>()("Harn
   state: HarnessState,
 }) {}
 
+/** A Side question that can't be asked, e.g. about a private Field Note, which is never sent to the agent. */
+export class SideQuestionRefused extends Schema.TaggedError<SideQuestionRefused>()("SideQuestionRefused", {
+  message: Schema.String,
+}) {}
+
 /** The command doesn't fit the session's state, e.g. answering a question already answered. */
 export class SessionStateConflict extends Schema.TaggedError<SessionStateConflict>()("SessionStateConflict", {
   sessionId: Schema.String,
@@ -250,6 +300,13 @@ export const Answer = Schema.Union([
   Schema.TaggedStruct("Answers", { answers: Schema.Record(Schema.String, Schema.String) }),
 ]);
 export type Answer = typeof Answer.Type;
+
+/** Starts a Side question on the Host's default harness. */
+export const AskSideQuestionPayload = commandPayload({
+  dossierId: DossierId,
+  question: Schema.String.check(Schema.isMinLength(1)),
+  context: SideQuestionContext,
+});
 
 export const AnswerPayload = commandPayload({ sessionId: SessionId, needId: Schema.String, answer: Answer });
 export const MessagePayload = commandPayload({ sessionId: SessionId, text: Schema.String.check(Schema.isMinLength(1)) });
