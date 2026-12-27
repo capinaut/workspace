@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Citation } from "@capinaut/contracts";
+import type { AuthorshipRange, Citation } from "@capinaut/contracts";
 import { marksInOrder } from "../src/document-display.ts";
 import { sectionLinks, type TreeNode } from "../src/section-links.ts";
-import { parseSearchTarget, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection, sourceOffsets } from "../src/selection-source.ts";
+import { nothingFoundLine, parseSearchTarget, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection, sourceOffsets } from "../src/selection-source.ts";
 
 // A small evidence note, with each marker's stretch as the Host sends it (`MarkerHealth.stretch`).
 const text = [
@@ -120,6 +120,64 @@ test("a search rides in the URL, with the match opened", () => {
   assert.deepEqual(parseSearchTarget("?find=120-348&part=uncited&at=2"), target);
   assert.deepEqual(parseSearchTarget("?find=5-9"), { selection: { from: 5, to: 9 }, part: "all", open: 0 });
   assert.equal(parseSearchTarget("?c=s1"), undefined);
+});
+
+// ---- When nothing is found: whose text it is -----------------------------------
+
+const agent = { _tag: "Agent", harness: "claude-code", sessionId: "s_1" } as const;
+const analyst = { _tag: "Analyst", device: "laptop" } as const;
+/** The agent wrote the note; the analyst then wrote `edit` on Dec 8. */
+const editedBy = (edit: string): Array<AuthorshipRange> => {
+  const { from, to } = span(edit);
+  return [
+    { from: 0, to: from, author: agent, at: "2026-12-01T09:00:00.000Z", version: "v1" },
+    { from, to, author: analyst, at: "2026-12-08T15:00:00.000Z", version: "v2" },
+    { from: to, to: text.length, author: agent, at: "2026-12-01T09:00:00.000Z", version: "v1" },
+  ];
+};
+const searched = (piece: string, part: "all" | "uncited" = "all") => ({ selection: span(piece), part, open: 0 });
+
+test("nothing found for the agent's text says it's the agent's own analysis", () => {
+  assert.equal(
+    nothingFoundLine(text, editedBy("Management sees"), order, searched("the bank loans float"), "en-US"),
+    "The agent’s own analysis: no document found that discusses this.",
+  );
+});
+
+test("nothing found for the analyst's own text says it's their judgement, and when they added it", () => {
+  assert.equal(
+    nothingFoundLine(text, editedBy("Management sees it falling."), order, searched("sees it falling"), "en-US"),
+    "Your own judgement, added Dec 8. No document found.",
+  );
+});
+
+test("nothing found for a selection that is partly each names both parts, the larger first", () => {
+  const authorship = editedBy("Management sees it falling.");
+  assert.equal(
+    nothingFoundLine(text, authorship, order, searched("Leverage rose to 3.1x (computed).[^c1][^s2] Management sees it falling"), "en-US"),
+    "Mostly the agent’s analysis, partly your edit on Dec 8. No document found.",
+  );
+  assert.equal(
+    nothingFoundLine(text, authorship, order, searched("[^s2] Management sees it falling"), "en-US"),
+    "Mostly your edit on Dec 8, partly the agent’s analysis. No document found.",
+  );
+});
+
+test("with Search instead on the uncited part, only that part's authorship counts", () => {
+  // The cited sentence is the agent's; what was searched is the analyst's.
+  assert.equal(
+    nothingFoundLine(text, editedBy(" Management sees it falling."), order, searched("(computed).[^c1][^s2] Management sees it falling", "uncited"), "en-US"),
+    "Your own judgement, added Dec 8. No document found.",
+  );
+});
+
+test("text changed on disk outside Capinaut is named as that, not as anyone's", () => {
+  const onDisk: Array<AuthorshipRange> = [{ from: 0, to: text.length, author: { _tag: "Disk" }, at: "2026-12-05T09:00:00.000Z", version: "v1" }];
+  assert.equal(
+    nothingFoundLine(text, onDisk, order, searched("the bank loans float"), "en-US"),
+    "Changed on disk outside Capinaut, on Dec 5: no document found that discusses this.",
+  );
+  assert.equal(nothingFoundLine(text, [], order, searched("the bank loans float"), "en-US"), "No document found that discusses this.");
 });
 
 test("a provider out of credits says when they reset; another failure says why", () => {

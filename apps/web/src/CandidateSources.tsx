@@ -19,6 +19,8 @@ export interface CandidateSourcesProps {
   readonly target: SearchTarget;
   /** What is searched for: the selection's words. Undefined when it has none (the note changed since). */
   readonly query: string | undefined;
+  /** What to say when every provider searched and none found anything: whose text it is, from the note's authorship. */
+  readonly nothingFound: string | undefined;
   readonly mode: "beside" | "page";
   readonly onBeside: (() => void) | undefined;
   readonly onPage: () => void;
@@ -166,7 +168,13 @@ export function CandidateSources(props: CandidateSourcesProps) {
         ) : found === undefined ? (
           <p className="px-5 py-6 text-muted">Searching the company’s documents for “{props.query}”…</p>
         ) : candidate === undefined ? (
-          <p className="px-5 py-6 text-muted">No document found that discusses this.</p>
+          <NothingFound
+            line={
+              found.problems.length > 0
+                ? "No document found by the providers that could search."
+                : (props.nothingFound ?? "No document found that discusses this.")
+            }
+          />
         ) : passage.error !== undefined ? (
           <p className="px-5 py-6 text-muted">{passage.error}</p>
         ) : view === undefined ? (
@@ -186,6 +194,18 @@ export function CandidateSources(props: CandidateSourcesProps) {
         )}
       </div>
     </section>
+  );
+}
+
+/** The search found nothing: whose text it is, and Ask a side question about it (not wired yet). */
+function NothingFound({ line }: { line: string }) {
+  return (
+    <div className="px-5 py-6 text-[13px]">
+      <p className="mb-3">{line}</p>
+      <button type="button" disabled title="Not available yet" className="viewer-button disabled:cursor-default disabled:text-muted">
+        Ask a side question
+      </button>
+    </div>
   );
 }
 
