@@ -22,7 +22,11 @@ import {
   type FieldNotesView,
   type DossierNotFound,
   type CitationNotFound,
+  type CandidateSources,
   type CitationView,
+  type PassageView,
+  type ReadPassagePayload,
+  type SearchDocumentsPayload,
   type CitationFixPreview,
   type CitationFixRefused,
   type FixCitationResult,
@@ -116,6 +120,12 @@ export interface HostConnection {
     /** The marker opened, by its key (`MarkerHealth.key`): the view carries its own health and found spot. */
     readonly marker?: string | undefined;
   }) => Promise<Result<CitationView, DossierNotFound | NoteNotFound | CitationNotFound | Disconnected>>;
+  /** Navigate to source on uncited text: candidate sources in the Dossier Issuer's documents, those the note cites first. */
+  readonly searchDocuments: (
+    input: SearchDocumentsPayload,
+  ) => Promise<Result<CandidateSources, DossierNotFound | NoteNotFound | DataProvidersNotSetUp | Disconnected>>;
+  /** A provider document at a search passage (a candidate source), with no citation. */
+  readonly readPassage: (input: ReadPassagePayload) => Promise<Result<PassageView, DataProvidersNotSetUp | Disconnected>>;
   /** What fixing the opened flagged citation would change (the footnote lines, and a calc file's reach), before it's applied. */
   readonly previewFix: (input: PreviewFixPayload) => Promise<Result<CitationFixPreview, DossierNotFound | NoteNotFound | CitationNotFound | CitationFixRefused | Disconnected>>;
   /** Applies the fix a preview showed, at its `base`, as the analyst's change to the note or calc file. */
@@ -442,6 +452,8 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       read((client) =>
         client["citation.read"]({ dossierId, path, citationId, ...(figure !== undefined ? { figure } : {}), ...(marker !== undefined ? { marker } : {}) }),
       ),
+    searchDocuments: ({ dossierId, path, query }) => read((client) => client["document.search"]({ dossierId, path, query })),
+    readPassage: ({ documentId, locator, passage }) => read((client) => client["document.read"]({ documentId, locator, passage })),
     previewFix: ({ dossierId, path, citationId, marker, how }) =>
       read((client) => client["citation.previewFix"]({ dossierId, path, citationId, how, ...(marker !== undefined ? { marker } : {}) })),
     fixCitation: ({ dossierId, path, citationId, marker, how, base, fingerprint }) =>

@@ -19,6 +19,7 @@ import {
   openedHealth,
   openedFrom,
   openedIndex,
+  parseSearchTarget,
   parseViewerQuery,
   passageChange,
   passageOf,
@@ -26,6 +27,8 @@ import {
   removalsBetween,
   sectionAnchor,
   sectionLinks,
+  searchOfSelection,
+  searchTargetQuery,
   sourceOffsets,
   sourceOfSelection,
   sourceLabel,
@@ -33,6 +36,7 @@ import {
   viewerQuery,
   visibleChanges,
   type MarkInText,
+  type SearchPart,
   type TextRange,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
@@ -62,6 +66,7 @@ import { markTitle } from "./mark-title.ts";
 import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { ReviewButton, ReviewedHere, ReviewStatus, useMarkReview } from "./Review.tsx";
 import { canGoBack, dossierPath, libraryPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
+import { CandidateSources } from "./CandidateSources.tsx";
 import { SelectionMenu } from "./SelectionMenu.tsx";
 import { Viewer } from "./Viewer.tsx";
 
@@ -145,6 +150,9 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   const base = notePath(note.dossierId, note.path);
   const open = useCallback((next: ViewerTarget) => navigate(base + viewerQuery(next, note.path)), [base, note.path]);
   const close = useCallback(() => navigate(base), [base]);
+  // Or a search for candidate sources, opened by Navigate to source on a selection: in the side panel too.
+  const finding = useMemo(() => (target === undefined ? parseSearchTarget(search) : undefined), [search, target]);
+  const panelOpen = target !== undefined || finding !== undefined;
 
   // History, the margin's other tab, and a past version shown in place of the note.
   const historyRoute = useMemo(() => parseHistoryQuery(search), [search]);
@@ -238,7 +246,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   useKey("j", stepNext, !past);
   useKey("k", stepBack, !past);
   // Esc closes the viewer, or goes back to now from History.
-  useKey("Escape", close, target !== undefined || historyRoute.open);
+  useKey("Escape", close, panelOpen || historyRoute.open);
   useKey("e", onEdit ?? noop, onEdit !== undefined && !past && !editing);
   // Mark reviewed (⇧R): on a past version, only on the one the analyst reviewed while the note
   // changed since. There it marks today's version, and goes back to it.
@@ -387,25 +395,50 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
 
   // Navigate to source for a selection in the note (docs/ui/notes-and-citations.md#navigate-to-source): the
   // first citation it touches opens as a click on its mark does, with the selection in the URL so the panel
-  // lists the others above it; a "(section N)" scrolls to that heading.
+  // lists the others above it; a "(section N)" scrolls to that heading. With neither, the company's documents
+  // are searched, and the panel shows candidate sources.
   const noteBody = useRef<HTMLDivElement>(null);
   const canNavigate = useCallback(
-    (range: TextRange) => (sourceOfSelection(note.text, order, range)._tag === "Uncited" ? "Nothing in the selection is cited" : true),
+    (range: TextRange) =>
+      sourceOfSelection(note.text, order, range)._tag === "Uncited" && searchOfSelection(note.text, order, range, "all") === undefined
+        ? "Nothing in the selection to search for"
+        : true,
     [note.text, order],
+  );
+  // With nothing cited, the company's documents are searched: candidate sources, never citations.
+  const searchFor = useCallback(
+    (range: TextRange, part: SearchPart) => navigate(base + searchTargetQuery({ selection: range, part, open: 0 })),
+    [base],
   );
   const navigateToSource = useCallback(
     (range: TextRange) => {
       const found = sourceOfSelection(note.text, order, range);
-      if (found._tag === "Section") {
+      if (found._tag === "Uncited") searchFor(range, "all");
+      else if (found._tag === "Section") {
         noteBody.current?.querySelector(`#${CSS.escape(sectionAnchor(found.section))}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
       } else if (found._tag === "Citations") {
         const first = found.marks[0]!;
         open({ path: note.path, citationId: first.citation.id, ...(first.key !== undefined ? { marker: first.key } : {}), selection: range });
       }
     },
-    [note.text, note.path, order, open],
+    [note.text, note.path, order, open, searchFor],
   );
   const selection = target?.path === note.path ? target.selection : undefined;
+  const searchInstead = useMemo(
+    () =>
+      selection === undefined
+        ? undefined
+        : { uncited: searchOfSelection(note.text, order, selection, "uncited") !== undefined, onSearch: (part: SearchPart) => searchFor(selection, part) },
+    [note.text, order, selection, searchFor],
+  );
+  const searchQuery = useMemo(
+    () => (finding === undefined ? undefined : searchOfSelection(note.text, order, finding.selection, finding.part)),
+    [note.text, order, finding],
+  );
+  const openMatch = useCallback(
+    (index: number) => finding !== undefined && navigate(base + searchTargetQuery({ ...finding, open: index })),
+    [base, finding],
+  );
   const inSelection = useMemo(() => {
     if (selection === undefined) return [];
     const found = sourceOfSelection(note.text, order, selection);
@@ -468,7 +501,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   return (
     <div ref={container} className="relative flex h-full">
       {calcWatchers}
-      <div className={`min-w-0 flex-1 overflow-auto ${target !== undefined && mode === "page" ? "hidden" : ""}`}>
+      <div className={`min-w-0 flex-1 overflow-auto ${panelOpen && mode === "page" ? "hidden" : ""}`}>
         {onDoneEditing !== undefined ? (
           <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
             <NoteEditor
@@ -519,7 +552,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
               </>
             )}
             {sources.length > 0 && !past && (
-              <section className={`mt-12 border-t border-line pt-4 ${target === undefined ? "xl:hidden" : ""}`} aria-label="Sources">
+              <section className={`mt-12 border-t border-line pt-4 ${panelOpen ? "" : "xl:hidden"}`} aria-label="Sources">
                 <h2 className="mb-2 text-[11px] uppercase tracking-wide text-muted">Sources</h2>
                 <Sources sources={sources} active={current} idPrefix="below" onOpen={openSource} />
               </section>
@@ -527,7 +560,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
           </article>
         )}
       </div>
-      {target !== undefined ? (
+      {panelOpen ? (
         <>
           {mode === "beside" && (
             <div
@@ -539,26 +572,42 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
             />
           )}
           <div className="min-w-0 shrink-0" style={mode === "page" ? { flex: 1 } : { width: shownWidth }}>
-            <Viewer
-              dossierId={note.dossierId}
-              notePath={note.path}
-              target={target}
-              noteCitation={target.path === note.path ? openedCitation(note.citations, order, target) : undefined}
-              position={index >= 0 ? { index, total: order.length } : undefined}
-              mode={mode}
-              onBeside={tooNarrow ? undefined : beside}
-              onPage={() => (mode === "page" ? beside() : setPageChosen(true))}
-              onOpen={open}
-              onStep={step}
-              onClose={close}
-              onBack={selection !== undefined && canGoBack() ? () => window.history.back() : undefined}
-              inSelection={inSelection.length > 1 ? { marks: inSelection, onOpen: openInSelection } : undefined}
-              onNextFlagged={following !== undefined ? reviewNext : undefined}
-              calcFiles={calcFiles}
-              citePassage={citeIntoNote}
-              newNote={newNote}
-              passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
-            />
+            {target === undefined ? (
+              <CandidateSources
+                dossierId={note.dossierId}
+                notePath={note.path}
+                target={finding!}
+                query={searchQuery}
+                mode={mode}
+                onBeside={tooNarrow ? undefined : beside}
+                onPage={() => (mode === "page" ? beside() : setPageChosen(true))}
+                onOpen={openMatch}
+                onBack={canGoBack() ? () => window.history.back() : undefined}
+                onClose={close}
+              />
+            ) : (
+              <Viewer
+                dossierId={note.dossierId}
+                notePath={note.path}
+                target={target}
+                noteCitation={target.path === note.path ? openedCitation(note.citations, order, target) : undefined}
+                position={index >= 0 ? { index, total: order.length } : undefined}
+                mode={mode}
+                onBeside={tooNarrow ? undefined : beside}
+                onPage={() => (mode === "page" ? beside() : setPageChosen(true))}
+                onOpen={open}
+                onStep={step}
+                onClose={close}
+                onBack={selection !== undefined && canGoBack() ? () => window.history.back() : undefined}
+                inSelection={inSelection.length > 1 ? { marks: inSelection, onOpen: openInSelection } : undefined}
+                searchInstead={searchInstead}
+                onNextFlagged={following !== undefined ? reviewNext : undefined}
+                calcFiles={calcFiles}
+                citePassage={citeIntoNote}
+                newNote={newNote}
+                passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
+              />
+            )}
           </div>
         </>
       ) : editing ? null : (

@@ -24,7 +24,11 @@ import {
   type FieldNoteSummary,
   type Citation,
   CitationNotFound,
+  type CandidateSources,
   type CitationView,
+  type PassageView,
+  type ReadPassagePayload,
+  type SearchDocumentsPayload,
   type CitationFixPreview,
   CitationFixRefused,
   type PreviewFixPayload,
@@ -69,6 +73,7 @@ import { chooseDossierId } from "./dossier-id.ts";
 import { type Marker, markersIn } from "./citation-check.ts";
 import { type CitationHealthService, FLAGGED, healthOf, markerResult } from "./citation-health.ts";
 import { type CitationFixer, type FixPlanned, makeCitationFixer, type PlannedFix } from "./citation-fix-service.ts";
+import type { CandidateSearch } from "./candidate-sources.ts";
 import type { CitationViewer } from "./citation-view.ts";
 import { addDefinition, type CitePicker, labelFor, makeCitePicker, ownCalcsOf } from "./cite-picker.ts";
 import type { NoteNotices } from "./note-notices.ts";
@@ -128,6 +133,12 @@ export interface Workspace {
     readonly figure?: string | undefined;
     readonly marker?: string | undefined;
   }) => Effect.Effect<CitationView, DossierNotFound | NoteNotFound | CitationNotFound>;
+  /** Navigate to source on uncited text: candidate sources in the Dossier Issuer's documents, those `path` cites first. */
+  readonly searchDocuments: (
+    input: SearchDocumentsPayload,
+  ) => Effect.Effect<CandidateSources, DossierNotFound | NoteNotFound | DataProvidersNotSetUp>;
+  /** A provider document at a search passage, with no citation. */
+  readonly readPassage: (input: ReadPassagePayload) => Effect.Effect<PassageView, DataProvidersNotSetUp>;
   /** What fixing a flagged citation would change, before it's applied. */
   readonly previewFix: (
     input: PreviewFixPayload,
@@ -221,6 +232,8 @@ export interface WorkspaceOptions {
   readonly health?: CitationHealthService;
   /** Reads cited documents for the viewer. */
   readonly citations?: CitationViewer;
+  /** Searches documents for candidate sources, and opens them; without one, nothing is found. */
+  readonly candidates?: CandidateSearch;
   /** Works out what fixing a flagged citation writes; without one, re-checks at a new spot can't read documents. */
   readonly fixer?: CitationFixer;
   /** The cite picker's candidates and what a pick writes; without one, sources aren't checked for the figure. */
@@ -941,6 +954,22 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           const view = viewer === undefined ? undefined : yield* Effect.promise(() => viewer.read(dossierId, path, citationId, { figure, marker }));
           if (view === undefined) return yield* new CitationNotFound({ dossierId, path, citationId });
           return view;
+        }),
+
+      searchDocuments: ({ dossierId, path, query }) =>
+        Effect.gen(function* () {
+          yield* fileAt(dossierId, path);
+          if (dataProviders === undefined) return yield* Effect.fail(notSetUp);
+          const search = options.candidates;
+          const found = search === undefined ? undefined : yield* Effect.promise(() => search.search(dossierId, path, query));
+          return found ?? { query, candidates: [], problems: [] };
+        }),
+
+      readPassage: ({ documentId, locator, passage }) =>
+        Effect.gen(function* () {
+          const search = options.candidates;
+          if (dataProviders === undefined || search === undefined) return yield* Effect.fail(notSetUp);
+          return yield* Effect.promise(() => search.read(documentId, locator, passage));
         }),
 
       previewFix: (target) =>
