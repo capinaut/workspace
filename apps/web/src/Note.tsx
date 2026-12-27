@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import {
   addCitationProblem,
   analystMarks,
+  askedUnder,
   citedCalcFiles,
   flaggedInOrder,
   nextFlagged,
@@ -21,8 +22,10 @@ import {
   openedFrom,
   openedIndex,
   parseSearchTarget,
+  parseSideQuestionTarget,
   parseViewerQuery,
   passageChange,
+  passageNow,
   passageOf,
   plainWords,
   removalsBetween,
@@ -30,6 +33,8 @@ import {
   sectionLinks,
   searchOfSelection,
   searchTargetQuery,
+  sideQuestionContext,
+  sideQuestionQuery,
   sourceOffsets,
   sourceOfSelection,
   sourceLabel,
@@ -68,7 +73,8 @@ import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { ReviewButton, ReviewedHere, ReviewStatus, useMarkReview } from "./Review.tsx";
 import { canGoBack, dossierPath, libraryPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { CandidateSources } from "./CandidateSources.tsx";
-import { SelectionMenu } from "./SelectionMenu.tsx";
+import { SelectionMenu, shownRange } from "./SelectionMenu.tsx";
+import { SideQuestionPanel } from "./SideQuestion.tsx";
 import { Viewer } from "./Viewer.tsx";
 
 const noop = () => {};
@@ -153,7 +159,12 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
   const close = useCallback(() => navigate(base), [base]);
   // Or a search for candidate sources, opened by Navigate to source on a selection: in the side panel too.
   const finding = useMemo(() => (target === undefined ? parseSearchTarget(search) : undefined), [search, target]);
-  const panelOpen = target !== undefined || finding !== undefined;
+  // Or a Side question about a selection: about to be asked, or asked.
+  const asking = useMemo(
+    () => (target === undefined && finding === undefined ? parseSideQuestionTarget(search) : undefined),
+    [search, target, finding],
+  );
+  const panelOpen = target !== undefined || finding !== undefined || asking !== undefined;
 
   // History, the margin's other tab, and a past version shown in place of the note.
   const historyRoute = useMemo(() => parseHistoryQuery(search), [search]);
@@ -445,6 +456,56 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
     (index: number) => finding !== undefined && navigate(base + searchTargetQuery({ ...finding, open: index })),
     [base, finding],
   );
+  // Ask a side question (docs/ui/notes-and-citations.md#ask-a-side-question): the panel quotes the selection,
+  // with an empty input; nothing runs until a question is sent. Once asked, the panel shows its session.
+  const under = useMemo(() => askedUnder(note), [note]);
+  const askAbout = useCallback((range: TextRange) => navigate(base + sideQuestionQuery({ _tag: "Draft", selection: range })), [base]);
+  const draft = useMemo(
+    () =>
+      asking?._tag === "Draft" && asking.selection.to <= note.text.length && note.text.slice(asking.selection.from, asking.selection.to).trim() !== ""
+        ? sideQuestionContext(note, order, asking.selection)
+        : undefined,
+    [asking, note, order],
+  );
+  const askedId = asking?._tag === "Asked" ? asking.sessionId : undefined;
+  const askedSession = useWatchIf(askedId !== undefined, (c) => c.watchSession(askedId!), `session/${askedId}`);
+  const askedContext = askedSession.state.value?.sideQuestion?.context;
+  const asked = useCallback(
+    (sessionId: string) => navigate(base + sideQuestionQuery({ _tag: "Asked", sessionId }), { replace: true }),
+    [base],
+  );
+  // The passage it's about stays highlighted in the note: as it was when asked, wherever it is now.
+  const passageAsked = useMemo(
+    () =>
+      asking?._tag === "Draft"
+        ? draft && asking.selection
+        : askedContext !== undefined && askedContext.note.dossierId === note.dossierId && askedContext.note.path === note.path
+          ? passageNow(note.text, askedContext.selection)
+          : undefined,
+    [asking, draft, askedContext, note.dossierId, note.path, note.text],
+  );
+  const passageKey = passageAsked === undefined ? "" : `${passageAsked.from}-${passageAsked.to}`;
+  const scrolledTo = useRef("");
+  useEffect(() => {
+    const root = noteBody.current;
+    const range = root === null || passageAsked === undefined ? undefined : shownRange(root, passageAsked);
+    if (typeof CSS === "undefined" || !("highlights" in CSS)) return;
+    if (range === undefined) {
+      CSS.highlights.delete("side-question");
+      scrolledTo.current = "";
+      return;
+    }
+    CSS.highlights.set("side-question", new Highlight(range));
+    // Opened from the session list: scroll to the passage, once.
+    if (scrolledTo.current !== passageKey) {
+      scrolledTo.current = passageKey;
+      const box = range.getBoundingClientRect();
+      if (box.top < 0 || box.bottom > window.innerHeight) range.startContainer.parentElement?.scrollIntoView({ block: "center" });
+    }
+    return () => {
+      CSS.highlights.delete("side-question");
+    };
+  }, [passageAsked, passageKey, note]);
   const inSelection = useMemo(() => {
     if (selection === undefined) return [];
     const found = sourceOfSelection(note.text, order, selection);
@@ -553,7 +614,13 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
                       {body}
                     </Markdown>
                   </div>
-                  <SelectionMenu body={noteBody} canNavigate={canNavigate} onNavigate={navigateToSource} />
+                  <SelectionMenu
+                    body={noteBody}
+                    canAsk={typeof under === "string" ? under : true}
+                    onAsk={askAbout}
+                    canNavigate={canNavigate}
+                    onNavigate={navigateToSource}
+                  />
                 </div>
               </>
             )}
@@ -578,7 +645,20 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
             />
           )}
           <div className="min-w-0 shrink-0" style={mode === "page" ? { flex: 1 } : { width: shownWidth }}>
-            {target === undefined ? (
+            {asking !== undefined ? (
+              <SideQuestionPanel
+                under={under}
+                draft={draft}
+                asked={askedId === undefined ? undefined : { session: askedSession.state.value, missing: askedSession.error !== undefined }}
+                passageFound={passageAsked !== undefined}
+                onAsked={asked}
+                mode={mode}
+                onBeside={tooNarrow ? undefined : beside}
+                onPage={() => (mode === "page" ? beside() : setPageChosen(true))}
+                onBack={canGoBack() ? () => window.history.back() : undefined}
+                onClose={close}
+              />
+            ) : target === undefined ? (
               <CandidateSources
                 dossierId={note.dossierId}
                 notePath={note.path}
@@ -591,6 +671,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
                 onOpen={openMatch}
                 onBack={canGoBack() ? () => window.history.back() : undefined}
                 onClose={close}
+                onAsk={typeof under === "string" ? under : () => askAbout(finding!.selection)}
               />
             ) : (
               <Viewer

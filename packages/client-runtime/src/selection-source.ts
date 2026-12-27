@@ -62,14 +62,19 @@ const sectionAt = (text: string, selected: TextRange): string | undefined => {
 export const sourceOfSelection = (text: string, order: ReadonlyArray<MarkInText>, selected: TextRange): SelectionSource => {
   const section = sectionAt(text, selected);
   if (section !== undefined) return { _tag: "Section", section };
+  const marks = citedBy(order, selected);
+  return marks.length > 0 ? { _tag: "Citations", marks } : { _tag: "Uncited" };
+};
+
+/** The citations whose marker's text (`MarkInText.stretch`) `selected` overlaps, in reading order, each footnote once. */
+export const citedBy = (order: ReadonlyArray<MarkInText>, selected: TextRange): Array<MarkInText> => {
   const seen = new Set<string>();
-  const marks = order.filter((mark) => {
+  return order.filter((mark) => {
     const { from, to } = stretchOf(mark);
     if (!(from < selected.to && selected.from < to) || seen.has(mark.citation.id)) return false;
     seen.add(mark.citation.id);
     return true;
   });
-  return marks.length > 0 ? { _tag: "Citations", marks } : { _tag: "Uncited" };
 };
 
 // ---- Searching for candidate sources ------------------------------------------

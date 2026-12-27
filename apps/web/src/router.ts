@@ -9,7 +9,8 @@ import { ANALYST_NOTES, placeOf } from "@capinaut/contracts";
  *   /dossiers/<id>/sessions    a Dossier, on Sessions
  *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer (`&sel=120-348`
  *                              when Navigate to source opened it from a selection),
- *                              `?history` its History, `?history&v=<id>` a past version (also calcs/<f>,
+ *                              `?find=120-348` candidate sources for a selection, `?ask=120-348` a Side question
+ *                              about it, `?side=<session>` once asked, `?history` its History, `?history&v=<id>` a past version (also calcs/<f>,
  *                              and field-notes/<f>, the same address whether the Field Note is private or not)
  *   /library                   the Library, on Notes (its first page)
  *   /notes/<f>                 an Analyst note, with the same queries as a Dossier's note
@@ -67,10 +68,14 @@ const notify = () => {
 };
 window.addEventListener("popstate", notify);
 
-/** `path` may carry a query string, e.g. a note with a citation open. */
-export const navigate = (path: string) => {
+/**
+ * `path` may carry a query string, e.g. a note with a citation open. With
+ * `replace`, it takes the place of this entry, so Back skips what it replaced.
+ */
+export const navigate = (path: string, { replace = false }: { replace?: boolean } = {}) => {
   if (path === window.location.pathname + window.location.search) return;
-  history.pushState({ inApp: true }, "", path);
+  if (replace) history.replaceState(history.state, "", path);
+  else history.pushState({ inApp: true }, "", path);
   notify();
 };
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "@capinaut/client-runtime";
+import { answersFrom, chooseOption, emptyDraft, quotedSelection, sendsOnClick, sideQuestionQuery, writeReply, type AnswerDraft } from "@capinaut/client-runtime";
 import type { NeedsYou, PlaybookProgress, Question, SessionView, TranscriptEntry } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
 import { describeError, formatTime, harnessName, statusLabel } from "./format.ts";
@@ -53,6 +53,9 @@ function Header({ session }: { session: SessionView }) {
     setProblem(result.ok ? undefined : describeError(result.error));
   };
   const live = session.status === "running" || session.status === "queued" || session.resumeAt !== undefined;
+  // A Side question links back to the passage it was asked about.
+  const asked = session.sideQuestion;
+  const askedAt = asked === undefined ? undefined : notePath(asked.context.note.dossierId, asked.context.note.path) + sideQuestionQuery({ _tag: "Asked", sessionId: session.id });
   return (
     <header className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-3">
       <div className="min-w-0">
@@ -70,8 +73,27 @@ function Header({ session }: { session: SessionView }) {
           · {session.methodName}
         </h1>
         <p className="mt-0.5 text-muted">
-          Method “{session.methodName}” · {session.playbooksTotal} Playbook{session.playbooksTotal === 1 ? "" : "s"} · on{" "}
-          {session.hostName} · {harnessName(session.harness)} · started {formatTime(session.createdAt)}
+          {asked !== undefined ? (
+            <>
+              About{" "}
+              <a
+                href={askedAt}
+                onClick={(event) => {
+                  event.preventDefault();
+                  navigate(askedAt!);
+                }}
+                className="underline decoration-line underline-offset-2 hover:decoration-fg"
+              >
+                “{quotedSelection(asked.context.selection.text)}”
+              </a>{" "}
+              in {asked.context.note.title}
+            </>
+          ) : (
+            <>
+              Method “{session.methodName}” · {session.playbooksTotal} Playbook{session.playbooksTotal === 1 ? "" : "s"}
+            </>
+          )}{" "}
+          · on {session.hostName} · {harnessName(session.harness)} · started {formatTime(session.createdAt)}
         </p>
         {problem !== undefined && <p className="mt-1 text-broken">{problem}</p>}
       </div>
@@ -92,7 +114,7 @@ function Header({ session }: { session: SessionView }) {
   );
 }
 
-function StatusPill({ session }: { session: SessionView }) {
+export function StatusPill({ session }: { session: SessionView }) {
   const tone =
     session.status === "failed" || session.status === "limit"
       ? "text-to-check"
@@ -163,6 +185,17 @@ function BannerButton({ onClick, children }: { onClick: () => void; children: Re
 
 function Results({ session }: { session: SessionView }) {
   const { collected } = session;
+  // A Side question writes no notes: its answer is the conversation.
+  if (session.sideQuestion !== undefined) {
+    return (
+      <div className="space-y-5">
+        {session.needs.map((need) => (
+          <NeedCard key={need.id} sessionId={session.id} need={need} />
+        ))}
+        <Transcript session={session} />
+      </div>
+    );
+  }
   return (
     <div className="space-y-5">
       {session.needs.map((need) => (
@@ -254,7 +287,7 @@ function PlaybookRow({ playbook }: { playbook: PlaybookProgress }) {
   );
 }
 
-function NeedCard({ sessionId, need }: { sessionId: string; need: NeedsYou }) {
+export function NeedCard({ sessionId, need }: { sessionId: string; need: NeedsYou }) {
   const connection = useConnection();
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
@@ -424,7 +457,7 @@ function Chip(props: {
   );
 }
 
-function Transcript({ session }: { session: SessionView }) {
+export function Transcript({ session }: { session: SessionView }) {
   const end = useRef<HTMLDivElement>(null);
   const count = session.transcript.length;
   useEffect(() => {
@@ -476,7 +509,7 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
   }
 }
 
-function MessageBox({ session }: { session: SessionView }) {
+export function MessageBox({ session, className = "shrink-0 px-6 pb-4" }: { session: SessionView; className?: string }) {
   const connection = useConnection();
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | undefined>();
@@ -489,7 +522,7 @@ function MessageBox({ session }: { session: SessionView }) {
         : "Message to continue this session…";
   return (
     <form
-      className="shrink-0 px-6 pb-4"
+      className={className}
       onSubmit={async (event) => {
         event.preventDefault();
         const message = text.trim();
