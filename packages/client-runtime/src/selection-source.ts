@@ -1,10 +1,11 @@
 /**
  * Navigate to source for a selection in a note's reading view
  * (docs/ui/notes-and-citations.md#navigate-to-source): what the selected text
- * comes from, by recorded provenance. Searching the documents when nothing
- * is cited comes later (#87).
+ * comes from, by recorded provenance; with none, what to search the
+ * company's documents for (candidate sources, never citations).
  */
 import type { MarkInText } from "./document-display.ts";
+import { plainWords } from "./history-display.ts";
 import { NUMBERED, REFERENCE, type TreeNode } from "./section-links.ts";
 
 /** A range of the note's text: UTF-16 offsets, `to` exclusive. */
@@ -68,6 +69,108 @@ export const sourceOfSelection = (text: string, order: ReadonlyArray<MarkInText>
     return true;
   });
   return marks.length > 0 ? { _tag: "Citations", marks } : { _tag: "Uncited" };
+};
+
+// ---- Searching for candidate sources ------------------------------------------
+
+/** How every match a search finds is labelled, wherever it shows (GLOSSARY: Candidate source). */
+export const CANDIDATE_SOURCE = "Candidate source: found by search, not checked, not a citation.";
+
+/** What of a selection is searched for: all of it, or only what no citation's marker vouches for (Search instead). */
+export type SearchPart = "all" | "uncited";
+
+/** A search for candidate sources, opened by Navigate to source: in the viewer's URL. */
+export interface SearchTarget {
+  /** The selection searched for (offsets into the note's text). */
+  readonly selection: TextRange;
+  readonly part: SearchPart;
+  /** Which match is open, by its place in the results: the top one first. */
+  readonly open: number;
+}
+
+const MARK = /\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]/g;
+
+/** Plain words for a stretch of the note: no Markdown, no marks, one line. */
+const wordsOf = (markdown: string) =>
+  plainWords(markdown)
+    .replace(/\s*\|\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * What to search the company's documents for, for `selected`: its words,
+ * without Markdown or citation marks (a mark it cuts is left out whole). With
+ * `uncited`, only the text outside the stretches of the citations it touches.
+ * Undefined when that leaves nothing.
+ */
+export const searchOfSelection = (
+  text: string,
+  order: ReadonlyArray<MarkInText>,
+  selected: TextRange,
+  part: SearchPart,
+): string | undefined => {
+  // A mark the selection cuts is taken whole, so no "[^s" is left to search for.
+  let { from, to } = selected;
+  for (const mark of text.matchAll(MARK)) {
+    const [start, end] = [mark.index, mark.index + mark[0].length];
+    if (start < from && from < end) from = start;
+    if (start < to && to < end) to = end;
+  }
+  let pieces: Array<TextRange> = [{ from, to }];
+  if (part === "uncited") {
+    for (const mark of order) {
+      const stretch = stretchOf(mark);
+      pieces = pieces.flatMap((piece) =>
+        stretch.to <= piece.from || piece.to <= stretch.from
+          ? [piece]
+          : [
+              { from: piece.from, to: stretch.from },
+              { from: stretch.to, to: piece.to },
+            ].filter((p) => p.from < p.to),
+      );
+    }
+  }
+  const words = pieces
+    .map((piece) => wordsOf(text.slice(piece.from, piece.to)))
+    .filter((w) => w !== "")
+    .join(" ");
+  return words === "" ? undefined : words;
+};
+
+/** The viewer's URL query for a search: `?find=120-348`, with `&part=uncited` and `&at=2` when they apply. */
+export const searchTargetQuery = (target: SearchTarget): string => {
+  const params = new URLSearchParams({ find: `${target.selection.from}-${target.selection.to}` });
+  if (target.part !== "all") params.set("part", target.part);
+  if (target.open !== 0) params.set("at", String(target.open));
+  return `?${params.toString()}`;
+};
+
+/** The search a viewer URL opens, if it opens one. */
+export const parseSearchTarget = (search: string): SearchTarget | undefined => {
+  const params = new URLSearchParams(search);
+  const range = /^(\d+)-(\d+)$/.exec(params.get("find") ?? "");
+  if (range === null) return undefined;
+  const open = Number(params.get("at") ?? 0);
+  return {
+    selection: { from: Number(range[1]), to: Number(range[2]) },
+    part: params.get("part") === "uncited" ? "uncited" : "all",
+    open: Number.isInteger(open) && open >= 0 ? open : 0,
+  };
+};
+
+/** A provider whose search failed, as the panel says it: when its credits reset, or why. */
+export const searchProblemLine = (problem: { readonly provider: string; readonly message: string; readonly resetsAt?: string | undefined }, now: Date): string => {
+  if (problem.resetsAt === undefined) return `${problem.provider} couldn’t search: ${problem.message}`;
+  const minutes = (new Date(problem.resetsAt).getTime() - now.getTime()) / 60_000;
+  const when =
+    minutes < 1
+      ? "in under a minute"
+      : minutes < 60
+        ? `in ${Math.round(minutes)} min`
+        : minutes < 48 * 60
+          ? `in ${Math.round(minutes / 60)} h`
+          : `on ${problem.resetsAt.slice(0, 10)}`;
+  return `${problem.provider} is out of search credits: they reset ${when}.`;
 };
 
 // ---- Offsets in the rendered note ----------------------------------------------

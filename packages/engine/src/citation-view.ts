@@ -15,6 +15,7 @@ import {
 import {
   type CheckResult,
   type DocumentReader,
+  type ReadResult,
   calcRowsOf,
   figuresIn,
   footnotes,
@@ -193,63 +194,8 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
         };
       }
 
-      const pageOf = (page: { page?: number; text: string; start?: number }, translation: string | undefined): DocumentPage => {
-        const highlights = highlightsIn(page.text, figures, quote);
-        const translationHighlights =
-          translation === undefined
-            ? undefined
-            : highlightsIn(translation, figures, quote).length > 0
-              ? highlightsIn(translation, figures, quote)
-              : highlightsIn(translation, figures);
-        return {
-          ...(page.page !== undefined ? { page: page.page } : page.start !== undefined ? { start: page.start } : {}),
-          text: page.text,
-          highlights,
-          ...(translation !== undefined ? { translation, translationHighlights: translationHighlights ?? [] } : {}),
-        };
-      };
-      /**
-       * A read's pages, each paired with its translation. `from`: where the read starts in the whole
-       * document, when it's known (the whole document, or a character range), for a page without a number.
-       */
-      const paired = (original: string, translation: string | undefined, from: number | undefined) => {
-        const pages = pagesOf(original);
-        const translated = translation === undefined ? [] : pagesOf(translation);
-        return pages.map((page, i) => {
-          const match =
-            translated.find((t) => t.page !== undefined && t.page === page.page) ??
-            (translated.length === pages.length ? translated[i] : pages.length === 1 ? { text: translation! } : undefined);
-          return pageOf({ ...page, start: from === undefined ? undefined : from + page.start }, match?.text);
-        });
-      };
-      /** A page without a number can be a whole filing: the lines around its first highlight, and where they start. */
-      const aroundHighlight = (page: DocumentPage): DocumentPage => {
-        if (page.page !== undefined || page.start === undefined || page.text.length <= OPENING_CHARS) return page;
-        const at = page.text.indexOf(page.highlights[0]!);
-        const line = page.text.indexOf("\n", Math.max(0, at - OPENING_CHARS / 2));
-        const from = at <= OPENING_CHARS / 2 ? 0 : line >= 0 && line < at ? line + 1 : at - OPENING_CHARS / 2;
-        return pageOf({ text: page.text.slice(from, from + OPENING_CHARS), start: page.start + from }, undefined);
-      };
-      /** Where a read at a locator starts in the whole document: known for none, or for a character range alone. */
-      const startOf = (at: Record<string, string | number> | undefined) =>
-        at === undefined ? 0 : Object.keys(at).every((key) => key === "char_start" || key === "char_end") ? Number(at["char_start"] ?? 0) : undefined;
-
-      // With no place to read, it's the whole document: show the page with the figure, or the opening.
-      let pages = paired(atLocator.text, atLocator.translation?.text, startOf(place));
-      if (pages.length === 1 && pages[0]!.page === undefined && pages[0]!.start === undefined && place !== undefined) {
-        // A page read whose text has no page mark is still the page, or the pages, it was read at. Any other
-        // read (a chunk, a section) says where it was read: where that is in the document is found on citing.
-        const [readAt, readTo] = [place["page"], place["page_end"]];
-        pages = [
-          typeof readAt === "number"
-            ? { ...pages[0]!, page: readAt, ...(typeof readTo === "number" && readTo > readAt ? { pageEnd: readTo } : {}) }
-            : { ...pages[0]!, at: place },
-        ];
-      }
-      if (place === undefined) {
-        const hit = pages.find((p) => p.highlights.length > 0);
-        pages = hit !== undefined ? [aroundHighlight(hit)] : [{ ...pages[0]!, text: pages[0]!.text.slice(0, OPENING_CHARS), highlights: [] }];
-      }
+      const { paired, startOf } = pageReader(figures, quote);
+      const pages = pagesRead(atLocator, place, figures, quote);
 
       // Where the check found the figure: the passage Use this spot would cite.
       let found: DocumentPage | undefined;
@@ -284,6 +230,80 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       };
     },
   };
+};
+
+/** Pages of a read, each with the strings to highlight: `figures`' numbers, or the `quote` as the text writes it. */
+const pageReader = (figures: ReadonlyArray<string>, quote: string | undefined) => {
+  const pageOf = (page: { page?: number; text: string; start?: number }, translation: string | undefined): DocumentPage => {
+    const highlights = highlightsIn(page.text, figures, quote);
+    const translationHighlights =
+      translation === undefined
+        ? undefined
+        : highlightsIn(translation, figures, quote).length > 0
+          ? highlightsIn(translation, figures, quote)
+          : highlightsIn(translation, figures);
+    return {
+      ...(page.page !== undefined ? { page: page.page } : page.start !== undefined ? { start: page.start } : {}),
+      text: page.text,
+      highlights,
+      ...(translation !== undefined ? { translation, translationHighlights: translationHighlights ?? [] } : {}),
+    };
+  };
+  /**
+   * A read's pages, each paired with its translation. `from`: where the read starts in the whole
+   * document, when it's known (the whole document, or a character range), for a page without a number.
+   */
+  const paired = (original: string, translation: string | undefined, from: number | undefined) => {
+    const pages = pagesOf(original);
+    const translated = translation === undefined ? [] : pagesOf(translation);
+    return pages.map((page, i) => {
+      const match =
+        translated.find((t) => t.page !== undefined && t.page === page.page) ??
+        (translated.length === pages.length ? translated[i] : pages.length === 1 ? { text: translation! } : undefined);
+      return pageOf({ ...page, start: from === undefined ? undefined : from + page.start }, match?.text);
+    });
+  };
+  /** Where a read at a locator starts in the whole document: known for none, or for a character range alone. */
+  const startOf = (at: Record<string, string | number> | undefined) =>
+    at === undefined ? 0 : Object.keys(at).every((key) => key === "char_start" || key === "char_end") ? Number(at["char_start"] ?? 0) : undefined;
+  return { pageOf, paired, startOf };
+};
+
+/**
+ * What the viewer shows of a read at `place` (`readSource`'s): its pages, the strings to highlight in
+ * each. With no place to read, it's the whole document: the page with a highlight, or the opening.
+ */
+export const pagesRead = (
+  read: Extract<ReadResult, { ok: true }>,
+  place: Record<string, string | number> | undefined,
+  figures: ReadonlyArray<string>,
+  quote: string | undefined,
+): Array<DocumentPage> => {
+  const { pageOf, paired, startOf } = pageReader(figures, quote);
+  /** A page without a number can be a whole filing: the lines around its first highlight, and where they start. */
+  const aroundHighlight = (page: DocumentPage): DocumentPage => {
+    if (page.page !== undefined || page.start === undefined || page.text.length <= OPENING_CHARS) return page;
+    const at = page.text.indexOf(page.highlights[0]!);
+    const line = page.text.indexOf("\n", Math.max(0, at - OPENING_CHARS / 2));
+    const from = at <= OPENING_CHARS / 2 ? 0 : line >= 0 && line < at ? line + 1 : at - OPENING_CHARS / 2;
+    return pageOf({ text: page.text.slice(from, from + OPENING_CHARS), start: page.start + from }, undefined);
+  };
+  let pages = paired(read.text, read.translation?.text, startOf(place));
+  if (pages.length === 1 && pages[0]!.page === undefined && pages[0]!.start === undefined && place !== undefined) {
+    // A page read whose text has no page mark is still the page, or the pages, it was read at. Any other
+    // read (a chunk, a section) says where it was read: where that is in the document is found on citing.
+    const [readAt, readTo] = [place["page"], place["page_end"]];
+    pages = [
+      typeof readAt === "number"
+        ? { ...pages[0]!, page: readAt, ...(typeof readTo === "number" && readTo > readAt ? { pageEnd: readTo } : {}) }
+        : { ...pages[0]!, at: place },
+    ];
+  }
+  if (place === undefined) {
+    const hit = pages.find((p) => p.highlights.length > 0);
+    pages = hit !== undefined ? [aroundHighlight(hit)] : [{ ...pages[0]!, text: pages[0]!.text.slice(0, OPENING_CHARS), highlights: [] }];
+  }
+  return pages;
 };
 
 /** A calc row and the rows it rests on, each input with the sources it cites. */

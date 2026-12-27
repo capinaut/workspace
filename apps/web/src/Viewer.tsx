@@ -12,6 +12,7 @@ import {
   sourceLabel,
   type CalcFixes,
   type MarkInText,
+  type SearchPart,
   viewStamp,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
@@ -49,6 +50,11 @@ export interface ViewerProps {
   readonly onBack?: (() => void) | undefined;
   /** Opened by Navigate to source on a selection that touches more than one citation: each of them, listed above it. */
   readonly inSelection?: { readonly marks: ReadonlyArray<MarkInText>; readonly onOpen: (mark: MarkInText) => void } | undefined;
+  /**
+   * Opened by Navigate to source from a selection: Search instead, for candidate sources. `uncited`: the
+   * selection has text no citation vouches for, which can be searched on its own.
+   */
+  readonly searchInstead?: { readonly uncited: boolean; readonly onSearch: (part: SearchPart) => void } | undefined;
   /** Opens the next flagged citation in the note: ⏎ after a fix is applied. Undefined when nothing is flagged. */
   readonly onNextFlagged: (() => void) | undefined;
   /** What the note says where the mark is, for the document page's rail. */
@@ -214,6 +220,7 @@ export function Viewer(props: ViewerProps) {
         </p>
       </header>
       {props.inSelection !== undefined && <InSelection marks={props.inSelection.marks} target={target} onOpen={props.inSelection.onOpen} />}
+      {props.searchInstead !== undefined && <SearchInstead {...props.searchInstead} />}
       {view?._tag === "Document" && <SourceStrip view={view} citation={citation} />}
       <div className="flex min-h-0 flex-1">
         {mode === "page" && (
@@ -237,6 +244,23 @@ export function Viewer(props: ViewerProps) {
         </div>
       </div>
     </section>
+  );
+}
+
+/** Search instead: the company's documents searched for the selection, on purpose, past the citations it touches. */
+function SearchInstead({ uncited, onSearch }: { uncited: boolean; onSearch: (part: SearchPart) => void }) {
+  return (
+    <p className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-1.5 text-[12px] text-muted">
+      <span>Search instead:</span>
+      {uncited && (
+        <button type="button" className="viewer-button" onClick={() => onSearch("uncited")}>
+          The uncited part
+        </button>
+      )}
+      <button type="button" className="viewer-button" onClick={() => onSearch("all")}>
+        {uncited ? "All of it" : "The whole selection"}
+      </button>
+    </p>
   );
 }
 
@@ -447,7 +471,7 @@ function DocumentText({ view, citing, newNote }: { view: Extract<CitationView, {
 const translationLabel = (view: Extract<CitationView, { _tag: "Document" }>, into: string) =>
   `${into} · ${view.translationOrigin?.method ? `translation, ${view.translationOrigin.method}` : "translation"}`;
 
-function PageBlock({
+export function PageBlock({
   page,
   kind,
   columns,

@@ -31,6 +31,7 @@ import {
 } from "./field-notes.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
 import { CitationFixPreview, CitationFixRefused, FixCitationPayload, FixCitationResult, PreviewFixPayload } from "./citation-fix.ts";
+import { CandidateSources, PassageView, ReadPassagePayload, SearchDocumentsPayload } from "./candidate-source.ts";
 import { CitationNotFound, CitationView, ReadCitationPayload } from "./citation-view.ts";
 import { AddCitationPayload, AddCitationRefused, AddCitationResult, CiteCandidates, CiteCandidatesPayload } from "./cite-picker.ts";
 import {
@@ -82,6 +83,18 @@ export const ReadCitationRpc = Rpc.make("citation.read", {
   payload: ReadCitationPayload,
   success: CitationView,
   error: Schema.Union([DossierNotFound, NoteNotFound, CitationNotFound]),
+});
+/** Navigate to source on uncited text: the Dossier Issuer's documents searched for candidate sources. */
+export const SearchDocumentsRpc = Rpc.make("document.search", {
+  payload: SearchDocumentsPayload,
+  success: CandidateSources,
+  error: Schema.Union([DossierNotFound, NoteNotFound, DataProvidersNotSetUp]),
+});
+/** A provider document opened at a search passage, with no citation: a candidate source in the viewer. */
+export const ReadPassageRpc = Rpc.make("document.read", {
+  payload: ReadPassagePayload,
+  success: PassageView,
+  error: DataProvidersNotSetUp,
 });
 /** What fixing a flagged citation would change, before it's applied. */
 export const PreviewFixRpc = Rpc.make("citation.previewFix", {
@@ -289,6 +302,8 @@ export class HostRpcs extends RpcGroup.make(
   HostInfoRpc,
   FindCompanyRpc,
   ReadCitationRpc,
+  SearchDocumentsRpc,
+  ReadPassageRpc,
   PreviewFixRpc,
   CiteCandidatesRpc,
   DraftCitationRpc,

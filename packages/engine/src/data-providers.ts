@@ -29,7 +29,28 @@ export interface DataProviders {
     documentId: string,
     options?: { readonly locator?: Record<string, string | number>; readonly cursor?: string; readonly maxChars?: number },
   ) => Promise<DocumentText>;
+  /**
+   * Passages of documents that match `query` (protocol `search_documents`). With `issuerId`, that issuer's
+   * documents at its provider; else every provider's. A provider that fails among several is in `problems`.
+   */
+  readonly searchDocuments: (
+    query: string,
+    options?: { readonly issuerId?: string; readonly limit?: number },
+  ) => Promise<{ readonly passages: ReadonlyArray<FoundPassage>; readonly problems: ReadonlyArray<ProviderProblem> }>;
   readonly close: () => Promise<void>;
+}
+
+/** A passage a search found: in which document, where, as the provider returned it. */
+export interface FoundPassage {
+  readonly provider: string;
+  /** The gateway's document id, `<provider>:<id>`. */
+  readonly documentId: string;
+  readonly text: string;
+  readonly locator?: Record<string, string | number>;
+  readonly title?: string;
+  readonly url?: string;
+  readonly language?: string;
+  readonly filedAt?: string;
 }
 
 /** Every provider asked failed; `problems` says which and why. */
@@ -201,6 +222,28 @@ export const gatewayDataProviders = (gateway: GatewayLike, now: () => Date = () 
           ? { translation: { text: data.translation.text, ...(translationOrigin ? { origin: translationOrigin } : {}) } }
           : {}),
       };
+    },
+    searchDocuments: async (query, options = {}) => {
+      const data = await call("search_documents", {
+        query,
+        ...(options.issuerId ? { issuer_id: options.issuerId } : {}),
+        ...(options.limit ? { limit: options.limit } : {}),
+      });
+      const passages = (data.passages ?? []).map((p: Json): FoundPassage => {
+        const source: Json = p.source ?? {};
+        const documentId = String(p.document_id);
+        return {
+          provider: String(p.gateway_provider ?? providerOf(documentId)),
+          documentId,
+          text: String(p.text ?? ""),
+          ...(source.locator ? { locator: source.locator } : {}),
+          ...(source.title ? { title: String(source.title) } : {}),
+          ...(source.url ? { url: String(source.url) } : {}),
+          ...(p.language ?? source.language ? { language: String(p.language ?? source.language) } : {}),
+          ...(source.filed_at ? { filedAt: String(source.filed_at) } : {}),
+        };
+      });
+      return { passages, problems: problemsIn(data) };
     },
     close: () => gateway.close(),
   };

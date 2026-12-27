@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Citation } from "@capinaut/contracts";
 import { marksInOrder } from "../src/document-display.ts";
 import { sectionLinks, type TreeNode } from "../src/section-links.ts";
-import { sourceOfSelection, sourceOffsets } from "../src/selection-source.ts";
+import { parseSearchTarget, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection, sourceOffsets } from "../src/selection-source.ts";
 
 // A small evidence note, with each marker's stretch as the Host sends it (`MarkerHealth.stretch`).
 const text = [
@@ -92,6 +92,44 @@ test("from a Host that sends no stretch, a selection touches a marker only over 
   assert.deepEqual(sourceOfSelection(text, marks, span("were 33,784")), { _tag: "Uncited" });
   const found = sourceOfSelection(text, marks, span("33,784.[^s1]"));
   assert.deepEqual(found._tag === "Citations" ? found.marks.map((m) => m.key) : found, ["[^s1]#0"]);
+});
+
+// ---- Searching for candidate sources ------------------------------------------
+
+test("an uncited selection is searched for as its words, without the Markdown", () => {
+  assert.equal(searchOfSelection(text, order, span("Management sees it falling"), "all"), "Management sees it falling");
+  const bold = "Margins **held** at 4%.[^s1]";
+  assert.equal(searchOfSelection(bold, [], { from: 0, to: bold.length }, "all"), "Margins held at 4%.");
+});
+
+test("Search instead: all of a cited selection, its marks left out, or only its uncited part", () => {
+  const selected = span("(computed).[^c1][^s2] Management sees it falling");
+  assert.equal(searchOfSelection(text, order, selected, "all"), "(computed). Management sees it falling");
+  assert.equal(searchOfSelection(text, order, selected, "uncited"), "Management sees it falling");
+  assert.equal(searchOfSelection(text, order, span("Loans were 33,784."), "uncited"), undefined, "all of it is cited");
+});
+
+test("a selection that cuts a mark doesn't search for what's left of it", () => {
+  const cut = { from: span("Loans were").from, to: span("[^s1]").from + 3 };
+  assert.equal(searchOfSelection(text, order, cut, "all"), "Loans were 33,784.");
+});
+
+test("a search rides in the URL, with the match opened", () => {
+  const target = { selection: { from: 120, to: 348 }, part: "uncited" as const, open: 2 };
+  assert.equal(searchTargetQuery(target), "?find=120-348&part=uncited&at=2");
+  assert.deepEqual(parseSearchTarget("?find=120-348&part=uncited&at=2"), target);
+  assert.deepEqual(parseSearchTarget("?find=5-9"), { selection: { from: 5, to: 9 }, part: "all", open: 0 });
+  assert.equal(parseSearchTarget("?c=s1"), undefined);
+});
+
+test("a provider out of credits says when they reset; another failure says why", () => {
+  const now = new Date("2026-12-08T12:00:00Z");
+  const line = (resetsAt?: string) => searchProblemLine({ provider: "ceewire", message: "Rate limit reached.", ...(resetsAt ? { resetsAt } : {}) }, now);
+  assert.equal(line("2026-12-08T12:00:30Z"), "ceewire is out of search credits: they reset in under a minute.");
+  assert.equal(line("2026-12-08T12:25:00Z"), "ceewire is out of search credits: they reset in 25 min.");
+  assert.equal(line("2026-12-08T17:00:00Z"), "ceewire is out of search credits: they reset in 5 h.");
+  assert.equal(line("2027-01-01T00:00:00Z"), "ceewire is out of search credits: they reset on 2027-01-01.");
+  assert.equal(line(), "ceewire couldn’t search: Rate limit reached.");
 });
 
 // ---- Offsets in the rendered note ----------------------------------------------

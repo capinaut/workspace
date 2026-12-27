@@ -299,6 +299,31 @@ test("run a Method from a Dossier: the session asks, the analyst answers over th
   assert.equal(missing().error?._tag, "SessionNotFound");
 });
 
+test("Navigate to source on uncited text: candidate sources over the contract, each opening at its passage", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const host = await start({ researchFolder, dataProviders: fakeGateway([{ id: "ceewire", passages: 2 }]).dataProviders });
+  const { connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  mkdirSync(join(researchFolder, "dossiers", "EXB", "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers", "EXB", "notes", "2026-12-08-income.md"), "---\nkind: note\n---\n\n# Income\n\nNet interest income rose.\n");
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => (dossier().state.value?.evidence.length ?? 0) === 1, "the note on the Evidence tab");
+
+  const searched = await connection.searchDocuments({ dossierId: "EXB", path: "notes/2026-12-08-income.md", query: "Net interest income rose." });
+  assert.ok(searched.ok);
+  assert.deepEqual(searched.value.candidates.map((c) => [c.documentId, c.where]), [["ceewire:doc-1", "p. 41"], ["ceewire:doc-2", "p. 42"]]);
+  const [top] = searched.value.candidates;
+  const opened = await connection.readPassage({ documentId: top!.documentId, locator: top!.locator, passage: top!.passage });
+  assert.ok(opened.ok);
+  assert.equal(opened.value._tag, "Document");
+  assert.equal(opened.value._tag === "Document" && opened.value.pages[0]?.highlights.length, 1);
+
+  const elsewhere = await connection.searchDocuments({ dossierId: "NOPE", path: "notes/x.md", query: "x" });
+  assert.equal(!elsewhere.ok && elsewhere.error._tag, "DossierNotFound");
+});
+
 test("ask a Side question over the contract: it runs read-only on the Host's harness and lists as a Side question", async () => {
   const researchFolder = temp("capinaut-research-");
   const host = await start({

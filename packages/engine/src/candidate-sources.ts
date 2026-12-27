@@ -1,0 +1,157 @@
+import { type CandidateSource, type CandidateSources, describeLocator, type PassageView, type SearchProblem } from "@capinaut/contracts";
+import { type DocumentReader, footnotes, noProviders, placeQuote, readSource, wontOpen } from "./citation-check.ts";
+import { pagesRead } from "./citation-view.ts";
+import { type DataProviders, type FoundPassage, ProvidersError } from "./data-providers.ts";
+import type { Store } from "./store.ts";
+
+// Navigate to source when a selection touches no citation
+// (docs/ui/notes-and-citations.md#navigate-to-source, step 3): the Dossier
+// Issuer's documents are searched at each of its providers, and each passage
+// found is a candidate source, never a citation. Nothing is kept on disk.
+
+export interface CandidateSourcesOptions {
+  readonly store: Store;
+  /** Undefined when the Host has no Data Providers. */
+  readonly providers: DataProviders | undefined;
+  /** The document reader the viewer uses, to open a document at a passage. */
+  readonly reader: DocumentReader | undefined;
+  /** How long a search is reused: going back to it costs no more credits. Default an hour. */
+  readonly ttlMs?: number;
+  readonly now?: () => Date;
+}
+
+export interface CandidateSearch {
+  /** Searches the Dossier Issuer's documents for `query`, the documents `path` cites first. Undefined: no such Dossier. */
+  readonly search: (dossierId: string, path: string, query: string) => Promise<CandidateSources | undefined>;
+  /** A provider document at a passage a search found, the passage highlighted. */
+  readonly read: (documentId: string, locator: Record<string, string | number>, passage: string) => Promise<PassageView>;
+}
+
+/** Passages asked of each provider. */
+const LIMIT = 10;
+
+type Searched = { readonly passages: ReadonlyArray<FoundPassage>; readonly problems: ReadonlyArray<SearchProblem> };
+
+/**
+ * What of a search passage the document's text writes: the passage, or else its longest sentence that it
+ * does. A provider's passage can carry text the document doesn't (a heading, an ellipsis).
+ */
+const placeable = (text: string, passage: string): string => {
+  if (placeQuote(text, passage) !== undefined) return passage;
+  const sentences = passage
+    .split(/(?<=[.!?])\s+|\n+|\s+\(/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 12)
+    .sort((a, b) => b.length - a.length);
+  return sentences.find((s) => placeQuote(text, s) !== undefined) ?? passage;
+};
+
+export const makeCandidateSources = (options: CandidateSourcesOptions): CandidateSearch => {
+  const { store, providers } = options;
+  const now = options.now ?? (() => new Date());
+  const ttlMs = options.ttlMs ?? 60 * 60 * 1000;
+  const shared = options.reader ?? noProviders;
+  const cache = new Map<string, { readonly at: number; readonly result: Promise<Searched> }>();
+
+  /** One issuer's documents at its provider; a refusal is a problem, said with when its credits reset. */
+  const searchIssuer = async (issuerId: string, query: string): Promise<Searched> => {
+    if (providers === undefined) return { passages: [], problems: [] };
+    try {
+      const { passages, problems } = await providers.searchDocuments(query, { issuerId, limit: LIMIT });
+      return { passages, problems };
+    } catch (error) {
+      const provider = issuerId.slice(0, Math.max(0, issuerId.indexOf(":"))) || "gateway";
+      const message = error instanceof Error ? error.message : String(error);
+      const resetsIn = error instanceof ProvidersError && error.code === "rate_limited" ? error.retryAfterSeconds : undefined;
+      const resetsAt = resetsIn === undefined ? undefined : new Date(now().getTime() + resetsIn * 1000).toISOString();
+      return { passages: [], problems: [{ provider, message, ...(resetsAt !== undefined ? { resetsAt } : {}) }] };
+    }
+  };
+
+  const cached = (issuerId: string, query: string): Promise<Searched> => {
+    const key = `${issuerId}\u0000${query}`;
+    const hit = cache.get(key);
+    if (hit !== undefined && now().getTime() - hit.at < ttlMs) return hit.result;
+    const result = searchIssuer(issuerId, query);
+    cache.set(key, { at: now().getTime(), result });
+    // A failed search isn't reused: the next one asks again.
+    void result.then((r) => {
+      if (r.problems.length > 0) cache.delete(key);
+    });
+    while (cache.size > 100) cache.delete(cache.keys().next().value!);
+    return result;
+  };
+
+  return {
+    search: async (dossierId, path, query) => {
+      const record = store.dossier(dossierId);
+      if (record === undefined) return undefined;
+      // The documents the note cites, by their gateway ids, with the titles the note gives them.
+      const cited = new Map<string, string | undefined>();
+      for (const fields of footnotes(store.fileText(dossierId, path) ?? "").values()) {
+        const provider = fields.get("provider");
+        const doc = fields.get("doc");
+        if (provider !== undefined && doc !== undefined) cited.set(`${provider}:${doc}`, fields.get("title"));
+      }
+      const results = await Promise.all(record.issuerIds.map((issuerId) => cached(issuerId, query)));
+      const candidates = results
+        .flatMap((r) => r.passages)
+        .filter((p) => p.text.trim() !== "")
+        .map(
+          (p): CandidateSource => ({
+            provider: p.provider,
+            documentId: p.documentId,
+            title: p.title ?? cited.get(p.documentId) ?? p.documentId,
+            locator: p.locator ?? {},
+            where: describeLocator(p.locator),
+            passage: p.text,
+            ...(p.language !== undefined ? { language: p.language } : {}),
+            ...(p.filedAt !== undefined ? { filedAt: p.filedAt } : {}),
+            ...(p.url !== undefined ? { url: p.url } : {}),
+            citedInNote: cited.has(p.documentId),
+          }),
+        );
+      // Stable: within each group, the providers' own order.
+      const ranked = [...candidates.filter((c) => c.citedInNote), ...candidates.filter((c) => !c.citedInNote)];
+      return { query, candidates: ranked, problems: results.flatMap((r) => r.problems) };
+    },
+
+    read: async (documentId, locator, passage) => {
+      const split = documentId.indexOf(":");
+      const [provider, doc] = split > 0 ? [documentId.slice(0, split), documentId.slice(split + 1)] : ["gateway", documentId];
+      const { text, place } = await readSource(
+        (p, d, l) => shared.read(p, d, l, { urgent: true }),
+        provider,
+        doc,
+        Object.keys(locator).length > 0 ? locator : undefined,
+      );
+      if (!text.ok) {
+        return {
+          _tag: "Unavailable",
+          documentId,
+          reason: text.reason === "not-found" ? "notFound" : text.reason,
+          message:
+            text.reason === "not-found"
+              ? `${provider} doesn’t know this document.`
+              : text.reason === "refused"
+                ? wontOpen(provider, text.message)
+                : `Couldn’t reach ${provider}, and the Host keeps no copy of document text: ${text.message}`,
+        };
+      }
+      const meta = text.document;
+      return {
+        _tag: "Document",
+        provider,
+        documentId,
+        title: meta?.title ?? doc,
+        where: describeLocator(Object.keys(locator).length > 0 ? locator : undefined),
+        ...(meta?.url ? { url: meta.url } : {}),
+        ...(meta?.language ? { language: meta.language } : {}),
+        ...(text.origin ? { origin: text.origin } : {}),
+        ...(text.translation?.origin ? { translationOrigin: text.translation.origin } : {}),
+        ...(text.asOf ? { asOf: text.asOf } : {}),
+        pages: pagesRead(text, place, [], placeable(text.text, passage)),
+      };
+    },
+  };
+};
