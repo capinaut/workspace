@@ -19,6 +19,9 @@ const vendored = new URL("../vendor/protocol/", import.meta.url);
 export const PROTOCOL_TOOLS: ToolDef[] = JSON.parse(readFileSync(new URL("tools.json", vendored), "utf8"));
 export const PROTOCOL_VERSION: string = PROTOCOL_TOOLS[0]?._meta?.["dev.capinaut/protocol"]?.version ?? "0.1.0";
 
+/** The Data Provider tools by name: every one only reads (`readOnlyHint`), unlike the gateway's calc tools. */
+export const DATA_PROVIDER_TOOLS: ReadonlyArray<string> = PROTOCOL_TOOLS.filter((t) => t.annotations["readOnlyHint"] === true).map((t) => t.name);
+
 export const CORE_TOOLS = PROTOCOL_TOOLS.filter((t) => t._meta?.["dev.capinaut/protocol"]?.core).map((t) => t.name);
 
 /** Capability name -> the protocol tools it unlocks. */

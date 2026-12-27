@@ -54,6 +54,8 @@ import {
   type SessionOptions,
   type SessionStateConflict,
   type SessionView,
+  type SideQuestion,
+  type SideQuestionRefused,
   type Resume,
   type SidebarView,
   type SubscriptionEvent,
@@ -170,6 +172,10 @@ export interface HostConnection {
     readonly methodPath: string;
     readonly harness: HarnessId;
   }) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | MethodNotFound | HarnessNotReady | Disconnected>>;
+  /** Starts a read-only Side question on the Host's default harness. */
+  readonly askSideQuestion: (
+    input: SideQuestion & { readonly dossierId: string },
+  ) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | NoteNotFound | SideQuestionRefused | HarnessNotReady | Disconnected>>;
   readonly answer: (
     sessionId: string,
     needId: string,
@@ -481,6 +487,7 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     deleteFieldNote: (dossierId, path) => command((client, payload) => client["fieldNote.delete"](payload), { dossierId, path }),
     sessionOptions: (dossierId) => read((client) => client["session.options"]({ dossierId })),
     startSession: (input) => command((client, payload) => client["session.start"](payload), { ...input }),
+    askSideQuestion: (input) => command((client, payload) => client["session.askSideQuestion"](payload), { ...input }),
     answer: (sessionId, needId, answer) =>
       command((client, payload) => client["session.answer"](payload), { sessionId, needId, answer }),
     message: (sessionId, text) => command((client, payload) => client["session.message"](payload), { sessionId, text }),

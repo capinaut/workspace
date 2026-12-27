@@ -685,3 +685,36 @@ test("a session's plain writes to Field Notes are refused, from the shell too", 
     assert.equal(kind(tool, { command: "tail -f x.log >> dossiers/MICB/.scratch/x.log" }), "allow", tool);
   }
 });
+
+test("a Side question is read-only: the Data Provider tools and reading run, every write and anything else is refused", () => {
+  const { researchFolder, home } = withPrivateNote();
+  const readOnly = { ...where, researchFolder, dataDir: join(home, "host"), readOnly: true };
+  const kind = (tool: string, input: Record<string, unknown>) => decidePermission({ tool, input }, readOnly).kind;
+  // The gateway's Data Provider tools, and reading the Dossier.
+  for (const tool of ["read_document", "search_documents", "get_facts", "list_filings", "resolve"])
+    assert.equal(kind(`mcp__capinaut__${tool}`, { document_id: "doc_1" }), "allow", tool);
+  assert.equal(kind("Read", { file_path: join(researchFolder, "dossiers/MICB/notes/2026-12-08-capital.md") }), "allow");
+  assert.equal(kind("Grep", { pattern: "CET1", path: join(researchFolder, "dossiers/MICB/notes") }), "allow");
+  assert.equal(kind("Glob", { pattern: "dossiers/MICB/calcs/*.md" }), "allow");
+  // Large tool results the harness saved for itself.
+  assert.equal(kind("Read", { file_path: join(home, ".claude/projects/x/tool-results/mcp-capinaut-read_document-1.txt") }), "allow");
+  // Its questions still go to the analyst.
+  assert.equal(kind("AskUserQuestion", { questions: [] }), "ask");
+  // Private Field Notes stay unreadable.
+  assert.equal(kind("Read", { file_path: join(researchFolder, "dossiers/MICB/field-notes/private/2026-12-02-call.md") }), "deny");
+  // Every write is refused, in the Dossier too and outside the research folder.
+  for (const tool of ["Write", "Edit", "MultiEdit", "NotebookEdit"]) {
+    assert.equal(kind(tool, { file_path: join(researchFolder, "dossiers/MICB/notes/x.md") }), "deny", tool);
+    assert.equal(kind(tool, { file_path: "/tmp/scratch.md" }), "deny", tool);
+  }
+  // The gateway's calc tools write calc files.
+  for (const tool of ["calc", "calc_batch", "recalc"]) assert.equal(kind(`mcp__capinaut__${tool}`, {}), "deny", tool);
+  // A shell can write anywhere, and the web isn't among its tools.
+  assert.equal(kind("Bash", { command: "cat dossiers/MICB/notes/2026-12-08-capital.md" }), "deny");
+  assert.equal(kind("Monitor", { command: "tail -f x.log" }), "deny");
+  assert.equal(kind("WebFetch", { url: "https://example.com" }), "deny");
+  assert.equal(kind("mcp__other__write_file", { path: "/tmp/x" }), "deny");
+  // What it's told says why.
+  const refused = decidePermission({ tool: "Write", input: { file_path: "dossiers/MICB/notes/x.md" } }, readOnly);
+  assert.equal(refused.kind === "deny" && /Side question/.test(refused.message) && /read-only/.test(refused.message), true);
+});

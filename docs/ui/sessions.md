@@ -61,6 +61,8 @@ The new-session dialog has three parts:
 ## Side questions and Trial runs
 
 - **Side question:** a short Harness session about what the analyst is looking at. It writes nothing to the Dossier, and its answer can be added as context to another session.
+  - **Its policy is an allow-list** (chosen while building #89): the Data Provider tools, reading files with Read, Grep and Glob (private Field Notes and the Host's own files refused as above), subagents, and the harness's own plan and tool loading. Everything else is refused without asking: every file write, the gateway's calc tools (they write calc files), the shell (its writes can't be told from its text) and the web.
+  - **It can't be asked about a private Field Note,** since the selection would reach the agent.
 - **Trial run:** a draft Playbook or Method run on a chosen company.
   - It writes nothing to the Dossier, and its output shows next to the current evidence note.
   - A minimal Trial run is in v1: started from the Library and judged by the analyst. The Playbook's Library page lists past Trial runs.
