@@ -64,8 +64,11 @@ const setUp = async (
     {
       id: "MICB",
       name: "Moldindconbank",
+      legalName: "B.C. Moldindconbank S.A.",
+      country: "MD",
+      lei: "254900PYNM3EF0UBU393",
       issuerIds: ["ceewire:iss_1"],
-      listings: [{ listingId: "ceewire:lst_1", mic: "XMOL", ticker: "MICB" }],
+      listings: [{ listingId: "ceewire:lst_1", mic: "XMOL", ticker: "MICB", isin: "MD14MICB1008" }],
       primaryListingId: "ceewire:lst_1",
       createdAt: "2026-12-08T10:00:00.000Z",
     },
@@ -897,7 +900,7 @@ test("a Side question starts from a question and its context, reads, and is refu
   const { sessions, log } = fixture;
   t.after(() => sessions.close());
   const dossier = withCitedNote(fixture);
-  writeFileSync(join(dossier, "thesis.md"), '---\nkind: thesis\nmandate: "Quality value"\nverdict: buy\n---\nLong prose the session reads on demand.\n');
+  writeFileSync(join(dossier, "thesis.md"), '---\nkind: thesis\nstatus: signed\nmandate: "Quality value"\nverdict: buy\n---\nLong prose the session reads on demand.\n');
   const id = await ask(sessions);
   const done = await statusIs(sessions, id, "finished");
 
@@ -943,6 +946,40 @@ test("a Side question starts from a question and its context, reads, and is refu
   assert.deepEqual(listed.sideQuestion, { question: "What supports this?", context: sideContext });
   assert.equal(listed.playbooksTotal, 0);
   assert.deepEqual(done.playbooks, []);
+});
+
+test("a Side question starts with the company's Issuer details, its live Thesis and that Thesis's Mandate; an unsigned Thesis isn't live", async (t) => {
+  const fixture = await setUp({ script: [{ echoPrompt: true }] });
+  t.after(() => fixture.sessions.close());
+  const dossier = withCitedNote(fixture);
+  mkdirSync(join(fixture.researchFolder, "mandates"), { recursive: true });
+  writeFileSync(
+    join(fixture.researchFolder, "mandates", "quality-value.md"),
+    '---\nkind: mandate\nname: "Banks: Long-Term Quality Value"\n---\n\n# Banks: Long-Term Quality Value\n\nAvoid any bank with CET1 below 8.5%.\n',
+  );
+  const promptOf = async () => {
+    const id = await ask(fixture.sessions);
+    const done = await statusIs(fixture.sessions, id, "finished");
+    const echoed = done.transcript.find((e) => e._tag === "Text");
+    return echoed?._tag === "Text" ? echoed.text : "";
+  };
+
+  writeFileSync(join(dossier, "thesis.md"), "---\nkind: thesis\nstatus: proposed\nmandate: mandates/quality-value.md\nverdict: sell\n---\n");
+  const unsigned = await promptOf();
+  for (const expected of ["Moldindconbank", "B.C. Moldindconbank S.A.", "MD", "254900PYNM3EF0UBU393", "ceewire:iss_1", "MICB", "XMOL", "MD14MICB1008"])
+    assert.equal(unsigned.includes(expected), true, expected);
+  assert.equal(unsigned.includes("verdict: sell"), false, "a Thesis not signed isn't live");
+  assert.equal(unsigned.includes("CET1 below 8.5%"), false);
+  assert.match(unsigned, /no live Thesis/);
+
+  writeFileSync(join(dossier, "thesis.md"), "---\nkind: thesis\nstatus: signed\nmandate: mandates/quality-value.md\nverdict: buy\n---\n");
+  const signed = await promptOf();
+  for (const expected of ["verdict: buy", "mandates/quality-value.md", "Banks: Long-Term Quality Value", "Avoid any bank with CET1 below 8.5%."])
+    assert.equal(signed.includes(expected), true, expected);
+
+  // A Mandate named, not given as its file: found by its name.
+  writeFileSync(join(dossier, "thesis.md"), '---\nkind: thesis\nstatus: signed\nmandate: "Banks: Long-Term Quality Value"\nverdict: buy\n---\n');
+  assert.equal((await promptOf()).includes("Avoid any bank with CET1 below 8.5%."), true, "the Mandate by its name");
 });
 
 test("a Side question keeps its context across a Host restart, and a message continues it read-only", async (t) => {

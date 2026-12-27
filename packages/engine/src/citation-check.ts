@@ -82,15 +82,19 @@ const definition = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:\s?(.*)$/;
 const marker = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]/g;
 
 /** Footnote definitions by label, with continuation lines (four spaces) joined (format v0 §4.2). */
-export const footnotes = (text: string): Map<string, Map<string, string>> => {
-  const out = new Map<string, Map<string, string>>();
+export const footnotes = (text: string): Map<string, Map<string, string>> =>
+  new Map([...footnoteBodies(text)].map(([label, body]) => [label, sourceFields(body)]));
+
+/** Each footnote definition's text as written, by its label: continuation lines (four spaces) joined. */
+export const footnoteBodies = (text: string): Map<string, string> => {
+  const out = new Map<string, string>();
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const def = definition.exec(lines[i]!);
     if (!def) continue;
     let body = def[2]!;
     while (i + 1 < lines.length && /^ {4}\S/.test(lines[i + 1]!)) body += ` ${lines[++i]!.trim()}`;
-    out.set(def[1]!, sourceFields(body));
+    out.set(def[1]!, body);
   }
   return out;
 };
