@@ -1,4 +1,5 @@
 import { calcRefOf, calcRows, codeAt, footnoteDefinitions, restingOn, type AuthorshipRange, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
+import { parseRange, rangeParam, type TextRange } from "./text-range.ts";
 
 // What the document viewer needs that isn't drawing: the URL of an opened
 // citation, provider text as blocks, highlights, and labels.
@@ -20,7 +21,7 @@ export interface ViewerTarget {
    * Opened by Navigate to source: the selection of the note it follows (offsets into its text), so the
    * panel lists the selection's other citations above it (`sourceOfSelection`).
    */
-  readonly selection?: { readonly from: number; readonly to: number };
+  readonly selection?: TextRange;
 }
 
 /**
@@ -36,7 +37,7 @@ export const viewerQuery = (target: ViewerTarget | undefined, notePath: string):
   if (target.figure !== undefined) params.set("f", target.figure);
   if (target.from !== undefined) params.set("from", target.from);
   if (target.fromMarker !== undefined) params.set("fm", target.fromMarker);
-  if (target.selection !== undefined) params.set("sel", `${target.selection.from}-${target.selection.to}`);
+  if (target.selection !== undefined) params.set("sel", rangeParam(target.selection));
   return `?${params.toString()}`;
 };
 
@@ -49,7 +50,7 @@ export const parseViewerQuery = (search: string, notePath: string): ViewerTarget
   const from = params.get("from");
   const marker = params.get("m");
   const fromMarker = params.get("fm");
-  const selection = /^(\d+)-(\d+)$/.exec(params.get("sel") ?? "");
+  const selection = parseRange(params.get("sel"));
   return {
     path: split ? split[1]! : notePath,
     citationId: split ? split[2]! : c,
@@ -57,7 +58,7 @@ export const parseViewerQuery = (search: string, notePath: string): ViewerTarget
     ...(figure !== null ? { figure } : {}),
     ...(from !== null ? { from } : {}),
     ...(fromMarker !== null ? { fromMarker } : {}),
-    ...(selection !== null ? { selection: { from: Number(selection[1]), to: Number(selection[2]) } } : {}),
+    ...(selection !== undefined ? { selection } : {}),
   };
 };
 
@@ -97,10 +98,11 @@ export interface MarkInText {
   /** Its own health; a citation of the analyst's own note has none. */
   readonly health?: CitationHealth;
   /** The text it vouches for (`MarkerHealth.stretch`); none from a Host that doesn't send it. */
-  readonly stretch?: { readonly from: number; readonly to: number };
+  readonly stretch?: TextRange;
 }
 
-const markPattern = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]/g;
+/** A citation mark `[^id]` in a note's text; the id is its group. */
+export const markPattern = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]/g;
 /** A footnote definition line, `[^label]: …`. */
 export const definitionLine = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
 

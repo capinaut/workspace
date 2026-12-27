@@ -1,4 +1,5 @@
 import type { HarnessState, SessionStatus } from "@capinaut/contracts";
+import { NOT_CONNECTED, NOTE_GONE } from "@capinaut/client-runtime";
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const dayTimeFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
@@ -54,7 +55,7 @@ export const describeError = (error: { readonly _tag: string }): string => {
   const e = error as unknown as Record<string, any>;
   switch (error._tag) {
     case "Disconnected":
-      return "Not connected to the Host.";
+      return NOT_CONNECTED;
     case "HarnessNotReady":
       return harnessLine(e["state"], "this Host").text;
     case "MethodNotFound":
@@ -67,7 +68,7 @@ export const describeError = (error: { readonly _tag: string }): string => {
     case "SideQuestionRefused":
       return String(e["message"]);
     case "NoteNotFound":
-      return "This note isn’t on the Host any more.";
+      return NOTE_GONE;
     default:
       return error._tag;
   }

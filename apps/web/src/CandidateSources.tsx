@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { CANDIDATE_SOURCE, originLabel, searchProblemLine, type SearchTarget } from "@capinaut/client-runtime";
+import { type Allowed, CANDIDATE_SOURCE, originLabel, passageFailedLine, searchFailedLine, searchProblemLine, type SearchPart, type SearchTarget } from "@capinaut/client-runtime";
 import type { CandidateSource, CandidateSources as Found, PassageView } from "@capinaut/contracts";
-import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay } from "./format.ts";
+import { PanelBar, type PanelControls, SearchInstead } from "./SidePanel.tsx";
 import { PageBlock } from "./Viewer.tsx";
 
 /**
  * Navigate to source on text no citation vouches for
  * (docs/ui/notes-and-citations.md#navigate-to-source, step 3): the
- * company's documents searched, the top match opened at its passage and the
- * others listed above it. Every match is a candidate source: found by
+ * company's documents searched, the first candidate source opened at its
+ * passage and the others listed above it. Each is a candidate source: found by
  * search, not checked, never a citation.
  */
 export interface CandidateSourcesProps {
@@ -21,19 +21,17 @@ export interface CandidateSourcesProps {
   readonly query: string | undefined;
   /** What to say when every provider searched and none found anything: whose text it is, from the note's authorship. */
   readonly nothingFound: string | undefined;
-  readonly mode: "beside" | "page";
-  readonly onBeside: (() => void) | undefined;
-  readonly onPage: () => void;
-  /** Opens another match, by its place in the results. */
+  readonly controls: PanelControls;
+  /** Opens another candidate source, by its place in the results. */
   readonly onOpen: (index: number) => void;
-  /** ← Back to what the panel held before (browser Back). Undefined when it replaced nothing in the app. */
-  readonly onBack: (() => void) | undefined;
-  readonly onClose: () => void;
+  /** What of the selection can be searched for (`searchParts`): with more than one, the panel switches between them. */
+  readonly parts: ReadonlyArray<SearchPart>;
+  readonly onSearch: (part: SearchPart) => void;
   /** Ask a side question about the selection, offered when nothing is found; else why it can't be asked. */
-  readonly onAsk: (() => void) | string;
+  readonly onAsk: Allowed<() => void>;
 }
 
-// Kept for the page's life: going back to a search, or to a match, costs no more credits or reads.
+// Kept for the page's life: going back to a search, or to a candidate source, costs no more credits or reads.
 const searches = new Map<string, Found>();
 const passages = new Map<string, PassageView>();
 
@@ -57,15 +55,7 @@ const useCandidateSearch = (dossierId: string, path: string, query: string | und
         if (result.value.problems.length === 0) searches.set(key, result.value);
         setState({ key, found: result.value });
       } else {
-        setState({
-          key,
-          error:
-            result.error._tag === "Disconnected"
-              ? "Not connected to the Host."
-              : result.error._tag === "DataProvidersNotSetUp"
-                ? "The Host has no Data Providers set up, so there are no documents to search."
-                : "This note isn’t on the Host any more.",
-        });
+        setState({ key, error: searchFailedLine(result.error) });
       }
     });
     return () => {
@@ -94,7 +84,7 @@ const usePassage = (candidate: CandidateSource | undefined) => {
         if (!(result.value._tag === "Unavailable" && result.value.reason === "unreachable")) passages.set(key, result.value);
         setState({ key, view: result.value });
       } else {
-        setState({ key, error: result.error._tag === "Disconnected" ? "Not connected to the Host." : "The Host has no Data Providers set up." });
+        setState({ key, error: passageFailedLine(result.error) });
       }
     });
     return () => {
@@ -105,7 +95,7 @@ const usePassage = (candidate: CandidateSource | undefined) => {
 };
 
 export function CandidateSources(props: CandidateSourcesProps) {
-  const { target, mode } = props;
+  const { target } = props;
   const { found, error } = useCandidateSearch(props.dossierId, props.notePath, props.query);
   const candidates = found?.candidates ?? [];
   const openIndex = Math.min(target.open, Math.max(0, candidates.length - 1));
@@ -121,38 +111,25 @@ export function CandidateSources(props: CandidateSourcesProps) {
   return (
     <section className="flex h-full min-w-0 flex-col bg-bg" aria-label="Candidate sources">
       <header className="shrink-0 border-b border-line px-3 pt-2 pb-2 text-[12.5px]">
-        <div className="flex flex-wrap items-center gap-2">
-          {mode === "page" && props.onBeside !== undefined && (
-            <button type="button" onClick={props.onBeside} className="viewer-button">
-              ⇤ Show the note beside it
-            </button>
-          )}
-          {props.onBack !== undefined && (
-            <button type="button" className="viewer-button" onClick={props.onBack} title="Back (browser Back)">
-              ← Back
-            </button>
-          )}
-          <span className="flex-1" />
-          <span className="shrink-0 rounded-full border border-to-check px-2 py-px text-[11.5px] text-to-check">Candidate source</span>
-          <button type="button" onClick={props.onPage} className="viewer-icon" title={mode === "page" ? "Show the note beside it" : "Open as the document page"}>
-            ⤢
-          </button>
-          {view?._tag === "Document" && view.url && (
-            <a href={view.url} target="_blank" rel="noreferrer noopener" className="viewer-button">
-              Provider page ↗
-            </a>
-          )}
-          <button type="button" onClick={props.onClose} className="viewer-button">
-            Close <Kbd>Esc</Kbd>
-          </button>
-        </div>
+        <PanelBar
+          controls={props.controls}
+          pills={<span className="shrink-0 rounded-full border border-to-check px-2 py-px text-[11.5px] text-to-check">Candidate source</span>}
+          links={
+            view?._tag === "Document" &&
+            view.url && (
+              <a href={view.url} target="_blank" rel="noreferrer noopener" className="viewer-button">
+                Provider page ↗
+              </a>
+            )
+          }
+        />
         <p className="mt-1.5 line-clamp-2 leading-snug" title={candidate?.title}>
           <span className="font-semibold">{candidate?.title ?? "Candidate sources"}</span>
           {candidate && <span className="text-muted"> · {candidate.where}</span>}
         </p>
         <p className="mt-1 text-[11.5px] text-to-check">{CANDIDATE_SOURCE}</p>
-        {target.part === "uncited" && <p className="mt-0.5 text-[11.5px] text-muted">Searched for the uncited part of the selection.</p>}
       </header>
+      {props.parts.length > 1 && <SearchInstead parts={props.parts} current={target.part} onSearch={props.onSearch} />}
       {found !== undefined && found.problems.length > 0 && (
         <ul className="shrink-0 border-b border-line px-4 py-1.5 text-[11.5px] text-muted" aria-label="Providers that couldn't search">
           {found.problems.map((problem) => (
@@ -160,7 +137,7 @@ export function CandidateSources(props: CandidateSourcesProps) {
           ))}
         </ul>
       )}
-      {candidates.length > 1 && <Matches candidates={candidates} open={openIndex} onOpen={props.onOpen} />}
+      {candidates.length > 1 && <CandidateList candidates={candidates} open={openIndex} onOpen={props.onOpen} />}
       {view?._tag === "Document" && <Strip view={view} />}
       <div ref={body} className="min-w-0 flex-1 overflow-auto">
         {props.query === undefined ? (
@@ -201,15 +178,15 @@ export function CandidateSources(props: CandidateSourcesProps) {
 }
 
 /** The search found nothing: whose text it is, and Ask a side question about it. */
-function NothingFound({ line, onAsk }: { line: string; onAsk: (() => void) | string }) {
+function NothingFound({ line, onAsk }: { line: string; onAsk: Allowed<() => void> }) {
   return (
     <div className="px-5 py-6 text-[13px]">
       <p className="mb-3">{line}</p>
       <button
         type="button"
-        disabled={typeof onAsk === "string"}
-        title={typeof onAsk === "string" ? onAsk : undefined}
-        onClick={typeof onAsk === "string" ? undefined : onAsk}
+        disabled={!onAsk.ok}
+        title={onAsk.ok ? undefined : onAsk.reason}
+        onClick={onAsk.ok ? onAsk.value : undefined}
         className="viewer-button disabled:cursor-default disabled:text-muted"
       >
         Ask a side question
@@ -218,8 +195,8 @@ function NothingFound({ line, onAsk }: { line: string; onAsk: (() => void) | str
   );
 }
 
-/** The search's matches, the open one marked: each a candidate source, none checked. */
-function Matches({ candidates, open, onOpen }: { candidates: ReadonlyArray<CandidateSource>; open: number; onOpen: (index: number) => void }) {
+/** The candidate sources the search found, the open one marked: none checked. */
+function CandidateList({ candidates, open, onOpen }: { candidates: ReadonlyArray<CandidateSource>; open: number; onOpen: (index: number) => void }) {
   return (
     <nav className="max-h-56 shrink-0 overflow-auto border-b border-line px-3 py-2 text-[12.5px]" aria-label="Candidate sources found">
       <h3 className="mb-1 text-[11px] uppercase tracking-wide text-muted">Found by search · {candidates.length} candidate sources</h3>

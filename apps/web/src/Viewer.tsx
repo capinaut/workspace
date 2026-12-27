@@ -19,12 +19,12 @@ import {
 import { ANALYST_NOTES, isNotePath, placeOf } from "@capinaut/contracts";
 import type { CalcView, Citation, CitationHealth, CitationView, CitedPassage, DocumentPage } from "@capinaut/contracts";
 import { CitePassageCard, type CitePassage, type NewNoteFromPassage } from "./CitePassage.tsx";
-import { Kbd } from "./components/Kbd.tsx";
 import { Banner, useCitationFix, type CitationFix } from "./FixBanner.tsx";
 import { isOwn } from "./AnalystNotes.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay, formatTime } from "./format.ts";
 import { navigate, notePath } from "./router.ts";
+import { PanelBar, SearchInstead } from "./SidePanel.tsx";
 
 /**
  * The document viewer (docs/ui/notes-and-citations.md#the-document-viewer):
@@ -50,11 +50,8 @@ export interface ViewerProps {
   readonly onBack?: (() => void) | undefined;
   /** Opened by Navigate to source on a selection that touches more than one citation: each of them, listed above it. */
   readonly inSelection?: { readonly marks: ReadonlyArray<MarkInText>; readonly onOpen: (mark: MarkInText) => void } | undefined;
-  /**
-   * Opened by Navigate to source from a selection: Search instead, for candidate sources. `uncited`: the
-   * selection has text no citation vouches for, which can be searched on its own.
-   */
-  readonly searchInstead?: { readonly uncited: boolean; readonly onSearch: (part: SearchPart) => void } | undefined;
+  /** Opened by Navigate to source from a selection: Search instead, for candidate sources, of these parts of it. */
+  readonly searchInstead?: { readonly parts: ReadonlyArray<SearchPart>; readonly onSearch: (part: SearchPart) => void } | undefined;
   /** Opens the next flagged citation in the note: ⏎ after a fix is applied. Undefined when nothing is flagged. */
   readonly onNextFlagged: (() => void) | undefined;
   /** What the note says where the mark is, for the document page's rail. */
@@ -176,44 +173,33 @@ export function Viewer(props: ViewerProps) {
   return (
     <section className="flex h-full min-w-0 flex-col bg-bg" aria-label="Document viewer">
       <header className="shrink-0 border-b border-line px-3 pt-2 pb-2 text-[12.5px]">
-        <div className="flex flex-wrap items-center gap-2">
-          {mode === "page" && props.onBeside !== undefined && (
-            <button type="button" onClick={props.onBeside} className="viewer-button">
-              ⇤ Show the note beside it
-            </button>
-          )}
-          {props.position !== undefined && (
-            <span className="flex shrink-0 items-center gap-1 text-muted">
-              <button type="button" className="viewer-icon" onClick={() => props.onStep(-1)} title="Previous citation (K)" aria-label="Previous citation">
-                ‹
-              </button>
-              <span className="tabular-nums">
-                {props.position.index + 1} of {props.position.total}
+        <PanelBar
+          controls={{ mode, onBeside: props.onBeside, onPage: props.onPage, onBack: props.onBack ?? (nested ? () => history.back() : undefined), onClose: props.onClose }}
+          lead={
+            props.position !== undefined && (
+              <span className="flex shrink-0 items-center gap-1 text-muted">
+                <button type="button" className="viewer-icon" onClick={() => props.onStep(-1)} title="Previous citation (K)" aria-label="Previous citation">
+                  ‹
+                </button>
+                <span className="tabular-nums">
+                  {props.position.index + 1} of {props.position.total}
+                </span>
+                <button type="button" className="viewer-icon" onClick={() => props.onStep(1)} title="Next citation (J)" aria-label="Next citation">
+                  ›
+                </button>
               </span>
-              <button type="button" className="viewer-icon" onClick={() => props.onStep(1)} title="Next citation (J)" aria-label="Next citation">
-                ›
-              </button>
-            </span>
-          )}
-          {(nested || props.onBack !== undefined) && (
-            <button type="button" className="viewer-button" onClick={props.onBack ?? (() => history.back())} title="Back (browser Back)">
-              ← Back
-            </button>
-          )}
-          <span className="flex-1" />
-          {citation?.health && <StatePill health={citation.health} />}
-          <button type="button" onClick={props.onPage} className="viewer-icon" title={mode === "page" ? "Show the note beside it" : "Open as the document page"}>
-            ⤢
-          </button>
-          {view?._tag === "Document" && view.url && (
-            <a href={view.url} target="_blank" rel="noreferrer noopener" className="viewer-button">
-              Provider page ↗
-            </a>
-          )}
-          <button type="button" onClick={props.onClose} className="viewer-button">
-            Close <Kbd>Esc</Kbd>
-          </button>
-        </div>
+            )
+          }
+          pills={citation?.health && <StatePill health={citation.health} />}
+          links={
+            view?._tag === "Document" &&
+            view.url && (
+              <a href={view.url} target="_blank" rel="noreferrer noopener" className="viewer-button">
+                Provider page ↗
+              </a>
+            )
+          }
+        />
         <p className="mt-1.5 line-clamp-2 leading-snug" title={headerTitle(view, citation)}>
           <span className="font-semibold">{headerTitle(view, citation)}</span>
           {view?._tag === "Document" && <span className="text-muted"> · {view.where}</span>}
@@ -244,23 +230,6 @@ export function Viewer(props: ViewerProps) {
         </div>
       </div>
     </section>
-  );
-}
-
-/** Search instead: the company's documents searched for the selection, on purpose, past the citations it touches. */
-function SearchInstead({ uncited, onSearch }: { uncited: boolean; onSearch: (part: SearchPart) => void }) {
-  return (
-    <p className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-1.5 text-[12px] text-muted">
-      <span>Search instead:</span>
-      {uncited && (
-        <button type="button" className="viewer-button" onClick={() => onSearch("uncited")}>
-          The uncited part
-        </button>
-      )}
-      <button type="button" className="viewer-button" onClick={() => onSearch("all")}>
-        {uncited ? "All of it" : "The whole selection"}
-      </button>
-    </p>
   );
 }
 

@@ -2,8 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
 import { marksInOrder } from "../src/document-display.ts";
-import { sectionLinks, type TreeNode } from "../src/section-links.ts";
-import { nothingFoundLine, parseSearchTarget, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection, sourceOffsets } from "../src/selection-source.ts";
+import { nothingFoundLine, parseSearchTarget, searchFailedLine, searchParts, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection } from "../src/selection-source.ts";
 
 // A small evidence note, with each marker's stretch as the Host sends it (`MarkerHealth.stretch`).
 const text = [
@@ -109,12 +108,18 @@ test("Search instead: all of a cited selection, its marks left out, or only its 
   assert.equal(searchOfSelection(text, order, span("Loans were 33,784."), "uncited"), undefined, "all of it is cited");
 });
 
+test("Search instead offers the uncited part beside the whole selection only when the selection touches citations and has text they don't vouch for", () => {
+  assert.deepEqual(searchParts(text, order, span("(computed).[^c1][^s2] Management sees it falling")), ["uncited", "all"]);
+  assert.deepEqual(searchParts(text, order, span("Loans were 33,784.")), ["all"], "all of it is cited");
+  assert.deepEqual(searchParts(text, order, span("Management sees it falling")), ["all"], "none of it is cited: the uncited part is the whole");
+});
+
 test("a selection that cuts a mark doesn't search for what's left of it", () => {
   const cut = { from: span("Loans were").from, to: span("[^s1]").from + 3 };
   assert.equal(searchOfSelection(text, order, cut, "all"), "Loans were 33,784.");
 });
 
-test("a search rides in the URL, with the match opened", () => {
+test("a search rides in the URL, with the candidate source opened", () => {
   const target = { selection: { from: 120, to: 348 }, part: "uncited" as const, open: 2 };
   assert.equal(searchTargetQuery(target), "?find=120-348&part=uncited&at=2");
   assert.deepEqual(parseSearchTarget("?find=120-348&part=uncited&at=2"), target);
@@ -190,40 +195,8 @@ test("a provider out of credits says when they reset; another failure says why",
   assert.equal(line(), "ceewire couldn’t search: Rate limit reached.");
 });
 
-// ---- Offsets in the rendered note ----------------------------------------------
-
-const at = (from: number, to: number) => ({ start: { offset: from }, end: { offset: to } });
-const node = (tagName: string, position: ReturnType<typeof at> | undefined, children: Array<TreeNode>): TreeNode => ({
-  type: "element",
-  tagName,
-  properties: {},
-  children,
-  ...(position ? { position } : {}),
-});
-const words = (value: string, position?: ReturnType<typeof at>): TreeNode => ({ type: "text", value, ...(position ? { position } : {}) });
-
-test("the rendered note keeps where each piece of its text is in the Markdown", () => {
-  // "Loans were 33,784.[^s1]" in a body that starts 40 characters into the note.
-  const mark = node("sup", at(18, 23), [node("a", undefined, [words("1")])]);
-  const tree: TreeNode = { type: "root", children: [node("p", at(0, 23), [words("Loans were 33,784.", at(0, 18)), mark])] };
-  sourceOffsets(40)()(tree);
-  const paragraph = tree.children![0]!;
-  assert.deepEqual(paragraph.properties, { dataFrom: 40, dataTo: 63 });
-  const [text, sup] = paragraph.children!;
-  assert.deepEqual(text, { type: "element", tagName: "span", properties: { dataFrom: 40, dataTo: 58, dataText: true }, children: [words("Loans were 33,784.", at(0, 18))] });
-  assert.deepEqual(sup!.properties, { dataFrom: 58, dataTo: 63 });
-  // The mark's number is the renderer's, not the note's text: it has no place of its own.
-  assert.deepEqual(sup!.children![0]!.children, [words("1")]);
-});
-
-test('"(section N)" still links inside text that keeps its place', () => {
-  const tree: TreeNode = {
-    type: "root",
-    children: [node("h2", at(0, 9), [words("2. Debt", at(3, 9))]), node("p", at(11, 31), [words("See above (section 2).", at(11, 33))])],
-  };
-  sourceOffsets(0)()(tree);
-  sectionLinks()(tree);
-  const span = tree.children![1]!.children![0]!;
-  assert.equal(span.properties!["dataFrom"], 11);
-  assert.deepEqual(span.children!.map((c) => c.tagName ?? c.value), ["See above (", "a", ")."]);
+test("a search that couldn't run says so, never that nothing was found", () => {
+  assert.equal(searchFailedLine({ _tag: "NoCompanyToSearch" }), "Couldn’t search: this note names no company with a Dossier, so there are no documents to search.");
+  assert.equal(searchFailedLine({ _tag: "DataProvidersNotSetUp" }), "Couldn’t search: the Host has no Data Providers set up, so there are no documents to search.");
+  assert.equal(searchFailedLine({ _tag: "NoteNotFound" }), "This note isn’t on the Host any more.");
 });

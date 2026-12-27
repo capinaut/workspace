@@ -9,7 +9,7 @@ import { useKey } from "./keys.ts";
 import { NewSession } from "./NewSession.tsx";
 import { ChangedSince } from "./Review.tsx";
 import { formatDay, harnessName } from "./format.ts";
-import { dossierPath, navigate, notePath } from "./router.ts";
+import { dossierPath, followLink, navigate, notePath } from "./router.ts";
 import { SessionList } from "./SessionList.tsx";
 
 /**
@@ -142,11 +142,7 @@ function NoteRow({
       <td className="max-w-80 py-2 pr-4 align-top">
         <a
           href={to}
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-            event.preventDefault();
-            navigate(to);
-          }}
+          onClick={(event) => followLink(event, to)}
           className="block truncate hover:underline"
           title={note.path}
         >

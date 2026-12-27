@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { ANALYST_NOTES, placeOf } from "@capinaut/contracts";
+import { sideQuestionQuery } from "@capinaut/client-runtime";
 
 /**
  * Every screen has its own URL, so browser Back works and a link opens on
@@ -74,13 +75,34 @@ window.addEventListener("popstate", notify);
  */
 export const navigate = (path: string, { replace = false }: { replace?: boolean } = {}) => {
   if (path === window.location.pathname + window.location.search) return;
+  // Each entry keeps the one it was opened from, so a screen can tell what it replaced (`cameFrom`).
   if (replace) history.replaceState(history.state, "", path);
-  else history.pushState({ inApp: true }, "", path);
+  else history.pushState({ from: window.location.pathname + window.location.search }, "", path);
   notify();
 };
 
-/** Whether browser Back stays in the app: this entry was opened from another of its screens, not by a link or a reload. */
-export const canGoBack = () => (history.state as { inApp?: boolean } | null)?.inApp === true;
+/** The note a Side question was asked about, with it in the side panel and the passage highlighted. */
+export const askedAtPath = (sessionId: string, asked: { readonly context: { readonly note: { readonly dossierId: string; readonly path: string } } }) =>
+  notePath(asked.context.note.dossierId, asked.context.note.path) + sideQuestionQuery({ _tag: "Asked", sessionId });
+
+/**
+ * An in-app link's click: opens `path` in place, unless a modifier key asks
+ * the browser for a new tab or window, which it then does its own way.
+ */
+export const followLink = (event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; preventDefault: () => void }, path: string, open: (path: string) => void = navigate) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+  event.preventDefault();
+  open(path);
+};
+
+/**
+ * The URL (path and query) this entry was opened from in the app, where browser Back goes; undefined when it
+ * was opened by a link or a reload. An entry `navigate` replaced keeps the one it replaced came from.
+ */
+export const cameFrom = (): string | undefined => {
+  const from = (history.state as { from?: unknown } | null)?.from;
+  return typeof from === "string" ? from : undefined;
+};
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);

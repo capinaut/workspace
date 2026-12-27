@@ -25,6 +25,7 @@ import {
   type Citation,
   CitationNotFound,
   type CandidateSources,
+  NoCompanyToSearch,
   type CitationView,
   type PassageView,
   type ReadPassagePayload,
@@ -45,7 +46,6 @@ import {
   type SourceChange,
   NoteNotFound,
   type NoteAuthor,
-  type NoteCompany,
   type NoteReview,
   type NoteStatus,
   type NoteSummary,
@@ -66,7 +66,7 @@ import {
   type TextChange,
 } from "@capinaut/contracts";
 import {
-  companiesChange, companiesIn, dossiersOf, isAnalystNote, isCalcFile, isReadablePath, mergeCompanies, newNotePath, newNoteText,
+  companiesChange, companiesIn, companiesOf as companiesOfNote, dossiersOf, isAnalystNote, isCalcFile, isReadablePath, mergeCompanies, newNotePath, newNoteText,
 } from "./analyst-notes.ts";
 import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
@@ -136,7 +136,7 @@ export interface Workspace {
   /** Navigate to source on uncited text: candidate sources in the Dossier Issuer's documents, those `path` cites first. */
   readonly searchDocuments: (
     input: SearchDocumentsPayload,
-  ) => Effect.Effect<CandidateSources, DossierNotFound | NoteNotFound | DataProvidersNotSetUp>;
+  ) => Effect.Effect<CandidateSources, DossierNotFound | NoteNotFound | NoCompanyToSearch | DataProvidersNotSetUp>;
   /** A provider document at a search passage, with no citation. */
   readonly readPassage: (input: ReadPassagePayload) => Effect.Effect<PassageView, DataProvidersNotSetUp>;
   /** What fixing a flagged citation would change, before it's applied. */
@@ -312,12 +312,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const analystNotes: Home = { id: ANALYST_NOTES, name: "Notes" };
     const homeOf = (dossierId: string): Home | undefined => (dossierId === ANALYST_NOTES ? analystNotes : store.dossier(dossierId));
 
-    /** The companies an Analyst note names. One without a Dossier here is named by its id. */
-    const companiesOf = (text: string): Array<NoteCompany> =>
-      companiesIn(text).map((dossierId) => {
-        const name = store.dossier(dossierId)?.name;
-        return name === undefined ? { dossierId, name: dossierId, noDossier: true } : { dossierId, name };
-      });
+    const companiesOf = (text: string) => companiesOfNote(store, text);
 
     const isPrivate = (dossierId: string, path: string) => isPrivateFile(store.fileAt(dossierId, path));
 
@@ -960,9 +955,12 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         Effect.gen(function* () {
           yield* fileAt(dossierId, path);
           if (dataProviders === undefined) return yield* Effect.fail(notSetUp);
+          // An Analyst note is in no Dossier: the companies it names are searched.
+          const dossierIds = dossiersOf(store, { dossierId, path });
+          if (dossierIds.length === 0) return yield* Effect.fail(new NoCompanyToSearch({ path }));
           const search = options.candidates;
-          const found = search === undefined ? undefined : yield* Effect.promise(() => search.search(dossierId, path, query));
-          return found ?? { query, candidates: [], problems: [] };
+          if (search === undefined) return { query, candidates: [], problems: [] };
+          return yield* Effect.promise(() => search.search({ dossierId, path }, dossierIds, query));
         }),
 
       readPassage: ({ documentId, locator, passage }) =>

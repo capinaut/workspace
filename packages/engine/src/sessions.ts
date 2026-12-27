@@ -17,6 +17,7 @@ import {
   type NoteAuthor,
   NoteNotFound,
   type PlaybookRef,
+  PRIVATE_FIELD_NOTE_REFUSED,
   researchPathOf,
   type Resume,
   SessionNotFound,
@@ -37,7 +38,7 @@ import { type EvidenceScan, scanEvidence } from "./evidence.ts";
 import { deepDivePrompt, resumePrompt } from "./harness/deep-dive-prompt.ts";
 import type { Harness, HarnessEvent, HarnessRun } from "./harness/harness.ts";
 import { inFieldNotes, isPrivateFile } from "./field-notes.ts";
-import { frontMatterEnd } from "./front-matter.ts";
+import { liveThesis } from "./thesis.ts";
 import { citedIn, sideQuestionPrompt, sideQuestionResumePrompt } from "./harness/side-question-prompt.ts";
 import { decidePermission, shellCommandOf } from "./harness/permission-policy.ts";
 import { listMethods, readMethod } from "./methods.ts";
@@ -881,13 +882,10 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         const noteText = store.fileText(note.dossierId, note.path);
         if (noteText === undefined) return yield* Effect.fail(new NoteNotFound({ dossierId: note.dossierId, path: note.path }));
         if (isFieldNote(note.path) && isPrivateFile(store.fileAt(note.dossierId, note.path))) {
-          return yield* Effect.fail(new SideQuestionRefused({ message: "This Field Note is private: it is never sent to the agent, so it can't be asked about." }));
+          return yield* Effect.fail(new SideQuestionRefused({ message: PRIVATE_FIELD_NOTE_REFUSED }));
         }
         yield* requireReady;
         const listing = dossier.listings.find((l) => l.listingId === dossier.primaryListingId) ?? dossier.listings[0];
-        const thesisPath = join(researchFolder, "dossiers", dossier.id, "thesis.md");
-        const thesisText = existsSync(thesisPath) ? readFileSync(thesisPath, "utf8") : undefined;
-        const thesis = thesisText === undefined ? undefined : thesisText.slice(0, frontMatterEnd(thesisText)).trim();
         const sideQuestion: SideQuestion = { question, context };
         const record: SessionRecord = {
           id: newSessionId(),
@@ -911,14 +909,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           record,
           sideQuestionPrompt({
             ask: sideQuestion,
-            company: {
-              dossierId: dossier.id,
-              name: dossier.name,
-              issuerIds: dossier.issuerIds,
-              ticker: listing?.ticker,
-              mic: listing?.mic,
-              ...(thesis ? { thesis } : {}),
-            },
+            company: { dossier, thesis: liveThesis(researchFolder, dossier.id) },
             cited: citedIn({ dossierId: note.dossierId, text: stripMarkers(noteText) }, context.cites, (id, path) => store.fileText(id, path)),
             dataProviderServer: mcpConfigPath === undefined ? undefined : DATA_PROVIDER_SERVER,
           }),

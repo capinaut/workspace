@@ -1,19 +1,47 @@
 import { calcRefOf, calcRows, formulaRefs, placeOf, researchPathOf, type SideQuestion } from "@capinaut/contracts";
-import { sourceFields } from "../citation-check.ts";
+import { footnoteBodies, sourceFields } from "../citation-check.ts";
+import type { DossierRecord } from "../store.ts";
+import type { LiveThesis } from "../thesis.ts";
 
 // The first message of a Side question (docs/ui/notes-and-citations.md#ask-a-side-question): the
 // question, the selection and where it came from, the company, and what the selection cites,
 // resolved. The rest of the Dossier, the full note included, is read on demand.
 
 export interface SideQuestionCompany {
-  readonly dossierId: string;
-  readonly name: string;
-  readonly issuerIds: ReadonlyArray<string>;
-  readonly ticker?: string | undefined;
-  readonly mic?: string | undefined;
-  /** The Thesis file's structured fields (its front matter), when the Dossier has one. */
-  readonly thesis?: string | undefined;
+  /** The Dossier, with the Issuer details the Host keeps for it. */
+  readonly dossier: Pick<DossierRecord, "id" | "name" | "legalName" | "sector" | "country" | "lei" | "issuerIds" | "listings" | "primaryListingId">;
+  /** Its live Thesis, with its Mandate, when it has one. */
+  readonly thesis?: LiveThesis | undefined;
 }
+
+/** The company as the session starts with it: the Dossier, its Issuer and its Listings, then its live Thesis and Mandate. */
+const companyLines = ({ dossier, thesis }: SideQuestionCompany): Array<string> => {
+  const issuer = [
+    dossier.legalName && dossier.legalName !== dossier.name ? `legal name ${dossier.legalName}` : undefined,
+    dossier.sector && `sector ${dossier.sector}`,
+    dossier.country && `country ${dossier.country}`,
+    dossier.lei && `LEI ${dossier.lei}`,
+  ].filter(Boolean);
+  const listings = dossier.listings.map(
+    (l) => `${l.ticker} on ${l.mic}${l.isin ? `, ISIN ${l.isin}` : ""}${l.currency ? `, in ${l.currency}` : ""}${l.listingId === dossier.primaryListingId ? " (primary)" : ""}: ${l.listingId}`,
+  );
+  return [
+    `The company: ${dossier.name}, Dossier dossiers/${dossier.id}/.`,
+    `- Issuer: ${dossier.issuerIds.join(", ") || "unknown"}${issuer.length > 0 ? `; ${issuer.join("; ")}` : ""}.`,
+    ...(listings.length > 0 ? [`- Listings: ${listings.join("; ")}.`] : []),
+    ...(thesis === undefined
+      ? ["- It has no live Thesis (none signed)."]
+      : [
+          "- Its live Thesis (thesis.md, signed), structured fields:",
+          thesis.fields,
+          ...(thesis.mandate !== undefined
+            ? [`- The Mandate it is judged against: "${thesis.mandate.name}" (${thesis.mandate.path}):`, thesis.mandate.text]
+            : thesis.mandateNamed !== undefined
+              ? [`- Its Mandate, "${thesis.mandateNamed}", isn't in mandates/.`]
+              : []),
+        ]),
+  ];
+};
 
 /** A footnote the selection cites: its source block as written, and for a calc, its row and the rows its formula names. */
 export interface CitedSource {
@@ -22,8 +50,6 @@ export interface CitedSource {
   readonly source?: string | undefined;
   readonly calc?: { readonly path: string; readonly rows: ReadonlyArray<string> } | undefined;
 }
-
-const DEFINITION = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:\s?(.*)$/;
 
 /**
  * The footnotes `labels` names in a note (its text without markers), resolved: each source block as
@@ -35,17 +61,9 @@ export const citedIn = (
   labels: ReadonlyArray<string>,
   fileText: (dossierId: string, path: string) => string | undefined,
 ): Array<CitedSource> => {
-  const definitions = new Map<string, string>();
-  const lines = note.text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const def = DEFINITION.exec(lines[i]!);
-    if (!def) continue;
-    let body = def[2]!.trim();
-    while (i + 1 < lines.length && /^ {4}\S/.test(lines[i + 1]!)) body += ` ${lines[++i]!.trim()}`;
-    definitions.set(def[1]!, body);
-  }
+  const definitions = footnoteBodies(note.text);
   return [...new Set(labels)].map((label) => {
-    const source = definitions.get(label);
+    const source = definitions.get(label)?.trim();
     if (source === undefined) return { label };
     const fields = sourceFields(source);
     const ref = calcRefOf((key) => fields.get(key));
@@ -74,8 +92,9 @@ export const sideQuestionPrompt = (options: {
 }): string => {
   const { ask, company, cited } = options;
   const { note } = ask.context;
-  const dossier = `dossiers/${company.dossierId}`;
-  const listing = [company.ticker, company.mic].filter(Boolean).join(" · ");
+  const dossier = `dossiers/${company.dossier.id}`;
+  const primary = company.dossier.listings.find((l) => l.listingId === company.dossier.primaryListingId) ?? company.dossier.listings[0];
+  const listing = primary === undefined ? "" : `${primary.ticker} · ${primary.mic}`;
   const tools =
     options.dataProviderServer === undefined
       ? "No Data Providers are set up on this Host: answer from the Dossier's files, and say what you couldn't source."
@@ -86,7 +105,7 @@ export const sideQuestionPrompt = (options: {
     ...(c.calc === undefined ? [] : [`  From ${c.calc.path}:`, ...c.calc.rows.map((row) => `  ${row}`)]),
   ]);
   return [
-    `The analyst asks a Side question about ${company.name}${listing ? ` (${listing})` : ""}. Answer it briefly, citing the documents or notes the answer rests on (provider, document, page).`,
+    `The analyst asks a Side question about ${company.dossier.name}${listing ? ` (${listing})` : ""}. Answer it briefly, citing the documents or notes the answer rests on (provider, document, page).`,
     "",
     "Question:",
     quote(ask.question),
@@ -99,8 +118,7 @@ export const sideQuestionPrompt = (options: {
     quote(ask.context.paragraph),
     "",
     ...(citedLines.length > 0 ? ["What the selection cites:", ...citedLines, ""] : ["The selection cites nothing.", ""]),
-    `The company: Dossier ${dossier}/, Issuer ${company.issuerIds.join(", ") || "unknown"}.`,
-    ...(company.thesis !== undefined ? ["Its Thesis (thesis.md), structured fields:", company.thesis] : ["It has no Thesis yet."]),
+    ...companyLines(company),
     "",
     "How to work:",
     `- ${tools}`,

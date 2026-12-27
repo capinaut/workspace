@@ -22,7 +22,7 @@ export { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } fro
 export { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "./answer-draft.ts";
 export {
   calcFileName, fixDiffLines, fixDone, fixOffer, fixProblem, fixSummary, foundDivider, healthHeading, healthLabel, healthLine, healthText, marginMark,
-  nextReviewStatus, noSpotReason, NOT_EDITABLE, passageLabel, reachNoteLine, reachText, reviewLine, sourceLabel,
+  nextReviewStatus, noSpotReason, NOT_CONNECTED, NOT_EDITABLE, NOTE_GONE, passageLabel, reachNoteLine, reachText, reviewLine, sourceLabel,
   type FixDiffLine, type FixError, type FixOffer, type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
 } from "./note-display.ts";
 export { addCitationProblem, candidateNote, candidatesProblem, citeOpenerBefore, rankedBy, searchCandidates, sentenceBefore } from "./cite-picker.ts";
@@ -62,20 +62,21 @@ export {
   dayLabel, passageChange, plainWords, removalsBetween, timeOfDay, versionLine, versionsByDay, versionTime, visibleChanges,
   type PassageChange, type VersionLine,
 } from "./history-display.ts";
-export { sectionAnchor, sectionLinks, type TreeNode } from "./section-links.ts";
+export { headingText, NUMBERED, REFERENCE, sectionAnchor } from "./section-links.ts";
 export {
   CANDIDATE_SOURCE,
   nothingFoundLine,
   parseSearchTarget,
+  passageFailedLine,
+  searchFailedLine,
   searchOfSelection,
+  searchParts,
   searchProblemLine,
   searchTargetQuery,
   sourceOfSelection,
-  sourceOffsets,
   type SearchPart,
   type SearchTarget,
   type SelectionSource,
-  type TextRange,
 } from "./selection-source.ts";
 export {
   askedUnder,
@@ -84,6 +85,10 @@ export {
   quotedSelection,
   sideQuestionContext,
   sideQuestionQuery,
+  sideQuestionWords,
   type AskedNote,
   type SideQuestionTarget,
 } from "./side-question.ts";
+export { parseRange, rangeParam, type TextRange } from "./text-range.ts";
+export { replacesPanel, sidePanelOf, type SidePanel } from "./side-panel.ts";
+export { allowed, refused, type Allowed } from "./allowed.ts";

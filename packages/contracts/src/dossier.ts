@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { commandPayload } from "./command.ts";
-import { AnalystNoteSummary } from "./analyst-notes.ts";
+import { ANALYST_NOTES, AnalystNoteSummary } from "./analyst-notes.ts";
 import { FieldNoteSummary } from "./field-notes.ts";
 import { EvidenceGroup } from "./note.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
@@ -12,6 +12,10 @@ import { Resume, subscriptionEvent } from "./subscription.ts";
  */
 export const DossierId = Schema.String.check(Schema.isPattern(/^[A-Z0-9][A-Z0-9._-]{0,39}$/));
 export type DossierId = typeof DossierId.Type;
+
+/** What a note is in: a Dossier, by its id, or the Analyst notes (`ANALYST_NOTES`). */
+export const NoteHomeId = Schema.Union([DossierId, Schema.Literal(ANALYST_NOTES)]);
+export type NoteHomeId = typeof NoteHomeId.Type;
 
 /** One security on one exchange, with the gateway's (namespaced) listing id. */
 export const Listing = Schema.Struct({

@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import type { TextRange } from "@capinaut/client-runtime";
+import type { Allowed, TextRange } from "@capinaut/client-runtime";
 
 /**
  * The menu a selection in a note's reading view shows
@@ -16,10 +16,10 @@ export function SelectionMenu({
 }: {
   body: RefObject<HTMLElement | null>;
   /** Whether a side question can be asked about this note; else why not. */
-  canAsk: true | string;
+  canAsk: Allowed<unknown>;
   onAsk: (range: TextRange) => void;
   /** Whether Navigate to source has anything to follow for the range; else why not. */
-  canNavigate: (range: TextRange) => true | string;
+  canNavigate: (range: TextRange) => Allowed<unknown>;
   onNavigate: (range: TextRange) => void;
 }) {
   const [shown, setShown] = useState<{ range: TextRange; top: number; left: number; below: boolean } | undefined>(undefined);
@@ -53,7 +53,6 @@ export function SelectionMenu({
   }, [body]);
 
   if (shown === undefined) return null;
-  const navigable = canNavigate(shown.range);
   return (
     <div
       role="menu"
@@ -63,35 +62,29 @@ export function SelectionMenu({
       className="absolute z-30 flex gap-1 rounded border border-line bg-bg p-1 text-[12.5px] shadow-lg"
       style={{ top: shown.top, left: shown.left, transform: `translate(-50%, ${shown.below ? "8px" : "calc(-100% - 8px)"})` }}
     >
-      <button
-        type="button"
-        role="menuitem"
-        disabled={canAsk !== true}
-        title={canAsk === true ? undefined : canAsk}
-        onClick={() => {
-          onAsk(shown.range);
-          window.getSelection()?.removeAllRanges();
-          setShown(undefined);
-        }}
-        className="rounded px-2 py-1 text-fg hover:bg-selected disabled:cursor-default disabled:text-muted disabled:hover:bg-transparent"
-      >
-        Ask a side question
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        disabled={navigable !== true}
-        title={navigable === true ? undefined : navigable}
-        onClick={() => {
-          onNavigate(shown.range);
-          window.getSelection()?.removeAllRanges();
-          setShown(undefined);
-        }}
-        className="rounded px-2 py-1 text-fg hover:bg-selected disabled:cursor-default disabled:text-muted disabled:hover:bg-transparent"
-      >
-        Navigate to source
-      </button>
+      <MenuItem label="Ask a side question" can={canAsk} onChoose={() => onAsk(shown.range)} onDone={() => setShown(undefined)} />
+      <MenuItem label="Navigate to source" can={canNavigate(shown.range)} onChoose={() => onNavigate(shown.range)} onDone={() => setShown(undefined)} />
     </div>
+  );
+}
+
+/** One of the menu's actions: disabled, saying why, when it can't be taken. Taking it lets the selection go. */
+function MenuItem({ label, can, onChoose, onDone }: { label: string; can: Allowed<unknown>; onChoose: () => void; onDone: () => void }) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={!can.ok}
+      title={can.ok ? undefined : can.reason}
+      onClick={() => {
+        onChoose();
+        window.getSelection()?.removeAllRanges();
+        onDone();
+      }}
+      className="rounded px-2 py-1 text-fg hover:bg-selected disabled:cursor-default disabled:text-muted disabled:hover:bg-transparent"
+    >
+      {label}
+    </button>
   );
 }
 

@@ -147,7 +147,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
   /** The Dossiers whose sources and calcs a file may cite: its own, or those an Analyst note names. */
   const dossiersFor = (dossierId: string, file: string): ReadonlyArray<string> => {
     const at = placeOf(researchPathOf(dossierId, file));
-    return at.dossierId === ANALYST_NOTES ? dossiersOf(store, store.fileText(at.dossierId, at.path) ?? "") : [at.dossierId];
+    return dossiersOf(store, at);
   };
 
   /**

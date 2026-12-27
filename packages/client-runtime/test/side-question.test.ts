@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ANALYST_NOTES, type Citation } from "@capinaut/contracts";
 import { marksInOrder } from "../src/document-display.ts";
-import { askedUnder, parseSideQuestionTarget, passageNow, quotedSelection, sideQuestionContext, sideQuestionQuery } from "../src/side-question.ts";
+import { askedUnder, parseSideQuestionTarget, passageNow, quotedSelection, sideQuestionContext, sideQuestionQuery, sideQuestionWords } from "../src/side-question.ts";
 
 // A small evidence note, with each marker's stretch as the Host sends it (`MarkerHealth.stretch`).
 const text = [
@@ -52,18 +52,21 @@ test("an uncited selection cites nothing, and is under its own section's heading
 });
 
 test("a side question is asked under the note's Dossier, or for an Analyst note, the first company it names that has one", () => {
-  assert.deepEqual(askedUnder({ dossierId: "duh", path: "notes/a.md" }), { dossierId: "duh" });
+  assert.deepEqual(askedUnder({ dossierId: "duh", path: "notes/a.md" }), { ok: true, value: "duh" });
   assert.deepEqual(
     askedUnder({ dossierId: ANALYST_NOTES, path: "notes/a.md", companies: [{ dossierId: "xyz", name: "XYZ", noDossier: true }, { dossierId: "duh", name: "DUH" }] }),
-    { dossierId: "duh" },
+    { ok: true, value: "duh" },
   );
 });
 
 test("a side question can't be asked about a private Field Note, a calc file, or an Analyst note about no covered company", () => {
-  assert.equal(typeof askedUnder({ dossierId: "duh", path: "field-notes/private/a.md", fieldNote: { private: true } }), "string");
-  assert.equal(typeof askedUnder({ dossierId: "duh", path: "calcs/debt.md" }), "string");
-  assert.equal(typeof askedUnder({ dossierId: ANALYST_NOTES, path: "notes/a.md", companies: [] }), "string");
-  assert.deepEqual(askedUnder({ dossierId: "duh", path: "field-notes/a.md", fieldNote: { private: false } }), { dossierId: "duh" });
+  assert.deepEqual(askedUnder({ dossierId: "duh", path: "field-notes/private/a.md", fieldNote: { private: true } }), {
+    ok: false,
+    reason: "This Field Note is private: it is never sent to the agent, so it can’t be asked about.",
+  });
+  assert.equal(askedUnder({ dossierId: "duh", path: "calcs/debt.md" }).ok, false);
+  assert.equal(askedUnder({ dossierId: ANALYST_NOTES, path: "notes/a.md", companies: [] }).ok, false);
+  assert.deepEqual(askedUnder({ dossierId: "duh", path: "field-notes/a.md", fieldNote: { private: false } }), { ok: true, value: "duh" });
 });
 
 test("a side question not yet asked is its selection in the URL; once asked, its session", () => {
@@ -97,4 +100,13 @@ test("of several places the passage's words are, the one nearest where it was as
 
 test("a side question's selection is quoted as plain words: no Markdown, no marks, one line", () => {
   assert.equal(quotedSelection("33,784.[^s1] **Leverage**\n- rose to 3.1x"), "33,784. Leverage rose to 3.1x");
+});
+
+test("a side question is named by what was asked and the selection it's about, in quotes", () => {
+  const words = sideQuestionWords({ question: "What supports this?", context: { selection: { text: "Leverage **rose** to 3.1x.[^c1]" } } });
+  assert.deepEqual(words, {
+    question: "“What supports this?”",
+    selection: "“Leverage rose to 3.1x.”",
+    line: "“What supports this?” about “Leverage rose to 3.1x.”",
+  });
 });

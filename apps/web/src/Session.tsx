@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { answersFrom, chooseOption, emptyDraft, quotedSelection, sendsOnClick, sideQuestionQuery, writeReply, type AnswerDraft } from "@capinaut/client-runtime";
+import { answersFrom, chooseOption, emptyDraft, sendsOnClick, sideQuestionWords, writeReply, type AnswerDraft } from "@capinaut/client-runtime";
 import type { NeedsYou, PlaybookProgress, Question, SessionView, TranscriptEntry } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
 import { describeError, formatTime, harnessName, statusLabel } from "./format.ts";
-import { dossierPath, navigate, notePath, sessionPath } from "./router.ts";
+import { askedAtPath, dossierPath, followLink, navigate, notePath, sessionPath } from "./router.ts";
 
 /**
  * A Harness session (sessions.md): it opens on Results, with Needs you
@@ -55,7 +55,7 @@ function Header({ session }: { session: SessionView }) {
   const live = session.status === "running" || session.status === "queued" || session.resumeAt !== undefined;
   // A Side question links back to the passage it was asked about.
   const asked = session.sideQuestion;
-  const askedAt = asked === undefined ? undefined : notePath(asked.context.note.dossierId, asked.context.note.path) + sideQuestionQuery({ _tag: "Asked", sessionId: session.id });
+  const askedAt = asked === undefined ? undefined : askedAtPath(session.id, asked);
   return (
     <header className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-3">
       <div className="min-w-0">
@@ -78,13 +78,10 @@ function Header({ session }: { session: SessionView }) {
               About{" "}
               <a
                 href={askedAt}
-                onClick={(event) => {
-                  event.preventDefault();
-                  navigate(askedAt!);
-                }}
+                onClick={(event) => followLink(event, askedAt!)}
                 className="underline decoration-line underline-offset-2 hover:decoration-fg"
               >
-                “{quotedSelection(asked.context.selection.text)}”
+                {sideQuestionWords(asked).selection}
               </a>{" "}
               in {asked.context.note.title}
             </>
@@ -270,11 +267,7 @@ function PlaybookRow({ playbook }: { playbook: PlaybookProgress }) {
       {to ? (
         <a
           href={to}
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-            event.preventDefault();
-            navigate(to);
-          }}
+          onClick={(event) => followLink(event, to)}
           className="flex items-center gap-3 px-3 py-2.5 hover:bg-selected"
           title="Read the note"
         >

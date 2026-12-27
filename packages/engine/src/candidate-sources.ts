@@ -1,7 +1,8 @@
 import { type CandidateSource, type CandidateSources, describeLocator, type PassageView, type SearchProblem } from "@capinaut/contracts";
+import { parseNamespaced } from "@capinaut/gateway";
 import { type DocumentReader, footnotes, noProviders, placeQuote, readSource, wontOpen } from "./citation-check.ts";
 import { pagesRead } from "./citation-view.ts";
-import { type DataProviders, type FoundPassage, ProvidersError } from "./data-providers.ts";
+import { type DataProviders, type FoundPassage, providerOf, ProvidersError } from "./data-providers.ts";
 import type { Store } from "./store.ts";
 
 // Navigate to source when a selection touches no citation
@@ -21,8 +22,15 @@ export interface CandidateSourcesOptions {
 }
 
 export interface CandidateSearch {
-  /** Searches the Dossier Issuer's documents for `query`, the documents `path` cites first. Undefined: no such Dossier. */
-  readonly search: (dossierId: string, path: string, query: string) => Promise<CandidateSources | undefined>;
+  /**
+   * Searches the documents of the Issuers of `dossierIds` (the Dossiers the note is about, `dossiersOf`)
+   * for `query`, the documents the note cites first. A Dossier that isn't on this Host is skipped.
+   */
+  readonly search: (
+    note: { readonly dossierId: string; readonly path: string },
+    dossierIds: ReadonlyArray<string>,
+    query: string,
+  ) => Promise<CandidateSources>;
   /** A provider document at a passage a search found, the passage highlighted. */
   readonly read: (documentId: string, locator: Record<string, string | number>, passage: string) => Promise<PassageView>;
 }
@@ -54,17 +62,21 @@ export const makeCandidateSources = (options: CandidateSourcesOptions): Candidat
   const cache = new Map<string, { readonly at: number; readonly result: Promise<Searched> }>();
 
   /** One issuer's documents at its provider; a refusal is a problem, said with when its credits reset. */
+  const problem = (provider: string, message: string, resetsIn: number | undefined): SearchProblem => ({
+    provider,
+    message,
+    ...(resetsIn !== undefined ? { resetsAt: new Date(now().getTime() + resetsIn * 1000).toISOString() } : {}),
+  });
+
   const searchIssuer = async (issuerId: string, query: string): Promise<Searched> => {
     if (providers === undefined) return { passages: [], problems: [] };
     try {
       const { passages, problems } = await providers.searchDocuments(query, { issuerId, limit: LIMIT });
-      return { passages, problems };
+      return { passages, problems: problems.map((p) => problem(p.provider, p.message, p.retryAfterSeconds)) };
     } catch (error) {
-      const provider = issuerId.slice(0, Math.max(0, issuerId.indexOf(":"))) || "gateway";
       const message = error instanceof Error ? error.message : String(error);
       const resetsIn = error instanceof ProvidersError && error.code === "rate_limited" ? error.retryAfterSeconds : undefined;
-      const resetsAt = resetsIn === undefined ? undefined : new Date(now().getTime() + resetsIn * 1000).toISOString();
-      return { passages: [], problems: [{ provider, message, ...(resetsAt !== undefined ? { resetsAt } : {}) }] };
+      return { passages: [], problems: [problem(providerOf(issuerId), message, resetsIn)] };
     }
   };
 
@@ -83,17 +95,16 @@ export const makeCandidateSources = (options: CandidateSourcesOptions): Candidat
   };
 
   return {
-    search: async (dossierId, path, query) => {
-      const record = store.dossier(dossierId);
-      if (record === undefined) return undefined;
+    search: async (note, dossierIds, query) => {
+      const issuerIds = [...new Set(dossierIds.flatMap((id) => store.dossier(id)?.issuerIds ?? []))];
       // The documents the note cites, by their gateway ids, with the titles the note gives them.
       const cited = new Map<string, string | undefined>();
-      for (const fields of footnotes(store.fileText(dossierId, path) ?? "").values()) {
+      for (const fields of footnotes(store.fileText(note.dossierId, note.path) ?? "").values()) {
         const provider = fields.get("provider");
         const doc = fields.get("doc");
         if (provider !== undefined && doc !== undefined) cited.set(`${provider}:${doc}`, fields.get("title"));
       }
-      const results = await Promise.all(record.issuerIds.map((issuerId) => cached(issuerId, query)));
+      const results = await Promise.all(issuerIds.map((issuerId) => cached(issuerId, query)));
       const candidates = results
         .flatMap((r) => r.passages)
         .filter((p) => p.text.trim() !== "")
@@ -117,8 +128,8 @@ export const makeCandidateSources = (options: CandidateSourcesOptions): Candidat
     },
 
     read: async (documentId, locator, passage) => {
-      const split = documentId.indexOf(":");
-      const [provider, doc] = split > 0 ? [documentId.slice(0, split), documentId.slice(split + 1)] : ["gateway", documentId];
+      const parsed = parseNamespaced(documentId);
+      const [provider, doc] = parsed === null ? ["gateway", documentId] : [parsed.provider, parsed.id];
       const { text, place } = await readSource(
         (p, d, l) => shared.read(p, d, l, { urgent: true }),
         provider,

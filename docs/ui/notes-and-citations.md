@@ -109,7 +109,9 @@ The analyst can re-anchor citations in agent notes too. Signing stays blocked wh
 
 Selecting text in a note's reading view shows a small menu with two actions: **Ask a side question** and **Navigate to source**. The editor doesn't show it for now: a selection there usually means editing, and the menu can be added to CodeMirror later without changing this design. The web reading view gets it first (desktop and browser); the iPhone app later.
 
-Both actions open in the side panel. The panel holds one thing at a time, so a new one replaces what's there, and **← Back** returns to it.
+Both actions open in the side panel. The panel holds one thing at a time, so a new one replaces what's there, and **← Back** returns to it. **← Back** shows only when the panel replaced something it held (chosen while building #86): not when the action opened the panel on the note alone, and not between citations stepped to with ‹ ›, which have their own controls.
+
+**Navigate to source is disabled** when the selection gives it nothing to follow: no citation, no "(section N)", and no words to search for once Markdown and marks are left out (chosen while building #86). It says why.
 
 ### Ask a side question
 
@@ -117,13 +119,14 @@ Both actions open in the side panel. The panel holds one thing at a time, so a n
 - **What the session starts with:**
   - the selected text;
   - where it came from: the note's kind and title, its heading, the character range and the surrounding paragraph;
-  - the company: the Dossier and Issuer, plus the live Thesis and its Mandate if there is one;
+  - the company: the Dossier and Issuer, with the Issuer details the Host keeps (legal name, sector, country, LEI, Listings), plus the live Thesis and its Mandate if there is one. A Thesis is live only once signed; until the Host has sign-off (slice 3), `thesis.md` counts as signed when its front matter says `status: signed`, as the Harness Pack's `thesis` skill has the analyst set (chosen while fixing the review of #89). Its Mandate is the file in `mandates/` its `mandate` field names, by path or by name;
   - the source blocks and calcs cited in the selection, resolved.
 
   The rest of the Dossier, the full note included, is read on demand through its tools, so a large Dossier doesn't fill every question.
 - **Its tools are read-only:** the gateway's Data Provider tools, and reading the Dossier. A Side question writes nothing to the Dossier, so it needs its own permission policy: today's lets a session write anywhere in the Dossier ([Harness sessions](sessions.md)).
 - **It runs on the analyst's default Harness.**
-- **It stays in the Dossier's session list** as a Side question, linked to the note and to the passage as it was when asked.
+- **It stays in the Dossier's session list** as a Side question, linked to the note and to the passage as it was when asked. Its row opens the note, with the Side question in the side panel and the passage highlighted where it is now; the panel's **Session ↗** opens it as a session (chosen while building #90).
+- **Which notes it can be asked about** (chosen while building #90): evidence notes, Analyst notes and Field Notes that aren't private. One about an Analyst note is asked under the first company the note names that has a Dossier; a note naming none can't be asked about. A private Field Note never can: the selection would reach the agent.
 
 ### Navigate to source
 
@@ -135,17 +138,19 @@ It follows recorded provenance first and searches only when there is none. It ne
    - A citation of an Analyst note opens that note.
 2. **The selection is a "(section N)" cross-reference.** It scrolls to that heading of the note. Separately, "(section N)" in prose renders as a link to the note's own numbered heading whenever a matching one exists.
 3. **Otherwise it searches.**
-   - It calls `search_documents` across the Dossier Issuer's documents from every connected provider, with documents the note already cites ranked first.
-   - The top match opens in the viewer and the other matches are listed above it.
-   - Every match is labelled a **candidate source**: found by search, not checked, not a citation.
+   - It calls `search_documents` across the Dossier Issuer's documents from every connected provider, with documents the note already cites ranked first. An Analyst note is in no Dossier: the Issuers of the companies it names that have a Dossier are searched. When it names none, the panel says it couldn't search, not that nothing was found (chosen while fixing the review of #87).
+   - The first candidate source opens in the viewer and the others are listed above it.
+   - Each is labelled a **candidate source**: found by search, not checked, not a citation.
    - The search runs without asking, and its credits show in the Usage view, not the panel. When a provider is out of credits, the panel says when they reset.
-4. **Search instead** is always in the panel, including when citations opened, so the analyst can search the uncited part of a selection, or the whole of it, on purpose.
+4. **Search instead** is always in the panel, including when citations opened, so the analyst can search the uncited part of a selection, or the whole of it, on purpose. Once searching, the candidate sources panel switches between the two; the choice is offered when the selection touches citations and has text they don't vouch for.
 5. **When nothing is found,** the panel says whose text it is, from the note's authorship:
    - "The agent's own analysis: no document found that discusses this."
    - "Your own judgement, added {date}. No document found."
    - For a selection that is partly each, it names both parts, for example "Mostly the agent's analysis, partly your edit on {date}".
 
-   Each offers **Ask a side question**. Matches found for the analyst's own text are shown like any others.
+   - Text changed on disk outside Capinaut is named as that: "Changed on disk outside Capinaut, on {date}: no document found that discusses this.", or "a change on disk on {date}" as one of the parts (chosen while building #88).
+
+   Each offers **Ask a side question**. Candidate sources found for the analyst's own text are shown like any others.
 
 ## Editing
 

@@ -272,6 +272,11 @@ export type FixError = Pick<CitationFixRefused, "_tag" | "reason"> | CitationsEr
 /** The errors any read or command on a note's citations can end with, and none of its own: no connection, a defect. */
 export type CitationsError = Pick<DossierNotFound | NoteNotFound | CitationNotFound, "_tag"> | Disconnected | { readonly _tag: "Defect" };
 
+/** A note the Host no longer has, or never had. */
+export const NOTE_GONE = "This note isn’t on the Host any more.";
+/** No connection to the Host. */
+export const NOT_CONNECTED = "Not connected to the Host.";
+
 /** What a citations error says, the same for every read and command; a defect says what couldn't be done (`couldnt`). */
 export const citationsProblem = (error: CitationsError, couldnt: string): string => {
   switch (error._tag) {
@@ -281,7 +286,7 @@ export const citationsProblem = (error: CitationsError, couldnt: string): string
       return "The citation isn’t in the note any more.";
     case "DossierNotFound":
     case "NoteNotFound":
-      return "This note isn’t on the Host any more.";
+      return NOTE_GONE;
     case "Defect":
       return `The Host couldn’t ${couldnt}.`;
   }

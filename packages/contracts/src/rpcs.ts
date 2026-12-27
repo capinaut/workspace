@@ -31,7 +31,7 @@ import {
 } from "./field-notes.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
 import { CitationFixPreview, CitationFixRefused, FixCitationPayload, FixCitationResult, PreviewFixPayload } from "./citation-fix.ts";
-import { CandidateSources, PassageView, ReadPassagePayload, SearchDocumentsPayload } from "./candidate-source.ts";
+import { CandidateSources, NoCompanyToSearch, PassageView, ReadPassagePayload, SearchDocumentsPayload } from "./candidate-source.ts";
 import { CitationNotFound, CitationView, ReadCitationPayload } from "./citation-view.ts";
 import { AddCitationPayload, AddCitationRefused, AddCitationResult, CiteCandidates, CiteCandidatesPayload } from "./cite-picker.ts";
 import {
@@ -88,7 +88,7 @@ export const ReadCitationRpc = Rpc.make("citation.read", {
 export const SearchDocumentsRpc = Rpc.make("document.search", {
   payload: SearchDocumentsPayload,
   success: CandidateSources,
-  error: Schema.Union([DossierNotFound, NoteNotFound, DataProvidersNotSetUp]),
+  error: Schema.Union([DossierNotFound, NoteNotFound, NoCompanyToSearch, DataProvidersNotSetUp]),
 });
 /** A provider document opened at a search passage, with no citation: a candidate source in the viewer. */
 export const ReadPassageRpc = Rpc.make("document.read", {

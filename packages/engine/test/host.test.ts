@@ -324,6 +324,30 @@ test("Navigate to source on uncited text: candidate sources over the contract, e
   assert.equal(!elsewhere.ok && elsewhere.error._tag, "DossierNotFound");
 });
 
+test("Navigate to source on an Analyst note searches the documents of the companies it names; naming none with a Dossier, it can't search", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const { dataProviders, calls } = fakeGateway([{ id: "ceewire", passages: 2 }]);
+  mkdirSync(join(researchFolder, "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "notes", "idea.md"), "---\nkind: analyst-note\ncompanies:\n  - NOPE\n  - EXB\n---\n\nNet interest income rose.\n");
+  writeFileSync(join(researchFolder, "notes", "musing.md"), "---\nkind: analyst-note\ncompanies:\n  - NOPE\n---\n\nRates fall.\n");
+  const host = await start({ researchFolder, dataProviders });
+  const { connection } = await signedIn(host);
+  const found = await connection.findCompany("Example");
+  assert.ok(found.ok);
+  await connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+  const idea = keep(connection.watchNote(ANALYST_NOTES, "notes/idea.md"));
+  const musing = keep(connection.watchNote(ANALYST_NOTES, "notes/musing.md"));
+  await until(() => idea().state.value !== undefined && musing().state.value !== undefined, "the notes");
+
+  const searched = await connection.searchDocuments({ dossierId: ANALYST_NOTES, path: "notes/idea.md", query: "Net interest income rose." });
+  assert.ok(searched.ok, JSON.stringify(searched));
+  assert.deepEqual(searched.value.candidates.map((c) => c.documentId), ["ceewire:doc-1", "ceewire:doc-2"]);
+  assert.equal(calls.find((c) => c.tool === "search_documents")?.args["issuer_id"], "iss-1", "under EXB's issuer");
+
+  const nowhere = await connection.searchDocuments({ dossierId: ANALYST_NOTES, path: "notes/musing.md", query: "Rates fall." });
+  assert.equal(!nowhere.ok && nowhere.error._tag, "NoCompanyToSearch");
+});
+
 test("ask a Side question over the contract: it runs read-only on the Host's harness and lists as a Side question", async () => {
   const researchFolder = temp("capinaut-research-");
   const host = await start({

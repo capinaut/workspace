@@ -48,6 +48,7 @@ import {
   type HostInfo,
   type HostStatus,
   type DataProvidersNotSetUp,
+  type NoCompanyToSearch,
   type ProvidersFailed,
   type Answer,
   type HarnessId,
@@ -123,7 +124,7 @@ export interface HostConnection {
   /** Navigate to source on uncited text: candidate sources in the Dossier Issuer's documents, those the note cites first. */
   readonly searchDocuments: (
     input: SearchDocumentsPayload,
-  ) => Promise<Result<CandidateSources, DossierNotFound | NoteNotFound | DataProvidersNotSetUp | Disconnected>>;
+  ) => Promise<Result<CandidateSources, DossierNotFound | NoteNotFound | NoCompanyToSearch | DataProvidersNotSetUp | Disconnected>>;
   /** A provider document at a search passage (a candidate source), with no citation. */
   readonly readPassage: (input: ReadPassagePayload) => Promise<Result<PassageView, DataProvidersNotSetUp | Disconnected>>;
   /** What fixing the opened flagged citation would change (the footnote lines, and a calc file's reach), before it's applied. */

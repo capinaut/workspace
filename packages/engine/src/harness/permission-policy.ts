@@ -137,6 +137,10 @@ const readRefused = (tool: string, input: Record<string, unknown>, { researchFol
   return undefined;
 };
 
+/** A subagent that would fork the parent transcript, rather than start fresh. */
+const forks = (tool: string, input: Record<string, unknown>) =>
+  SUBAGENTS.has(tool) && typeof input["subagent_type"] === "string" && input["subagent_type"].trim().toLowerCase() === "fork";
+
 /** The harness's own bookkeeping, which writes nothing of the analyst's: its plan, and loading a tool's definition. */
 const HARNESS_OWN = new Set(["TodoWrite", "ToolSearch"]);
 
@@ -151,7 +155,7 @@ const READ_ONLY =
 const decideReadOnly = (tool: string, input: Record<string, unknown>, context: PolicyContext): PermissionDecision => {
   const dataProvider = tool.startsWith(`mcp__${context.dataProviderServer}__`) && DATA_PROVIDER_TOOLS.includes(tool.slice(`mcp__${context.dataProviderServer}__`.length));
   if (dataProvider || HARNESS_OWN.has(tool)) return allow;
-  if (SUBAGENTS.has(tool)) return typeof input["subagent_type"] === "string" && input["subagent_type"].trim().toLowerCase() === "fork" ? { kind: "deny", message: READ_ONLY } : allow;
+  if (SUBAGENTS.has(tool)) return forks(tool, input) ? { kind: "deny", message: READ_ONLY } : allow;
   if (!READS.has(tool)) return { kind: "deny", message: READ_ONLY };
   const message = readRefused(tool, input, context);
   return message === undefined ? allow : { kind: "deny", message };
@@ -165,7 +169,7 @@ export const decidePermission = (
   if (QUESTIONS.has(tool)) return { kind: "ask" };
   if (context.readOnly === true) return decideReadOnly(tool, input, context);
 
-  if (SUBAGENTS.has(tool) && typeof input["subagent_type"] === "string" && input["subagent_type"].trim().toLowerCase() === "fork") {
+  if (forks(tool, input)) {
     return {
       kind: "deny",
       message: `Do not fork the parent transcript for subagents; launch a fresh general-purpose subagent that reads dossiers/${context.dossierId}/.scratch/ instead.`,

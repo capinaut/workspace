@@ -5,15 +5,12 @@
  * company's documents for (candidate sources, never citations).
  */
 import type { AuthorshipRange } from "@capinaut/contracts";
-import type { MarkInText } from "./document-display.ts";
+import { markPattern, type MarkInText } from "./document-display.ts";
 import { plainWords } from "./history-display.ts";
-import { NUMBERED, REFERENCE, type TreeNode } from "./section-links.ts";
+import { NOT_CONNECTED, NOTE_GONE } from "./note-display.ts";
+import { parseRange, rangeParam, type TextRange } from "./text-range.ts";
+import { headingText, NUMBERED, REFERENCE } from "./section-links.ts";
 
-/** A range of the note's text: UTF-16 offsets, `to` exclusive. */
-export interface TextRange {
-  readonly from: number;
-  readonly to: number;
-}
 
 export type SelectionSource =
   /** The citations the selection touches, in reading order, each footnote once: the first opens, the others are listed. */
@@ -29,8 +26,8 @@ const stretchOf = (mark: MarkInText): TextRange => mark.stretch ?? { from: mark.
 const headingNumbers = (text: string): Set<string> => {
   const numbers = new Set<string>();
   for (const line of text.split("\n")) {
-    const heading = /^ {0,3}#{1,6}[ \t]+(.*)$/.exec(line);
-    const found = heading === null ? undefined : NUMBERED.exec(heading[1]!)?.[1];
+    const heading = headingText(line);
+    const found = heading === undefined ? undefined : NUMBERED.exec(heading)?.[1];
     if (found !== undefined) numbers.add(found);
   }
   return numbers;
@@ -79,7 +76,7 @@ export const citedBy = (order: ReadonlyArray<MarkInText>, selected: TextRange): 
 
 // ---- Searching for candidate sources ------------------------------------------
 
-/** How every match a search finds is labelled, wherever it shows (GLOSSARY: Candidate source). */
+/** How every passage a search finds is labelled, wherever it shows (GLOSSARY: Candidate source). */
 export const CANDIDATE_SOURCE = "Candidate source: found by search, not checked, not a citation.";
 
 /** What of a selection is searched for: all of it, or only what no citation's marker vouches for (Search instead). */
@@ -90,14 +87,12 @@ export interface SearchTarget {
   /** The selection searched for (offsets into the note's text). */
   readonly selection: TextRange;
   readonly part: SearchPart;
-  /** Which match is open, by its place in the results: the top one first. */
+  /** Which candidate source is open, by its place in the results: the first one first. */
   readonly open: number;
 }
 
-const MARK = /\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]/g;
-
-/** Plain words for a stretch of the note: no Markdown, no marks, one line. */
-const wordsOf = (markdown: string) =>
+/** Plain words for a stretch of the note: no Markdown, no marks, no table bars, one line. */
+export const wordsOf = (markdown: string) =>
   plainWords(markdown)
     .replace(/\s*\|\s*/g, " ")
     .replace(/\s+/g, " ")
@@ -111,7 +106,7 @@ const wordsOf = (markdown: string) =>
 const searchedPieces = (text: string, order: ReadonlyArray<MarkInText>, selected: TextRange, part: SearchPart): Array<TextRange> => {
   // A mark the selection cuts is taken whole, so no "[^s" is left to search for.
   let { from, to } = selected;
-  for (const mark of text.matchAll(MARK)) {
+  for (const mark of text.matchAll(markPattern)) {
     const [start, end] = [mark.index, mark.index + mark[0].length];
     if (start < from && from < end) from = start;
     if (start < to && to < end) to = end;
@@ -151,6 +146,14 @@ export const searchOfSelection = (
     .join(" ");
   return words === "" ? undefined : words;
 };
+
+/**
+ * What of `selected` Search instead offers to search for: the uncited part,
+ * when the selection touches citations and has text they don't vouch for,
+ * and always the whole selection.
+ */
+export const searchParts = (text: string, order: ReadonlyArray<MarkInText>, selected: TextRange): ReadonlyArray<SearchPart> =>
+  citedBy(order, selected).length > 0 && searchOfSelection(text, order, selected, "uncited") !== undefined ? ["uncited", "all"] : ["all"];
 
 const NONE_FOUND = "no document found that discusses this.";
 
@@ -195,7 +198,7 @@ export const nothingFoundLine = (
 
 /** The viewer's URL query for a search: `?find=120-348`, with `&part=uncited` and `&at=2` when they apply. */
 export const searchTargetQuery = (target: SearchTarget): string => {
-  const params = new URLSearchParams({ find: `${target.selection.from}-${target.selection.to}` });
+  const params = new URLSearchParams({ find: rangeParam(target.selection) });
   if (target.part !== "all") params.set("part", target.part);
   if (target.open !== 0) params.set("at", String(target.open));
   return `?${params.toString()}`;
@@ -204,15 +207,33 @@ export const searchTargetQuery = (target: SearchTarget): string => {
 /** The search a viewer URL opens, if it opens one. */
 export const parseSearchTarget = (search: string): SearchTarget | undefined => {
   const params = new URLSearchParams(search);
-  const range = /^(\d+)-(\d+)$/.exec(params.get("find") ?? "");
-  if (range === null) return undefined;
+  const selection = parseRange(params.get("find"));
+  if (selection === undefined) return undefined;
   const open = Number(params.get("at") ?? 0);
   return {
-    selection: { from: Number(range[1]), to: Number(range[2]) },
+    selection,
     part: params.get("part") === "uncited" ? "uncited" : "all",
     open: Number.isInteger(open) && open >= 0 ? open : 0,
   };
 };
+
+/** Why a search couldn't run at all: said as that, never as nothing found. */
+export const searchFailedLine = (error: { readonly _tag: string }): string => {
+  switch (error._tag) {
+    case "Disconnected":
+      return NOT_CONNECTED;
+    case "DataProvidersNotSetUp":
+      return "Couldn’t search: the Host has no Data Providers set up, so there are no documents to search.";
+    case "NoCompanyToSearch":
+      return "Couldn’t search: this note names no company with a Dossier, so there are no documents to search.";
+    default:
+      return NOTE_GONE;
+  }
+};
+
+/** Why a candidate source's document couldn't be asked for. */
+export const passageFailedLine = (error: { readonly _tag: string }): string =>
+  error._tag === "Disconnected" ? NOT_CONNECTED : "The Host has no Data Providers set up.";
 
 /** A provider whose search failed, as the panel says it: when its credits reset, or why. */
 export const searchProblemLine = (problem: { readonly provider: string; readonly message: string; readonly resetsAt?: string | undefined }, now: Date): string => {
@@ -227,35 +248,4 @@ export const searchProblemLine = (problem: { readonly provider: string; readonly
           ? `in ${Math.round(minutes / 60)} h`
           : `on ${problem.resetsAt.slice(0, 10)}`;
   return `${problem.provider} is out of search credits: they reset ${when}.`;
-};
-
-// ---- Offsets in the rendered note ----------------------------------------------
-
-/**
- * A rehype plugin: keeps in the rendered note where its text is in the
- * Markdown, so a selection in the reading view becomes a range of the note's
- * text. Each element written in the Markdown gets `data-from` and `data-to`
- * (offsets into the note; the tree's are into its body, which starts at
- * `bodyStart`); each piece of text is wrapped in a `span` that has them and
- * `data-text`. Text the renderer adds (a mark's number) has none. Runs before
- * `sectionLinks`, which then splits text inside the spans.
- */
-export const sourceOffsets = (bodyStart: number) => () => (tree: TreeNode) => {
-  const placeOf = (node: TreeNode) => {
-    const from = node.position?.start.offset;
-    const to = node.position?.end.offset;
-    return from === undefined || to === undefined ? undefined : { dataFrom: bodyStart + from, dataTo: bodyStart + to };
-  };
-  const walk = (node: TreeNode) => {
-    node.children = node.children?.map((child) => {
-      const place = placeOf(child);
-      if (child.type === "text") {
-        return place === undefined ? child : { type: "element", tagName: "span", properties: { ...place, dataText: true }, children: [child] };
-      }
-      if (child.type === "element" && place !== undefined) child.properties = { ...child.properties, ...place };
-      walk(child);
-      return child;
-    });
-  };
-  walk(tree);
 };

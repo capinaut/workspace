@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { commandPayload } from "./command.ts";
-import { DossierId } from "./dossier.ts";
-import { NoteVersion } from "./note.ts";
+import { DossierId, NoteHomeId } from "./dossier.ts";
+import { NoteVersion, TextRange } from "./note.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
 /**
@@ -169,7 +169,7 @@ export type TranscriptEntry = typeof TranscriptEntry.Type;
 export const SideQuestionContext = Schema.Struct({
   note: Schema.Struct({
     /** The note's Dossier, or `ANALYST_NOTES` for an Analyst note. */
-    dossierId: Schema.String,
+    dossierId: NoteHomeId,
     /** From that Dossier's folder (from the research folder for an Analyst note), as `note.watch` takes it. */
     path: Schema.String,
     kind: Schema.Literals(["evidence", "analyst", "field"]),
@@ -180,11 +180,7 @@ export const SideQuestionContext = Schema.Struct({
   /** The heading the selection is under, if any. */
   heading: Schema.optional(Schema.String),
   /** The selected text, and its UTF-16 range in the note's Markdown. */
-  selection: Schema.Struct({
-    text: Schema.String.check(Schema.isMinLength(1)),
-    from: Schema.Number,
-    to: Schema.Number,
-  }),
+  selection: Schema.Struct({ text: Schema.String.check(Schema.isMinLength(1)), ...TextRange.fields }),
   /** The paragraph around the selection. */
   paragraph: Schema.String,
   /** The footnote labels the selection cites, e.g. `s1`, `c2`; the Host resolves their source blocks and calcs. */
@@ -270,6 +266,9 @@ export class MethodNotFound extends Schema.TaggedError<MethodNotFound>()("Method
 export class HarnessNotReady extends Schema.TaggedError<HarnessNotReady>()("HarnessNotReady", {
   state: HarnessState,
 }) {}
+
+/** Why a Side question can't be asked about a private Field Note: the Host refuses it with this, and Clients don't offer it. */
+export const PRIVATE_FIELD_NOTE_REFUSED = "This Field Note is private: it is never sent to the agent, so it can’t be asked about.";
 
 /** A Side question that can't be asked, e.g. about a private Field Note, which is never sent to the agent. */
 export class SideQuestionRefused extends Schema.TaggedError<SideQuestionRefused>()("SideQuestionRefused", {
