@@ -9,8 +9,8 @@ import { PageBlock } from "./Viewer.tsx";
 /**
  * Navigate to source on text no citation vouches for
  * (docs/ui/notes-and-citations.md#navigate-to-source, step 3): the
- * company's documents searched, the top match opened at its passage and the
- * others listed above it. Every match is a candidate source: found by
+ * company's documents searched, the first candidate source opened at its
+ * passage and the others listed above it. Each is a candidate source: found by
  * search, not checked, never a citation.
  */
 export interface CandidateSourcesProps {
@@ -24,7 +24,7 @@ export interface CandidateSourcesProps {
   readonly mode: "beside" | "page";
   readonly onBeside: (() => void) | undefined;
   readonly onPage: () => void;
-  /** Opens another match, by its place in the results. */
+  /** Opens another candidate source, by its place in the results. */
   readonly onOpen: (index: number) => void;
   /** ← Back to what the panel held before (browser Back). Undefined when it replaced nothing in the app. */
   readonly onBack: (() => void) | undefined;
@@ -33,7 +33,7 @@ export interface CandidateSourcesProps {
   readonly onAsk: (() => void) | string;
 }
 
-// Kept for the page's life: going back to a search, or to a match, costs no more credits or reads.
+// Kept for the page's life: going back to a search, or to a candidate source, costs no more credits or reads.
 const searches = new Map<string, Found>();
 const passages = new Map<string, PassageView>();
 
@@ -152,7 +152,7 @@ export function CandidateSources(props: CandidateSourcesProps) {
           ))}
         </ul>
       )}
-      {candidates.length > 1 && <Matches candidates={candidates} open={openIndex} onOpen={props.onOpen} />}
+      {candidates.length > 1 && <CandidateList candidates={candidates} open={openIndex} onOpen={props.onOpen} />}
       {view?._tag === "Document" && <Strip view={view} />}
       <div ref={body} className="min-w-0 flex-1 overflow-auto">
         {props.query === undefined ? (
@@ -210,8 +210,8 @@ function NothingFound({ line, onAsk }: { line: string; onAsk: (() => void) | str
   );
 }
 
-/** The search's matches, the open one marked: each a candidate source, none checked. */
-function Matches({ candidates, open, onOpen }: { candidates: ReadonlyArray<CandidateSource>; open: number; onOpen: (index: number) => void }) {
+/** The candidate sources the search found, the open one marked: none checked. */
+function CandidateList({ candidates, open, onOpen }: { candidates: ReadonlyArray<CandidateSource>; open: number; onOpen: (index: number) => void }) {
   return (
     <nav className="max-h-56 shrink-0 overflow-auto border-b border-line px-3 py-2 text-[12.5px]" aria-label="Candidate sources found">
       <h3 className="mb-1 text-[11px] uppercase tracking-wide text-muted">Found by search · {candidates.length} candidate sources</h3>

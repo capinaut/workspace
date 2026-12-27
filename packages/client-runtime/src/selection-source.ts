@@ -80,7 +80,7 @@ export const citedBy = (order: ReadonlyArray<MarkInText>, selected: TextRange): 
 
 // ---- Searching for candidate sources ------------------------------------------
 
-/** How every match a search finds is labelled, wherever it shows (GLOSSARY: Candidate source). */
+/** How every passage a search finds is labelled, wherever it shows (GLOSSARY: Candidate source). */
 export const CANDIDATE_SOURCE = "Candidate source: found by search, not checked, not a citation.";
 
 /** What of a selection is searched for: all of it, or only what no citation's marker vouches for (Search instead). */
@@ -91,7 +91,7 @@ export interface SearchTarget {
   /** The selection searched for (offsets into the note's text). */
   readonly selection: TextRange;
   readonly part: SearchPart;
-  /** Which match is open, by its place in the results: the top one first. */
+  /** Which candidate source is open, by its place in the results: the first one first. */
   readonly open: number;
 }
 

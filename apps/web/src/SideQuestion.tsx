@@ -4,7 +4,7 @@ import type { SessionView, SideQuestionContext } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { describeError } from "./format.ts";
-import { navigate, sessionPath } from "./router.ts";
+import { followLink, sessionPath } from "./router.ts";
 import { MessageBox, NeedCard, StatusPill, Transcript } from "./Session.tsx";
 
 /**
@@ -58,11 +58,7 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
           {session !== undefined && (
             <a
               href={sessionPath(session.id)}
-              onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-                event.preventDefault();
-                navigate(sessionPath(session.id));
-              }}
+              onClick={(event) => followLink(event, sessionPath(session.id))}
               className="viewer-button"
               title="Open it as a session, with its transcript"
             >
@@ -99,7 +95,7 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
           </>
         )
       ) : typeof props.under === "string" ? (
-        <p className="px-5 py-6 text-muted">{props.under}.</p>
+        <p className="px-5 py-6 text-muted">{props.under}</p>
       ) : props.draft === undefined ? (
         <p className="px-5 py-6 text-muted">The selection isn’t in the note any more. Select the text again to ask about it.</p>
       ) : (

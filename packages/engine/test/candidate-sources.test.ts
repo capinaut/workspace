@@ -54,7 +54,7 @@ test("a search finds candidate sources in the Dossier Issuer's documents, those 
   assert.equal(search?.args["query"], "Net interest income rose strongly in 2025.");
 });
 
-test("a provider out of credits says when they reset, and the other providers' matches still show", async () => {
+test("a provider out of credits says when they reset, and the other providers' candidate sources still show", async () => {
   const { candidates } = await setUp(
     [
       { id: "ceewire", passages: 2 },

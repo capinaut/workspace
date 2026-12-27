@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ANALYST_NOTES, type Citation } from "@capinaut/contracts";
 import { marksInOrder } from "../src/document-display.ts";
-import { askedUnder, parseSideQuestionTarget, passageNow, quotedSelection, sideQuestionContext, sideQuestionQuery } from "../src/side-question.ts";
+import { askedUnder, parseSideQuestionTarget, passageNow, quotedSelection, sideQuestionContext, sideQuestionQuery, sideQuestionWords } from "../src/side-question.ts";
 
 // A small evidence note, with each marker's stretch as the Host sends it (`MarkerHealth.stretch`).
 const text = [
@@ -97,4 +97,13 @@ test("of several places the passage's words are, the one nearest where it was as
 
 test("a side question's selection is quoted as plain words: no Markdown, no marks, one line", () => {
   assert.equal(quotedSelection("33,784.[^s1] **Leverage**\n- rose to 3.1x"), "33,784. Leverage rose to 3.1x");
+});
+
+test("a side question is named by what was asked and the selection it's about, in quotes", () => {
+  const words = sideQuestionWords({ question: "What supports this?", context: { selection: { text: "Leverage **rose** to 3.1x.[^c1]" } } });
+  assert.deepEqual(words, {
+    question: "“What supports this?”",
+    selection: "“Leverage rose to 3.1x.”",
+    line: "“What supports this?” about “Leverage rose to 3.1x.”",
+  });
 });

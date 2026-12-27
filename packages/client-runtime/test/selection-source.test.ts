@@ -114,7 +114,7 @@ test("a selection that cuts a mark doesn't search for what's left of it", () => 
   assert.equal(searchOfSelection(text, order, cut, "all"), "Loans were 33,784.");
 });
 
-test("a search rides in the URL, with the match opened", () => {
+test("a search rides in the URL, with the candidate source opened", () => {
   const target = { selection: { from: 120, to: 348 }, part: "uncited" as const, open: 2 };
   assert.equal(searchTargetQuery(target), "?find=120-348&part=uncited&at=2");
   assert.deepEqual(parseSearchTarget("?find=120-348&part=uncited&at=2"), target);

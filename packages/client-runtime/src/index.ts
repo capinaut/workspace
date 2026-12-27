@@ -86,6 +86,7 @@ export {
   quotedSelection,
   sideQuestionContext,
   sideQuestionQuery,
+  sideQuestionWords,
   type AskedNote,
   type SideQuestionTarget,
 } from "./side-question.ts";

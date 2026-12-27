@@ -4,7 +4,7 @@
  * starts with, where it lives in the URL, and the passage it was asked about
  * found again in the note as it is now.
  */
-import { ANALYST_NOTES, dossiersOfNote, isFieldNote, type NoteCompany, type NoteVersion, type SideQuestionContext } from "@capinaut/contracts";
+import { ANALYST_NOTES, dossiersOfNote, isFieldNote, PRIVATE_FIELD_NOTE_REFUSED, type NoteCompany, type NoteVersion, type SideQuestionContext } from "@capinaut/contracts";
 import type { MarkInText } from "./document-display.ts";
 import { plainWords } from "./history-display.ts";
 import { citedBy, type TextRange } from "./selection-source.ts";
@@ -71,10 +71,10 @@ export const askedUnder = (note: {
   readonly fieldNote?: { readonly private: boolean } | undefined;
   readonly companies?: ReadonlyArray<NoteCompany> | undefined;
 }): { readonly dossierId: string } | string => {
-  if (note.fieldNote?.private === true) return "This Field Note is private: it is never sent to the agent, so it can’t be asked about";
-  if (!note.path.startsWith("notes/") && !isFieldNote(note.path)) return "Side questions are asked about notes";
+  if (note.fieldNote?.private === true) return PRIVATE_FIELD_NOTE_REFUSED;
+  if (!note.path.startsWith("notes/") && !isFieldNote(note.path)) return "Side questions are asked about notes.";
   const [dossierId] = dossiersOfNote(note);
-  return dossierId === undefined ? "This note names no company with a Dossier to ask about" : { dossierId };
+  return dossierId === undefined ? "This note names no company with a Dossier to ask about." : { dossierId };
 };
 
 /** The side panel's Side question: one about to be asked about a selection, or one asked, by its session. */
@@ -115,3 +115,16 @@ export const passageNow = (text: string, asked: { readonly text: string; readonl
 
 /** A Side question's selection as it's quoted: its plain words, without Markdown or citation marks, on one line. */
 export const quotedSelection = (markdown: string): string => plainWords(markdown).replace(/\s+/g, " ").trim();
+
+/**
+ * How a Side question is named in lists and headers: what was asked, and the
+ * selection it's about, each in quotes, and the two as one line.
+ */
+export const sideQuestionWords = (asked: {
+  readonly question: string;
+  readonly context: { readonly selection: { readonly text: string } };
+}): { readonly question: string; readonly selection: string; readonly line: string } => {
+  const question = `“${asked.question}”`;
+  const selection = `“${quotedSelection(asked.context.selection.text)}”`;
+  return { question, selection, line: `${question} about ${selection}` };
+};

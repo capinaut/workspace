@@ -17,6 +17,7 @@ import {
   type NoteAuthor,
   NoteNotFound,
   type PlaybookRef,
+  PRIVATE_FIELD_NOTE_REFUSED,
   researchPathOf,
   type Resume,
   SessionNotFound,
@@ -881,7 +882,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         const noteText = store.fileText(note.dossierId, note.path);
         if (noteText === undefined) return yield* Effect.fail(new NoteNotFound({ dossierId: note.dossierId, path: note.path }));
         if (isFieldNote(note.path) && isPrivateFile(store.fileAt(note.dossierId, note.path))) {
-          return yield* Effect.fail(new SideQuestionRefused({ message: "This Field Note is private: it is never sent to the agent, so it can't be asked about." }));
+          return yield* Effect.fail(new SideQuestionRefused({ message: PRIVATE_FIELD_NOTE_REFUSED }));
         }
         yield* requireReady;
         const listing = dossier.listings.find((l) => l.listingId === dossier.primaryListingId) ?? dossier.listings[0];

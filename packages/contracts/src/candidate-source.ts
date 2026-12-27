@@ -27,12 +27,12 @@ export const CandidateSource = Schema.Struct({
   filedAt: Schema.optional(Schema.String),
   /** The provider's page for the document. */
   url: Schema.optional(Schema.String),
-  /** The note already cites this document: such matches are ranked first. */
+  /** The note already cites this document: such candidate sources are ranked first. */
   citedInNote: Schema.Boolean,
 });
 export type CandidateSource = typeof CandidateSource.Type;
 
-/** A provider whose search failed; the other providers' matches are still shown. */
+/** A provider whose search failed; the other providers' candidate sources are still shown. */
 export const SearchProblem = Schema.Struct({
   provider: Schema.String,
   message: Schema.String,

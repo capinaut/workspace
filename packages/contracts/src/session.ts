@@ -271,6 +271,9 @@ export class HarnessNotReady extends Schema.TaggedError<HarnessNotReady>()("Harn
   state: HarnessState,
 }) {}
 
+/** Why a Side question can't be asked about a private Field Note: the Host refuses it with this, and Clients don't offer it. */
+export const PRIVATE_FIELD_NOTE_REFUSED = "This Field Note is private: it is never sent to the agent, so it can’t be asked about.";
+
 /** A Side question that can't be asked, e.g. about a private Field Note, which is never sent to the agent. */
 export class SideQuestionRefused extends Schema.TaggedError<SideQuestionRefused>()("SideQuestionRefused", {
   message: Schema.String,

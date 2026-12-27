@@ -452,7 +452,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
     () => (finding === undefined ? undefined : nothingFoundLine(note.text, note.authorship, order, finding)),
     [note.text, note.authorship, order, finding],
   );
-  const openMatch = useCallback(
+  const openCandidate = useCallback(
     (index: number) => finding !== undefined && navigate(base + searchTargetQuery({ ...finding, open: index })),
     [base, finding],
   );
@@ -668,7 +668,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
                 mode={mode}
                 onBeside={tooNarrow ? undefined : beside}
                 onPage={() => (mode === "page" ? beside() : setPageChosen(true))}
-                onOpen={openMatch}
+                onOpen={openCandidate}
                 onBack={canGoBack() ? () => window.history.back() : undefined}
                 onClose={close}
                 onAsk={typeof under === "string" ? under : () => askAbout(finding!.selection)}
