@@ -11,7 +11,7 @@ import { overlayOpen, paletteKey, useKey, usePaletteKey } from "./keys.ts";
 import { NoteScreen } from "./Note.tsx";
 import { Link } from "./NoteBanners.tsx";
 import { Palette } from "./Palette.tsx";
-import { dossierPath, libraryPath, navigate, notePath, parseRoute, sessionPath, usePathname, type Route } from "./router.ts";
+import { dossierPath, libraryPath, navigate, notePath, parseRoute, usePathname, type Route } from "./router.ts";
 import { SessionScreen } from "./Session.tsx";
 import { NeedsBadge, SessionList, sessionOpens } from "./SessionList.tsx";
 

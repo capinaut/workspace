@@ -46,7 +46,6 @@ import {
   type SourceChange,
   NoteNotFound,
   type NoteAuthor,
-  type NoteCompany,
   type NoteReview,
   type NoteStatus,
   type NoteSummary,

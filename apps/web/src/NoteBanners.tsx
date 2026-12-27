@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { keptHeading, removedHeading } from "@capinaut/client-runtime";
 import type { NoteView } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
-import { followLink, navigate, sessionPath } from "./router.ts";
+import { followLink, sessionPath } from "./router.ts";
 
 /** An in-app link, underlined quietly. */
 export function Link({ to, children }: { to: string; children: ReactNode }) {
