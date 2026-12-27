@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// capinaut-gateway serve --config <file> (--stdio | --http [--port N])
+// capinaut-gateway serve --config <file> (--stdio | --http [--port N]) [--research-folder DIR] [--max-read-chars N] [--max-page-size N]
 import type { Server as HttpServer } from "node:http";
-import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { ConfigError, DEFAULT_AGENT_LIMITS, loadConfig, readKey } from "./config.ts";
+import { ConfigError, DEFAULT_AGENT_LIMITS, expand, loadConfig, readKey } from "./config.ts";
 import { createGateway } from "./index.ts";
 import type { Redactor } from "./secrets.ts";
 import { serveHttp, serveStdio } from "./server.ts";
@@ -53,7 +52,7 @@ async function main(): Promise<number> {
   }
   const config = loadConfig(values.config);
   if (values.port !== undefined) config.http.port = Number(values.port);
-  if (values["research-folder"]) config.research_folder = resolve(values["research-folder"]);
+  if (values["research-folder"] !== undefined) config.research_folder = expand(values["research-folder"], process.cwd());
   config.limits = {
     max_read_chars: values["max-read-chars"] !== undefined ? Number(values["max-read-chars"]) : (config.limits?.max_read_chars ?? DEFAULT_AGENT_LIMITS.max_read_chars),
     max_page_size: values["max-page-size"] !== undefined ? Number(values["max-page-size"]) : (config.limits?.max_page_size ?? DEFAULT_AGENT_LIMITS.max_page_size),
