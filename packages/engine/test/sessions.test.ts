@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { ANALYST_NOTES, type SessionView } from "@capinaut/contracts";
@@ -45,7 +45,7 @@ interface Fixture {
 }
 
 const setUp = async (
-  options: { script?: unknown[]; resumeScript?: unknown[]; cap?: number; signedOut?: boolean } = {},
+  options: { script?: unknown[]; resumeScript?: unknown[]; cap?: number; signedOut?: boolean; gatewayConfig?: object; relativePaths?: boolean } = {},
 ): Promise<Fixture> => {
   const dataDir = temp("host");
   const researchFolder = temp("research");
@@ -57,7 +57,7 @@ const setUp = async (
   writeFileSync(join(researchFolder, "methods", "playbooks", "capital.md"), '---\nkind: playbook\nname: "Capital, Leverage & Solvency"\n---\n');
   writeFileSync(join(researchFolder, "methods", "playbooks", "valuation.md"), '---\nkind: playbook\nname: "Valuation"\n---\n');
   const gatewayConfigPath = join(dataDir, "gateway.json");
-  writeFileSync(gatewayConfigPath, "{}");
+  writeFileSync(gatewayConfigPath, JSON.stringify(options.gatewayConfig ?? {}));
   const log = join(dataDir, "claude-argv.jsonl");
   const store = await openStore(dataDir);
   store.createDossier(
@@ -83,7 +83,8 @@ const setUp = async (
   const open = () =>
     makeSessions({
       dataDir,
-      researchFolder,
+      // As given on the Host's command line, relative to where it was started.
+      researchFolder: options.relativePaths ? relative(process.cwd(), researchFolder) : researchFolder,
       hostName: "studio-mac",
       store,
       harness: makeClaudeCode({
@@ -96,7 +97,7 @@ const setUp = async (
           ...(options.signedOut ? { FAKE_CLAUDE_SIGNED_OUT: "1" } : {}),
         },
       }),
-      gatewayConfigPath,
+      gatewayConfigPath: options.relativePaths ? relative(process.cwd(), gatewayConfigPath) : gatewayConfigPath,
       gatewayCommand: ["capinaut-gateway"],
       idleEndMs: 50,
       onFilesWritten: (dossierId) => [dossierId, ANALYST_NOTES].forEach((id) => files.sync(id)),
@@ -125,6 +126,31 @@ const waitFor = async <A>(read: () => A | undefined | false, what: string, ms = 
 const view = (sessions: Sessions, id: string) => sessions.view(id)!;
 const statusIs = (sessions: Sessions, id: string, status: SessionView["status"]) =>
   waitFor(() => view(sessions, id).status === status && view(sessions, id), `status ${status}`);
+
+/** The MCP configuration claude was started with (`--mcp-config`). */
+const mcpConfigOf = (run: { argv: string[] }) => JSON.parse(readFileSync(run.argv[run.argv.indexOf("--mcp-config") + 1]!, "utf8"));
+
+test("a session's gateway writes calcs under the Host's research folder, not the gateway configuration's", async (t) => {
+  const elsewhere = temp("configured-research");
+  const { sessions, researchFolder, log } = await setUp({ gatewayConfig: { research_folder: elsewhere }, script: [{ text: "Nothing to do." }] });
+  t.after(() => sessions.close());
+  await statusIs(sessions, await start(sessions), "finished");
+
+  const [run] = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.argv.includes("-p"));
+  const { args } = mcpConfigOf(run).mcpServers.capinaut;
+  assert.equal(args[args.indexOf("--research-folder") + 1], researchFolder);
+});
+
+test("a Host given relative paths hands its session's gateway absolute ones, as the gateway runs inside the research folder", async (t) => {
+  const { sessions, researchFolder, dataDir, log } = await setUp({ relativePaths: true, script: [{ text: "Nothing to do." }] });
+  t.after(() => sessions.close());
+  await statusIs(sessions, await start(sessions), "finished");
+
+  const [run] = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.argv.includes("-p"));
+  const { args } = mcpConfigOf(run).mcpServers.capinaut;
+  assert.equal(args[args.indexOf("--research-folder") + 1], researchFolder);
+  assert.equal(args[args.indexOf("--config") + 1], join(dataDir, "gateway.json"));
+});
 
 test("a deep dive runs the Method; its tool calls need no one; notes show under Results", async (t) => {
   const { sessions, researchFolder, log } = await setUp({
@@ -166,8 +192,7 @@ test("a deep dive runs the Method; its tool calls need no one; notes show under 
   const [run] = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.argv.includes("-p"));
   assert.equal(run.cwd, researchFolder);
   assert.equal(run.argv.includes("--strict-mcp-config"), true);
-  const mcp = JSON.parse(readFileSync(run.argv[run.argv.indexOf("--mcp-config") + 1], "utf8"));
-  assert.deepEqual(Object.keys(mcp.mcpServers), ["capinaut"]);
+  assert.deepEqual(Object.keys(mcpConfigOf(run).mcpServers), ["capinaut"]);
 
   // The usage window claude reported shows in the dialog.
   const options = await Effect.runPromise(sessions.options("MICB"));

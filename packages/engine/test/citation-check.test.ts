@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { Worker } from "node:worker_threads";
 import { checkNote, figuresIn, highlightsIn, markersIn, type DocumentReader } from "../src/citation-check.ts";
 
 // A provider with one document of three pages, the way CEEWire marks pages.
@@ -600,6 +601,45 @@ test("a quote is matched without combining marks, and placed right after a chara
 test("a [^id] in a code span or block isn't a marker", () => {
   const text = ["Write `[^s1]` after 1,234.", "", "~~~", "Loans 5,678.[^s1]", "~~~", "", "Loans were 33,784.[^s1]", "", "[^s1]: provider=ceewire; doc=d1"].join("\n");
   assert.deepEqual(markersIn(text, "s1").map((m) => [m.at, m.figures]), [[text.indexOf("33,784.[^s1]") + "33,784.".length, ["33,784"]]]);
+});
+
+/** `markersIn` run in a worker, so a regex that never finishes fails the test after `ms` instead of hanging it. */
+const markersWithin = (ms: number, text: string, id: string) =>
+  new Promise<ReturnType<typeof markersIn>>((resolve, reject) => {
+    const worker = new Worker(
+      `const { parentPort, workerData } = require("node:worker_threads");
+       import(workerData.module).then((m) => parentPort.postMessage(m.markersIn(workerData.text, workerData.id)));`,
+      { eval: true, workerData: { module: new URL("../src/citation-check.ts", import.meta.url).href, text, id } },
+    );
+    const timer = setTimeout(() => void worker.terminate().then(() => reject(new Error(`markersIn took over ${ms} ms`))), ms);
+    worker.once("message", (markers) => {
+      clearTimeout(timer);
+      void worker.terminate();
+      resolve(markers);
+    });
+    worker.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+
+test("a stretch with several dates in a row, then more text, is read in linear time", async () => {
+  const dates = "Most sales follow RSU/PSU vesting dates (2026-06-15, 2026-09-15, 2026-10-01, 2026-10-15) and were made under";
+  const text = [
+    `${dates} Rule 10b5-1 plans: Cook's plan dated May 28, 2026[^s1], Ternus May 21, 2026[^s2].`,
+    `${dates} plans; they sold EUR 1,234.5m.[^s1]`,
+    "",
+    "[^s1]: provider=ceewire; doc=d1",
+    "[^s2]: provider=ceewire; doc=d1",
+  ].join("\n");
+  const markers = await markersWithin(5000, text, "s1");
+  assert.deepEqual(
+    markers.map((m) => [m.figures, m.values]),
+    [
+      [[], []],
+      [["1,234.5"], ["1,234.5"]],
+    ],
+  );
 });
 
 /**
