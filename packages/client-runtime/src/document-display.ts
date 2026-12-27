@@ -16,6 +16,11 @@ export interface ViewerTarget {
   readonly from?: string;
   /** The key of the note's mark it was reached from (`from`'s `marker`): a footnote cited more than once. */
   readonly fromMarker?: string;
+  /**
+   * Opened by Navigate to source: the selection of the note it follows (offsets into its text), so the
+   * panel lists the selection's other citations above it (`sourceOfSelection`).
+   */
+  readonly selection?: { readonly from: number; readonly to: number };
 }
 
 /**
@@ -31,6 +36,7 @@ export const viewerQuery = (target: ViewerTarget | undefined, notePath: string):
   if (target.figure !== undefined) params.set("f", target.figure);
   if (target.from !== undefined) params.set("from", target.from);
   if (target.fromMarker !== undefined) params.set("fm", target.fromMarker);
+  if (target.selection !== undefined) params.set("sel", `${target.selection.from}-${target.selection.to}`);
   return `?${params.toString()}`;
 };
 
@@ -43,6 +49,7 @@ export const parseViewerQuery = (search: string, notePath: string): ViewerTarget
   const from = params.get("from");
   const marker = params.get("m");
   const fromMarker = params.get("fm");
+  const selection = /^(\d+)-(\d+)$/.exec(params.get("sel") ?? "");
   return {
     path: split ? split[1]! : notePath,
     citationId: split ? split[2]! : c,
@@ -50,6 +57,7 @@ export const parseViewerQuery = (search: string, notePath: string): ViewerTarget
     ...(figure !== null ? { figure } : {}),
     ...(from !== null ? { from } : {}),
     ...(fromMarker !== null ? { fromMarker } : {}),
+    ...(selection !== null ? { selection: { from: Number(selection[1]), to: Number(selection[2]) } } : {}),
   };
 };
 
@@ -88,6 +96,8 @@ export interface MarkInText {
   readonly key?: string;
   /** Its own health; a citation of the analyst's own note has none. */
   readonly health?: CitationHealth;
+  /** The text it vouches for (`MarkerHealth.stretch`); none from a Host that doesn't send it. */
+  readonly stretch?: { readonly from: number; readonly to: number };
 }
 
 const markPattern = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]/g;
@@ -118,7 +128,7 @@ export const marksInOrder = (text: string, citations: ReadonlyArray<Citation>): 
       seen.set(citation.id, ordinal + 1);
       const own = citation.markers?.find((m) => m.at === at);
       const health = own?.health ?? citation.health;
-      marks.push({ citation, at, ordinal, ...(own ? { key: own.key } : {}), ...(health ? { health } : {}) });
+      marks.push({ citation, at, ordinal, ...(own ? { key: own.key } : {}), ...(health ? { health } : {}), ...(own?.stretch ? { stretch: own.stretch } : {}) });
     }
   }
   return marks;

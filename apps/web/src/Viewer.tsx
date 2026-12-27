@@ -11,6 +11,7 @@ import {
   reachedFrom,
   sourceLabel,
   type CalcFixes,
+  type MarkInText,
   viewStamp,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
@@ -44,6 +45,10 @@ export interface ViewerProps {
   readonly onOpen: (target: ViewerTarget) => void;
   readonly onStep: (delta: 1 | -1) => void;
   readonly onClose: () => void;
+  /** ← Back to what the panel held before this replaced it (browser Back). Undefined when it replaced nothing in the app. */
+  readonly onBack?: (() => void) | undefined;
+  /** Opened by Navigate to source on a selection that touches more than one citation: each of them, listed above it. */
+  readonly inSelection?: { readonly marks: ReadonlyArray<MarkInText>; readonly onOpen: (mark: MarkInText) => void } | undefined;
   /** Opens the next flagged citation in the note: ⏎ after a fix is applied. Undefined when nothing is flagged. */
   readonly onNextFlagged: (() => void) | undefined;
   /** What the note says where the mark is, for the document page's rail. */
@@ -184,8 +189,8 @@ export function Viewer(props: ViewerProps) {
               </button>
             </span>
           )}
-          {nested && (
-            <button type="button" className="viewer-button" onClick={() => history.back()} title="Back (browser Back)">
+          {(nested || props.onBack !== undefined) && (
+            <button type="button" className="viewer-button" onClick={props.onBack ?? (() => history.back())} title="Back (browser Back)">
               ← Back
             </button>
           )}
@@ -208,6 +213,7 @@ export function Viewer(props: ViewerProps) {
           {view?._tag === "Document" && <span className="text-muted"> · {view.where}</span>}
         </p>
       </header>
+      {props.inSelection !== undefined && <InSelection marks={props.inSelection.marks} target={target} onOpen={props.inSelection.onOpen} />}
       {view?._tag === "Document" && <SourceStrip view={view} citation={citation} />}
       <div className="flex min-h-0 flex-1">
         {mode === "page" && (
@@ -231,6 +237,35 @@ export function Viewer(props: ViewerProps) {
         </div>
       </div>
     </section>
+  );
+}
+
+/** The citations a selection touches, the open one marked: Navigate to source opened the first. */
+function InSelection({ marks, target, onOpen }: { marks: ReadonlyArray<MarkInText>; target: ViewerTarget; onOpen: (mark: MarkInText) => void }) {
+  return (
+    <nav className="shrink-0 border-b border-line px-3 py-2 text-[12.5px]" aria-label="Citations in the selection">
+      <h3 className="mb-1 text-[11px] uppercase tracking-wide text-muted">In the selection</h3>
+      <ol className="space-y-0.5">
+        {marks.map((mark) => {
+          const open = mark.citation.id === target.citationId && (target.marker === undefined || mark.key === target.marker);
+          const label = sourceLabel(mark.citation);
+          return (
+            <li key={mark.key ?? mark.citation.id}>
+              <button
+                type="button"
+                aria-current={open || undefined}
+                onClick={open ? undefined : () => onOpen(mark)}
+                className={`flex w-full gap-2 border-l-2 pl-2 text-left leading-snug ${open ? "border-accent" : "border-transparent hover:bg-panel"}`}
+              >
+                <span className="font-mono font-semibold">{mark.citation.number || "–"}</span>
+                <span className={`min-w-0 truncate ${mark.citation.kind === "note" || mark.citation.kind === "analyst" ? "text-analyst" : ""}`}>{label.title}</span>
+                {label.detail && <span className="min-w-0 truncate text-muted">{label.detail}</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
   );
 }
 

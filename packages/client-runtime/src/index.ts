@@ -63,3 +63,4 @@ export {
   type PassageChange, type VersionLine,
 } from "./history-display.ts";
 export { sectionAnchor, sectionLinks, type TreeNode } from "./section-links.ts";
+export { sourceOfSelection, sourceOffsets, type SelectionSource, type TextRange } from "./selection-source.ts";

@@ -13,10 +13,14 @@ test("each opened citation has its own URL, and a URL opens it again", () => {
     { path: "calcs/2026-12-08-debt.md", citationId: "s1", figure: "33,784", from: "c1" },
     { path: "calcs/2026-12-08-debt.md", citationId: "#c2", from: "c1" },
     { path: "calcs/2026-12-08-debt.md", citationId: "s1", figure: "33,784", from: "c1", fromMarker: "c1#5d1e" },
+    // Opened by Navigate to source: the selection it came from, so the panel lists the selection's other citations.
+    { path: note, citationId: "s3", marker: "s3#9f2c", selection: { from: 120, to: 348 } },
   ];
   for (const target of cases) assert.deepEqual(parseViewerQuery(viewerQuery(target, note), note), target);
   assert.equal(viewerQuery({ path: note, citationId: "s3" }, note), "?c=s3");
   assert.equal(viewerQuery(undefined, note), "");
+  assert.equal(viewerQuery({ path: note, citationId: "s3", selection: { from: 120, to: 348 } }, note), "?c=s3&sel=120-348");
+  assert.equal(parseViewerQuery("?c=s3&sel=junk", note)?.selection, undefined);
   assert.equal(parseViewerQuery("", note), undefined);
 });
 

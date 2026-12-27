@@ -661,3 +661,18 @@ test("a refusal isn't 'couldn't reach', and only a provider that can't be reache
   assert.equal(closed.unreachable, undefined);
   assert.equal((await onEdgar("2.60", "doc=down")).unreachable, true);
 });
+
+test("each marker's stretch: the text since the previous stack of marks, or its table row", () => {
+  const text = [
+    "Loans were 33,784.[^s1] Deposits rose to 1,856,434.[^s1][^s2] Unused.",
+    "",
+    "| Loans | 33,784[^s1] | 42,604 |",
+    "",
+    "[^s1]: provider=ceewire; doc=d1",
+    "[^s2]: provider=ceewire; doc=d1",
+  ].join("\n");
+  const slice = (m: { stretch: { from: number; to: number } }) => text.slice(m.stretch.from, m.stretch.to);
+  assert.deepEqual(markersIn(text, "s1").map(slice), ["Loans were 33,784.[^s1]", " Deposits rose to 1,856,434.[^s1]", "| Loans | 33,784[^s1] | 42,604 |"]);
+  // A mark stacked after another shares its stretch, up to its own mark.
+  assert.deepEqual(markersIn(text, "s2").map(slice), [" Deposits rose to 1,856,434.[^s1][^s2]"]);
+});

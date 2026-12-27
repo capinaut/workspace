@@ -203,6 +203,11 @@ test("health is per marker: each marker carries its own state and where it is, a
     [["[^s1]", "verified"], ["[^s1]", "broken"], ["[^s1]", "verified"]],
   );
   assert.deepEqual(s1.markers?.map((m) => m.at), [...text.matchAll(/\[\^s1\](?!:)/g)].map((m) => m.index));
+  // Each marker's stretch, what a selection in the note touches.
+  assert.deepEqual(
+    s1.markers?.map((m) => m.stretch && text.slice(m.stretch.from, m.stretch.to)),
+    ["Loans 33,784.[^s1]", " Deposits 1,856,434.[^s1]", " Bonds 42,604.[^s1]"],
+  );
   // The footnote's own health is its worst marker.
   assert.equal(s1.health?.state, "broken");
   assert.deepEqual(note!.value.health, { verified: 3, toCheck: 0, broken: 1, couldntCheck: 0, checking: 0 });

@@ -92,6 +92,12 @@ export const MarkerHealth = Schema.Struct({
    * opens a marker by it (`ReadCitationPayload.marker`).
    */
   key: Schema.String,
+  /**
+   * The text it vouches for (offsets into `text`, `to` exclusive): in running text, since the previous
+   * stack of marks (or the line start) up to the end of its own `[^id]`; in a table, its row. A selection
+   * that overlaps it touches the marker. None from a Host that doesn't send it.
+   */
+  stretch: Schema.optional(Schema.Struct({ from: Schema.Number, to: Schema.Number })),
   /** None for a footnote health doesn't count (the analyst's note or statement), or on a Host that doesn't check. */
   health: Schema.optional(CitationHealth),
 });

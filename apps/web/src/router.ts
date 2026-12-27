@@ -7,7 +7,8 @@ import { ANALYST_NOTES, placeOf } from "@capinaut/contracts";
  *   /                          Sessions
  *   /dossiers/<id>             a Dossier, on Evidence
  *   /dossiers/<id>/sessions    a Dossier, on Sessions
- *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer,
+ *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer (`&sel=120-348`
+ *                              when Navigate to source opened it from a selection),
  *                              `?history` its History, `?history&v=<id>` a past version (also calcs/<f>,
  *                              and field-notes/<f>, the same address whether the Field Note is private or not)
  *   /library                   the Library, on Notes (its first page)
@@ -69,9 +70,12 @@ window.addEventListener("popstate", notify);
 /** `path` may carry a query string, e.g. a note with a citation open. */
 export const navigate = (path: string) => {
   if (path === window.location.pathname + window.location.search) return;
-  history.pushState(null, "", path);
+  history.pushState({ inApp: true }, "", path);
   notify();
 };
+
+/** Whether browser Back stays in the app: this entry was opened from another of its screens, not by a link or a reload. */
+export const canGoBack = () => (history.state as { inApp?: boolean } | null)?.inApp === true;
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
