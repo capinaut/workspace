@@ -136,7 +136,7 @@ A note in a **Dossier** written during a **deep dive**, with every figure cited.
 _Avoid_: report
 
 **Analyst note**:
-A note the analyst writes themselves: dated evidence about one or more companies, or about none, that the agent may read and cite but never change.
+A note the analyst writes themselves: dated evidence about one or more companies, or about none, that the agent never changes. The agent may read and cite it, unless the analyst marks it "never send to the agent".
 _Avoid_: memo, personal note, Field Note (that is an **Event**)
 
 **Mandate**:
@@ -234,8 +234,12 @@ The Markdown convention by which an inline marker on a figure links to a footnot
 How many of a note's or **Thesis**'s **citations** resolved against their providers, shown as "34 of 35 citations verified". It counts markers: each marker in the text is judged by its own figure, so a footnote cited three times counts three times, and one failing figure flags only its own marker. A **calc** counts when every input resolves and the note's figure matches its result; citations of the analyst's own notes are not counted, because they cite judgement, not a document.
 
 **Document viewer**:
-The view that opens a cited document at its **locator**, highlighted, with original and translation side by side when the **origin** is *translated*.
+The view that opens a cited document or a **candidate source** at its **locator**, highlighted, with original and translation side by side when the **origin** is *translated*.
 _Avoid_: PDF viewer, filing viewer
+
+**Candidate source**:
+A document passage that a search found for a claim in a note, which no one has checked supports it. It is never a **citation** until someone cites it.
+_Avoid_: suggested source, search citation, match (alone)
 
 **calc**:
 A recorded calculation: a formula with named inputs, each pointing to a **source block** or another calc, evaluated by the workspace and re-run when an input changes.

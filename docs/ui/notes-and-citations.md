@@ -105,6 +105,48 @@ What a fix writes ([How Capinaut writes citations into a note](https://github.co
 
 The analyst can re-anchor citations in agent notes too. Signing stays blocked while anything is flagged. **Ask the agent** (a Side question) about a flagged citation comes in slice 5.
 
+## Selecting text in a note
+
+Selecting text in a note's reading view shows a small menu with two actions: **Ask a side question** and **Navigate to source**. The editor doesn't show it for now: a selection there usually means editing, and the menu can be added to CodeMirror later without changing this design. The web reading view gets it first (desktop and browser); the iPhone app later.
+
+Both actions open in the side panel. The panel holds one thing at a time, so a new one replaces what's there, and **← Back** returns to it.
+
+### Ask a side question
+
+- **It opens a Side question** in the side panel, with the selection quoted as context and an empty input. Nothing runs until the analyst sends a question.
+- **What the session starts with:**
+  - the selected text;
+  - where it came from: the note's kind and title, its heading, the character range and the surrounding paragraph;
+  - the company: the Dossier and Issuer, plus the live Thesis and its Mandate if there is one;
+  - the source blocks and calcs cited in the selection, resolved.
+
+  The rest of the Dossier, the full note included, is read on demand through its tools, so a large Dossier doesn't fill every question.
+- **Its tools are read-only:** the gateway's Data Provider tools, and reading the Dossier. A Side question writes nothing to the Dossier, so it needs its own permission policy: today's lets a session write anywhere in the Dossier ([Harness sessions](sessions.md)).
+- **It runs on the analyst's default Harness.**
+- **It stays in the Dossier's session list** as a Side question, linked to the note and to the passage as it was when asked.
+
+### Navigate to source
+
+It follows recorded provenance first and searches only when there is none. It never presents a search result as provenance.
+
+1. **The selection touches citation markers.** A marker's text is the stretch the citation check gives it: the text since the previous mark, or its table row.
+   - The first citation opens in the document viewer at its locator, as a click on its mark does. The others are listed above it.
+   - A calc opens as its formula with inputs.
+   - A citation of an Analyst note opens that note.
+2. **The selection is a "(section N)" cross-reference.** It scrolls to that heading of the note. Separately, "(section N)" in prose renders as a link to the note's own numbered heading whenever a matching one exists.
+3. **Otherwise it searches.**
+   - It calls `search_documents` across the Dossier Issuer's documents from every connected provider, with documents the note already cites ranked first.
+   - The top match opens in the viewer and the other matches are listed above it.
+   - Every match is labelled a **candidate source**: found by search, not checked, not a citation.
+   - The search runs without asking, and its credits show in the Usage view, not the panel. When a provider is out of credits, the panel says when they reset.
+4. **Search instead** is always in the panel, including when citations opened, so the analyst can search the uncited part of a selection, or the whole of it, on purpose.
+5. **When nothing is found,** the panel says whose text it is, from the note's authorship:
+   - "The agent's own analysis: no document found that discusses this."
+   - "Your own judgement, added {date}. No document found."
+   - For a selection that is partly each, it names both parts, for example "Mostly the agent's analysis, partly your edit on {date}".
+
+   Each offers **Ask a side question**. Matches found for the analyst's own text are shown like any others.
+
 ## Editing
 
 ![Editing](images/note-edit.png)
