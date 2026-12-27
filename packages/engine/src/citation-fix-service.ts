@@ -81,7 +81,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     const fields = footnotes(text).get(target.citationId);
     if (fields === undefined) return refused("citationNotFound");
     // The marker opened is named by its passage: one that names no marker now changed since it was shown.
-    const marker = target.marker === undefined ? undefined : markersIn(text, target.citationId).find((m) => m.key === target.marker);
+    const marker = target.marker === undefined ? undefined : markersIn(text, target.citationId, (p) => store.fileText(target.dossierId, p)).find((m) => m.key === target.marker);
     if (target.marker !== undefined && marker === undefined) return refused("stale");
     const footnote = options.health?.results(target.dossierId, target.path)?.byId.get(target.citationId);
     const health = marker === undefined ? footnote : markerResult(footnote, marker.key);
@@ -196,7 +196,7 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     let movingKeys: Array<string>;
     if (subject.kind === "note") {
       // A marker fails by its stored health; one still checking, or that couldn't be checked, may still verify.
-      const markers = markersIn(text, label);
+      const markers = markersIn(text, label, (p) => store.fileText(dossierId, p));
       if (subject.marker !== undefined && !markers.some((m) => m.key === subject.marker!.key)) return refused("stale");
       // Opened from Sources, with no marker: the one the footnote's spot was found for.
       const opened = subject.marker ?? markers.find((m) => sameSpot(markerResult(subject.footnote, m.key)?.found, spot));

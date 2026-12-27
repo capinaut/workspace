@@ -61,7 +61,7 @@ export interface CitationHealthOptions {
 }
 
 /** Bumped when the checks change, so saved results from older checks are redone. */
-const CHECKS_VERSION = "8";
+const CHECKS_VERSION = "9";
 
 interface Saved {
   readonly version: string;
