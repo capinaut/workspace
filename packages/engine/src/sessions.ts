@@ -64,7 +64,7 @@ export interface SessionsOptions {
   readonly harness: Harness;
   /** The gateway configuration; when the file exists, sessions get the Data Providers through it. */
   readonly gatewayConfigPath?: string | undefined;
-  /** How to run the gateway over stdio; `serve --config <path> --stdio` is added. */
+  /** How to run the gateway over stdio; `serve --config <path> --research-folder <researchFolder> --stdio` is added. */
   readonly gatewayCommand?: ReadonlyArray<string>;
   /** Harness sessions running at once on this Host. Default 3. */
   readonly cap?: number;
@@ -261,7 +261,9 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
               [DATA_PROVIDER_SERVER]: {
                 type: "stdio",
                 command: command[0],
-                args: [...command.slice(1), "serve", "--config", options.gatewayConfigPath, "--stdio"],
+                // The Host's research folder wins over the configuration's, so calcs land beside the notes. Paths are
+                // absolute, as the gateway runs inside the research folder.
+                args: [...command.slice(1), "serve", "--config", resolve(options.gatewayConfigPath), "--research-folder", resolve(researchFolder), "--stdio"],
               },
             },
           };
