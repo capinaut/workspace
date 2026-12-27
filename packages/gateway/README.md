@@ -62,7 +62,7 @@ A JSON file. Relative paths resolve against the file's folder; `~/` is the home 
 | Field | Meaning |
 |---|---|
 | `data_dir` | Where the provenance log lives (default `~/.capinaut/gateway`). |
-| `research_folder` | A research folder ([FORMAT.md](https://github.com/capinaut/harness-pack/blob/main/FORMAT.md)). When set, `calc` and `recalc` are offered. |
+| `research_folder` | A research folder ([FORMAT.md](https://github.com/capinaut/harness-pack/blob/main/FORMAT.md)). When set, `calc` and `recalc` are offered. `serve --research-folder <dir>` overrides it; the Host passes its own research folder this way to the gateway it starts for a session. |
 | `providers[].id` | The provider's id in the gateway: lower-case letters, digits, `.`, `_`, `-`; no `:`. Use the provider's own declared id (`ceewire`, `capinaut-sec`) so citations map back directly. |
 | `providers[].url` | Remote provider (Streamable HTTP). Must be `https`, except on `127.0.0.1`/`localhost`. Must not contain credentials: no user or password, and no query parameter whose name contains `key`, `token`, `secret`, `password` or `auth` (use `auth`). |
 | `providers[].auth` (remote) | `{"type": "bearer", "key_env": "VAR"}` or `{"type": "bearer", "key_file": "path"}`; `{"type": "none"}` by default. |

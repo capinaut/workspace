@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // capinaut-gateway serve --config <file> (--stdio | --http [--port N])
 import type { Server as HttpServer } from "node:http";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ConfigError, DEFAULT_AGENT_LIMITS, loadConfig, readKey } from "./config.ts";
 import { createGateway } from "./index.ts";
@@ -8,8 +9,10 @@ import type { Redactor } from "./secrets.ts";
 import { serveHttp, serveStdio } from "./server.ts";
 
 const USAGE = `usage:
-  capinaut-gateway serve --config <gateway.json> --stdio [--max-read-chars N] [--max-page-size N]
-  capinaut-gateway serve --config <gateway.json> --http [--port N] [--max-read-chars N] [--max-page-size N]
+  capinaut-gateway serve --config <gateway.json> --stdio [--research-folder DIR] [--max-read-chars N] [--max-page-size N]
+  capinaut-gateway serve --config <gateway.json> --http [--port N] [--research-folder DIR] [--max-read-chars N] [--max-page-size N]
+
+--research-folder overrides the config's "research_folder" (where calc writes).
 
 Default agent-session limits: max_read_chars=${DEFAULT_AGENT_LIMITS.max_read_chars}, max_page_size=${DEFAULT_AGENT_LIMITS.max_page_size}, trim_document_sections=${DEFAULT_AGENT_LIMITS.trim_document_sections} (override in gateway.json "limits" or via flags).
 Config: see packages/gateway/README.md. Provider keys come from the environment
@@ -27,6 +30,7 @@ async function main(): Promise<number> {
       stdio: { type: "boolean" },
       http: { type: "boolean" },
       port: { type: "string" },
+      "research-folder": { type: "string" },
       "max-read-chars": { type: "string" },
       "max-page-size": { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -49,6 +53,7 @@ async function main(): Promise<number> {
   }
   const config = loadConfig(values.config);
   if (values.port !== undefined) config.http.port = Number(values.port);
+  if (values["research-folder"]) config.research_folder = resolve(values["research-folder"]);
   config.limits = {
     max_read_chars: values["max-read-chars"] !== undefined ? Number(values["max-read-chars"]) : (config.limits?.max_read_chars ?? DEFAULT_AGENT_LIMITS.max_read_chars),
     max_page_size: values["max-page-size"] !== undefined ? Number(values["max-page-size"]) : (config.limits?.max_page_size ?? DEFAULT_AGENT_LIMITS.max_page_size),
