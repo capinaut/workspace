@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { DocumentPage, TextOrigin } from "./citation-view.ts";
-import { DossierId } from "./dossier.ts";
+import { NoteHomeId } from "./dossier.ts";
 
 /**
  * Navigate to source when the selection touches no citation
@@ -51,12 +51,18 @@ export const CandidateSources = Schema.Struct({
 export type CandidateSources = typeof CandidateSources.Type;
 
 export const SearchDocumentsPayload = Schema.Struct({
-  dossierId: DossierId,
+  /** The note's Dossier, or `ANALYST_NOTES` for an Analyst note: the companies it names are searched. */
+  dossierId: NoteHomeId,
   /** The note the selection is in: the documents it cites are ranked first. */
   path: Schema.String,
   query: Schema.String.check(Schema.isMinLength(1)),
 });
 export type SearchDocumentsPayload = typeof SearchDocumentsPayload.Type;
+
+/** An Analyst note that names no company with a Dossier on this Host: there are no documents to search. */
+export class NoCompanyToSearch extends Schema.TaggedError<NoCompanyToSearch>()("NoCompanyToSearch", {
+  path: Schema.String,
+}) {}
 
 /** Opens a provider document at a search passage, with no citation: a candidate source in the viewer. */
 export const ReadPassagePayload = Schema.Struct({

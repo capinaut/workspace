@@ -22,7 +22,7 @@ export { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } fro
 export { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "./answer-draft.ts";
 export {
   calcFileName, fixDiffLines, fixDone, fixOffer, fixProblem, fixSummary, foundDivider, healthHeading, healthLabel, healthLine, healthText, marginMark,
-  nextReviewStatus, noSpotReason, NOT_EDITABLE, passageLabel, reachNoteLine, reachText, reviewLine, sourceLabel,
+  nextReviewStatus, noSpotReason, NOT_CONNECTED, NOT_EDITABLE, NOTE_GONE, passageLabel, reachNoteLine, reachText, reviewLine, sourceLabel,
   type FixDiffLine, type FixError, type FixOffer, type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
 } from "./note-display.ts";
 export { addCitationProblem, candidateNote, candidatesProblem, citeOpenerBefore, rankedBy, searchCandidates, sentenceBefore } from "./cite-picker.ts";
@@ -67,6 +67,8 @@ export {
   CANDIDATE_SOURCE,
   nothingFoundLine,
   parseSearchTarget,
+  passageFailedLine,
+  searchFailedLine,
   searchOfSelection,
   searchProblemLine,
   searchTargetQuery,

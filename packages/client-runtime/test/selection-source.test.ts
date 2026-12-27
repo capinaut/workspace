@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { AuthorshipRange, Citation } from "@capinaut/contracts";
 import { marksInOrder } from "../src/document-display.ts";
 import { sectionLinks, type TreeNode } from "../src/section-links.ts";
-import { nothingFoundLine, parseSearchTarget, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection, sourceOffsets } from "../src/selection-source.ts";
+import { nothingFoundLine, parseSearchTarget, searchFailedLine, searchProblemLine, searchOfSelection, searchTargetQuery, sourceOfSelection, sourceOffsets } from "../src/selection-source.ts";
 
 // A small evidence note, with each marker's stretch as the Host sends it (`MarkerHealth.stretch`).
 const text = [
@@ -226,4 +226,10 @@ test('"(section N)" still links inside text that keeps its place', () => {
   const span = tree.children![1]!.children![0]!;
   assert.equal(span.properties!["dataFrom"], 11);
   assert.deepEqual(span.children!.map((c) => c.tagName ?? c.value), ["See above (", "a", ")."]);
+});
+
+test("a search that couldn't run says so, never that nothing was found", () => {
+  assert.equal(searchFailedLine({ _tag: "NoCompanyToSearch" }), "Couldn’t search: this note names no company with a Dossier, so there are no documents to search.");
+  assert.equal(searchFailedLine({ _tag: "DataProvidersNotSetUp" }), "Couldn’t search: the Host has no Data Providers set up, so there are no documents to search.");
+  assert.equal(searchFailedLine({ _tag: "NoteNotFound" }), "This note isn’t on the Host any more.");
 });

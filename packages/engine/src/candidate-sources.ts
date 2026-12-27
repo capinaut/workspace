@@ -21,8 +21,15 @@ export interface CandidateSourcesOptions {
 }
 
 export interface CandidateSearch {
-  /** Searches the Dossier Issuer's documents for `query`, the documents `path` cites first. Undefined: no such Dossier. */
-  readonly search: (dossierId: string, path: string, query: string) => Promise<CandidateSources | undefined>;
+  /**
+   * Searches the documents of the Issuers of `dossierIds` (the Dossiers the note is about, `dossiersOf`)
+   * for `query`, the documents the note cites first. A Dossier that isn't on this Host is skipped.
+   */
+  readonly search: (
+    note: { readonly dossierId: string; readonly path: string },
+    dossierIds: ReadonlyArray<string>,
+    query: string,
+  ) => Promise<CandidateSources>;
   /** A provider document at a passage a search found, the passage highlighted. */
   readonly read: (documentId: string, locator: Record<string, string | number>, passage: string) => Promise<PassageView>;
 }
@@ -83,17 +90,16 @@ export const makeCandidateSources = (options: CandidateSourcesOptions): Candidat
   };
 
   return {
-    search: async (dossierId, path, query) => {
-      const record = store.dossier(dossierId);
-      if (record === undefined) return undefined;
+    search: async (note, dossierIds, query) => {
+      const issuerIds = [...new Set(dossierIds.flatMap((id) => store.dossier(id)?.issuerIds ?? []))];
       // The documents the note cites, by their gateway ids, with the titles the note gives them.
       const cited = new Map<string, string | undefined>();
-      for (const fields of footnotes(store.fileText(dossierId, path) ?? "").values()) {
+      for (const fields of footnotes(store.fileText(note.dossierId, note.path) ?? "").values()) {
         const provider = fields.get("provider");
         const doc = fields.get("doc");
         if (provider !== undefined && doc !== undefined) cited.set(`${provider}:${doc}`, fields.get("title"));
       }
-      const results = await Promise.all(record.issuerIds.map((issuerId) => cached(issuerId, query)));
+      const results = await Promise.all(issuerIds.map((issuerId) => cached(issuerId, query)));
       const candidates = results
         .flatMap((r) => r.passages)
         .filter((p) => p.text.trim() !== "")

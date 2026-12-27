@@ -34,7 +34,7 @@ const setUp = async (providers: Parameters<typeof fakeGateway>[0] = [{ id: "ceew
 
 test("a search finds candidate sources in the Dossier Issuer's documents, those the note cites first", async () => {
   const { candidates, calls } = await setUp();
-  const found = (await candidates.search("EXB", "notes/income.md", "Net interest income rose strongly in 2025."))!;
+  const found = (await candidates.search({ dossierId: "EXB", path: "notes/income.md" }, ["EXB"], "Net interest income rose strongly in 2025."))!;
   assert.deepEqual(
     found.candidates.map((c) => [c.documentId, c.citedInNote]),
     [
@@ -62,7 +62,7 @@ test("a provider out of credits says when they reset, and the other providers' m
     ],
     ["ceewire:iss-1", "sec:iss-1"],
   );
-  const found = (await candidates.search("EXB", "notes/income.md", "Net interest income"))!;
+  const found = (await candidates.search({ dossierId: "EXB", path: "notes/income.md" }, ["EXB"], "Net interest income"))!;
   assert.deepEqual(found.candidates.map((c) => c.documentId), ["ceewire:doc-2", "ceewire:doc-1"]);
   assert.equal(found.problems.length, 1);
   assert.equal(found.problems[0]?.provider, "sec");
@@ -71,14 +71,14 @@ test("a provider out of credits says when they reset, and the other providers' m
 
 test("searching again for the same text reuses the search: no more credits spent", async () => {
   const { candidates, calls } = await setUp();
-  await candidates.search("EXB", "notes/income.md", "Net interest income");
-  await candidates.search("EXB", "notes/income.md", "Net interest income");
+  await candidates.search({ dossierId: "EXB", path: "notes/income.md" }, ["EXB"], "Net interest income");
+  await candidates.search({ dossierId: "EXB", path: "notes/income.md" }, ["EXB"], "Net interest income");
   assert.equal(calls.filter((c) => c.tool === "search_documents").length, 1);
 });
 
 test("a candidate source opens in its document at its passage, highlighted", async () => {
   const { candidates } = await setUp();
-  const [first] = (await candidates.search("EXB", "notes/income.md", "Net interest income"))!.candidates;
+  const [first] = (await candidates.search({ dossierId: "EXB", path: "notes/income.md" }, ["EXB"], "Net interest income"))!.candidates;
   const view = await candidates.read(first!.documentId, first!.locator, first!.passage);
   assert.equal(view._tag, "Document");
   if (view._tag !== "Document") return;

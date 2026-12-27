@@ -1,4 +1,4 @@
-import { ANALYST_NOTES, lineBreakOf, placeOf, type TextChange } from "@capinaut/contracts";
+import { ANALYST_NOTES, dossiersOfNote, lineBreakOf, type NoteCompany, placeOf, type TextChange } from "@capinaut/contracts";
 import { isFieldNoteFile, isPrivateFile } from "./field-notes.ts";
 import { fieldChange, fieldRange, frontMatterEnd, LIST_ITEM, listField, listItem, readFrontMatter, stringField } from "./front-matter.ts";
 import type { Store } from "./store.ts";
@@ -80,8 +80,16 @@ export const mergeCompanies = (base: ReadonlyArray<string>, wanted: ReadonlyArra
   ...new Set([...current.filter((id) => wanted.includes(id) || !base.includes(id)), ...wanted.filter((id) => !base.includes(id))]),
 ];
 
-/** The Dossiers a note names, among those there are. */
-export const dossiersOf = (store: Store, text: string): ReadonlyArray<string> => companiesIn(text).filter((id) => store.dossier(id) !== undefined);
+/** The companies an Analyst note names. One without a Dossier here is named by its id. */
+export const companiesOf = (store: Store, text: string): Array<NoteCompany> =>
+  companiesIn(text).map((dossierId) => {
+    const name = store.dossier(dossierId)?.name;
+    return name === undefined ? { dossierId, name: dossierId, noDossier: true } : { dossierId, name };
+  });
+
+/** The Dossiers a note is about (`dossiersOfNote`): its own, or those an Analyst note names that are here. */
+export const dossiersOf = (store: Store, note: { readonly dossierId: string; readonly path: string }): ReadonlyArray<string> =>
+  dossiersOfNote({ dossierId: note.dossierId, companies: note.dossierId === ANALYST_NOTES ? companiesOf(store, store.fileText(note.dossierId, note.path) ?? "") : [] });
 
 /** What a new note's file holds. */
 export const newNoteText = (companies: ReadonlyArray<string>, date: string, body: string): string =>

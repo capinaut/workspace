@@ -4,7 +4,7 @@
  * starts with, where it lives in the URL, and the passage it was asked about
  * found again in the note as it is now.
  */
-import { ANALYST_NOTES, isFieldNote, type NoteCompany, type NoteVersion, type SideQuestionContext } from "@capinaut/contracts";
+import { ANALYST_NOTES, dossiersOfNote, isFieldNote, type NoteCompany, type NoteVersion, type SideQuestionContext } from "@capinaut/contracts";
 import type { MarkInText } from "./document-display.ts";
 import { plainWords } from "./history-display.ts";
 import { citedBy, type TextRange } from "./selection-source.ts";
@@ -73,9 +73,8 @@ export const askedUnder = (note: {
 }): { readonly dossierId: string } | string => {
   if (note.fieldNote?.private === true) return "This Field Note is private: it is never sent to the agent, so it can’t be asked about";
   if (!note.path.startsWith("notes/") && !isFieldNote(note.path)) return "Side questions are asked about notes";
-  if (note.dossierId !== ANALYST_NOTES) return { dossierId: note.dossierId };
-  const company = note.companies?.find((c) => c.noDossier !== true);
-  return company === undefined ? "This note names no company with a Dossier to ask about" : { dossierId: company.dossierId };
+  const [dossierId] = dossiersOfNote(note);
+  return dossierId === undefined ? "This note names no company with a Dossier to ask about" : { dossierId };
 };
 
 /** The side panel's Side question: one about to be asked about a selection, or one asked, by its session. */

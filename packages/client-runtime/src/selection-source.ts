@@ -7,6 +7,7 @@
 import type { AuthorshipRange } from "@capinaut/contracts";
 import type { MarkInText } from "./document-display.ts";
 import { plainWords } from "./history-display.ts";
+import { NOT_CONNECTED, NOTE_GONE } from "./note-display.ts";
 import { NUMBERED, REFERENCE, type TreeNode } from "./section-links.ts";
 
 /** A range of the note's text: UTF-16 offsets, `to` exclusive. */
@@ -213,6 +214,24 @@ export const parseSearchTarget = (search: string): SearchTarget | undefined => {
     open: Number.isInteger(open) && open >= 0 ? open : 0,
   };
 };
+
+/** Why a search couldn't run at all: said as that, never as nothing found. */
+export const searchFailedLine = (error: { readonly _tag: string }): string => {
+  switch (error._tag) {
+    case "Disconnected":
+      return NOT_CONNECTED;
+    case "DataProvidersNotSetUp":
+      return "Couldn’t search: the Host has no Data Providers set up, so there are no documents to search.";
+    case "NoCompanyToSearch":
+      return "Couldn’t search: this note names no company with a Dossier, so there are no documents to search.";
+    default:
+      return NOTE_GONE;
+  }
+};
+
+/** Why a candidate source's document couldn't be asked for. */
+export const passageFailedLine = (error: { readonly _tag: string }): string =>
+  error._tag === "Disconnected" ? NOT_CONNECTED : "The Host has no Data Providers set up.";
 
 /** A provider whose search failed, as the panel says it: when its credits reset, or why. */
 export const searchProblemLine = (problem: { readonly provider: string; readonly message: string; readonly resetsAt?: string | undefined }, now: Date): string => {

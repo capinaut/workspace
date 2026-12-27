@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CANDIDATE_SOURCE, originLabel, searchProblemLine, type SearchTarget } from "@capinaut/client-runtime";
+import { CANDIDATE_SOURCE, originLabel, passageFailedLine, searchFailedLine, searchProblemLine, type SearchTarget } from "@capinaut/client-runtime";
 import type { CandidateSource, CandidateSources as Found, PassageView } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
@@ -57,15 +57,7 @@ const useCandidateSearch = (dossierId: string, path: string, query: string | und
         if (result.value.problems.length === 0) searches.set(key, result.value);
         setState({ key, found: result.value });
       } else {
-        setState({
-          key,
-          error:
-            result.error._tag === "Disconnected"
-              ? "Not connected to the Host."
-              : result.error._tag === "DataProvidersNotSetUp"
-                ? "The Host has no Data Providers set up, so there are no documents to search."
-                : "This note isn’t on the Host any more.",
-        });
+        setState({ key, error: searchFailedLine(result.error) });
       }
     });
     return () => {
@@ -94,7 +86,7 @@ const usePassage = (candidate: CandidateSource | undefined) => {
         if (!(result.value._tag === "Unavailable" && result.value.reason === "unreachable")) passages.set(key, result.value);
         setState({ key, view: result.value });
       } else {
-        setState({ key, error: result.error._tag === "Disconnected" ? "Not connected to the Host." : "The Host has no Data Providers set up." });
+        setState({ key, error: passageFailedLine(result.error) });
       }
     });
     return () => {
