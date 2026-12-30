@@ -103,7 +103,7 @@ What a fix writes ([How Capinaut writes citations into a note](https://github.co
 - **It never changes a number** in slice 2: it re-anchors a figure to a place showing the same number.
 - **`page` is the provider's page,** the one `read_document` opens. A printed page number goes in `section`.
 
-The analyst can re-anchor citations in agent notes too. Signing stays blocked while anything is flagged. **Ask the agent** (a Side question) about a flagged citation comes in slice 5.
+The analyst can re-anchor citations in agent notes too. Signing a Thesis with flagged citations needs an explicit confirmation ([Dossier and Thesis](dossier.md#thesis)). **Ask the agent** (a Side question) about a flagged citation comes in slice 5.
 
 ## Selecting text in a note
 

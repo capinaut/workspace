@@ -3,6 +3,7 @@
 - **The page:** decided in [Information architecture and v1 screen inventory](https://github.com/capinaut/workspace/issues/8).
 - **The look:** decided in [Design direction for the web UI](https://github.com/capinaut/workspace/issues/13).
 - **The Thesis form:** decided in [Note editing model](https://github.com/capinaut/workspace/issues/11).
+- **Drafts, Sign and Decisions:** decided in [Thesis files on disk: drafts, Sign, several Mandates and Decisions](https://github.com/capinaut/workspace/issues/122).
 
 ![Dossier](images/dossier.png)
 
@@ -28,10 +29,29 @@
 ![Thesis draft](images/thesis-draft.png)
 
 - **One Thesis at a time per Mandate.** A second Mandate's Thesis reuses the same evidence notes.
-- **The structured fields are form inputs:** verdict, valuation, **Pillars**, **Catalysts**, **Kill criteria** with status, and the strongest objection. Each field can carry citations. Prose sits below.
+- **The structured fields are form inputs:** verdict, valuation, **Pillars**, **Catalysts**, **Kill criteria** with status, the **strongest objection**, and the agent's questions with the analyst's answers. Each field can carry citations. Prose sits below.
 - **Everything is a draft of the next version until Sign.** Signed versions are listed and never undone in place. Revising makes a new version.
-- **Sign is blocked while any citation can't be verified.** The analyst's own statements always count as verified. The Thesis's citation health counts like a note's: provider citations and calcs count, and citations of the analyst's own notes don't ([Notes, citations and the document viewer](notes-and-citations.md#citation-health)).
+- **The draft is the analyst's own file,** made from the agent's proposal or from blank. The agent can read it but not write it.
+  - The proposal stays as the agent wrote it. Signing marks it accepted, discarding the draft leaves it open, and **Dismiss** closes it.
+  - A new proposal never changes an existing draft. The tab offers **Compare**, **Replace my draft** or **Dismiss**.
+- **Agent-suggested thresholds are tagged** "suggested by the agent" on their Pillar or Kill criterion until the analyst edits or confirms them. Signing accepts any that are left.
+- **The agent's questions stay in the Thesis.** They show as a checklist above the draft, to answer or skip. Questions and answers are kept in the signed version, skipped and unanswered ones included, and carry over to the next one, so the analyst can look back on their choices.
+- **Sign refuses only an incomplete Thesis:** no Mandate, verdict, Pillar, Kill criterion or valuation (a stated reason for having none is enough).
+- **Problem citations need an explicit confirmation; they don't block Sign.** This covers citations that are broken, still to check, or whose provider couldn't be reached.
+  - The action bar counts them and links to each before the analyst signs.
+  - The confirmation lists each one with the claim it supports, and the button says what will happen: "Sign v1 with 2 broken citations". `⌘↵` alone doesn't confirm it.
+  - The signed version permanently shows "signed with 2 broken citations".
+  - Citations that can't be checked by nature (a price dataset, a web page, a reported figure) get one summary line and need no confirmation.
+- **Sign warns** when the strongest objection is empty, or when the signed version changed since the draft began. A running Harness session doesn't stop it.
+- **Sign keeps what the Thesis rests on.** It records the version of every file the Thesis cites, and a signed version opens them as they were then.
+- **A signed file changes only through Sign.** A Harness session's write to one is undone and noted on the session. When the analyst or another program changed it on disk, the tab says so and offers **Sign as v2** or **Restore v1**.
+- **The Mandate picker** lists the research folder's Mandates, offers to copy in the Harness Pack's examples when there are none, and has **New Mandate…**.
+- **Citation health:** the analyst's own statements always count as verified. The Thesis's citation health counts like a note's: provider citations and calcs count, and citations of the analyst's own notes don't ([Notes, citations and the document viewer](notes-and-citations.md#citation-health)).
 - **Log a Decision** opens the Decision form from the Thesis tab. The Decision links to the signed version it acted on and is logged on the Timeline.
-- **Changes from the agent or a plugin arrive as Update Proposals,** never as direct edits ([Inbox](inbox.md)). A harness writing to the Thesis file directly produces a proposal; the edit isn't applied.
+  - It needs a signed Thesis, except for *watch*, and acts on the version that is live when it's signed. With several Mandates the analyst picks the Thesis; the one in view is the default.
+  - Going against the verdict gets a warning and isn't blocked. Problem citations work as they do for a Thesis.
+  - The analyst can set the date they decided in the past.
+  - A signed Decision is never edited. A mistake is corrected with a new Decision that replaces it, and the old one stays, struck through.
+- **Changes from the agent or a plugin arrive as Update Proposals,** never as direct edits ([Inbox](inbox.md)). A harness writing to the Thesis file directly has its edit undone; from slice 4 it becomes an Update Proposal.
 
 The Thesis arrives in slice 3 (Thesis and sign-off).
