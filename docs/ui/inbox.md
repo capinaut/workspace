@@ -37,7 +37,7 @@ From top to bottom:
 - **One Sign makes one version.** **Sign** (`⌘↵`) turns the included changes into **one new Thesis version**. The button says what will happen: "Sign 3 of 4 changes → Thesis v8".
 - **Left-out changes** are recorded on the Timeline with the proposal.
 - **Edit then accept:** edit a proposed value inline (`E`); it's marked "edited by you" in purple. A larger prose edit opens the note editor in the pane.
-- **Sign is blocked while an included change cites a passage that isn't verified.** The action bar says why, and offers **Fix the citation** (the viewer, e.g. *Use p. 11*) or leaving that change out.
+- **An included change with a problem citation needs an explicit confirmation to sign,** as in [the Thesis](dossier.md#thesis). The action bar says why, and offers **Fix the citation** (the viewer, e.g. *Use p. 11*) or leaving that change out.
 - **After signing,** the card shows "✓ Signed Thesis v8" until the analyst moves on (`J`), then leaves the Inbox.
 - **There is no undo.** Revising a signed Thesis just makes a new version of it, from the Thesis tab.
 - **Stale proposals:** the card always compares against the current signed version. If a field has been edited since the proposal was made, its change is marked "changed since this proposal" and starts left out. You overwrite a newer signature knowingly, never unknowingly.

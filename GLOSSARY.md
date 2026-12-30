@@ -147,6 +147,14 @@ _Avoid_: investment thesis, strategy, style
 The analyst's current view on one company judged against one **Mandate**: a verdict, valuation, **Pillars**, **Catalysts** and **Kill criteria**, plus prose and history. There is at most one live Thesis per **Dossier** and **Mandate**, and it is live only once the analyst signs it.
 _Avoid_: investment thesis (that was a **Mandate**), opinion, rating, tracked thesis
 
+**Thesis draft**:
+The analyst's unsigned work on the next version of a **Thesis**, started from the agent's proposal or from blank. Only the analyst writes it, and it is not live until they **sign** it.
+_Avoid_: proposal (that is the agent's), working copy
+
+**Primary Mandate**:
+The first **Mandate** a **Dossier** lists; its **Thesis** is the Dossier's main one.
+_Avoid_: default Mandate, main Mandate
+
 **Verdict**:
 The **Thesis**'s overall conclusion on the company under its **Mandate**.
 
@@ -161,8 +169,12 @@ An expected development that should move the company towards the **Thesis**'s va
 A condition that, if met, means the **Thesis** is wrong and should be dropped.
 _Avoid_: stop-loss, red flag
 
+**Strongest objection**:
+The best argument against a **Thesis**'s **verdict** that could be right today. Unlike a **Kill criterion**, it is an argument, not a condition that can be tested.
+_Avoid_: risk, bear case
+
 **Sign / signature**:
-The analyst's act of accepting a **Thesis** version or an **Update Proposal**; nothing written by the agent or a plugin becomes the analyst's view without it.
+The analyst's act of accepting a **Thesis** version, an **Update Proposal** or a **Decision**; nothing written by the agent or a plugin becomes the analyst's view without it.
 _Avoid_: approve, save
 
 **Model**:
@@ -173,7 +185,7 @@ _Avoid_: spreadsheet, notebook (those are forms a Model takes)
 A **Model** input that comes from the analyst's judgement rather than from a **source block** or **calc**.
 
 **Decision**:
-A logged action on a company (buy, add, hold, trim, sell, watch) with size, price or levels, and its reasons, linked to the signed **Thesis** version it acted on.
+A logged action on a company (buy, add, hold, trim, sell, watch) with size, price or levels, and its reasons, linked to the signed **Thesis** version it acted on. It is never edited once signed; a mistake is corrected by a new Decision that replaces it.
 _Avoid_: trade, order
 
 **Position**:
