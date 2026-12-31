@@ -2,6 +2,7 @@
 
 - **Where sessions appear:** decided in [Information architecture and v1 screen inventory](https://github.com/capinaut/workspace/issues/8).
 - **How they look and are steered:** decided in [How Harness sessions appear and are steered](https://github.com/capinaut/workspace/issues/9).
+- **Draft a Thesis and Propose a Decision:** decided in [Sessions that aren't a Method](https://github.com/capinaut/workspace/issues/123).
 - **Host states in the picker:** decided in [What differs between the browser Client and the desktop window, screen by screen](https://github.com/capinaut/workspace/issues/25).
 - **Prototype:** [`prototype/session-wireframe`](https://github.com/capinaut/workspace/tree/prototype/session-wireframe/prototypes/session-wireframe).
 
@@ -57,6 +58,29 @@ The new-session dialog has three parts:
   - Nothing resumes by itself, and nothing queued is lost.
 - **Rerunning an interrupted deep dive** starts a fresh session that runs only the unfinished Playbooks and reuses the finished evidence notes.
 - **Sessions on another Host** are readable everywhere. Replying works while that Host is reachable; when it's offline, the session is read-only with a banner. Moving a session to another Host comes after v1: [Move a Harness session to another Host](https://github.com/capinaut/workspace/issues/19).
+
+## Draft a Thesis and Propose a Decision
+
+Two kinds of Harness session end in a proposal the analyst signs ([Dossier and Thesis](dossier.md#thesis)). They arrive in slice 3.
+
+- **Where they start:**
+  - **Draft a Thesis** is on the empty Thesis tab and on a finished deep dive's Results. On a signed Thesis it reads **Revise with the agent**.
+  - **Propose a Decision** is in the Log a Decision form. The analyst picks the action and may add size and levels. The agent tests them against the Thesis and writes the rationale; it never invents a size.
+  - **Run a Method** (`R`) stays for Methods only.
+- **The Draft a Thesis dialog** shows the Mandate, the evidence notes the agent will read with their dates, and an optional box for instructions.
+  - Without evidence notes the button is disabled and says to run a Method first. Writing from blank stays possible.
+  - When there is a draft, the analyst chooses **Start from the evidence** (the default) or **Build on my draft**. The agent reads the draft only in the second case, so its view stays independent unless asked otherwise.
+  - It warns when a deep dive is running on the company, since the notes may still change.
+- **What they may do:** Data Provider tools, the web and the shell run without asking, as in a deep dive. They write only `proposals/` and `calcs/`, and their own scratch files. Evidence notes, drafts and signed files are refused, and a change that gets there through the shell is undone.
+- **They finish before asking.** The agent doesn't stop under Needs you. Each question in the proposal says what the agent assumed and whether another answer could change the verdict. **Redraft with my answers** continues the same session.
+- **Where a redraft goes,** whether from answers or a message to the session:
+  - It replaces the proposal when the analyst hasn't edited, and the earlier one stays in version history. Answers alone don't count as edits.
+  - Once the analyst has edited, it arrives as a new proposal with **Compare**, **Replace my draft** or **Dismiss**. The answers are kept whichever is picked.
+- **Signed in the meantime:** a proposal drafted against v1 stays usable after v2 is signed. It's marked "drafted against v1, you've since signed v2", and **Compare** shows it against v2.
+- **At the same time:** the draft stays editable while a session runs, and the tab shows "The agent is drafting…" with a link. There is one drafting session per company and Mandate. Two Mandates can be drafted at once, within the Host's cap.
+- **Checked before it's shown:** when a required field is missing or the file can't be read, the agent gets one chance to fix it. After that the tab says what's wrong. A stopped session's unfinished file is never offered as a proposal.
+- **In the Sessions list** a row reads "Draft a Thesis · Quality compounders" or "Propose a Decision · Buy". A finished one opens its proposal, in the Thesis tab or the Decision form, with a link to the transcript. A running or stopped one opens on the transcript.
+- **Capinaut supplies the instructions itself,** so they work without the Harness Pack installed.
 
 ## Side questions and Trial runs
 

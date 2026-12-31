@@ -126,7 +126,7 @@ Both actions open in the side panel. The panel holds one thing at a time, so a n
 - **Its tools are read-only:** the gateway's Data Provider tools, and reading the Dossier. A Side question writes nothing to the Dossier, so it needs its own permission policy: today's lets a session write anywhere in the Dossier ([Harness sessions](sessions.md)).
 - **It runs on the analyst's default Harness.**
 - **It stays in the Dossier's session list** as a Side question, linked to the note and to the passage as it was when asked. Its row opens the note, with the Side question in the side panel and the passage highlighted where it is now; the panel's **Session ↗** opens it as a session (chosen while building #90).
-- **Which notes it can be asked about** (chosen while building #90): evidence notes, Analyst notes and Field Notes that aren't private. One about an Analyst note is asked under the first company the note names that has a Dossier; a note naming none can't be asked about. A private Field Note never can: the selection would reach the agent.
+- **Which notes it can be asked about** (chosen while building #90): evidence notes, Analyst notes and Field Notes that aren't private, and from slice 3 the Thesis and Decisions. One about an Analyst note is asked under the first company the note names that has a Dossier; a note naming none can't be asked about. A private Field Note never can: the selection would reach the agent.
 
 ### Navigate to source
 
