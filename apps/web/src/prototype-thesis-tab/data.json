@@ -1,0 +1,3484 @@
+{
+ "theses": [
+  {
+   "dossier": "DUH",
+   "mandate": "mandates/banks-long-term-quality-value.md",
+   "mandateName": "Banks: Long-Term Quality Value",
+   "verdict": "buy",
+   "conviction": "low",
+   "valuation": {
+    "method": "Justified P/TBV = (ROTCE - g) / (k_e - g), on ROTCE without 2026 fair-value gains, k_e 14-18%, g 3%, diluted TBVPS",
+    "low": "12.70",
+    "high": "17.31",
+    "currency": "EUR",
+    "price": "10.20",
+    "priceDate": "2026-12-23",
+    "cites": [
+     "c9",
+     "c10"
+    ],
+    "priceCite": "s1"
+   },
+   "pillars": [
+    {
+     "id": "p1",
+     "text": "Moldindconbank stays far above its capital floor: total own funds ratio above 18% (23.37% at 31.07.2026) and DUH TCE/TA above 12% (15.99% at 30.09.2026)",
+     "cites": [
+      "w1",
+      "cap-c3"
+     ],
+     "suggested": true
+    },
+    {
+     "id": "p2",
+     "text": "ROTCE without fair-value gains stays above 13% (13.8% TTM to 30.09.2026, estimated)",
+     "cites": [
+      "c6"
+     ]
+    },
+    {
+     "id": "p3",
+     "text": "The deposit franchise holds: current accounts at least 55% of deposits (60.2%) and loan-to-deposit below 90% (78.1%)",
+     "cites": [
+      "fun-c4",
+      "fun-c1"
+     ],
+     "suggested": true
+    },
+    {
+     "id": "p4",
+     "text": "Credit costs stay contained: loan cost of risk below 0.47% (0.19% annualised in 9M 2026) and allowances above 150% of Stage 3 (187%)",
+     "cites": [
+      "c15",
+      "crd-c47",
+      "crd-c4"
+     ],
+     "suggested": true
+    },
+    {
+     "id": "p5",
+     "text": "TBVPS keeps compounding above 10% a year (19.9% five-year CAGR to 31.12.2025)",
+     "cites": [
+      "val-c25"
+     ],
+     "suggested": true
+    }
+   ],
+   "catalysts": [
+    {
+     "id": "k1",
+     "text": "NBM monetary policy meeting: first signal on whether the 11% base rate has peaked",
+     "cites": [
+      "w3"
+     ],
+     "expected": "2027-02-11"
+    },
+    {
+     "id": "k2",
+     "text": "Moldindconbank and DUH FY2026 annual reports: H2 2026 funding cost, credit quality and capital",
+     "cites": [],
+     "expected": "2027-04"
+    },
+    {
+     "id": "k3",
+     "text": "DUH annual general meeting: first dividend, or a buyback price cap above EUR 10",
+     "cites": [],
+     "expected": "2027-06"
+    }
+   ],
+   "kill": [
+    {
+     "id": "x1",
+     "text": "Moldindconbank CET1 after 100% of unrealised bond losses falls below 8.5%",
+     "cites": [
+      "c17"
+     ],
+     "status": "clear"
+    },
+    {
+     "id": "x2",
+     "text": "TCE/TA falls below 6.0% at DUH or at Moldindconbank",
+     "cites": [
+      "cap-c3",
+      "cap-c22"
+     ],
+     "status": "clear"
+    },
+    {
+     "id": "x3",
+     "text": "Liquid assets cover less than 100% of Moldindconbank's uninsured deposits, or its LCR falls below 100%",
+     "cites": [
+      "fun-c15"
+     ],
+     "status": "watch"
+    },
+    {
+     "id": "x4",
+     "text": "ROTCE without fair-value gains is below 13% for a full financial year",
+     "cites": [
+      "c6",
+      "c18"
+     ],
+     "status": "watch"
+    },
+    {
+     "id": "x5",
+     "text": "Allowances fall below 100% of Stage 3 loans while EPS is growing, or CRE exceeds 300% of capital",
+     "cites": [
+      "crd-c4",
+      "crd-c55"
+     ],
+     "status": "clear"
+    },
+    {
+     "id": "x6",
+     "text": "P/TBV rises above the justified P/TBV recomputed on the latest ROTCE without fair-value gains",
+     "cites": [
+      "c3",
+      "c8"
+     ],
+     "status": "clear"
+    },
+    {
+     "id": "x7",
+     "text": "The NBM blocks or restricts Moldindconbank's dividend to DUH",
+     "cites": [
+      "cap-s8"
+     ],
+     "status": "clear"
+    }
+   ],
+   "objection": {
+    "text": "Value never reaches shareholders. DUH keeps retaining profit and invests it in listed equities and low-return businesses, so the discount to book becomes permanent. A board-linked holder is already selling.",
+    "cites": [
+     "c25"
+    ]
+   },
+   "questions": [
+    {
+     "id": "q1",
+     "answer": "",
+     "status": "open",
+     "question": "Do you read the Mandate as “superior franchises only”?",
+     "assumed": "No. A cheap, well-capitalised bank can qualify. If yes, the consistent answer is hold until the FY2026 reports.",
+     "changes": true
+    },
+    {
+     "id": "q2",
+     "answer": "",
+     "status": "open",
+     "question": "Can you look up Moldindconbank’s CET1, LCR and NSFR by hand in the NBM database?",
+     "assumed": "The proxies hold: CET1 about 20.7%, and liquid assets cover uninsured deposits 1.34 times.",
+     "changes": true
+    },
+    {
+     "id": "q3",
+     "answer": "",
+     "status": "open",
+     "question": "Is a 1.0% loan cost of risk the right stress?",
+     "assumed": "It’s only illustrative. ROTCE then falls to 11.6%, below your 13% hurdle.",
+     "changes": false
+    }
+   ],
+   "prose": "## Final investment verdict\n\n**BUY, low conviction.** The price is below my estimate of value even after removing the 2026 investment gains. Conviction is low because the quality case is not proven: fee income fails the Mandate's test, returns clear the 13% hurdle only narrowly, and key ratios for the bank are not published.\n\n**This is a close call against HOLD.** If you read the Mandate as \"superior franchises only\", HOLD is the consistent answer until the FY2026 reports.\n\n## Executive thesis\n\nDUH is in substance a 78.21% stake in Moldindconbank (MICB)[^val-s5], a well-capitalised Moldovan bank with 24.2% of system deposits[^fun-s8]. Tangible book per share grew 19.9% a year over five years[^val-c25], yet the stock trades at 0.54x TBV[^c2] and 2.86x trailing earnings[^c4]. Reported ROTCE of 20.6%[^val-c6] overstates the run-rate: without the 9M 2026 fair-value gains it is about 13.8% (estimated)[^c6]. At that level the shares are worth EUR 12.70 to 17.31 (estimated)[^c10][^c9], against a price of EUR 10.20[^s1].\n\n## Mandate checks\n\n| Check | Result | Evidence |\n|---|---|---|\n| Adjusted CET1 at least 8.5% (veto) | **Pass on a bound** | CET1 is not disclosed. MICB's total own funds ratio is 23.37% at 31.07.2026[^w1]. Even if every non-deposit financial liability were Tier 2, CET1 would be about 20.7% (estimated)[^c17]. MICB has no AT1-type instruments[^cap-s7]. Unrealised losses on amortised-cost securities are nil as reported[^cap-c7]. |\n| TCE/TA at least 6.0% (veto) | **Pass** | DUH 15.99% at 30.09.2026[^cap-c3]; MICB 15.83% at 30.06.2026[^cap-c22]. |\n| Liquid cover for uninsured deposits (veto) | **Pass on a proxy, not proven** | Uninsured deposits are not disclosed. If all corporate deposits are uninsured, cover is 1.34x[^fun-c15]. Liquid assets are 39.1% of all deposits[^fun-c13], so cover drops below 1.0x if the uninsured share exceeds that. The NBM reports bank LCRs from 135% upwards at 30.09.2026[^w2]. |\n| Low-cost deposit franchise | **Partly met** | Current accounts are 60.2% of deposits[^fun-c4] and individuals hold 70.9%[^fun-c6]. True non-interest-bearing deposits are not disclosed. Deposit interest expense rose 52.4% in 9M 2026[^fun-c26]. No reliable deposit beta can be computed. |\n| Sticky fee income above 25% of revenue | **Fail** | Net fees are 12.5% of MICB revenue in H1 2026[^prf-c30], down from 15.6%[^prf-c31]. DUH's banking non-interest income reaches 25.2%[^prf-c55] only by counting FX gains. |\n| Underwriting integrity | **Flagged** | Allowances are 187% of Stage 3[^crd-c4], down from 261% at end-2025[^crd-c10]. They cover only 52.5% of loans the NBM classes as non-performing (30.06.2026)[^crd-c19]. CRE is about 22.5% of equity (estimated)[^crd-c55], well inside 300%. |\n| Sustainable ROTCE above 13% | **Narrow pass** | 13.8% without 2026 fair-value gains (estimated)[^c6]. With loan losses at an illustrative 1.0%, it is 11.6% (estimated)[^c18], a fail. |\n| Positive five-year TBVPS CAGR | **Pass** | 19.9% to 31.12.2025[^val-c25], with no dividends found. |\n| P/TBV at or below justified P/TBV | **Pass** | 0.58x diluted[^c3], against 0.72x to 0.98x (estimated)[^c8][^c7]. |\n\n**Coverage.** All five bank notes exist, dated 2026-12-08. There is no signed Thesis, earlier proposal, Field Note or top-level note on DUH.\n\n## Kill-switch and cross-agent contradiction audit\n\nNo veto is triggered. The five notes do pull against each other in four places:\n\n1. **High returns against low-quality growth.** Group pre-tax profit rose 19.1% in 9M 2026[^prf-c61], but only 2.2% without fair-value gains[^prf-c60]. Those gains were 28.8% of pre-tax profit[^prf-c62]. The investments behind them now equal 16.4% of tangible equity[^c24].\n2. **Low credit cost against fast loan growth.** Loan cost of risk was 0.19% annualised in 9M 2026[^crd-c47], after loan growth of 29.2% in FY2025[^crd-c28] and 15.9% in nine months[^crd-c29]. Stage 3 loans rose 50.7% over those nine months[^crd-c30]. These loans have not been through a downturn.\n3. **Strong funding against rising funding cost.** MICB's cost of funds rose from 2.01% to 2.20%[^prf-c14][^prf-c15] between H2 2025 and H1 2026 (annualised), while the average policy rate fell from about 6.05% to 5.48% (estimated)[^prf-c16][^prf-c17]. The NBM base rate has since gone from 7.00%[^prf-s11] to 11.00%[^w3], and no MICB accounts yet cover that period.\n4. **Strong bank capital against no cash for DUH holders.** MICB pays dividends up, but DUH's payout was 0% for FY2025[^val-c33].\n\n## Normalised earnings and return profile\n\n| Case | ROTCE | Value per share, k_e 18% to 14% |\n|---|---:|---:|\n| Reported TTM to 30.09.2026 (undiluted TBVPS) | 20.6%[^val-c6] | EUR 22.11 to 30.15 (estimated)[^val-c10][^val-c9] |\n| **Base: 2026 fair-value gains removed** | **13.8% (estimated)**[^c6] | **EUR 12.70 to 17.31 (estimated)**[^c10][^c9] |\n| Stress: base plus 1.0% loan cost of risk | 11.6% (estimated)[^c18] | EUR 10.07 to 13.74 (estimated)[^c20][^c19] |\n\n- **Mid-cycle ROTCE:** about 12% to 14%. This is my judgement from the base and stress cases. Average ROE over FY2023 to FY2025 was higher, at 16.9%[^prf-c79].\n- **TBVPS growth:** close to ROTCE while nothing is paid out, before Moldovan leu translation losses. Those were EUR 7.3m in 9M 2026[^s2].\n- **What removes the cushion:** ROTCE falls to 13% if loan cost of risk reaches about 0.47% (estimated)[^c15]. It was 0.34% in FY2025[^crd-c50].\n\n## Valuation\n\n- **Method.** Justified P/TBV with your 8 December inputs: cost of equity 14% and 18%, growth 3%. I changed the ROTCE input, not those.\n- **Base ROTCE.** I subtract all EUR 25.5m of 9M 2026 fair-value gains[^s3] from trailing parent profit. This assumes the gains were untaxed and belonged wholly to the parent. Removing all of them is cautious, but any Q4 2025 gains are still included.\n- **Share basis.** The base and stress cases use diluted TBVPS of EUR 17.66[^val-c40], because the convertible bond converts at EUR 5.11[^deb-s5], well below the price.\n- **Upside.** 24% to the low end and 70% to the high end (estimated)[^c12][^c11].\n- **What the price implies.** At an 18% cost of equity, a sustainable ROTCE of about 11.7% (estimated)[^c13]. That is roughly the stress case, so the price already allows for normal loan losses, but not for a crisis.\n- **Which end to lean on.** Moldovan inflation was 11.52% in November 2026[^w3], against a 3% growth input and a 14% low-case cost of equity. I would lean on the low end.\n\n## New since the 8 December notes\n\n- **Price.** EUR 10.20 on 2026-12-23[^s1], down from the EUR 11.35 used in the notes[^val-s1].\n- **Persistent insider-linked selling.** Donev Investments Holding reported disposals on 11 consecutive trading days, 9 to 23 December: 244,794 shares[^c25], or 1.14% of the company[^c26]. That is about 90% of exchange volume on those days[^c27]. Its executive director, Ivan Donev, is deputy chair of DUH's supervisory board[^s4]. The notices give no reason and no remaining holding.\n- **Buyback cap.** The authorised buyback price range is EUR 4 to EUR 10[^s5], so the company cannot buy at the current price.\n- **Policy rate.** The NBM held at 11.00% on 17 December 2026[^w3].\n\n## Key pre-mortem risks\n\n1. **Moldovan credit and funding squeeze.** Rates at 11% raise deposit costs and strain recent borrowers together. A 100bp rise in the cost of all deposits, with no loan repricing, takes about 3.4pp off ROTCE (estimated)[^c16]. Raising allowances to cover all NBM-classified loans would cost DUH about 7.5% of tangible equity before tax (estimated)[^c22].\n2. **Value never reaches shareholders.** DUH keeps retaining profit, invests it in listed equities and low-return businesses, and the discount becomes permanent. Continued selling by a board-linked holder would add to that.\n\n## What would change the verdict\n\n- **To HOLD:** ROTCE without fair-value gains below 13% in FY2026, loan cost of risk above 0.47%, or a price inside the fair-value range without better evidence.\n- **To higher conviction:** published MICB CET1, LCR and uninsured deposits that confirm the proxies, a stable H2 2026 margin, and a first DUH dividend.\n- **To AVOID:** any of x1, x2 or x3 triggered.\n\n## Open questions\n\n- **MICB CET1, Tier 1, LCR, NSFR and leverage ratio.** Not in the provider or on the NBM register page. The NBM's interactive database (https://bnm.md/bdi/pages/reports/drsb/DRSB1.xhtml?id=0&lang=ro) lists CET1, LCR and NSFR by bank, but I could not run the query. Looking this up by hand would settle x1 and most of x3.\n- **Uninsured deposits.** What share of MICB deposits is above the guarantee limit?\n- **Fair-value gains.** Are the EUR 25.5m realised, and on which holdings? How much fell in Q4 2025?\n- **Mid-cycle cost of risk.** The 1.0% in the stress case is my illustration, with no source behind it. MICB's loss history through 2014 to 2020 would anchor it.\n- **Donev Investments Holding.** How many shares does it still own, and why is it selling?\n- **Dividends.** Are there NBM limits on what MICB can pay up?\n- **Cost of equity.** Do 14% and 18% still hold with the base rate at 11%?\n\n## Contradictions\n\n- **MICB cost-to-income direction.** MICB reports an improvement, from 44.06% in H1 2025[^s6] to 41.85% in H1 2026[^s7]. The profitability note computes a deterioration from FINREP lines, from 37.3%[^prf-c20] to 39.4%[^prf-c19]. The definitions differ and MICB's is not given. I kept the computed figures.\n- **Non-performing loans.** Stage 3 was 1.53% of loans at 30.06.2026[^crd-c13], but NBM categories C to E were 5.70%[^crd-c17]. The underwriting check passes on the first and fails on the second.\n- **Value range.** The 8 December bank valuation note gives EUR 22.11 to 30.15[^val-c10][^val-c9]. This proposal uses EUR 12.70 to 17.31[^c10][^c9], because it removes fair-value gains and uses diluted shares.\n- **Treasury shares.** The Q3 2026 report says no shares have been bought back[^s5], while its equity and cash-flow statements show treasury-share movements[^val-s4].\n- **NBM sector ranges.** The LCR range and the policy-rate details were read from page summaries, not checked against the raw page text. The page does not say outright that the LCR range covers every bank.",
+   "sources": {
+    "s1": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "No document to read: the source is a dataset.",
+     "kind": "data",
+     "title": "DUH end-of-day close, XBUL",
+     "where": "ceewire · 2026-12-23"
+    },
+    "s2": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited p. 3 exists; no figure to match.",
+     "kind": "document",
+     "title": "Тримесечен консолидиран отчет за трето тримесечие на 2026 г. (download.php?id=712152)",
+     "where": "ceewire · p. 3 · 9M 2026 · filed 2026-12-03"
+    },
+    "s3": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "25.5 found on p. 83.",
+     "kind": "document",
+     "title": "Тримесечен консолидиран отчет за трето тримесечие на 2026 г. (download.php?id=712152)",
+     "where": "ceewire · p. 83 · 9M 2026 · filed 2026-12-03"
+    },
+    "s4": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited p. 1 exists; no figure to match.",
+     "kind": "document",
+     "title": "Вътрешна информация по чл. 17, §1, във вр. с чл. 7 от Регламент №596/2014 на ЕП и на Съвета (download.php?id=713199)",
+     "where": "ceewire · p. 1 · filed 2026-12-23"
+    },
+    "s5": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "The cited p. 177 exists; no figure to match.",
+     "kind": "document",
+     "title": "Тримесечен консолидиран отчет за трето тримесечие на 2026 г. (download.php?id=712152)",
+     "where": "ceewire · p. 177 · 2026-09-30 · filed 2026-12-03"
+    },
+    "s6": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "44.06 found on p. 11.",
+     "kind": "document",
+     "title": "Moldindconbank — Raportul semestrial (MICB-msi-4660.pdf)",
+     "where": "ceewire · p. 11 · H1 2025 · filed 2025-08-29"
+    },
+    "s7": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "41.85 found on p. 11.",
+     "kind": "document",
+     "title": "Moldindconbank — Raportul semestrial (MICB-msi-5099.pdf)",
+     "where": "ceewire · p. 11 · H1 2026 · filed 2026-09-01"
+    },
+    "w1": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "BNM, Băncile licențiate din Republica Moldova, BC Moldindconbank S.A.",
+     "where": "web · 2026-07-31"
+    },
+    "w2": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "BNM, Situația financiară a sectorului bancar pentru 9 luni ale anului 2026 (published 23.12.2026)",
+     "where": "web · 2026-09-30"
+    },
+    "w3": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "BNM, Decizia de politică monetară, 17.12.2026",
+     "where": "web · 2026-12-17"
+    },
+    "cap-s7": {
+     "state": "toCheck",
+     "marks": [
+      "toCheck"
+     ],
+     "detail": "23.37, 20.7 isn’t on p. 8; found on p. 6.",
+     "kind": "document",
+     "title": "Moldindconbank — Raportul semestrial (MICB-msi-5099.pdf), FINREP F01.03 equity",
+     "where": "ceewire · p. 8 · 30.06.2026"
+    },
+    "cap-s8": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited p. 10 exists; no figure to match.",
+     "kind": "document",
+     "title": "Moldindconbank — Raportul semestrial (MICB-msi-5099.pdf), F02.00 profit and profit distribution table",
+     "where": "ceewire · p. 10 · H1 2026"
+    },
+    "prf-s11": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "NBM monetary policy decisions 2026 (5.00% held 19.03, 6.50% on 07.05, 7.00% on 18.06, 7.50% on 06.08, 9% on 17.09 per press, 11.00% on 05.11.2026)",
+     "where": "web · p. n/a · 2026"
+    },
+    "fun-s8": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "24.2 found on p. 11.",
+     "kind": "document",
+     "title": "Moldindconbank — Raportul semestrial (MICB-msi-5099.pdf), section V semi-annual management report",
+     "where": "ceewire · p. 11 · H1 2026 (30.06.2026)"
+    },
+    "val-s1": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "No document to read: the source is a dataset.",
+     "kind": "document",
+     "title": "BSE Sofia trading sessions, DUH end-of-day close",
+     "where": "ceewire · p. n/a · 2026-12-07"
+    },
+    "val-s4": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited pp. 7–8 exists; no figure to match.",
+     "kind": "document",
+     "title": "Тримесечен консолидиран отчет за трето тримесечие на 2026 г. (download.php?id=712152), cash-flow statement (financing) and statement of changes in equity",
+     "where": "ceewire · p. 7–8 · 2025-01-01..2026-09-30"
+    },
+    "val-s5": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "78.21 found on p. 16.",
+     "kind": "document",
+     "title": "Тримесечен консолидиран отчет за трето тримесечие на 2026 г. (download.php?id=712152), group structure",
+     "where": "ceewire · p. 16 · 2026-09-30"
+    },
+    "deb-s5": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "5.11 found on pp. 2–6.",
+     "kind": "document",
+     "title": "Тримесечен отчет по чл.100б от ЗППЦК на емитент на облигации (download.php?id=711664)",
+     "where": "ceewire · p. 2-6 · Q3 2026 (30.09.2026)"
+    },
+    "c2": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i1: No document to read: the source is a dataset.",
+     "kind": "calc",
+     "title": "Current P/TBV (2026-12-23 close / TBVPS 30.09.2026)",
+     "where": "2026-12-28-thesis-proposal.md · c2",
+     "formula": "i1 / i3",
+     "result": "0.54 x"
+    },
+    "c3": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i1: No document to read: the source is a dataset.",
+     "kind": "calc",
+     "title": "Current P/TBV on diluted TBVPS (DUHB converted)",
+     "where": "2026-12-28-thesis-proposal.md · c3",
+     "formula": "i1 / i4",
+     "result": "0.58 x"
+    },
+    "c4": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c1: i1: No document to read: the source is a dataset.",
+     "kind": "calc",
+     "title": "P/E on TTM parent profit to 30.09.2026",
+     "where": "2026-12-28-thesis-proposal.md · c4",
+     "formula": "c1 / i7",
+     "result": "2.86 x"
+    },
+    "c6": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: c5, i6, i5.",
+     "kind": "calc",
+     "title": "ESTIMATE: normalised ROTCE = normalised TTM parent profit / average parent TCE (31.12.2025, 30.09.2026)",
+     "where": "2026-12-28-thesis-proposal.md · c6",
+     "formula": "c5 / avg(i6, i5)",
+     "result": "13.8 %"
+    },
+    "c7": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c6.",
+     "kind": "calc",
+     "title": "ESTIMATE: justified P/TBV, normalised ROTCE, k_e 14%, g 3%",
+     "where": "2026-12-28-thesis-proposal.md · c7",
+     "formula": "(c6 - i9) / (i10 - i9)",
+     "result": "0.98 x (estimate)"
+    },
+    "c8": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c6.",
+     "kind": "calc",
+     "title": "ESTIMATE: justified P/TBV, normalised ROTCE, k_e 18%, g 3%",
+     "where": "2026-12-28-thesis-proposal.md · c8",
+     "formula": "(c6 - i9) / (i11 - i9)",
+     "result": "0.72 x (estimate)"
+    },
+    "c9": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: c7, i4.",
+     "kind": "calc",
+     "title": "ESTIMATE: fair value per share, high end (k_e 14%) on diluted TBVPS",
+     "where": "2026-12-28-thesis-proposal.md · c9",
+     "formula": "c7 * i4",
+     "result": "17.31 EUR per share (estimate)"
+    },
+    "c10": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: c8, i4.",
+     "kind": "calc",
+     "title": "ESTIMATE: fair value per share, low end (k_e 18%) on diluted TBVPS",
+     "where": "2026-12-28-thesis-proposal.md · c10",
+     "formula": "c8 * i4",
+     "result": "12.70 EUR per share (estimate)"
+    },
+    "c11": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i1: No document to read: the source is a dataset.",
+     "kind": "calc",
+     "title": "ESTIMATE: upside to high end of fair value",
+     "where": "2026-12-28-thesis-proposal.md · c11",
+     "formula": "c9 / i1 - 1",
+     "result": "70 % (estimate)"
+    },
+    "c12": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i1: No document to read: the source is a dataset.",
+     "kind": "calc",
+     "title": "ESTIMATE: upside to low end of fair value",
+     "where": "2026-12-28-thesis-proposal.md · c12",
+     "formula": "c10 / i1 - 1",
+     "result": "24 % (estimate)"
+    },
+    "c13": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c3: i1: No document to read: the source is a dataset.",
+     "kind": "calc",
+     "title": "ESTIMATE: ROTCE implied by diluted P/TBV at k_e 18%, g 3%",
+     "where": "2026-12-28-thesis-proposal.md · c13",
+     "formula": "i9 + c3 * (i11 - i9)",
+     "result": "11.7 % (estimate)"
+    },
+    "c15": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i16, c14.",
+     "kind": "calc",
+     "title": "ESTIMATE: break-even loan cost of risk for a 13% normalised ROTCE (9M 2026 annualised cost of risk + extra)",
+     "where": "2026-12-28-thesis-proposal.md · c15",
+     "formula": "i16 + c14",
+     "result": "0.47 % (estimate)"
+    },
+    "c16": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i15, i12, i6, i5.",
+     "kind": "calc",
+     "title": "ESTIMATE: effect on normalised ROTCE of a 100bp rise in the cost of all customer deposits with no asset repricing",
+     "where": "2026-12-28-thesis-proposal.md · c16",
+     "formula": "i15 * 0.01 * i12 * (1 - i13) / avg(i6, i5)",
+     "result": "3.4 % (estimate)"
+    },
+    "c17": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i18: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "ESTIMATE: floor for MICB CET1 ratio = total own funds ratio less all non-deposit financial liabilities as if they were Tier 2 (30.06.2026 liabilities over 31.07.2026 implied RWA; no AT1 instruments in FINREP)",
+     "where": "2026-12-28-thesis-proposal.md · c17",
+     "formula": "i18 - (i20 - i21) / i19",
+     "result": "20.7 %"
+    },
+    "c18": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: c5, i16, i14, i12, i6, i5.",
+     "kind": "calc",
+     "title": "ESTIMATE: ROTCE with FVTPL gains removed and loan cost of risk at 1.0%",
+     "where": "2026-12-28-thesis-proposal.md · c18",
+     "formula": "(c5 - (i22 - i16) * i14 * i12 * (1 - i13)) / avg(i6, i5)",
+     "result": "11.6 % (estimate)"
+    },
+    "c19": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c18, i4.",
+     "kind": "calc",
+     "title": "ESTIMATE: value per share, credit-stress case, k_e 14%, diluted TBVPS",
+     "where": "2026-12-28-thesis-proposal.md · c19",
+     "formula": "(c18 - i9) / (i10 - i9) * i4",
+     "result": "13.74 EUR per share (estimate)"
+    },
+    "c20": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c18, i4.",
+     "kind": "calc",
+     "title": "ESTIMATE: value per share, credit-stress case, k_e 18%, diluted TBVPS",
+     "where": "2026-12-28-thesis-proposal.md · c20",
+     "formula": "(c18 - i9) / (i11 - i9) * i4",
+     "result": "10.07 EUR per share (estimate)"
+    },
+    "c22": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c21, i12, i5.",
+     "kind": "calc",
+     "title": "ESTIMATE: DUH share (78.21%, pre-tax) of the C+D+E allowance shortfall over parent TCE 30.09.2026",
+     "where": "2026-12-28-thesis-proposal.md · c22",
+     "formula": "c21 * i12 / i5",
+     "result": "7.5 %"
+    },
+    "c24": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i29, i5.",
+     "kind": "calc",
+     "title": "Financial assets at FVTPL over parent TCE, 30.09.2026",
+     "where": "2026-12-28-thesis-proposal.md · c24",
+     "formula": "i29 / i5",
+     "result": "16.4 %"
+    },
+    "c25": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i30, i31, i32, i33, i34, i35, i36, i37, i38, i39, i40.",
+     "kind": "calc",
+     "title": "Donev Investments Holding disposals, 9 to 23 December 2026 (11 notices)",
+     "where": "2026-12-28-thesis-proposal.md · c25",
+     "formula": "i30 + i31 + i32 + i33 + i34 + i35 + i36 + i37 + i38 + i39 + i40",
+     "result": "244,794 shares"
+    },
+    "c26": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c25, i2.",
+     "kind": "calc",
+     "title": "Disposals (c25) over issued shares",
+     "where": "2026-12-28-thesis-proposal.md · c26",
+     "formula": "c25 / i2",
+     "result": "1.14 %"
+    },
+    "c27": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i41: No document to read: the source is a dataset.",
+     "kind": "calc",
+     "title": "Disposals (c25) over exchange volume on the same 11 days",
+     "where": "2026-12-28-thesis-proposal.md · c27",
+     "formula": "c25 / (i41 + i42 + i43 + i44 + i45 + i46 + i47 + i48 + i49 + i50 + i51)",
+     "result": "90 %"
+    },
+    "cap-c3": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c1, c2.",
+     "kind": "calc",
+     "title": "DUH TCE/TA (parent shareholders), 30.09.2026",
+     "where": "2026-12-08-bank-capital-leverage-solvency.md · c3",
+     "formula": "c1 / c2",
+     "result": "15.99 %"
+    },
+    "cap-c7": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i10.",
+     "kind": "calc",
+     "title": "Unrealised gain/(loss) on DUH debt instruments at amortised cost (fair value − carrying amount), 30.09.2026",
+     "where": "2026-12-08-bank-capital-leverage-solvency.md · c7",
+     "formula": "i10 - i10",
+     "result": "0 EUR k"
+    },
+    "cap-c22": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i24, i25, i26.",
+     "kind": "calc",
+     "title": "MICB tangible equity / tangible assets (FINREP: total equity − intangibles over total assets − intangibles), 30.06.2026",
+     "where": "2026-12-08-bank-capital-leverage-solvency.md · c22",
+     "formula": "(i24 - i25) / (i26 - i25)",
+     "result": "15.83 %"
+    },
+    "crd-c4": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i4, i1.",
+     "kind": "calc",
+     "title": "Reserve coverage ratio = total ACL / Stage 3 gross, 30.09.2026",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c4",
+     "formula": "i4 / i1",
+     "result": "186.84 %"
+    },
+    "crd-c10": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i10, i7.",
+     "kind": "calc",
+     "title": "Reserve coverage ratio = total ACL / Stage 3 gross, 31.12.2025",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c10",
+     "formula": "i10 / i7",
+     "result": "261.18 %"
+    },
+    "crd-c13": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i13, i14.",
+     "kind": "calc",
+     "title": "Stage 3 ratio (NPL proxy), 30.06.2026",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c13",
+     "formula": "i13 / i14",
+     "result": "1.53 %"
+    },
+    "crd-c17": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i18, i19, i20, i14.",
+     "kind": "calc",
+     "title": "NBM-classification non-performing ratio = (C substandard + D doubtful + E loss) / gross loans, 30.06.2026",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c17",
+     "formula": "(i18 + i19 + i20) / i14",
+     "result": "5.70 %"
+    },
+    "crd-c19": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i16, i18, i19, i20.",
+     "kind": "calc",
+     "title": "Total ACL / NBM non-performing (C+D+E), 30.06.2026",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c19",
+     "formula": "i16 / (i18 + i19 + i20)",
+     "result": "52.48 %"
+    },
+    "crd-c28": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i32, i22.",
+     "kind": "calc",
+     "title": "Gross loans to customers growth, FY2025 (31.12.2024 to 31.12.2025, BGN)",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c28",
+     "formula": "i32 / i22 - 1",
+     "result": "29.17 %"
+    },
+    "crd-c29": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i2, i8.",
+     "kind": "calc",
+     "title": "Gross loans to customers growth, 9M 2026 (31.12.2025 to 30.09.2026, EUR; not annualised)",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c29",
+     "formula": "i2 / i8 - 1",
+     "result": "15.89 %"
+    },
+    "crd-c30": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i1, i7.",
+     "kind": "calc",
+     "title": "Stage 3 gross growth, 9M 2026 (EUR)",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c30",
+     "formula": "i1 / i7 - 1",
+     "result": "50.69 %"
+    },
+    "crd-c47": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c44, i2, i8.",
+     "kind": "calc",
+     "title": "Loan cost of risk, 9M 2026 annualised (x12/9) on average gross loans (31.12.2025 and 30.09.2026)",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c47",
+     "formula": "-1 * c44 * 12 / 9 / ((i2 + i8) / 2)",
+     "result": "0.19 %"
+    },
+    "crd-c50": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c48, i22, i32.",
+     "kind": "calc",
+     "title": "Loan cost of risk, FY2025, on average gross loans (31.12.2024 and 31.12.2025, BGN)",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c50",
+     "formula": "-1 * c48 / ((i22 + i32) / 2)",
+     "result": "0.34 %"
+    },
+    "crd-c55": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c54, i63, i67.",
+     "kind": "calc",
+     "title": "Estimated CRE proxy exposure / MICB total equity (capital proxy), 30.06.2026 = CRE share (c54) x MICB gross loans (MDL) / MICB total equity (MDL); estimate, sector shares from DUH consolidation applied to MICB MDL book",
+     "where": "2026-12-08-bank-credit-asset-quality.md · c55",
+     "formula": "c54 * i63 / i67",
+     "result": "22.52 %"
+    },
+    "prf-c14": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i6, i4, i16, i17.",
+     "kind": "calc",
+     "title": "MICB cost of funds H2 2025, annualised ((FY2025 − H1 2025 interest expense) × 2 / avg financial liabilities at amortised cost 30.06.2025, 31.12.2025)",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c14",
+     "formula": "(i6 - i4) * 2 / avg(i16, i17)",
+     "result": "2.01 %"
+    },
+    "prf-c15": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i2, i17, i18.",
+     "kind": "calc",
+     "title": "MICB cost of funds H1 2026, annualised (interest expense × 2 / avg financial liabilities at amortised cost 31.12.2025, 30.06.2026)",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c15",
+     "formula": "i2 * 2 / avg(i17, i18)",
+     "result": "2.20 %"
+    },
+    "prf-c16": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i19: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "NBM base rate, time-weighted average H2 2025 (6.50% 01.07–07.08 = 38d; 6.25% 08.08–18.09 = 42d; 6.00% 19.09–11.12 = 84d; 5.00% 12.12–31.12 = 20d; decision day treated as last day of old rate)",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c16",
+     "formula": "(i19 * 38 + i20 * 42 + i21 * 84 + i22 * 20) / 184",
+     "result": "6.05 %"
+    },
+    "prf-c17": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i22: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "NBM base rate, time-weighted average H1 2026 (5.00% 01.01–07.05 = 127d; 6.50% 08.05–18.06 = 42d; 7.00% 19.06–30.06 = 12d)",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c17",
+     "formula": "(i22 * 127 + i23 * 42 + i24 * 12) / 181",
+     "result": "5.48 %"
+    },
+    "prf-c19": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i26, i27, i25.",
+     "kind": "calc",
+     "title": "MICB efficiency ratio H1 2026 = (administrative expenses F02.360 + depreciation F02.390) / total net operating income F02.355",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c19",
+     "formula": "(i26 + i27) / i25",
+     "result": "39.4 %"
+    },
+    "prf-c20": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i29, i30, i28.",
+     "kind": "calc",
+     "title": "MICB efficiency ratio H1 2025 = (F02.360 + F02.390) / F02.355",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c20",
+     "formula": "(i29 + i30) / i28",
+     "result": "37.3 %"
+    },
+    "prf-c30": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i38, i39, i25.",
+     "kind": "calc",
+     "title": "MICB net fee & commission income share of total net operating income H1 2026 ((F02.200 − F02.210) / F02.355)",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c30",
+     "formula": "(i38 - i39) / i25",
+     "result": "12.5 %"
+    },
+    "prf-c31": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i40, i41, i28.",
+     "kind": "calc",
+     "title": "MICB net fee & commission income share of total net operating income H1 2025",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c31",
+     "formula": "(i40 - i41) / i28",
+     "result": "15.6 %"
+    },
+    "prf-c55": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i56, i57, c40.",
+     "kind": "calc",
+     "title": "DUH banking non-interest income share (net fees + other + FX) of banking revenue before impairment 9M 2026",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c55",
+     "formula": "1 - (i56 - i57) / c40",
+     "result": "25.2 %"
+    },
+    "prf-c60": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c58, c59.",
+     "kind": "calc",
+     "title": "DUH group PBT growth 9M 2026 vs 9M 2025: reported vs excluding FVTPL gains (this row = ex-FVTPL growth)",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c60",
+     "formula": "c58 / c59 - 1",
+     "result": "2.2 %"
+    },
+    "prf-c61": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i76, i78.",
+     "kind": "calc",
+     "title": "DUH group reported PBT growth 9M 2026 vs 9M 2025",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c61",
+     "formula": "i76 / i78 - 1",
+     "result": "19.1 %"
+    },
+    "prf-c62": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i77, i76.",
+     "kind": "calc",
+     "title": "FVTPL gains as share of DUH group PBT 9M 2026",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c62",
+     "formula": "i77 / i76",
+     "result": "28.8 %"
+    },
+    "prf-c79": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i112: i34: 390,204,000 is a structured fact (ifrs-full:EquityAttributableToOwnersOfParent); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "DUH historical average ROE FY2023–FY2025 (simple average of profitability-quality c13, c14, c15)",
+     "where": "2026-12-08-bank-profitability-earnings-quality.md · c79",
+     "formula": "avg(i112, i113, i114)",
+     "result": "16.9 %"
+    },
+    "fun-c1": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i1, i2.",
+     "kind": "calc",
+     "title": "Loan-to-deposit ratio, DUH consolidated banking (MICB) segment, 30.09.2026",
+     "where": "2026-12-08-bank-funding-liquidity.md · c1",
+     "formula": "i1 / i2",
+     "result": "78.1 %"
+    },
+    "fun-c4": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i7, i8, i2.",
+     "kind": "calc",
+     "title": "Current (settlement) accounts, corporate + individuals, share of customer deposits, 30.09.2026 (NIB proxy)",
+     "where": "2026-12-08-bank-funding-liquidity.md · c4",
+     "formula": "(i7 + i8) / i2",
+     "result": "60.2 %"
+    },
+    "fun-c6": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i12, i2.",
+     "kind": "calc",
+     "title": "Individuals' (retail) deposits share of customer deposits, 30.09.2026",
+     "where": "2026-12-08-bank-funding-liquidity.md · c6",
+     "formula": "i12 / i2",
+     "result": "70.9 %"
+    },
+    "fun-c13": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c12, i2.",
+     "kind": "calc",
+     "title": "MICB liquid assets / total customer deposits, 30.09.2026",
+     "where": "2026-12-08-bank-funding-liquidity.md · c13",
+     "formula": "c12 / i2",
+     "result": "39.1 %"
+    },
+    "fun-c15": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c12, i13.",
+     "kind": "calc",
+     "title": "Uninsured-deposit coverage, proxy A (uninsured = all legal-entity deposits): liquid assets / corporate deposits, 30.09.2026",
+     "where": "2026-12-08-bank-funding-liquidity.md · c15",
+     "formula": "c12 / i13",
+     "result": "1.34 x"
+    },
+    "fun-c26": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i36, i37.",
+     "kind": "calc",
+     "title": "Growth in interest expense on customer deposits, 9M 2026 vs 9M 2025",
+     "where": "2026-12-08-bank-funding-liquidity.md · c26",
+     "formula": "i36 / i37 - 1",
+     "result": "52.4 %"
+    },
+    "val-c6": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i9, c3, c2.",
+     "kind": "calc",
+     "title": "TTM ROTCE to 30.09.2026 = TTM profit to parent / average parent TCE (31.12.2025, 30.09.2026)",
+     "where": "2026-12-08-bank-valuation-capital-return.md · c6",
+     "formula": "i9 / avg(c3, c2)",
+     "result": "20.62 %"
+    },
+    "val-c9": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: c7, c4.",
+     "kind": "calc",
+     "title": "ESTIMATE: justified value per share, k_e 14% case (justified P/TBV × TBVPS 30.09.2026)",
+     "where": "2026-12-08-bank-valuation-capital-return.md · c9",
+     "formula": "c7 * c4",
+     "result": "30.15 EUR per share (estimate)"
+    },
+    "val-c10": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: c8, c4.",
+     "kind": "calc",
+     "title": "ESTIMATE: justified value per share, k_e 18% case (justified P/TBV × TBVPS 30.09.2026)",
+     "where": "2026-12-08-bank-valuation-capital-return.md · c10",
+     "formula": "c8 * c4",
+     "result": "22.11 EUR per share (estimate)"
+    },
+    "val-c25": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "c24: i38: 678,255,000 is a structured fact (ifrs-full:EquityAttributableToOwnersOfParent); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "TBVPS 5-yr CAGR incl. cumulative dividends, 31.12.2020 → 31.12.2025 (BGN/BGN; share count 18,736,099 → 21,499,855)",
+     "where": "2026-12-08-bank-valuation-capital-return.md · c25",
+     "formula": "((c24 + i41) / c19) ^ (1 / 5) - 1",
+     "result": "19.9 %"
+    },
+    "val-c33": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i46: 123,106,000 is a structured fact (ifrs-full:ProfitLossAttributableToOwnersOfParent); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "Dividend payout ratio FY2025 (dividends declared to DUH shareholders from 2025 profit / FY2025 profit to parent)",
+     "where": "2026-12-08-bank-valuation-capital-return.md · c33",
+     "formula": "i41 * i2 / i46",
+     "result": "0.00 %"
+    },
+    "val-c40": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c2, i56, i2, i57.",
+     "kind": "calc",
+     "title": "SECONDARY (diluted, labelled): TBVPS 30.09.2026 assuming full conversion of DUHB convertible = (parent TCE + bond liability) / (issued shares × (1 + potential dilution 9.29%, i.e. +1,997,330 shares))",
+     "where": "2026-12-08-bank-valuation-capital-return.md · c40",
+     "formula": "(c2 + i56) / (i2 * (1 + i57))",
+     "result": "17.66 EUR per share"
+    }
+   },
+   "cutoff": "2026-12-28"
+  },
+  {
+   "dossier": "GOOGL",
+   "mandate": "mandates/non-banks-growth-v1.md",
+   "mandateName": "Non-banks growth v1",
+   "verdict": "hold",
+   "conviction": "medium",
+   "valuation": {
+    "method": "Forward P/E on FY2027 consensus EPS: own 2022-2024 average (low) to peer median (high)",
+    "low": "249",
+    "high": "325",
+    "currency": "USD",
+    "price": "292.91",
+    "priceDate": "2026-12-24",
+    "cites": [
+     "c12",
+     "c13",
+     "c14",
+     "v-s5"
+    ],
+    "priceCite": "w1"
+   },
+   "pillars": [
+    {
+     "id": "p1",
+     "text": "Total revenue keeps growing more than 20% year on year (Q3 2026: +24.7%)",
+     "cites": [
+      "b-c67",
+      "v-c67"
+     ]
+    },
+    {
+     "id": "p2",
+     "text": "Google Cloud grows at least 40% year on year with a segment operating margin of at least 25% (Q3 2026: +102.6%, 36.2%)",
+     "cites": [
+      "b-c65",
+      "b-c112"
+     ],
+     "suggested": true
+    },
+    {
+     "id": "p3",
+     "text": "Google Search & other keeps growing at least 8% year on year (Q3 2026: +12.0%, slowing)",
+     "cites": [
+      "b-c60"
+     ],
+     "suggested": true
+    },
+    {
+     "id": "p4",
+     "text": "Debt excluding leases stays below 25% of total assets (30.09.2026: 12.6%)",
+     "cites": [
+      "c1"
+     ]
+    },
+    {
+     "id": "p5",
+     "text": "The AI build-out keeps earning its cost: TTM ROIC stays at or above 25% (TTM to 30.09.2026: 29.9%, falling)",
+     "cites": [
+      "p-c70"
+     ],
+     "suggested": true
+    }
+   ],
+   "catalysts": [
+    {
+     "id": "k1",
+     "text": "Q4 and FY2026 results, with 2027 capex guidance and the updated debt maturity schedule",
+     "cites": [],
+     "expected": "early February 2027 (estimated from last year's 10-K date)"
+    },
+    {
+     "id": "k2",
+     "text": "Appeal argument in the US search case, D.C. Circuit",
+     "cites": [
+      "w4"
+     ],
+     "expected": "2027-01-28"
+    },
+    {
+     "id": "k3",
+     "text": "Final judgment in the US ad-tech case, then appeals",
+     "cites": [
+      "s10"
+     ],
+     "expected": "not dated"
+    },
+    {
+     "id": "k4",
+     "text": "TPU system deliveries: most of the contracted revenue is due to be recognised",
+     "cites": [
+      "b-s7"
+     ],
+     "expected": "during 2027"
+    }
+   ],
+   "kill": [
+    {
+     "id": "x1",
+     "text": "Total revenue growth below 20% year on year in two consecutive quarters",
+     "cites": [
+      "b-c59",
+      "b-c67"
+     ],
+     "status": "clear"
+    },
+    {
+     "id": "x2",
+     "text": "Debt excluding leases at or above 25% of total assets at any quarter end",
+     "cites": [
+      "c1",
+      "c20"
+     ],
+     "status": "clear"
+    },
+    {
+     "id": "x3",
+     "text": "TTM free cash flow negative at two consecutive quarter ends while Google Cloud growth is below 40% year on year",
+     "cites": [
+      "d-c32",
+      "b-c65"
+     ],
+     "status": "clear",
+     "suggested": true
+    },
+    {
+     "id": "x4",
+     "text": "Google Search & other revenue falls year on year in any quarter",
+     "cites": [
+      "b-c60"
+     ],
+     "status": "clear"
+    },
+    {
+     "id": "x5",
+     "text": "TTM ROIC below 20%",
+     "cites": [
+      "p-c70"
+     ],
+     "status": "clear",
+     "suggested": true
+    },
+    {
+     "id": "x6",
+     "text": "A court order in force (not stayed) that forces the sale of a core search, browser, mobile or advertising asset",
+     "cites": [
+      "s10"
+     ],
+     "status": "clear"
+    }
+   ],
+   "objection": {
+    "text": "Cloud growth normalises before capex does. TPU deliveries are lumpy, and growth outside Cloud is only 11.1%, so the 20% growth test fails just as the spending peaks.",
+    "cites": [
+     "c9"
+    ]
+   },
+   "questions": [
+    {
+     "id": "q1",
+     "answer": "",
+     "status": "open",
+     "question": "Is the CEO-ownership rule a veto? The Mandate says the CEO “should” own more than 10%.",
+     "assumed": "No. It’s a failed condition you can waive. If it’s a veto, the verdict becomes avoid.",
+     "changes": true
+    },
+    {
+     "id": "q2",
+     "answer": "",
+     "status": "open",
+     "question": "Does “debt levels” mean financial debt?",
+     "assumed": "Yes. If you meant all liabilities, the ratio is 32.5% and that test fails too.",
+     "changes": true
+    },
+    {
+     "id": "q3",
+     "answer": "",
+     "status": "open",
+     "question": "Do you already hold GOOGL?",
+     "assumed": "No: there’s no Decision on file. Read “hold” as “do not buy”.",
+     "changes": false
+    }
+   ],
+   "prose": "**Proposed verdict: hold, medium conviction.** Alphabet passes the Mandate's growth and debt tests. It clearly fails the CEO-ownership test, and the price already sits inside the estimated fair value range. I would not open or add to a position under this Mandate at this price.\n\n**One decision is yours.** The Mandate says the CEO \"should own > 10%\". It does not call this a veto. If you treat it as one, the verdict becomes **avoid**, whatever the other results.\n\nAmounts are in USD as reported, unless stated. TTM means the twelve months to 30.09.2026. The four notes run to 08.12.2026. This proposal adds the price, total assets, CEO holdings, insider filings, market growth and the November bond issues, up to 28.12.2026.\n\n## The case in plain words\n\nAlphabet is growing faster as it gets larger. Revenue rose 15.1% in FY2025 (computed)[^b-c37], then 21.8%, 24.2% and 24.7% year on year in the first three quarters of 2026 (computed)[^b-c51][^b-c59][^b-c67].\n\n**The growth above 20% comes from Cloud.** Cloud revenue rose 102.6% in Q3 2026 (computed)[^b-c65] and supplied 61.6% of the group's revenue increase (computed)[^c10]. Without Cloud, revenue grew 11.1% (computed)[^c9]. A Thesis under this Mandate is therefore mainly a view on Cloud.\n\n**Cloud has contracts behind it.** Its backlog was USD 560.8bn at 30.09.2026 (reported)[^b-s2], and its operating margin reached 36.2% in Q3 2026 (computed)[^b-c112]. Some of the growth is TPU hardware sales, which the company does not quantify[^b-s7].\n\n**The cost is very high.** Capex took 36.9% of revenue in 9M 2026 (computed)[^b-c115]. Free cash flow was USD −4,804m in 9M 2026 (computed)[^d-c35], and the company raised USD 138,276m of net external financing in the same period (computed)[^d-c40]. ROIC has fallen from 43.4% in FY2024 (computed)[^p-c68] to 29.9% TTM (computed)[^p-c70]. That is still high, but the direction matters.\n\n## Mandate checks\n\nThe Mandate labels nothing as a veto. I read growth, debt and CEO ownership as its three main conditions, because each has a number. The rest are preferences (\"nice\", \"great\", \"amazing\", \"not a must\").\n\n| # | Condition | Result | Evidence |\n|---|---|---|---|\n| 1 | Revenue growth > 20% | **Pass** on current figures | Q3 2026 +24.7% (computed)[^b-c67]; TTM +22.2% (computed)[^v-c67]. The last full year, FY2025, was below the bar at +15.1% (computed)[^b-c37] |\n| 2 | Good prospects for more growth | **Pass**, dependent on Cloud | Cloud backlog USD 560.8bn (reported)[^b-s2]; consensus revenue growth of 27.4% for FY2027 (computed from consensus)[^c11] |\n| 3 | Self-financed growth (nice to have) | **Not met in 2026** | 9M 2026 free cash flow USD −4,804m (computed)[^d-c35]; net external financing USD 138,276m (computed)[^d-c40]. The Mandate tolerates some outside funding |\n| 4 | Debt < 25% of assets | **Pass** | 12.6% excluding leases (computed)[^c1]; see the debt section |\n| 5 | Profitability (not a must) | **Pass** | TTM operating margin 33.3% (computed)[^v-c68]; net margin excluding equity-security gains 28.3% (estimated)[^p-c40] |\n| 6 | Acting CEO owns > 10% | **Fail** | Sundar Pichai holds about 0.025% of all shares (computed)[^c7] |\n| 7 | Recent insider transactions (great to have) | **Not met on the filings read** | No open-market purchase found; see the insider section. Not every filing was read |\n| 8 | Growing market | **Pass** | Cloud infrastructure spending +55% in Q3 2026 (reported, press)[^w2]; global advertising +11% in 2026 (forecast)[^w3] |\n| 9 | Good moat | **Pass**, under legal pressure | TTM gross margin 60.9% (computed)[^p-c6]; Google Services margin 40.7% in FY2025 (computed)[^b-c110]; court-ordered limits on search distribution[^s10] |\n\n### Debt against assets\n\n| Definition, 30.09.2026 | Share of total assets |\n|---|---:|\n| Debt excluding leases, USD 126,118m[^d-c1] | 12.6% (computed)[^c1] |\n| Debt including leases | 15.0% (computed)[^c2] |\n| Debt including leases and the mandatory convertible preferred | 16.8% (computed)[^c3] |\n| All liabilities, for reference | 32.5% (computed)[^c4] |\n\n- Total assets were USD 1,003,312m (reported)[^s1]. If you read \"debt levels\" as all liabilities, the test **fails**. I used financial debt.\n- Alphabet has borrowed more since quarter end: EUR 6bn on 05.11.2026 (reported)[^s11] and CAD 6bn on 24.11.2026 (reported)[^s12]. At those days' ECB rates that is USD 6,734m[^c17] and USD 4,188m[^c18] (computed). Pro forma debt is about 13.5% of assets (estimated)[^c20].\n- About USD 166,280m of further debt would bring the ratio to 25%, if the cash raised stayed on the balance sheet (computed)[^c5]. Debt rose USD 77,575m in the first nine months of 2026 (computed)[^d-c38].\n- Asset growth flatters the ratio. Non-marketable securities rose from USD 68,687m to USD 135,230m in nine months (reported)[^s1], and 2026 earnings include large equity-security gains[^v-s6].\n\n### CEO ownership\n\n- At 25.11.2026 Pichai held 227,560 Class A and 1,682,408 Class C shares directly. Two family annuity trusts held 555,732 Class C shares each (reported)[^s3]. That totals 3,021,432 shares (computed)[^c6].\n- This is 0.025% of all shares (computed)[^c7], or 0.026% with unvested stock units (computed)[^c8].\n- The founders hold the control. In April 2026 Larry Page had 27.4% and Sergey Brin 25.3% of the votes (reported)[^s2]. Both are directors, but neither is CEO, so this does not satisfy the test as written.\n\n### Insider transactions\n\n| Insider | What was filed | Reading |\n|---|---|---|\n| Pichai, CEO | November: share vesting with tax withholding at USD 278.58[^s3]. December: 154 dividend-equivalent units[^s4] | Routine |\n| Pichai, CEO | 18.03.2026: five Class C sales of 1,615 to 9,969 shares, at average prices of USD 306.21 to 310.18[^s5] | Sale |\n| Brin, director | 30.11.2026: gifts of 58,220 Class A and 58,220 Class C shares[^s6] | Gift |\n| Hennessy, chair | 12.11.2026: sold 300 Class C shares at USD 300.00 under a pre-set trading plan[^s7] | Small sale |\n| Arnold, director | 01.12.2026: notice to sell 82 Class C shares[^s8] | Small sale |\n| Shriram, director | November: transfers between family holdings and trusts, coded as gifts[^s13][^s9] | No market signal |\n\nAll rows are as reported. I read these filings, not every Form 4 filed in 2026.\n\n### Market growth and moat\n\n- **Cloud:** Synergy Research put Q3 2026 cloud infrastructure spending at USD 168bn, up 55%, with Google at 16% (reported, press)[^w2]. Google Cloud's own growth of 102.6% (computed)[^b-c65] was faster, although its revenue also includes Workspace and TPU sales.\n- **Advertising:** WPP Media forecasts global growth of 11% in 2026 and 8.5% in 2027, and 10.8% for search in 2026 (forecast)[^w3]. This is a slower market than cloud.\n- **Moat:** gross margin has widened by 4.2 percentage points since FY2023 (computed)[^p-c82]. Search revenue has not shrunk with AI answers so far, but its growth slowed from 19.1% to 16.8% to 12.0% over the three quarters of 2026 (computed)[^b-c44][^b-c52][^b-c60].\n\n## Valuation\n\n| Step | Value |\n|---|---:|\n| Close, 24.12.2026 | USD 292.91 (reported)[^w1] |\n| FY2027 consensus EPS, read 08.12.2026 | USD 14.89 (reported)[^v-s5] |\n| Forward P/E at this price | 19.7x (computed)[^c12] |\n| **Low:** own 2022–2024 average, 16.7x[^v-c62] | USD 249, −15.1% (estimated)[^c13][^c15] |\n| **High:** peer median, 21.9x[^v-c101] | USD 325, +11.1% (estimated)[^c14][^c16] |\n| Midpoint | USD 287 (estimated)[^c22] |\n| Stress: the 2022 low, 15.2x[^v-c32] | USD 227, −22.7% (estimated)[^c23][^c24] |\n\n- **Why this method.** Reported P/E is distorted by equity-security gains: 14.9x as reported (computed)[^v-c13] against 26.3x without them (estimated)[^v-c22], both at the 08.12.2026 close. Free cash flow is distorted by capex. Forward consensus EPS is the least distorted measure in the notes.\n- **What it says.** The price is slightly above the midpoint, and the downside to the low end is larger than the upside to the high end. That does not support a buy.\n- **Limits.** The low multiple uses earnings later achieved, not the consensus of the time. The EPS and peer multiples date from 08.12.2026. There is no DCF, because long-run capex cannot be evidenced from the notes. A higher consensus EPS would raise the whole range.\n\n## Main risks (pre-mortem)\n\nIf this goes wrong over the next two years, the likely reasons are:\n\n1. **Cloud growth normalises before capex does.** TPU deliveries are lumpy, and growth outside Cloud is only 11.1% (computed)[^c9]. The 20% test would then fail.\n2. **Free cash flow turns negative.** TTM free cash flow is still positive at USD 19,747m (computed)[^d-c32] only because Q4 2025 contributed USD 24,551m (computed)[^c21]. That quarter drops out with the FY2026 results.\n3. **Commitments become debt.** Purchase commitments are USD 924.4bn, and leases not yet started are USD 130.5bn (reported)[^d-r4][^d-r5]. The debt ratio above excludes both.\n4. **Dilution.** The company raised common and preferred equity in 2026, and USD 27.6bn of its share-sale programme was unused at 30.09.2026 (reported)[^d-r4].\n5. **Search weakens.** AI substitution or the court's distribution and data-sharing remedies could slow Search further. Both sides have appealed the search judgment[^s10], and argument is set for 28.01.2027 (reported, web; not checked against the court calendar)[^w4]. In ad tech, the court refused a forced sale in September 2026, but final judgment was still pending in the 10-Q[^s10].\n\n## What would change the verdict\n\n- **To accumulate:** you waive the CEO-ownership test, and either the price falls towards the low end of the range or FY2027 EPS estimates rise clearly without help from equity gains.\n- **To avoid:** you treat CEO ownership as a veto, or any Kill criterion is triggered.\n- **Closest to moving:** x3. Its cash-flow half could be met soon, but its Cloud half is far from met.\n\nCEO ownership is not a Kill criterion here. It already fails, so it would be triggered on the day you sign. It needs your waiver or your veto instead.\n\nThe thresholds in p2, p3, p5, x3 and x5 are my proposals, not figures from the Mandate. Please adjust them.\n\n## Coverage: what is missing\n\n| Playbook in the Mandate's Method | Status |\n|---|---|\n| Business model, profitability, indebtedness, valuation | Run, 08.12.2026 |\n| Ownership, management compensation | Not run; only the CEO, founder and insider checks above |\n| Cash generation, capital allocation | Not run; partly covered by the indebtedness note |\n| Subsidiaries | Not run; matters for Waymo and the Crux AI joint venture |\n\nThese gaps are one reason conviction is medium, not high.\n\n## Open questions\n\n- Is \"CEO should own > 10%\" a veto, or can founder control stand in for it?\n- Does \"debt levels\" mean financial debt (pass) or all liabilities (fail)?\n- Do you already hold GOOGL? The Dossier has no Decision on file. \"Hold\" for a non-holder means do not buy.\n- How much Cloud growth is TPU hardware, and how much is recurring? The filings do not say.\n- What share of capex is maintenance? The company does not disclose it.\n- Do any unread 2026 Form 4s show open-market purchases?\n- The US provider offers no prices (`get_prices` returned \"Unknown tool\"), so the price comes from the web.\n\n## Contradictions\n\n- **FY2027 consensus EPS:** USD 14.89 (Yahoo Finance)[^v-s5] against USD 15.30 (247wallst)[^v-s15]. I used 14.89, as in the valuation note, because the same source covers the peers.\n- **Date of the ad-tech remedies decision:** the 10-Q says September 2026[^s10]. One web article dates it to 23 December[^w5]. I used the 10-Q. Both say a breakup was rejected.",
+   "sources": {
+    "c1": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i3, i1.",
+     "kind": "calc",
+     "title": "Total debt excl. leases / total assets, 30.09.2026",
+     "where": "2026-12-28-thesis-proposal.md · c1",
+     "formula": "i3 / i1",
+     "result": "12.6 %"
+    },
+    "c2": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i4, i1.",
+     "kind": "calc",
+     "title": "Total debt incl. operating and finance leases / total assets, 30.09.2026",
+     "where": "2026-12-28-thesis-proposal.md · c2",
+     "formula": "i4 / i1",
+     "result": "15.0 %"
+    },
+    "c3": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i4, i1.",
+     "kind": "calc",
+     "title": "Debt incl. leases and mandatory convertible preferred / total assets, 30.09.2026",
+     "where": "2026-12-28-thesis-proposal.md · c3",
+     "formula": "(i4 + i5) / i1",
+     "result": "16.8 %"
+    },
+    "c4": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i2, i1.",
+     "kind": "calc",
+     "title": "Total liabilities / total assets, 30.09.2026 (broader reading, for reference)",
+     "where": "2026-12-28-thesis-proposal.md · c4",
+     "formula": "i2 / i1",
+     "result": "32.5 %"
+    },
+    "c5": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i1, i3.",
+     "kind": "calc",
+     "title": "Extra debt that would take debt excl. leases to 25% of assets, if proceeds stay on the balance sheet",
+     "where": "2026-12-28-thesis-proposal.md · c5",
+     "formula": "(0.25 * i1 - i3) / (1 - 0.25)",
+     "result": "166,280 USD m"
+    },
+    "c6": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i7, i8, i9.",
+     "kind": "calc",
+     "title": "Shares held by the CEO directly and through the two family annuity trusts, excl. unvested GSUs, 25.11.2026",
+     "where": "2026-12-28-thesis-proposal.md · c6",
+     "formula": "i7 + i8 + i9 + i9",
+     "result": "3,021,432 shares"
+    },
+    "c7": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: c6, i6.",
+     "kind": "calc",
+     "title": "CEO holding / total Class A+B+C shares (share count 21.10.2026)",
+     "where": "2026-12-28-thesis-proposal.md · c7",
+     "formula": "c6 / i6",
+     "result": "0.025 %"
+    },
+    "c8": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c6, i10, i6.",
+     "kind": "calc",
+     "title": "CEO holding incl. unvested GSUs / total Class A+B+C shares",
+     "where": "2026-12-28-thesis-proposal.md · c8",
+     "formula": "(c6 + i10) / i6",
+     "result": "0.026 %"
+    },
+    "c9": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i11, i13, i12, i14.",
+     "kind": "calc",
+     "title": "Revenue growth excluding Google Cloud, Q3 2026 vs Q3 2025",
+     "where": "2026-12-28-thesis-proposal.md · c9",
+     "formula": "(i11 - i13) / (i12 - i14) - 1",
+     "result": "11.1 %"
+    },
+    "c10": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i13, i14, i11, i12.",
+     "kind": "calc",
+     "title": "Google Cloud share of the increase in total revenues, Q3 2026 vs Q3 2025",
+     "where": "2026-12-28-thesis-proposal.md · c10",
+     "formula": "(i13 - i14) / (i11 - i12)",
+     "result": "61.6 %"
+    },
+    "c11": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i17: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Consensus revenue growth FY2027E vs FY2026E",
+     "where": "2026-12-28-thesis-proposal.md · c11",
+     "formula": "i17 / i18 - 1",
+     "result": "27.4 %"
+    },
+    "c12": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i15: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "NTM P/E proxy at 24.12.2026 close (FY2027 consensus EPS)",
+     "where": "2026-12-28-thesis-proposal.md · c12",
+     "formula": "i15 / i16",
+     "result": "19.7 x"
+    },
+    "c13": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i16: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Fair value low: FY2027E EPS x own 2022-2024 average hindsight forward P/E (estimate)",
+     "where": "2026-12-28-thesis-proposal.md · c13",
+     "formula": "i16 * i19",
+     "result": "249 USD per share"
+    },
+    "c14": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i16: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Fair value high: FY2027E EPS x peer median NTM P/E (estimate)",
+     "where": "2026-12-28-thesis-proposal.md · c14",
+     "formula": "i16 * i20",
+     "result": "325 USD per share (estimate)"
+    },
+    "c15": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c13: i16: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Fair value low vs 24.12.2026 close (estimate)",
+     "where": "2026-12-28-thesis-proposal.md · c15",
+     "formula": "c13 / i15 - 1",
+     "result": "-15.1 %"
+    },
+    "c16": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c14: i16: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Fair value high vs 24.12.2026 close (estimate)",
+     "where": "2026-12-28-thesis-proposal.md · c16",
+     "formula": "c14 / i15 - 1",
+     "result": "11.1 % (estimate)"
+    },
+    "c17": {
+     "state": "broken",
+     "marks": [
+      "broken"
+     ],
+     "detail": "i21: 6,000 not found in the document.",
+     "kind": "calc",
+     "title": "Euro notes closed 05.11.2026, converted at the ECB rate of that day",
+     "where": "2026-12-28-thesis-proposal.md · c17",
+     "formula": "i21 * i23",
+     "result": "6,734 USD m"
+    },
+    "c18": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i24: No document to read: the source is a dataset.",
+     "kind": "calc",
+     "title": "Canadian dollar notes closed 24.11.2026, converted at the ECB cross rate of that day",
+     "where": "2026-12-28-thesis-proposal.md · c18",
+     "formula": "i22 * i24",
+     "result": "4,188 USD m"
+    },
+    "c20": {
+     "state": "broken",
+     "marks": [
+      "broken"
+     ],
+     "detail": "c19: c17: i21: 6,000 not found in the document.",
+     "kind": "calc",
+     "title": "Pro forma debt excl. leases / total assets, with proceeds added to assets (estimate)",
+     "where": "2026-12-28-thesis-proposal.md · c20",
+     "formula": "c19 / (i1 + c17 + c18)",
+     "result": "13.5 %"
+    },
+    "c21": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i25, i26.",
+     "kind": "calc",
+     "title": "Free cash flow of Q4 2025 alone (TTM to 30.09.2026 less 9M 2026)",
+     "where": "2026-12-28-thesis-proposal.md · c21",
+     "formula": "i25 - i26",
+     "result": "24,551 USD m"
+    },
+    "c22": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c13: i16: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Midpoint of the fair value range (estimate)",
+     "where": "2026-12-28-thesis-proposal.md · c22",
+     "formula": "(c13 + c14) / 2",
+     "result": "287 USD per share (estimate)"
+    },
+    "c23": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i16: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Stress value: FY2027E EPS x year-end 2022 hindsight forward P/E (estimate)",
+     "where": "2026-12-28-thesis-proposal.md · c23",
+     "formula": "i16 * i27",
+     "result": "227 USD per share"
+    },
+    "c24": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c23: i16: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Stress value vs 24.12.2026 close (estimate)",
+     "where": "2026-12-28-thesis-proposal.md · c24",
+     "formula": "c23 / i15 - 1",
+     "result": "-22.7 %"
+    },
+    "b-c37": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i8, i16.",
+     "kind": "calc",
+     "title": "Total revenue growth FY2025 vs FY2024",
+     "where": "2026-12-08-business-model.md · c37",
+     "formula": "i8 / i16 - 1",
+     "result": "15.1 %"
+    },
+    "b-c44": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i57, i65.",
+     "kind": "calc",
+     "title": "Search & other YoY growth Q1 2026 vs Q1 2025",
+     "where": "2026-12-08-business-model.md · c44",
+     "formula": "i57 / i65 - 1",
+     "result": "19.1 %"
+    },
+    "b-c51": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i64, i72.",
+     "kind": "calc",
+     "title": "Total revenues YoY growth Q1 2026 vs Q1 2025",
+     "where": "2026-12-08-business-model.md · c51",
+     "formula": "i64 / i72 - 1",
+     "result": "21.8 %"
+    },
+    "b-c52": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i41, i49.",
+     "kind": "calc",
+     "title": "Search & other YoY growth Q2 2026 vs Q2 2025",
+     "where": "2026-12-08-business-model.md · c52",
+     "formula": "i41 / i49 - 1",
+     "result": "16.8 %"
+    },
+    "b-c59": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i48, i56.",
+     "kind": "calc",
+     "title": "Total revenues YoY growth Q2 2026 vs Q2 2025",
+     "where": "2026-12-08-business-model.md · c59",
+     "formula": "i48 / i56 - 1",
+     "result": "24.2 %"
+    },
+    "b-c60": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i25, i33.",
+     "kind": "calc",
+     "title": "Search & other YoY growth Q3 2026 vs Q3 2025",
+     "where": "2026-12-08-business-model.md · c60",
+     "formula": "i25 / i33 - 1",
+     "result": "12.0 %"
+    },
+    "b-c65": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i29, i37.",
+     "kind": "calc",
+     "title": "Google Cloud YoY growth Q3 2026 vs Q3 2025",
+     "where": "2026-12-08-business-model.md · c65",
+     "formula": "i29 / i37 - 1",
+     "result": "102.6 %"
+    },
+    "b-c67": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i32, i40.",
+     "kind": "calc",
+     "title": "Total revenues YoY growth Q3 2026 vs Q3 2025",
+     "where": "2026-12-08-business-model.md · c67",
+     "formula": "i32 / i40 - 1",
+     "result": "24.7 %"
+    },
+    "b-c110": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i112, i1, i2, i3, i4.",
+     "kind": "calc",
+     "title": "Google Services segment operating margin FY2025",
+     "where": "2026-12-08-business-model.md · c110",
+     "formula": "i112 / (i1 + i2 + i3 + i4)",
+     "result": "40.7 %"
+    },
+    "b-c112": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i114, i29.",
+     "kind": "calc",
+     "title": "Google Cloud segment operating margin Q3 2026",
+     "where": "2026-12-08-business-model.md · c112",
+     "formula": "i114 / i29",
+     "result": "36.2 %"
+    },
+    "b-c115": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i117, i118.",
+     "kind": "calc",
+     "title": "Capital expenditures as % of total revenues 9M 2026",
+     "where": "2026-12-08-business-model.md · c115",
+     "formula": "i117 / i118",
+     "result": "36.9 %"
+    },
+    "p-c6": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c4, c5.",
+     "kind": "calc",
+     "title": "Gross margin, TTM to 30 Sep 2026",
+     "where": "2026-12-08-profitability-quality.md · c6",
+     "formula": "(c4 - c5) / c4",
+     "result": "60.9 %"
+    },
+    "p-c40": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c36, c4.",
+     "kind": "calc",
+     "title": "Net margin excl. net equity-security gains (estimated), TTM to 30 Sep 2026",
+     "where": "2026-12-08-profitability-quality.md · c40",
+     "formula": "c36 / c4",
+     "result": "28.3 % (estimate)"
+    },
+    "p-c68": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c62: c60: i70: 1,000,000,000 is a structured fact (us-gaap:LongTermDebtCurrent); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "ROIC, FY2024 (NOPAT / average invested capital 31 Dec 2023 and 31 Dec 2024)",
+     "where": "2026-12-08-profitability-quality.md · c68",
+     "formula": "c55 / avg(c62, c63)",
+     "result": "43.4 %"
+    },
+    "p-c70": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c65: c31: i38: 3,000,000,000 is a structured fact (us-gaap:CommercialPaper); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "ROIC, TTM to 30 Sep 2026 (TTM NOPAT / average invested capital 30 Sep 2025 and 30 Sep 2026)",
+     "where": "2026-12-08-profitability-quality.md · c70",
+     "formula": "c57 / avg(c65, c66)",
+     "result": "29.9 %"
+    },
+    "p-c82": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c6, c1.",
+     "kind": "calc",
+     "title": "Change in gross margin, FY2023 to TTM to 30 Sep 2026 (percentage points)",
+     "where": "2026-12-08-profitability-quality.md · c82",
+     "formula": "c6 - c1",
+     "result": "4.2 %"
+    },
+    "d-c1": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i1, i2, i3.",
+     "kind": "calc",
+     "title": "Total debt excl. leases, 30.09.2026 (long-term debt + current portion of long-term notes + commercial paper)",
+     "where": "2026-12-08-indebtedness.md · c1",
+     "formula": "i1 + i2 + i3",
+     "result": "126,118 USD m"
+    },
+    "d-c32": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c30, c31.",
+     "kind": "calc",
+     "title": "Free cash flow TTM to 30.09.2026 (operating cash flow − purchases of property and equipment)",
+     "where": "2026-12-08-indebtedness.md · c32",
+     "formula": "c30 - c31",
+     "result": "19,747 USD m"
+    },
+    "d-c35": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i34, i37.",
+     "kind": "calc",
+     "title": "Free cash flow 9M 2026 (operating cash flow − purchases of property and equipment)",
+     "where": "2026-12-08-indebtedness.md · c35",
+     "formula": "i34 - i37",
+     "result": "-4,804 USD m"
+    },
+    "d-c38": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c1, c20.",
+     "kind": "calc",
+     "title": "Increase in total debt (excl. leases), 31.12.2025 to 30.09.2026",
+     "where": "2026-12-08-indebtedness.md · c38",
+     "formula": "c1 - c20",
+     "result": "77,575 USD m"
+    },
+    "d-c40": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i45, i46, i47, i48.",
+     "kind": "calc",
+     "title": "Net external financing raised 9M 2026 (debt proceeds − debt repayments + common stock proceeds + mandatory convertible preferred proceeds)",
+     "where": "2026-12-08-indebtedness.md · c40",
+     "formula": "i45 - i46 + i47 + i48",
+     "result": "138,276 USD m"
+    },
+    "v-c13": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c10: i22: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "GOOGL P/E, TTM (market cap / TTM net income available to common)",
+     "where": "2026-12-08-valuation.md · c13",
+     "formula": "c10 / c5",
+     "result": "14.87 x"
+    },
+    "v-c22": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c10: i22: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "GOOGL P/E TTM excluding net equity-security gains taxed at an assumed 21% (estimate)",
+     "where": "2026-12-08-valuation.md · c22",
+     "formula": "c10 / (c5 - c21 * (1 - i33))",
+     "result": "26.31 x (estimate)"
+    },
+    "v-c32": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i44: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "GOOGL hindsight NTM P/E at 30.12.2022 (close / FY2023 reported diluted EPS)",
+     "where": "2026-12-08-valuation.md · c32",
+     "formula": "i44 / i50",
+     "result": "15.21 x"
+    },
+    "v-c62": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c32: i44: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "GOOGL hindsight NTM P/E, average of year-ends 2022–2024 (3 observations)",
+     "where": "2026-12-08-valuation.md · c62",
+     "formula": "avg(c32, c38, c44)",
+     "result": "16.70 x"
+    },
+    "v-c67": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c1, c66.",
+     "kind": "calc",
+     "title": "GOOGL LTM revenue growth (TTM to 30.09.2026 vs TTM to 30.09.2025)",
+     "where": "2026-12-08-valuation.md · c67",
+     "formula": "c1 / c66 - 1",
+     "result": "22.2 %"
+    },
+    "v-c68": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c2, c1.",
+     "kind": "calc",
+     "title": "GOOGL operating margin, TTM to 30.09.2026",
+     "where": "2026-12-08-valuation.md · c68",
+     "formula": "c2 / c1",
+     "result": "33.3 %"
+    },
+    "v-c101": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c78: i87: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Peer median NTM P/E (MSFT, AMZN, META; median of three = sum − max − min)",
+     "where": "2026-12-08-valuation.md · c101",
+     "formula": "c78 + c88 + c98 - max(c78, c88, c98) - min(c78, c88, c98)",
+     "result": "21.86 x (estimate)"
+    },
+    "s1": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "1,003,312 found on the cited spot.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · filed 2026-10-29"
+    },
+    "s2": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "27.4 found on the cited spot.",
+     "kind": "document",
+     "title": "DEF 14A Definitive proxy statement: goog-20260424.htm",
+     "where": "capinaut-sec · filed 2026-04-24"
+    },
+    "s3": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "227,560 found on the cited spot.",
+     "kind": "document",
+     "title": "4 Statement of changes in beneficial ownership: xslF345X06/ownership.xml",
+     "where": "capinaut-sec · filed 2026-11-30"
+    },
+    "s4": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "154 found on the cited spot.",
+     "kind": "document",
+     "title": "4 Statement of changes in beneficial ownership: xslF345X06/ownership.xml",
+     "where": "capinaut-sec · filed 2026-12-16"
+    },
+    "s5": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "1,615 found on the cited spot.",
+     "kind": "document",
+     "title": "4 Statement of changes in beneficial ownership: xslF345X06/ownership.xml",
+     "where": "capinaut-sec · filed 2026-03-18"
+    },
+    "s6": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "58,220 found on the cited spot.",
+     "kind": "document",
+     "title": "4 Statement of changes in beneficial ownership: xslF345X06/ownership.xml",
+     "where": "capinaut-sec · filed 2026-12-02"
+    },
+    "s7": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "300 found on the cited spot.",
+     "kind": "document",
+     "title": "4 Statement of changes in beneficial ownership: xslF345X06/ownership.xml",
+     "where": "capinaut-sec · filed 2026-11-16"
+    },
+    "s8": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited spot exists; no figure to match.",
+     "kind": "document",
+     "title": "144 Notice of proposed sale of securities: xsl144X01/primary_doc.xml",
+     "where": "capinaut-sec · filed 2026-12-01"
+    },
+    "s9": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited spot exists; no figure to match.",
+     "kind": "document",
+     "title": "4 Statement of changes in beneficial ownership: xslF345X06/ownership.xml",
+     "where": "capinaut-sec · filed 2026-11-23"
+    },
+    "s10": {
+     "state": "verified",
+     "marks": [
+      "broken",
+      "verified",
+      "verified",
+      "verified"
+     ],
+     "detail": "60.9, 40.7 not found in the document.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · filed 2026-10-29"
+    },
+    "s11": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited section “Item 801” exists; no figure to match.",
+     "kind": "document",
+     "title": "8-K Current report (items 8.01, 9.01): d174184d8k.htm",
+     "where": "capinaut-sec · Item 801 · filed 2026-11-05"
+    },
+    "s12": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited section “Item 801” exists; no figure to match.",
+     "kind": "document",
+     "title": "8-K Current report (items 8.01, 9.01): d91615d8k.htm",
+     "where": "capinaut-sec · Item 801 · filed 2026-11-24"
+    },
+    "s13": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited spot exists; no figure to match.",
+     "kind": "document",
+     "title": "4 Statement of changes in beneficial ownership: xslF345X06/ownership.xml",
+     "where": "capinaut-sec · filed 2026-11-16"
+    },
+    "b-s2": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "560.8 found on the cited spot.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · p. n/a (Note 2 Revenues) · Q3 2025, Q3 2026, 9M 2025, 9M 2026, as of 2026-09-30 · filed 2026-10-29"
+    },
+    "b-s7": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited spot exists; no figure to match.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · p. n/a (Item 2 MD&A: Understanding Alphabet's Financial Results, Executive Overview, Revenues) · Q3 2026 vs Q3 2025, 9M 2026 · filed 2026-10-29"
+    },
+    "d-r4": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "924.4 found on section “MD&A, Liquidity and Capital Resources”.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · MD&A, Liquidity and Capital Resources · 9M 2026 / 2026-09-30 · filed 2026-10-29"
+    },
+    "d-r5": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited section “MD&A, Future Cash Commitments and Contingent Commitments” exists; no figure to match.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · MD&A, Future Cash Commitments and Contingent Commitments · 2026-09-30 · filed 2026-10-29"
+    },
+    "v-s5": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "Alphabet Inc. (GOOGL) Analyst Ratings, Estimates and Forecasts",
+     "where": "web · p. n/a · FY2026E and FY2027E (EPS 19.54 / 14.89; revenue USD 499.65bn / 636.42bn; 51/53 EPS analysts, 51/50 revenue analysts)"
+    },
+    "v-s6": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited table “XBRL financial data, 10-Q (fiscal 2026 Q3)” exists; no figure to match.",
+     "kind": "document",
+     "title": "10-Q filed 2026-10-29",
+     "where": "capinaut-sec · 9M 2026 · filed 2026-10-29"
+    },
+    "v-s15": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "Prediction: Alphabet Stock Could Be One of 2027's Biggest AI Winners",
+     "where": "web · p. n/a · FY2027E (EPS 15.30, revenue USD 636.4bn; consensus provider not named)"
+    },
+    "w1": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "Alphabet (GOOGL) Stock Price History",
+     "where": "web · 2026-12-24"
+    },
+    "w2": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "Cloud Revenue Hits $168B as AI Capacity Expands",
+     "where": "web · Q3 2026; published 2026-11-03, citing Synergy Research Group"
+    },
+    "w3": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "This Year Next Year 2026: Global Ad Growth Forecast Rises to 11%",
+     "where": "web · 2026 and 2027 forecasts; published 2026-12-07"
+    },
+    "w4": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "Google Ads Antitrust Case: Advertiser Claims, Explained",
+     "where": "web · argument date 2027-01-28; page published 2026-10-13, later updated"
+    },
+    "w5": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "Google Ad-Tech Breakup Rejected: 4 Antitrust Cases",
+     "where": "web · updated 2026-12-23"
+    }
+   },
+   "cutoff": "2026-12-28"
+  },
+  {
+   "dossier": "GOOGL",
+   "mandate": "mandates/quality-compounders-v1.md",
+   "mandateName": "Quality compounders v1",
+   "verdict": "hold",
+   "conviction": "low",
+   "valuation": {
+    "method": "Price at which normalised free cash flow yield plus sustainable growth equals the Mandate's 9% hurdle: TTM earnings excluding equity gains (low) to FY2027 consensus EPS (high)",
+    "low": "226",
+    "high": "311",
+    "currency": "USD",
+    "price": "292.91",
+    "priceDate": "2026-12-24",
+    "cites": [
+     "c34",
+     "c43",
+     "c44"
+    ],
+    "priceCite": "w1"
+   },
+   "pillars": [
+    {
+     "id": "p1",
+     "text": "Returns stay high while the asset base grows: TTM ROIC stays above 20% (TTM to 30.09.2026: 29.9%, falling)",
+     "cites": [
+      "p-c70",
+      "c7"
+     ],
+     "suggested": true
+    },
+    {
+     "id": "p2",
+     "text": "The capex surge is growth spending, so cash comes back: free cash flow recovers to at least 50% of net income excluding equity gains by FY2028, on the way to 80% (TTM to 30.09.2026: 14.8%). Not yet true",
+     "cites": [
+      "c17",
+      "c15"
+     ],
+     "suggested": true
+    },
+    {
+     "id": "p3",
+     "text": "The search and advertising moat holds: Google Search & other keeps growing and the Google Services operating margin stays at or above 35% (Q3 2026 growth: +12.0%; FY2025 margin: 40.7%)",
+     "cites": [
+      "b-c60",
+      "b-c110"
+     ],
+     "suggested": true
+    },
+    {
+     "id": "p4",
+     "text": "Net debt including leases stays below 2x EBITDA (30.09.2026: -0.62x, net cash)",
+     "cites": [
+      "c18"
+     ]
+    },
+    {
+     "id": "p5",
+     "text": "Owners are not diluted: the share count grows no more than 2% a year, and stops growing once the 2026 equity programme ends (30.09.2026: +1.80% year on year)",
+     "cites": [
+      "c20"
+     ]
+    }
+   ],
+   "catalysts": [
+    {
+     "id": "k1",
+     "text": "Q4 and FY2026 results and 10-K: year-end share count, 2027 capex guidance, new audit opinion",
+     "cites": [],
+     "expected": "early February 2027 (estimated from last year's 10-K date)"
+    },
+    {
+     "id": "k2",
+     "text": "Appeal argument in the US search case, D.C. Circuit",
+     "cites": [
+      "w4"
+     ],
+     "expected": "2027-01-28"
+    },
+    {
+     "id": "k3",
+     "text": "TPU system deliveries: most of the contracted revenue is due to be recognised",
+     "cites": [
+      "b-s7"
+     ],
+     "expected": "during 2027"
+    },
+    {
+     "id": "k4",
+     "text": "Mandatory conversion of the 6.25% preferred stock into common shares",
+     "cites": [
+      "s3"
+     ],
+     "expected": "on or about 2029-05-15"
+    }
+   ],
+   "kill": [
+    {
+     "id": "x1",
+     "text": "ROIC below 10% for three years in a row (Mandate veto)",
+     "cites": [
+      "c4",
+      "c5",
+      "c6",
+      "p-c67",
+      "p-c68",
+      "p-c69",
+      "p-c70"
+     ],
+     "status": "clear"
+    },
+    {
+     "id": "x2",
+     "text": "Share count up more than 2% over a fiscal year, 31 December to 31 December (Mandate veto)",
+     "cites": [
+      "c20",
+      "c21",
+      "c26"
+     ],
+     "status": "watch"
+    },
+    {
+     "id": "x3",
+     "text": "An accounting restatement, or a qualified audit opinion (Mandate veto)",
+     "cites": [
+      "s5",
+      "s6"
+     ],
+     "status": "clear"
+    },
+    {
+     "id": "x4",
+     "text": "Free cash flow below 50% of net income excluding equity gains in each of FY2026, FY2027 and FY2028",
+     "cites": [
+      "c17"
+     ],
+     "status": "watch",
+     "suggested": true
+    },
+    {
+     "id": "x5",
+     "text": "TTM ROIC below 15%",
+     "cites": [
+      "p-c70"
+     ],
+     "status": "clear",
+     "suggested": true
+    },
+    {
+     "id": "x6",
+     "text": "Net debt including leases above 2x EBITDA",
+     "cites": [
+      "c18"
+     ],
+     "status": "clear"
+    },
+    {
+     "id": "x7",
+     "text": "Google Search & other revenue falls year on year in two consecutive quarters",
+     "cites": [
+      "b-c60"
+     ],
+     "status": "clear",
+     "suggested": true
+    }
+   ],
+   "objection": {
+    "text": "The AI build-out earns ordinary returns. Computing capacity becomes a commodity, chips age faster than planned, and capex turns out to be the cost of staying in the race.",
+    "cites": [
+     "p-c70"
+    ]
+   },
+   "questions": [
+    {
+     "id": "q1",
+     "answer": "",
+     "status": "open",
+     "question": "Does the 2% share-count veto apply to a single fiscal year, or to a lasting trend?",
+     "assumed": "To a trend. If one year is enough and FY2026 ends above 2%, the verdict becomes avoid.",
+     "changes": true
+    },
+    {
+     "id": "q2",
+     "answer": "",
+     "status": "open",
+     "question": "Will you tolerate cash conversion below 80% while the cause is growth capex, and for how long?",
+     "assumed": "Yes, until FY2028.",
+     "changes": true
+    }
+   ],
+   "prose": "**Proposed verdict: hold, low conviction.** Alphabet is a high-return business with a moat you can name and net cash. But it currently fails the Mandate's cash conversion test, and the expected return clears 9% only on next year's consensus earnings. I would not add at this price.\n\n**A veto may be weeks away.** The share count rose 1.80% in the year to 30.09.2026 (computed)[^c20]. The Mandate's veto is 2%. If Q4 repeats Q3, FY2026 growth will be 2.23% (estimated)[^c26]. The 10-K, expected in early February 2027, will settle it. If you apply the veto to a single fiscal year and it is breached, the verdict becomes **avoid**.\n\nAmounts are in USD as reported, unless stated. TTM means the twelve months to 30.09.2026. This is a separate proposal from today's one against \"Non-banks growth v1\", which is unchanged.\n\n## The case in plain words\n\nAlphabet earned at least 29.9% on invested capital in every period from FY2020 to today (computed)[^p-c70]. It did so with net cash, and until 2025 it was buying back shares.\n\n2026 changed the pattern. Capex took 36.9% of revenue in the first nine months (computed)[^b-c115]. Buybacks stopped, and the company sold common stock, preferred stock and bonds instead[^d-r4]. Free cash flow fell from USD 73,266m in FY2025 to USD 19,747m TTM (computed)[^d-c33][^d-c32].\n\nSo the ten-year question is what the new capital will earn. Since FY2023, each extra dollar of invested capital has come with about 22 cents of extra after-tax operating profit (computed)[^c7]. That is a good return, but well below the 42.1% average return of FY2023 (computed)[^p-c67]. If it holds, the shares can beat the hurdle. If it drops towards 10%, they will not.\n\n## The moat\n\nAlphabet's moat combines **scale, network effects and brand** in Search, YouTube and Android, with **switching costs** growing in Cloud. All 15 of its products with half a billion users run on its own Gemini models (reported)[^b-s11]. More users and advertisers improve the results and the ad auction, which draws in more of both; this link is my interpretation, not a filing statement. The numbers fit a real moat: a TTM gross margin of 60.9% (computed)[^p-c6], a Google Services operating margin of 40.7% in FY2025 (computed)[^b-c110], and no customer above 10% of revenue (reported)[^b-s1]. Cloud's backlog of USD 560.8bn (reported)[^b-s2] shows long customer commitments. Two forces test the moat: AI assistants that replace searches, and court-ordered limits on how Google distributes Search[^s7].\n\n## Mandate checks\n\n### Veto rules, applied first\n\n| Veto rule | Result | Evidence |\n|---|---|---|\n| ROIC below 10% for three years in a row | **Clear** | Lowest reading since FY2020 is 29.9% (computed)[^p-c70] |\n| Share count growing more than 2% a year | **Clear, on watch** | +1.80% year on year (computed)[^c20]; +1.70% in the nine months since 31.12.2025 (computed)[^c21] |\n| Restatement or qualified audit opinion | **Clear** | EY's opinions on the FY2025 accounts and internal controls are unqualified (reported)[^s5]. The provider's list shows no 10-K/A or 10-Q/A from 2020 to today[^s6] |\n\n### Conditions\n\n| # | Condition | Result | Evidence |\n|---|---|---|---|\n| 1 | ROIC above 15% through a full cycle | **Pass** | 29.9% to 57.7% from FY2020 to TTM, including the weak ad market of 2022 (computed)[^p-c70][^c5] |\n| 2 | Cash conversion above 80% | **Fail** | 55.4% in FY2025 (computed)[^c15]; 8.4% TTM, or 14.8% excluding equity gains[^c16][^c17]. Six-year total to FY2025: 79.9% (computed)[^c55] |\n| 3 | A moat I can name | **Pass**, under legal pressure | See above |\n| 4 | Net debt below 2x EBITDA | **Pass** | −0.62x including leases, so net cash (computed)[^c18] |\n| 5 | Sensible capital allocation | **Not yet known** | Prices paid and received look good; the return on the build-out is unproven. The capital allocation Playbook has not been run |\n| 6 | Expected return above 9% a year | **Not yet known**, close to the line | 5.7% to 9.2% depending on the cash flow used (estimated)[^c38][^c40] |\n\n### ROIC and cash conversion by year\n\n| Period | ROIC | Free cash flow, USD m | FCF / net income |\n|---|---:|---:|---:|\n| FY2020 | 36.8%[^c4] | 42,843[^c8] | 106.4%[^c11] |\n| FY2021 | 57.7%[^c5] | 67,012[^c9] | 88.1%[^c12] |\n| FY2022 | 44.1%[^c6] | 60,010[^c10] | 100.1%[^c13] |\n| FY2023 | 42.1%[^p-c67] | 69,495[^c56] | 94.2%[^c57] |\n| FY2024 | 43.4%[^p-c68] | 72,764[^d-c34] | 72.7%[^c14] |\n| FY2025 | 36.7%[^p-c69] | 73,266[^d-c33] | 55.4%[^c15] |\n| TTM 30.09.2026 | 29.9%[^p-c70] | 19,747[^d-c32] | 8.4%[^c16] |\n\nAll values are computed. Free cash flow is operating cash flow less purchases of property and equipment.\n\n- Conversion last passed the 80% test in FY2023. The company does not disclose maintenance capex, so nobody outside can say how much of the fall is permanent.\n- Free cash flow is before stock-based compensation, a real cost. That was USD 24,953m in FY2025 (reported)[^s8], or 34.1% of that year's free cash flow (computed)[^c54].\n- TTM ROIC is somewhat understated. Invested capital includes revalued stakes in private companies that earn no operating profit.\n\n### Net debt\n\nAdding all USD 130.5bn of leases not yet started (reported)[^d-r5] would still leave net debt at only 0.09x EBITDA (computed)[^c19]. Purchase commitments of USD 924.4bn (reported)[^d-r4] are not debt, but they limit how fast spending can fall. November's bonds raised debt and cash together, so they barely move net debt.\n\n### Capital allocation\n\n| Action | Evidence | Reading |\n|---|---|---|\n| Buybacks FY2023–FY2025 | Average USD 118, 164 and 189 a share (computed)[^c49][^c50][^c51] | Below today's fair value range. This is hindsight, not proof of the value at the time |\n| Buybacks 2026 | None in nine months; USD 69.5bn still authorised (reported)[^s3] | Stopped to fund capex |\n| Common stock sold in 2026 | About USD 352 a share on average (computed)[^c52] | Above today's price and the fair value range, so a good price for existing owners |\n| Wiz, March 2026 | USD 29.5bn (reported)[^s4], 0.8% of market value (computed)[^c53] | Not large for Alphabet. The equity note lists no shares issued for it[^s2][^s3] |\n\n### Share count: why it is on watch\n\n| Date | Shares outstanding |\n|---|---:|\n| 31.12.2025 | 12,088m (reported)[^s9] |\n| 30.06.2026 | 12,230m (reported)[^s10] |\n| 30.09.2026 | 12,294m (reported)[^s1] |\n\n- Only about 36m more shares in Q4 would breach 2% for FY2026 (computed)[^c24]. Q3 alone added 64m (computed)[^c25].\n- The at-the-market programme had USD 27.6bn left, and its main stated purpose is to cover taxes on employee stock grants (reported)[^s3]. At the current price that is about 94m shares (estimated)[^c27].\n- The preferred stock converts in 2029 into at most about 54m shares, or 0.44% (computed)[^c28][^c29].\n- Against that, the count is still 4.3% lower than at the end of 2022 (computed)[^c23], and it fell 1.01% in FY2025 (computed)[^c22].\n\n## Expected return and valuation\n\nThe Mandate defines expected return as free cash flow yield plus growth. The close on 24.12.2026 was USD 292.91 (reported)[^w1], a market value of USD 3,601,036m (computed)[^c30].\n\n**Growth input: 5.17% a year (estimated)[^c34].** A company that pays out 80% of earnings as cash can reinvest only 20%. I multiply that 20% by the average of the incremental ROIC (21.8%)[^c7] and the TTM ROIC (29.9%)[^p-c70]. This is far below today's growth on purpose, because the Mandate looks ten years ahead.\n\n| Cash flow used | FCF yield | + Growth | Expected return | Against 9% |\n|---|---:|---:|---:|---|\n| Actual TTM | 0.55%[^c31] | 5.17% | 5.7%[^c38] | Below |\n| TTM earnings excluding equity gains, at 80% conversion | 2.95%[^c36] | 5.17% | 8.1%[^c39] | Below |\n| FY2027 consensus EPS of USD 14.89[^v-s5], at 80% conversion | 4.07%[^c37] | 5.17% | 9.2%[^c40] | Just above |\n\nThe returns are estimates. On actual TTM free cash flow, the hurdle needs 8.45% growth a year (computed)[^c32].\n\n**The first row is too harsh and the last two are generous.** Row one charges for all the capex but credits growth from only a fifth of earnings. Rows two and three assume an 80% conversion that Alphabet does not have today. These two cases show what is really being decided:\n\n| If half of FY2027 earnings is reinvested | Expected return |\n|---|---:|\n| New capital earns 21.8%, as since FY2023 | 13.4% (estimated)[^c41] |\n| New capital earns 10% | 7.5% (estimated)[^c42] |\n\nThe first case is attractive, but a growth rate near 11% for ten years is a lot to ask of a company this size.\n\n**Fair value: USD 226 to 311 a share (estimated)[^c43][^c44].** This is the price at which rows two and three each return exactly 9%. The midpoint is USD 268 (estimated)[^c58], and the current price is above it. From here, the low end is 22.9% down and the high end 6.2% up (estimated)[^c45][^c46].\n\nThe range is very sensitive to growth. With only the incremental ROIC, the low end falls to USD 186 (estimated)[^c47]. With only the TTM ROIC, the high end rises to USD 395 (estimated)[^c48]. Future dilution is not modelled.\n\n## The two ways this goes wrong over ten years\n\n1. **The AI build-out earns ordinary returns.** Computing capacity becomes a commodity, chips age faster than planned, and capex turns out to be the cost of staying in the race. ROIC slides towards the cost of capital, cash conversion never recovers, and owners keep funding the gap through new shares. *Early signs:* ROIC below 20%, conversion stuck below 50%, a second equity programme.\n2. **Search loses its place as the front door to the internet.** AI assistants take the valuable queries, or court remedies weaken distribution. The profits that fund everything else shrink. *Early signs:* Search growth has already slowed from 19.1% to 16.8% to 12.0% over the three quarters of 2026 (computed)[^b-c44][^b-c52][^b-c60]. An appeal argument in the search case is set for 28.01.2027 (reported, web; not checked against the court calendar)[^w4].\n\n## What would change the verdict\n\n- **To accumulate:** FY2026 share growth ends at or below 2%, *and* either the price falls to about USD 268 or below, or cash conversion clearly starts to recover.\n- **To avoid:** the FY2026 share count breaches 2% and you treat one year as enough for the veto, or any other Kill criterion is triggered.\n\nThe thresholds in p1, p2, p3, x4, x5 and x7 are my proposals, not Mandate figures. Please adjust them.\n\n## Coverage: what is missing\n\nThis Mandate names no Method, so I used the four notes of 08.12.2026 and filled gaps from filings.\n\n| Input | Status |\n|---|---|\n| ROIC, net debt, moat, valuation inputs | In the notes |\n| FY2020–FY2022 figures, share count, audit opinion, buyback prices | Added here from filings |\n| Capital allocation and cash generation Playbooks | **Not run.** These matter most for this Mandate |\n| Ownership and management compensation Playbooks | Not run |\n| Maintenance capex | Not disclosed by the company |\n\n## Open questions\n\n- Does \"growing more than 2% a year\" mean any single fiscal year, or a lasting trend? This could decide the verdict in February.\n- How far below 80% may conversion fall, and for how long, when the cause is growth capex?\n- What long-run growth rate do you want in the expected return? The result depends on it more than on any other input.\n- Do you already hold GOOGL? No Decision is on file. For a non-holder, \"hold\" means do not buy.\n- How many shares has Alphabet sold since 30.09.2026? No filing read here says.\n- The US provider has no price service (`get_prices` returned \"Unknown tool\"), so the price comes from the web.\n\n## Contradictions\n\n- **FY2027 consensus EPS:** USD 14.89 (Yahoo Finance)[^v-s5] against USD 15.30 (247wallst)[^v-s15]. I used 14.89, as in the valuation note. The higher figure would raise the top of the range slightly.\n- **Fair value against the other proposal:** the \"Non-banks growth v1\" proposal gives USD 249 to 325[^o-c13][^o-c14], based on P/E multiples. This one gives USD 226 to 311, based on a 9% return. The methods differ, and both ranges contain the current price.",
+   "sources": {
+    "c4": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i1, i2, i3, c1, c2.",
+     "kind": "calc",
+     "title": "ROIC, FY2020",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c4",
+     "formula": "i1 * (1 - i2 / i3) / avg(c1, c2)",
+     "result": "36.8 %"
+    },
+    "c5": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i13, i14, i15, c2, c3.",
+     "kind": "calc",
+     "title": "ROIC, FY2021",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c5",
+     "formula": "i13 * (1 - i14 / i15) / avg(c2, c3)",
+     "result": "57.7 %"
+    },
+    "c6": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i22, i23, i24, c3, i28.",
+     "kind": "calc",
+     "title": "ROIC, FY2022",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c6",
+     "formula": "i22 * (1 - i23 / i24) / avg(c3, i28)",
+     "result": "44.1 %"
+    },
+    "c7": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "i30: c31: i38: 3,000,000,000 is a structured fact (us-gaap:CommercialPaper); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "Incremental ROIC: change in NOPAT / change in average invested capital, FY2023 to TTM 30.09.2026",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c7",
+     "formula": "(i33 - i32) / (avg(i30, i31) - avg(i28, i29))",
+     "result": "21.8 %"
+    },
+    "c8": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i5, i6.",
+     "kind": "calc",
+     "title": "Free cash flow, FY2020",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c8",
+     "formula": "i5 - i6",
+     "result": "42,843 USD m"
+    },
+    "c9": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i17, i18.",
+     "kind": "calc",
+     "title": "Free cash flow, FY2021",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c9",
+     "formula": "i17 - i18",
+     "result": "67,012 USD m"
+    },
+    "c10": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i26, i27.",
+     "kind": "calc",
+     "title": "Free cash flow, FY2022",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c10",
+     "formula": "i26 - i27",
+     "result": "60,010 USD m"
+    },
+    "c11": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c8, i4.",
+     "kind": "calc",
+     "title": "FCF / net income, FY2020",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c11",
+     "formula": "c8 / i4",
+     "result": "106.4 %"
+    },
+    "c12": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c9, i16.",
+     "kind": "calc",
+     "title": "FCF / net income, FY2021",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c12",
+     "formula": "c9 / i16",
+     "result": "88.1 %"
+    },
+    "c13": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c10, i25.",
+     "kind": "calc",
+     "title": "FCF / net income, FY2022",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c13",
+     "formula": "c10 / i25",
+     "result": "100.1 %"
+    },
+    "c14": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i39, i37.",
+     "kind": "calc",
+     "title": "FCF / net income, FY2024",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c14",
+     "formula": "i39 / i37",
+     "result": "72.7 %"
+    },
+    "c15": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i40, i38.",
+     "kind": "calc",
+     "title": "FCF / net income, FY2025",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c15",
+     "formula": "i40 / i38",
+     "result": "55.4 %"
+    },
+    "c16": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i41, i35.",
+     "kind": "calc",
+     "title": "FCF / reported net income, TTM to 30.09.2026",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c16",
+     "formula": "i41 / i35",
+     "result": "8.4 %"
+    },
+    "c17": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i41, i36.",
+     "kind": "calc",
+     "title": "FCF / net income excl. equity-security gains, TTM to 30.09.2026 (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c17",
+     "formula": "i41 / i36",
+     "result": "14.8 % (estimate)"
+    },
+    "c18": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i42, i43.",
+     "kind": "calc",
+     "title": "Net debt incl. leases / EBITDA, TTM to 30.09.2026 (negative = net cash)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c18",
+     "formula": "i42 / i43",
+     "result": "-0.62 x"
+    },
+    "c19": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i42, i43.",
+     "kind": "calc",
+     "title": "Net debt incl. leases and leases not yet commenced / EBITDA (stress)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c19",
+     "formula": "(i42 + i44) / i43",
+     "result": "0.09 x"
+    },
+    "c20": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i50, i47.",
+     "kind": "calc",
+     "title": "Share-count growth, 30.09.2026 vs 30.09.2025",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c20",
+     "formula": "i50 / i47 - 1",
+     "result": "1.80 %"
+    },
+    "c21": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i50, i48.",
+     "kind": "calc",
+     "title": "Share-count growth, 30.09.2026 vs 31.12.2025 (nine months, not annualised)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c21",
+     "formula": "i50 / i48 - 1",
+     "result": "1.70 %"
+    },
+    "c22": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i48, i46.",
+     "kind": "calc",
+     "title": "Share-count growth, FY2025",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c22",
+     "formula": "i48 / i46 - 1",
+     "result": "-1.01 %"
+    },
+    "c23": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i50, i45.",
+     "kind": "calc",
+     "title": "Share-count change, 31.12.2022 to 30.09.2026 (total)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c23",
+     "formula": "i50 / i45 - 1",
+     "result": "-4.3 %"
+    },
+    "c24": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i48, i50.",
+     "kind": "calc",
+     "title": "Shares that can still be added in Q4 2026 before FY2026 growth passes the veto level",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c24",
+     "formula": "i48 * (1 + i51) - i50",
+     "result": "35,760,000 shares"
+    },
+    "c25": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i50, i49.",
+     "kind": "calc",
+     "title": "Net shares added in Q3 2026",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c25",
+     "formula": "i50 - i49",
+     "result": "64,000,000 shares"
+    },
+    "c26": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i50, c25, i48.",
+     "kind": "calc",
+     "title": "FY2026 share-count growth if Q4 repeats the Q3 net addition (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c26",
+     "formula": "(i50 + c25) / i48 - 1",
+     "result": "2.23 % (estimate)"
+    },
+    "c27": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i56: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Shares the unused ATM capacity would represent at the 24.12.2026 GOOGL close (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c27",
+     "formula": "i52 / i56",
+     "result": "94,226,896 shares (estimate)"
+    },
+    "c28": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i53, i54, i55.",
+     "kind": "calc",
+     "title": "Common shares from the mandatory convertible at the maximum rates, 2029, before capped calls",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c28",
+     "formula": "i53 / 20 / 2 * i54 + i53 / 20 / 2 * i55",
+     "result": "54,458,250 shares"
+    },
+    "c29": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c28, i50.",
+     "kind": "calc",
+     "title": "Convertible shares / shares outstanding",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c29",
+     "formula": "c28 / i50",
+     "result": "0.44 %"
+    },
+    "c30": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i56: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Market capitalisation at the 24.12.2026 GOOGL close, all classes",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c30",
+     "formula": "i56 * i50",
+     "result": "3,601,036 USD m"
+    },
+    "c31": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c30: i56: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "FCF yield, TTM FCF / market capitalisation",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c31",
+     "formula": "i41 / c30",
+     "result": "0.55 %"
+    },
+    "c32": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c31: c30: i56: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Growth needed for the 9% hurdle on TTM FCF",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c32",
+     "formula": "i59 - c31",
+     "result": "8.45 %"
+    },
+    "c34": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c7: i30: c31: i38: 3,000,000,000 is a structured fact (us-gaap:CommercialPaper); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "Sustainable growth: 20% reinvested x average of incremental ROIC and TTM ROIC (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c34",
+     "formula": "(1 - i60) * avg(c7, i34)",
+     "result": "5.17 % (estimate)"
+    },
+    "c36": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i56: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Normalised FCF yield on TTM earnings excl. gains (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c36",
+     "formula": "c35 * i60 / i56",
+     "result": "2.95 % (estimate)"
+    },
+    "c37": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i57: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Normalised FCF yield on FY2027 consensus EPS (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c37",
+     "formula": "i57 * i60 / i56",
+     "result": "4.07 % (estimate)"
+    },
+    "c38": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "c31: c30: i56: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Expected return: actual TTM FCF yield + sustainable growth (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c38",
+     "formula": "c31 + c34",
+     "result": "5.7 % (estimate)"
+    },
+    "c39": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c36: i56: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Expected return: normalised yield on TTM earnings + sustainable growth (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c39",
+     "formula": "c36 + c34",
+     "result": "8.1 % (estimate)"
+    },
+    "c40": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "c37: i57: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Expected return: normalised yield on FY2027 consensus EPS + sustainable growth (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c40",
+     "formula": "c37 + c34",
+     "result": "9.2 % (estimate)"
+    },
+    "c41": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i57: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Expected return, heavy reinvestment that works: 50% of FY2027 EPS reinvested at the incremental ROIC (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c41",
+     "formula": "i57 * i61 / i56 + (1 - i61) * c7",
+     "result": "13.4 % (estimate)"
+    },
+    "c42": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i57: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Expected return, heavy reinvestment that disappoints: 50% of FY2027 EPS reinvested at 10% (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c42",
+     "formula": "i57 * i61 / i56 + (1 - i61) * i62",
+     "result": "7.5 % (estimate)"
+    },
+    "c43": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c34: c7: i30: c31: i38: 3,000,000,000 is a structured fact (us-gaap:CommercialPaper); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "Fair value low: price at which TTM normalised FCF yield + growth = 9% (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c43",
+     "formula": "c35 * i60 / (i59 - c34)",
+     "result": "226 USD per share (estimate)"
+    },
+    "c44": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i57: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Fair value high: price at which FY2027E normalised FCF yield + growth = 9% (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c44",
+     "formula": "i57 * i60 / (i59 - c34)",
+     "result": "311 USD per share (estimate)"
+    },
+    "c45": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c43: c34: c7: i30: c31: i38: 3,000,000,000 is a structured fact (us-gaap:CommercialPaper); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "Fair value low vs 24.12.2026 close (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c45",
+     "formula": "c43 / i56 - 1",
+     "result": "-22.9 % (estimate)"
+    },
+    "c46": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c44: i57: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Fair value high vs 24.12.2026 close (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c46",
+     "formula": "c44 / i56 - 1",
+     "result": "6.2 % (estimate)"
+    },
+    "c47": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c7: i30: c31: i38: 3,000,000,000 is a structured fact (us-gaap:CommercialPaper); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "Sensitivity: fair value low if growth uses incremental ROIC only (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c47",
+     "formula": "c35 * i60 / (i59 - (1 - i60) * c7)",
+     "result": "186 USD per share (estimate)"
+    },
+    "c48": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i57: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Sensitivity: fair value high if growth uses TTM ROIC only (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c48",
+     "formula": "i57 * i60 / (i59 - (1 - i60) * i34)",
+     "result": "395 USD per share (estimate)"
+    },
+    "c49": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i64, i63.",
+     "kind": "calc",
+     "title": "Average repurchase price, FY2023 (Class A and C)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c49",
+     "formula": "i64 / i63",
+     "result": "118 USD per share"
+    },
+    "c50": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i66, i65.",
+     "kind": "calc",
+     "title": "Average repurchase price, FY2024 (Class A and C)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c50",
+     "formula": "i66 / i65",
+     "result": "164 USD per share"
+    },
+    "c51": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i68, i67.",
+     "kind": "calc",
+     "title": "Average repurchase price, FY2025 (Class A and C)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c51",
+     "formula": "i68 / i67",
+     "result": "189 USD per share"
+    },
+    "c52": {
+     "state": "broken",
+     "marks": [
+      "broken"
+     ],
+     "detail": "i74: 12,400 not found in the document.",
+     "kind": "calc",
+     "title": "Average net price of common shares issued for cash in 2026 (offering, Berkshire placement, ATM; rounded share counts)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c52",
+     "formula": "(i70 + i72 + i74) / (i69 + i71 + i73)",
+     "result": "352 USD per share"
+    },
+    "c53": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c30: i56: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Wiz purchase price / market capitalisation",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c53",
+     "formula": "i75 / c30",
+     "result": "0.8 %"
+    },
+    "c54": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i76, i40.",
+     "kind": "calc",
+     "title": "Stock-based compensation / free cash flow, FY2025",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c54",
+     "formula": "i76 / i40",
+     "result": "34.1 %"
+    },
+    "c55": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c8, c9, c10, c56, i39, i40, i4, i16, i25, i79, i37, i38.",
+     "kind": "calc",
+     "title": "Cumulative FCF / cumulative net income, FY2020 to FY2025 (six years)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c55",
+     "formula": "(c8 + c9 + c10 + c56 + i39 + i40) / (i4 + i16 + i25 + i79 + i37 + i38)",
+     "result": "79.9 %"
+    },
+    "c56": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i77, i78.",
+     "kind": "calc",
+     "title": "Free cash flow, FY2023",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c56",
+     "formula": "i77 - i78",
+     "result": "69,495 USD m"
+    },
+    "c57": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c56, i79.",
+     "kind": "calc",
+     "title": "FCF / net income, FY2023",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c57",
+     "formula": "c56 / i79",
+     "result": "94.2 %"
+    },
+    "c58": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c43: c34: c7: i30: c31: i38: 3,000,000,000 is a structured fact (us-gaap:CommercialPaper); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "Midpoint of the fair value range (estimate)",
+     "where": "2026-12-28-thesis-proposal-quality-compounders-v1.md · c58",
+     "formula": "(c43 + c44) / 2",
+     "result": "268 USD per share (estimate)"
+    },
+    "o-c13": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i16: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Fair value low: FY2027E EPS x own 2022-2024 average hindsight forward P/E (estimate)",
+     "where": "2026-12-28-thesis-proposal.md · c13",
+     "formula": "i16 * i19",
+     "result": "249 USD per share"
+    },
+    "o-c14": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "i16: A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "calc",
+     "title": "Fair value high: FY2027E EPS x peer median NTM P/E (estimate)",
+     "where": "2026-12-28-thesis-proposal.md · c14",
+     "formula": "i16 * i20",
+     "result": "325 USD per share (estimate)"
+    },
+    "b-c44": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i57, i65.",
+     "kind": "calc",
+     "title": "Search & other YoY growth Q1 2026 vs Q1 2025",
+     "where": "2026-12-08-business-model.md · c44",
+     "formula": "i57 / i65 - 1",
+     "result": "19.1 %"
+    },
+    "b-c52": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i41, i49.",
+     "kind": "calc",
+     "title": "Search & other YoY growth Q2 2026 vs Q2 2025",
+     "where": "2026-12-08-business-model.md · c52",
+     "formula": "i41 / i49 - 1",
+     "result": "16.8 %"
+    },
+    "b-c60": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i25, i33.",
+     "kind": "calc",
+     "title": "Search & other YoY growth Q3 2026 vs Q3 2025",
+     "where": "2026-12-08-business-model.md · c60",
+     "formula": "i25 / i33 - 1",
+     "result": "12.0 %"
+    },
+    "b-c110": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i112, i1, i2, i3, i4.",
+     "kind": "calc",
+     "title": "Google Services segment operating margin FY2025",
+     "where": "2026-12-08-business-model.md · c110",
+     "formula": "i112 / (i1 + i2 + i3 + i4)",
+     "result": "40.7 %"
+    },
+    "b-c115": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i117, i118.",
+     "kind": "calc",
+     "title": "Capital expenditures as % of total revenues 9M 2026",
+     "where": "2026-12-08-business-model.md · c115",
+     "formula": "i117 / i118",
+     "result": "36.9 %"
+    },
+    "p-c6": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: c4, c5.",
+     "kind": "calc",
+     "title": "Gross margin, TTM to 30 Sep 2026",
+     "where": "2026-12-08-profitability-quality.md · c6",
+     "formula": "(c4 - c5) / c4",
+     "result": "60.9 %"
+    },
+    "p-c67": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "c62: c60: i70: 1,000,000,000 is a structured fact (us-gaap:LongTermDebtCurrent); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "ROIC, FY2023 (NOPAT / average invested capital 31 Dec 2022 and 31 Dec 2023)",
+     "where": "2026-12-08-profitability-quality.md · c67",
+     "formula": "c54 / avg(c61, c62)",
+     "result": "42.1 %"
+    },
+    "p-c68": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c62: c60: i70: 1,000,000,000 is a structured fact (us-gaap:LongTermDebtCurrent); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "ROIC, FY2024 (NOPAT / average invested capital 31 Dec 2023 and 31 Dec 2024)",
+     "where": "2026-12-08-profitability-quality.md · c68",
+     "formula": "c55 / avg(c62, c63)",
+     "result": "43.4 %"
+    },
+    "p-c69": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "c63: c30: i34: 2,300,000,000 is a structured fact (us-gaap:CommercialPaper); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "ROIC, FY2025 (NOPAT / average invested capital 31 Dec 2024 and 31 Dec 2025)",
+     "where": "2026-12-08-profitability-quality.md · c69",
+     "formula": "c56 / avg(c63, c64)",
+     "result": "36.7 %"
+    },
+    "p-c70": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck",
+      "couldntCheck",
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "c65: c31: i38: 3,000,000,000 is a structured fact (us-gaap:CommercialPaper); facts aren’t checked against the document’s text yet.",
+     "kind": "calc",
+     "title": "ROIC, TTM to 30 Sep 2026 (TTM NOPAT / average invested capital 30 Sep 2025 and 30 Sep 2026)",
+     "where": "2026-12-08-profitability-quality.md · c70",
+     "formula": "c57 / avg(c65, c66)",
+     "result": "29.9 %"
+    },
+    "d-c32": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: c30, c31.",
+     "kind": "calc",
+     "title": "Free cash flow TTM to 30.09.2026 (operating cash flow − purchases of property and equipment)",
+     "where": "2026-12-08-indebtedness.md · c32",
+     "formula": "c30 - c31",
+     "result": "19,747 USD m"
+    },
+    "d-c33": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "Every input checked: i33, i36.",
+     "kind": "calc",
+     "title": "Free cash flow FY2025 (operating cash flow − purchases of property and equipment)",
+     "where": "2026-12-08-indebtedness.md · c33",
+     "formula": "i33 - i36",
+     "result": "73,266 USD m"
+    },
+    "d-c34": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "Every input checked: i39, i40.",
+     "kind": "calc",
+     "title": "Free cash flow FY2024 (operating cash flow − purchases of property and equipment)",
+     "where": "2026-12-08-indebtedness.md · c34",
+     "formula": "i39 - i40",
+     "result": "72,764 USD m"
+    },
+    "s1": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "12,294 found in the document, but table “XBRL financial data, 10-Q (fiscal 2026 Q3)” can’t be opened on its own to check.",
+     "kind": "document",
+     "title": "10-Q filed 2026-10-29",
+     "where": "capinaut-sec · 2026-09-30 · filed 2026-10-29"
+    },
+    "s2": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited spot exists; no figure to match.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · filed 2026-10-29"
+    },
+    "s3": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified",
+      "verified"
+     ],
+     "detail": "69.5 found on the cited spot.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · filed 2026-10-29"
+    },
+    "s4": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "29.5 found on the cited spot.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · filed 2026-10-29"
+    },
+    "s5": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited section “Item 9” exists; no figure to match.",
+     "kind": "document",
+     "title": "10-K Annual report for the period ended 2025-12-31: goog-20251231.htm",
+     "where": "capinaut-sec · Item 9 · filed 2026-02-05"
+    },
+    "s6": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "No document to read: the source is a dataset.",
+     "kind": "document",
+     "title": "List of filings of types 10-K, 10-K/A, 10-Q/A and NT 10-K, 2020-01-01 to 2026-12-28: seven 10-Ks, no amendments; newest item linked",
+     "where": "capinaut-sec"
+    },
+    "s7": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited spot exists; no figure to match.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · filed 2026-10-29"
+    },
+    "s8": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "24,953 found in the document, but table “XBRL financial data, 10-K (fiscal 2025 FY)” can’t be opened on its own to check.",
+     "kind": "document",
+     "title": "10-K filed 2026-02-05",
+     "where": "capinaut-sec · FY2025 · filed 2026-02-05"
+    },
+    "s9": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "12,088 found in the document, but table “XBRL financial data, 10-K (fiscal 2025 FY)” can’t be opened on its own to check.",
+     "kind": "document",
+     "title": "10-K filed 2026-02-05",
+     "where": "capinaut-sec · 2025-12-31 · filed 2026-02-05"
+    },
+    "s10": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "12,230 found in the document, but table “XBRL financial data, 10-Q (fiscal 2026 Q2)” can’t be opened on its own to check.",
+     "kind": "document",
+     "title": "10-Q filed 2026-07-23",
+     "where": "capinaut-sec · 2026-06-30 · filed 2026-07-23"
+    },
+    "b-s1": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited section “Item 9” exists; no figure to match.",
+     "kind": "document",
+     "title": "10-K Annual report for the period ended 2025-12-31: goog-20251231.htm",
+     "where": "capinaut-sec · p. n/a (filing pages 59–60, Note 2 Revenues) · FY2023, FY2024, FY2025 · filed 2026-02-05"
+    },
+    "b-s2": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "560.8 found on the cited spot.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · p. n/a (Note 2 Revenues) · Q3 2025, Q3 2026, 9M 2025, 9M 2026, as of 2026-09-30 · filed 2026-10-29"
+    },
+    "b-s7": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited spot exists; no figure to match.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · p. n/a (Item 2 MD&A: Understanding Alphabet's Financial Results, Executive Overview, Revenues) · Q3 2026 vs Q3 2025, 9M 2026 · filed 2026-10-29"
+    },
+    "b-s11": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "The cited section “Item 1A” exists; no figure to match.",
+     "kind": "document",
+     "title": "10-K Annual report for the period ended 2025-12-31: goog-20251231.htm",
+     "where": "capinaut-sec · p. n/a (filing pages 3–4, Item 1 Business: Overview, Making AI Helpful for Everyone, Moonshots) · FY2025 · filed 2026-02-05"
+    },
+    "d-r4": {
+     "state": "verified",
+     "marks": [
+      "verified",
+      "verified"
+     ],
+     "detail": "The cited section “MD&A, Liquidity and Capital Resources” exists; no figure to match.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · MD&A, Liquidity and Capital Resources · 9M 2026 / 2026-09-30 · filed 2026-10-29"
+    },
+    "d-r5": {
+     "state": "verified",
+     "marks": [
+      "verified"
+     ],
+     "detail": "130.5 found on section “MD&A, Future Cash Commitments and Contingent Commitments”.",
+     "kind": "document",
+     "title": "10-Q Quarterly report for the period ended 2026-09-30: goog-20260930.htm",
+     "where": "capinaut-sec · MD&A, Future Cash Commitments and Contingent Commitments · 2026-09-30 · filed 2026-10-29"
+    },
+    "v-s5": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck",
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "Alphabet Inc. (GOOGL) Analyst Ratings, Estimates and Forecasts",
+     "where": "web · p. n/a · FY2026E and FY2027E (EPS 19.54 / 14.89; revenue USD 499.65bn / 636.42bn; 51/53 EPS analysts, 51/50 revenue analysts)"
+    },
+    "v-s15": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "Prediction: Alphabet Stock Could Be One of 2027's Biggest AI Winners",
+     "where": "web · p. n/a · FY2027E (EPS 15.30, revenue USD 636.4bn; consensus provider not named)"
+    },
+    "w1": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "Alphabet (GOOGL) Stock Price History",
+     "where": "web · 2026-12-24"
+    },
+    "w4": {
+     "state": "couldntCheck",
+     "marks": [
+      "couldntCheck"
+     ],
+     "detail": "A web page: the Host doesn’t fetch the web to check it.",
+     "kind": "web",
+     "title": "Google Ads Antitrust Case: Advertiser Claims, Explained",
+     "where": "web · argument date 2027-01-28; page published 2026-10-13, later updated"
+    }
+   },
+   "cutoff": "2026-12-28"
+  }
+ ],
+ "notes": {
+  "BRK-B": [
+   "2026-12-25-management-compensation.md",
+   "2026-12-25-profitability-quality.md"
+  ],
+  "DELL": [
+   "2026-12-26-business-model.md",
+   "2026-12-26-capital-allocation.md",
+   "2026-12-26-cash-generation.md",
+   "2026-12-26-indebtedness.md",
+   "2026-12-26-management-compensation.md",
+   "2026-12-26-ownership.md",
+   "2026-12-26-profitability-quality.md",
+   "2026-12-26-subsidiaries.md",
+   "2026-12-26-valuation.md"
+  ],
+  "DUH": [
+   "2026-12-08-bank-capital-leverage-solvency.md",
+   "2026-12-08-bank-credit-asset-quality.md",
+   "2026-12-08-bank-funding-liquidity.md",
+   "2026-12-08-bank-profitability-earnings-quality.md",
+   "2026-12-08-bank-valuation-capital-return.md",
+   "2026-12-08-business-model.md",
+   "2026-12-08-indebtedness.md",
+   "2026-12-08-profitability-quality.md",
+   "2026-12-08-smoke-latest-price.md",
+   "2026-12-08-valuation.md"
+  ],
+  "GOOGL": [
+   "2026-12-08-business-model.md",
+   "2026-12-08-indebtedness.md",
+   "2026-12-08-profitability-quality.md",
+   "2026-12-08-smoke-latest-price.md",
+   "2026-12-08-valuation.md"
+  ],
+  "MSFT": [
+   "2026-12-22-business-model.md",
+   "2026-12-22-indebtedness.md",
+   "2026-12-22-profitability-quality.md",
+   "2026-12-22-valuation.md"
+  ],
+  "QSR": [
+   "2026-12-21-business-model.md",
+   "2026-12-21-indebtedness.md",
+   "2026-12-21-profitability-quality.md",
+   "2026-12-21-valuation.md"
+  ],
+  "UBER": [
+   "2026-12-21-business-model.md",
+   "2026-12-21-capital-allocation.md",
+   "2026-12-21-cash-generation.md",
+   "2026-12-21-indebtedness.md",
+   "2026-12-21-management-compensation.md",
+   "2026-12-21-ownership.md",
+   "2026-12-21-profitability-quality.md",
+   "2026-12-21-subsidiaries.md",
+   "2026-12-21-valuation.md"
+  ]
+ },
+ "mandates": [
+  {
+   "path": "mandates/banks-long-term-quality-value.md",
+   "name": "Banks: Long-Term Quality Value"
+  },
+  {
+   "path": "mandates/non-banks-growth-v1.md",
+   "name": "Non-banks growth v1"
+  },
+  {
+   "path": "mandates/quality-compounders-v1.md",
+   "name": "Quality compounders v1"
+  }
+ ]
+}

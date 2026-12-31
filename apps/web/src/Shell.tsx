@@ -229,7 +229,7 @@ function TopBar({ route }: { route: Route }) {
   );
 }
 
-function DossierCrumbs({ dossierId, tab }: { dossierId: string; tab: "evidence" | "sessions" }) {
+function DossierCrumbs({ dossierId, tab }: { dossierId: string; tab: "thesis" | "evidence" | "sessions" }) {
   const name = useWatch((c) => c.watchDossier(dossierId), dossierId).state.value?.name ?? dossierId;
   return (
     <>

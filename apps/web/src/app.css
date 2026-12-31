@@ -518,3 +518,7 @@ body.dragging-divider {
 .vh-stroke[data-mark="disk"] {
   border-left-style: dashed;
 }
+
+/* PROTOTYPE: the Thesis tab (prototype-thesis-tab/). */
+@keyframes proto-flash { from { background: var(--cp-accent-bg); box-shadow: 0 0 0 6px var(--cp-accent-bg); } }
+.proto-flash { animation: proto-flash 1.8s ease-out; border-radius: 3px; }

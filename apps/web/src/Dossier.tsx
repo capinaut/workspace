@@ -11,12 +11,14 @@ import { ChangedSince } from "./Review.tsx";
 import { formatDay, harnessName } from "./format.ts";
 import { dossierPath, followLink, navigate, notePath } from "./router.ts";
 import { SessionList } from "./SessionList.tsx";
+import { MandateBadges } from "./prototype-thesis-tab/shared.tsx";
+import { ThesisTab } from "./prototype-thesis-tab/ThesisTab.tsx";
 
 /**
  * A Dossier in slice 1: the header, the key-facts strip, and the Evidence
  * and Sessions tabs. Thesis, Timeline and Model arrive with their slices.
  */
-export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence" | "sessions" }) {
+export function Dossier({ dossierId, tab }: { dossierId: string; tab: "thesis" | "evidence" | "sessions" }) {
   const { state, error } = useWatch((c) => c.watchDossier(dossierId), dossierId);
   const dossier = state.value;
   const [running, setRunning] = useState(false);
@@ -38,6 +40,10 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence"
       <Header dossier={dossier} onRun={openRun} />
       <KeyFacts dossier={dossier} />
       <nav className="flex shrink-0 gap-4 border-b border-line px-6" aria-label="Dossier">
+        {/* PROTOTYPE: the Thesis tab (prototype-thesis-tab/). */}
+        <Tab active={tab === "thesis"} onClick={() => navigate(dossierPath(dossier.id, "thesis"))}>
+          Thesis
+        </Tab>
         <Tab active={tab === "evidence"} onClick={() => navigate(dossierPath(dossier.id))}>
           Evidence
         </Tab>
@@ -45,8 +51,10 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence"
           Sessions
         </Tab>
       </nav>
-      <div className="flex-1 overflow-auto px-6 py-6">
-        {tab === "evidence" ? (
+      <div className={tab === "thesis" ? "min-h-0 flex-1" : "flex-1 overflow-auto px-6 py-6"}>
+        {tab === "thesis" ? (
+          <ThesisTab dossierId={dossier.id} />
+        ) : tab === "evidence" ? (
           <>
             {dossier.evidence.length === 0 ? (
               <Empty title="No evidence notes yet">
@@ -198,7 +206,8 @@ function Header({ dossier, onRun }: { dossier: DossierView; onRun: () => void })
           ))}
         </p>
       </div>
-      <div className="flex shrink-0 gap-2">
+      <div className="flex shrink-0 flex-wrap justify-end gap-2">
+        <MandateBadges dossier={dossier.id} />
         <button
           type="button"
           onClick={togglePin}

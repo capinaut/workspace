@@ -20,7 +20,7 @@ import { sideQuestionQuery } from "@capinaut/client-runtime";
  */
 export type Route =
   | { readonly name: "sessions" }
-  | { readonly name: "dossier"; readonly dossierId: string; readonly tab: "evidence" | "sessions" }
+  | { readonly name: "dossier"; readonly dossierId: string; readonly tab: "thesis" | "evidence" | "sessions" }
   /** `path` is the note's path in the Dossier's folder, e.g. `notes/2026-12-08-valuation.md`; an Analyst note's `dossierId` is `ANALYST_NOTES`. */
   | { readonly name: "note"; readonly dossierId: string; readonly path: string }
   | { readonly name: "library" }
@@ -38,15 +38,15 @@ export const parseRoute = (pathname: string): Route => {
   const own = /^\/notes\/([^/]+)$/.exec(pathname);
   if (own) return { name: "note", dossierId: ANALYST_NOTES, path: `notes/${decodeURIComponent(own[1]!)}` };
   if (/^\/library\/?$/.test(pathname)) return { name: "library" };
-  const match = /^\/dossiers\/([^/]+)(?:\/(sessions))?\/?$/.exec(pathname);
+  const match = /^\/dossiers\/([^/]+)(?:\/(sessions|thesis))?\/?$/.exec(pathname);
   if (match) {
-    return { name: "dossier", dossierId: decodeURIComponent(match[1]!), tab: match[2] === "sessions" ? "sessions" : "evidence" };
+    return { name: "dossier", dossierId: decodeURIComponent(match[1]!), tab: (match[2] as "sessions" | "thesis" | undefined) ?? "evidence" };
   }
   return { name: "sessions" };
 };
 
-export const dossierPath = (dossierId: string, tab: "evidence" | "sessions" = "evidence") =>
-  `/dossiers/${encodeURIComponent(dossierId)}${tab === "sessions" ? "/sessions" : ""}`;
+export const dossierPath = (dossierId: string, tab: "thesis" | "evidence" | "sessions" = "evidence") =>
+  `/dossiers/${encodeURIComponent(dossierId)}${tab === "evidence" ? "" : `/${tab}`}`;
 
 export const libraryPath = "/library";
 
