@@ -12,6 +12,12 @@ Throwaway. Answers [The Thesis tab: from the agent's draft to Sign and Revise](h
 
 **Jump to…** on the black bar puts the Thesis in any situation: no Thesis, drafting, edited draft, new proposal while there's a draft, signed, drafted against an older version, provider not reached.
 
+## Verdict
+
+**C · Review desk**, picked by the analyst on 2026-12-31. A · Form and B · Document are not going ahead as the drafting screen.
+
+Still open: how a signed Thesis reads. The desk shows it one item at a time, with nothing left to review. Proposed, not yet agreed: a signed version opens as one page, like B without its rail, and **Revise** opens the desk.
+
 ## What's real and what isn't
 
 - **Real:** the Theses, their sources and calculations, and the citation check's results (`make-data.py`).
