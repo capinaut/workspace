@@ -18,6 +18,8 @@ Throwaway. Answers [The Thesis tab: from the agent's draft to Sign and Revise](h
 
 Still open: how a signed Thesis reads. The desk shows it one item at a time, with nothing left to review. Proposed, not yet agreed: a signed version opens as one page, like B without its rail, and **Revise** opens the desk.
 
+Both are clickable: `/dossiers/DUH/thesis?variant=C&jump=5` opens a signed Thesis, and **Signed: One page / Desk** on the black bar switches between them.
+
 ## What's real and what isn't
 
 - **Real:** the Theses, their sources and calculations, and the citation check's results (`make-data.py`).

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Kbd } from "../components/Kbd.tsx";
 import { typing, useKey } from "../keys.ts";
+import { useSearch } from "../router.ts";
 import {
   btn, cap, Chip, Cites, ConvictionSelect, EditedByYou, label, MetaLine, Notices, primary, Prose, ProseEditor, QuestionRow, RedraftButton, Select, SourceCard, StatusSelect, Suggested, Text, useThesis, ValueBar, VerdictSelect,
 } from "./shared.tsx";
@@ -137,16 +138,13 @@ function ObjectionField({ className = "" }: { className?: string }) {
 
 // ==== B · Document ====================================================================
 
-export function VariantB() {
-  const { t, open, setOpen, readOnly, edited, dossier } = useThesis();
+function Article({ top, end }: { top?: ReactNode; end?: ReactNode }) {
+  const { t, readOnly, edited, dossier } = useThesis();
   const [prose, setProse] = useState(false);
-  useSignKey(); useEscCloses();
   const margin = (keys: ReadonlyArray<string>) => (keys.some((k) => edited.has(k)) ? "border-analyst" : readOnly ? "border-transparent" : "border-dotted border-line");
   return (
-    <div className="flex h-full min-h-0">
-      <div className="min-w-0 flex-1 overflow-auto pb-24">
         <article className="mx-auto max-w-[44rem] px-10 pt-7 font-read text-[18px] leading-[1.55]">
-          <div className="font-ui text-[13px] leading-normal"><Notices /></div>
+          <div className="font-ui text-[13px] leading-normal"><Notices />{top}</div>
           <div className={`-ml-5 border-l-2 pl-[18px] ${margin(["verdict", "conviction", "valuation", "method"])}`} data-at="valuation">
             <h1 className="flex flex-wrap items-baseline gap-x-2 text-[34px] leading-tight font-semibold tracking-tight"><VerdictSelect className="-ml-1.5 border-transparent !bg-transparent" /><span className="text-[20px] font-normal text-muted">with <ConvictionSelect className="border-transparent !bg-transparent !px-0.5" /> conviction</span></h1>
             <ValueBar t={t} />
@@ -158,8 +156,16 @@ export function VariantB() {
           <Story list="catalysts" margin={margin} />
           <div className="mt-10 mb-3 flex items-center gap-3 border-t border-line pt-6 font-ui text-[13px]"><span className={label}>The full case</span>{edited.has("prose") && <EditedByYou />}<span className="flex-1" />{!readOnly && <button type="button" className={btn} onClick={() => setProse(!prose)}>{prose ? "Done" : "Edit"}</button>}</div>
           {prose && !readOnly ? <ProseEditor onDone={() => setProse(false)} /> : t.prose ? <Prose text={t.prose} /> : <p className="text-muted">Nothing written yet.</p>}
+          {end}
         </article>
-      </div>
+  );
+}
+export function VariantB() {
+  const { t, open, setOpen } = useThesis();
+  useSignKey(); useEscCloses();
+  return (
+    <div className="flex h-full min-h-0">
+      <div className="min-w-0 flex-1 overflow-auto pb-24"><Article /></div>
       <aside className="w-[21rem] shrink-0 overflow-auto border-l border-line px-4 py-5 pb-20" aria-label={open ? "Citation" : "Before you sign"}>
         {open ? <SourceCard use={current(open, t)} onClose={() => setOpen(undefined)} /> : <Rail />}
       </aside>
@@ -212,7 +218,27 @@ const Mark = ({ use }: { use: Use }) => <span className={use.state === "broken" 
 
 type Stop = { readonly key: string; readonly group: string; readonly name: string };
 const reviewed = new Map<string, Set<string>>();
+/** Drafts are always reviewed at the desk. A signed version opens as one page, or stays at the desk with ?view=desk. */
 export function VariantC() {
+  const { readOnly } = useThesis();
+  const desk = new URLSearchParams(useSearch()).get("view") === "desk";
+  return readOnly && !desk ? <SignedPage /> : <Desk />;
+}
+function SignedPage() {
+  const { t, open, setOpen } = useThesis();
+  useEscCloses();
+  return (
+    <div className="flex h-full min-h-0">
+      <div className="min-w-0 flex-1 overflow-auto pb-24">
+        <Article top={<MetaLine />} end={t.questions.length > 0 && (
+          <section className="mt-10 border-t border-line pt-6 font-ui text-[13px] leading-normal"><h2 className={label}>What the agent asked, and your answers</h2><div className="mt-1 divide-y divide-line">{t.questions.map((q) => <QuestionRow key={q.id} q={q} />)}</div></section>
+        )} />
+      </div>
+      {open && <aside className="w-[21rem] shrink-0 overflow-auto border-l border-line px-4 py-5 pb-20" aria-label="Citation"><SourceCard use={current(open, t)} onClose={() => setOpen(undefined)} /></aside>}
+    </div>
+  );
+}
+function Desk() {
   const { t, readOnly, problems, edited, dossier, slot, askSign } = useThesis();
   const id = `${dossier}/${slot.mandate}`;
   if (!reviewed.has(id)) reviewed.set(id, new Set());

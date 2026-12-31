@@ -450,7 +450,7 @@ export function MetaLine({ stacked = false }: { stacked?: boolean }) {
 // ---- The black bar --------------------------------------------------------------------------------------
 
 export const VARIANTS = [["A", "Form"], ["B", "Document"], ["C", "Review desk"]] as const;
-export function PrototypeBar({ dossier, variant, setVariant }: { dossier: string; variant: string; setVariant: (v: string) => void }) {
+export function PrototypeBar({ dossier, variant, setVariant, signedDesk, setSignedDesk }: { dossier: string; variant: string; setVariant: (v: string) => void; signedDesk: boolean | undefined; setSignedDesk: (desk: boolean) => void }) {
   const i = VARIANTS.findIndex(([k]) => k === variant);
   const step = (d: number) => setVariant(VARIANTS[(i + d + VARIANTS.length) % VARIANTS.length]![0]);
   useEffect(() => {
@@ -466,6 +466,7 @@ export function PrototypeBar({ dossier, variant, setVariant }: { dossier: string
       <button type="button" aria-label="Previous variant" onClick={() => step(-1)} className="px-1">←</button>
       <b>{variant} · {VARIANTS[i]![1]}</b>
       <button type="button" aria-label="Next variant" onClick={() => step(1)} className="px-1">→</button>
+      {signedDesk !== undefined && <span className="flex items-center gap-1" role="group" aria-label="How a signed Thesis opens">Signed: {([[false, "One page"], [true, "Desk"]] as const).map(([d, name]) => <button key={name} type="button" aria-pressed={signedDesk === d} onClick={() => setSignedDesk(d)} className={`rounded px-1.5 py-0.5 ${signedDesk === d ? "bg-white text-black" : "bg-white/15"}`}>{name}</button>)}</span>}
       <select aria-label="Jump to a situation" value="" onChange={(e) => { jump(dossier, Number(e.target.value)); e.target.blur(); }} className="rounded bg-white/15 px-1.5 py-0.5">
         <option value="" disabled>Jump to…</option>
         {SCENARIOS.map((s, n) => <option key={s} value={n} className="text-black">{s}</option>)}
