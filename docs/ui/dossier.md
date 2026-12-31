@@ -35,7 +35,7 @@
   - The proposal stays as the agent wrote it. Signing marks it accepted, discarding the draft leaves it open, and **Dismiss** closes it.
   - A new proposal never changes an existing draft. The tab offers **Compare**, **Replace my draft** or **Dismiss**.
 - **Agent-suggested thresholds are tagged** "suggested by the agent" on their Pillar or Kill criterion until the analyst edits or confirms them. Signing accepts any that are left.
-- **The agent's questions stay in the Thesis.** They show as a checklist above the draft, to answer or skip. Questions and answers are kept in the signed version, skipped and unanswered ones included, and carry over to the next one, so the analyst can look back on their choices.
+- **The agent's questions stay in the Thesis.** They show as a checklist above the draft, to answer or skip, each with what the agent assumed and whether another answer could change the verdict. **Redraft with my answers** has the agent use them ([Harness sessions](sessions.md#draft-a-thesis-and-propose-a-decision)). Questions and answers are kept in the signed version, skipped and unanswered ones included, and carry over to the next one, so the analyst can look back on their choices.
 - **Sign refuses only an incomplete Thesis:** no Mandate, verdict, Pillar, Kill criterion or valuation (a stated reason for having none is enough).
 - **Problem citations need an explicit confirmation; they don't block Sign.** This covers citations that are broken, still to check, or whose provider couldn't be reached.
   - The action bar counts them and links to each before the analyst signs.
