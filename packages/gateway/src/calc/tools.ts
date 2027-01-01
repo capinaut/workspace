@@ -141,7 +141,7 @@ export const CALC_BATCH_TOOL: ToolDef = {
 export const RECALC_TOOL: ToolDef = {
   name: "recalc",
   description:
-    "Recompute the Dossier's calculation ledger after inputs change: optionally set new values for input rows (i<N>) of one calc file, then re-run every calc in every calc file of the Dossier that depends on them. Hand edits to input values are picked up too. Returns what changed, hand-written rows whose result disagrees with their formula, and rows that fail.",
+    "Recompute the Dossier's calculation ledger after inputs change: optionally set new values for input rows (i<N>) of one calc file, then re-run every calc in every calc file of the Dossier. Hand edits to input values are picked up too. Only rows whose result changes are written; everything else in the files stays as it is. Returns which rows changed and in which file, hand-written rows whose result disagrees with their formula, and rows that fail.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   inputSchema: {
     type: "object",
@@ -176,6 +176,9 @@ function failure(tool: string, e: unknown) {
   throw e;
 }
 
+/** The rows a list of changes touches, each once: a row can change in several cells. */
+const rowsOf = (changes: ReadonlyArray<{ file: string; id: string }>): string[] => [...new Set(changes.map((c) => `${c.file}#${c.id}`))];
+
 export function calcTools(ledger: Ledger): WorkspaceTool[] {
   return [
     {
@@ -185,8 +188,8 @@ export function calcTools(ledger: Ledger): WorkspaceTool[] {
           const out = await ledger.calc(args as CalcArgs);
           return {
             result: okResult(out),
-            extra: { dossier: out.dossier, file: out.file, calc_id: out.id, exact: out.result.value, unit: out.result.unit, recomputed: out.recomputed.length },
-            written: [`${out.file}#${out.id}`, ...out.recomputed.map((c: { file: string; id: string }) => `${c.file}#${c.id}`)],
+            extra: { dossier: out.dossier, file: out.file, calc_id: out.id, exact: out.result.value, unit: out.result.unit, recomputed: rowsOf(out.recomputed).length },
+            written: [`${out.file}#${out.id}`, ...rowsOf(out.recomputed)],
           };
         } catch (e) {
           return failure("calc", e);
@@ -208,9 +211,9 @@ export function calcTools(ledger: Ledger): WorkspaceTool[] {
               count: calcIds.length,
               calc_ids: calcIds,
               calcs: calcs.map((c) => ({ id: c.id, exact: c.result.value, unit: c.result.unit })),
-              recomputed: out.recomputed.length,
+              recomputed: rowsOf(out.recomputed).length,
             },
-            written: [...calcIds.map((id) => `${out.file}#${id}`), ...out.recomputed.map((c: { file: string; id: string }) => `${c.file}#${c.id}`)],
+            written: [...calcIds.map((id) => `${out.file}#${id}`), ...rowsOf(out.recomputed)],
           };
         } catch (e) {
           return failure("calc_batch", e);

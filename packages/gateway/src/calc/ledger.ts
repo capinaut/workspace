@@ -86,7 +86,8 @@ export type RecalcArgs = {
   set?: Record<string, Omit<InputArg, "source" | "label"> & { source?: Json; label?: string }>;
 };
 
-export type Change = { file: string; id: string; field: "result" | "value"; from: string; to: string };
+/** `exact` when a result moved by less than it shows, `unit` when its label changed. */
+export type Change = { file: string; id: string; field: "result" | "value" | "exact" | "unit"; from: string; to: string };
 export type Mismatch = { file: string; id: string; written: string; computed: string; note: string };
 export type RowError = { file: string; id: string; error: string };
 
@@ -96,6 +97,32 @@ const relPath = (name: string) => `calcs/${name}.md`;
 const key = (file: string, id: string) => `${file}#${id}`;
 /** "calcs/<file>.md#<id>" for a results key. */
 const keyPath = (k: string) => `${relPath(k.slice(0, k.lastIndexOf("#")))}${k.slice(k.lastIndexOf("#"))}`;
+
+/** The file a change is made to, then the others: the order they are written in. */
+const ownFirst = (files: Map<string, CalcFile>, own: CalcFile): CalcFile[] => [own, ...[...files.values()].filter((f) => f !== own)];
+
+/** Whether two cells show one number, whatever its format ("137,040", "137040.0"). */
+function sameNumber(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [x, y] = [parseWritten(a), parseWritten(b)];
+  return x !== null && y !== null && x.eq(y);
+}
+
+/** Whether a unit label means this unit, whatever its notes. */
+function sameUnit(label: string, spec: UnitSpec): boolean {
+  try {
+    const { dim, scale } = parseUnitLabel(label);
+    return scale === spec.scale && dimEquals(dim, spec.dim);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a row gives the same quantity as before, on the same footing. */
+function sameResult(a: Evaluated | undefined, b: Evaluated | undefined): boolean {
+  if (!a?.ok || !b?.ok) return a?.ok === b?.ok;
+  return a.q.v.eq(b.q.v) && dimEquals(a.q.dim, b.q.dim) && a.q.estimate === b.q.estimate;
+}
 
 /** Rows that fail in `after` but did not fail in `before` (other than `except`). */
 function newFailures(before: Map<string, Evaluated>, after: Map<string, Evaluated>, except?: string): { key: string; error: string }[] {
@@ -237,7 +264,7 @@ export class Ledger {
   /** Writes files in order; when one fails after others were written, says which were. */
   async #writeAll(dossier: string, files: CalcFile[]): Promise<void> {
     const written: string[] = [];
-    for (const file of files) {
+    for (const file of files.filter((f) => f.changed)) {
       try {
         await this.#write(dossier, file);
       } catch (e) {
@@ -323,16 +350,33 @@ export class Ledger {
   }
 
   /**
-   * Evaluates the ledger and writes results back: rows the gateway computed
-   * (non-empty `exact`) are updated; hand-written rows are left alone and
-   * reported when their written result disagrees with the formula.
+   * Evaluates the ledger and sets the rows that no longer say what it gives.
+   * Only rows the gateway computed (non-empty `exact`) and inputs citing a calc
+   * are set; hand-written rows are left alone and reported when their written
+   * result disagrees with the formula.
+   *
+   * A row is set only when its number, or whether it rests on an assumption,
+   * changed. Otherwise it stays as written: an analyst's "(estimate)" or other
+   * number format isn't the gateway's to correct. `before` is the ledger before
+   * this change. `own` is set when the change is to one file's calcs: another
+   * file's rows are then set only when that change reached them.
    */
-  #apply(files: Map<string, CalcFile>, managed: Set<string>): { results: Map<string, Evaluated>; changes: Change[]; mismatches: Mismatch[]; errors: RowError[]; dirty: Set<string> } {
+  #apply(
+    files: Map<string, CalcFile>,
+    before: Map<string, Evaluated>,
+    own?: { file: string; ids: ReadonlySet<string> },
+  ): { results: Map<string, Evaluated>; changes: Change[]; mismatches: Mismatch[]; errors: RowError[] } {
     const results = this.evaluateAll(files);
     const changes: Change[] = [];
     const mismatches: Mismatch[] = [];
     const errors: RowError[] = [];
-    const dirty = new Set<string>();
+    const reached = (name: string, id: string) => own === undefined || name === own.file || !sameResult(before.get(key(name, id)), results.get(key(name, id)));
+    const set = (name: string, row: Row, id: string, field: Change["field"], to: string, report = true) => {
+      const from = row.get(field) ?? "";
+      if (from === to) return;
+      row.set(field, to);
+      if (report) changes.push({ file: relPath(name), id, field, from, to });
+    };
     // Calcs first, then inputs that show another calc's (now updated) result.
     for (const [name, file] of files) {
       for (const row of file.calcs.rows) {
@@ -344,34 +388,41 @@ export class Ledger {
           continue;
         }
         const shown = finite(r.q.v.div(new Dec(10).pow(r.spec.scale)), `${relPath(name)}#${id} in ${row.get("unit") ?? "its unit"}`);
-        const isManaged = managed.has(key(name, id)) || (row.get("exact") ?? "") !== "";
-        const decimals = decimalsOf(row.get("result")) ?? 2;
+        const isOwn = own?.file === name && own.ids.has(id);
+        const isManaged = isOwn || (row.get("exact") ?? "") !== "";
+        const result = display(shown, decimalsOf(row.get("result")) ?? 2);
         if (!isManaged) {
-          const written = parseWritten(row.get("result") ?? "");
-          const computed = display(shown, decimals);
-          if (!written || !written.eq(new Dec(computed.replace(/,/g, "")))) {
+          if (!sameNumber(row.get("result") ?? "", result)) {
             mismatches.push({
               file: relPath(name),
               id,
               written: row.get("result") ?? "",
-              computed: `${computed} ${formatUnitLabel({ ...r.spec, notes: [] })}`,
+              computed: `${result} ${formatUnitLabel({ ...r.spec, notes: [] })}`,
               note: "hand-written row: left unchanged; check the formula, the units, or scale factors written into it",
             });
           }
           continue;
         }
-        const notes = r.spec.notes.filter((n) => n !== "estimate");
-        if (r.q.estimate) notes.push("estimate");
-        const unit = formatUnitLabel({ ...r.spec, notes });
-        const result = display(shown, decimals);
+        const was = before.get(key(name, id));
+        const noLonger = !isOwn && was?.ok === true && was.q.estimate && !r.q.estimate;
+        const labelled = r.spec.notes.includes("estimate");
+        const estimate = r.q.estimate || (labelled && !noLonger);
+        const unit =
+          isOwn || estimate !== labelled
+            ? formatUnitLabel({ ...r.spec, notes: [...r.spec.notes.filter((n) => n !== "estimate"), ...(estimate ? ["estimate"] : [])] })
+            : (row.get("unit") ?? "");
         const exact = plain(shown);
-        if (row.get("result") !== result || row.get("exact") !== exact || row.get("unit") !== unit) {
-          if (row.get("result") !== result) changes.push({ file: relPath(name), id, field: "result", from: row.get("result") ?? "", to: result });
+        if (isOwn) {
           row.set("result", result);
           row.set("exact", exact);
           row.set("unit", unit);
-          dirty.add(name);
+          continue;
         }
+        if (!reached(name, id)) continue;
+        const moved = !sameNumber(row.get("result") ?? "", result);
+        if (moved) set(name, row, id, "result", result);
+        if (!sameNumber(row.get("exact") ?? "", exact)) set(name, row, id, "exact", exact, !moved);
+        set(name, row, id, "unit", unit);
       }
     }
     for (const [name, file] of files) {
@@ -390,21 +441,16 @@ export class Ledger {
         // (an input citing an input in a file read later).
         const end = citedOrigin(files, target.file ?? name, target.id);
         if (!end) continue;
+        const endUnit = end.row.get("unit") ?? "";
+        const relabelled = (end.file.written(end.row, "unit") ?? endUnit) !== endUnit;
+        if (!relabelled && !reached(name, id)) continue;
         const decimals = end.table === "calcs" ? (decimalsOf(end.row.get("result")) ?? 2) : (decimalsOf(end.row.get("value")) ?? 0);
-        const value = display(finite(r.q.v.div(new Dec(10).pow(r.spec.scale)), `${relPath(name)}#${id} in ${end.row.get("unit") ?? "its unit"}`), decimals);
-        if (value && row.get("value") !== value) {
-          changes.push({ file: relPath(name), id, field: "value", from: row.get("value") ?? "", to: value });
-          row.set("value", value);
-          dirty.add(name);
-        }
-        const unit = end.row.get("unit") ?? "";
-        if (row.get("unit") !== unit) {
-          row.set("unit", unit);
-          dirty.add(name);
-        }
+        const value = display(finite(r.q.v.div(new Dec(10).pow(r.spec.scale)), `${relPath(name)}#${id} in ${endUnit || "its unit"}`), decimals);
+        if (!sameNumber(row.get("value") ?? "", value)) set(name, row, id, "value", value);
+        if (relabelled || !sameUnit(row.get("unit") ?? "", r.spec)) set(name, row, id, "unit", endUnit);
       }
     }
-    return { results, changes, mismatches, errors, dirty };
+    return { results, changes, mismatches, errors };
   }
 
   // --- calc ------------------------------------------------------------------------
@@ -464,7 +510,7 @@ export class Ledger {
         if (probe?.ok) row.set("unit", defaultUnit(file, formula, probe.q, this.evaluateAll(files)));
       }
 
-      const applied = this.#apply(files, new Set([key(fileName, id)]));
+      const applied = this.#apply(files, before, { file: fileName, ids: new Set([id]) });
       const mine = applied.results.get(key(fileName, id));
       if (!mine || !mine.ok) {
         const err = mine && !mine.ok ? mine : { code: "invalid", error: "calc was not evaluated" };
@@ -474,7 +520,7 @@ export class Ledger {
       refuseBreaking(existing ? `replacing ${id}` : `adding ${id}`, newFailures(before, applied.results, key(fileName, id)));
       // Recompute values: the row just written is not a "change" of a dependent.
       const recomputed = applied.changes.filter((c) => !(c.file === relPath(fileName) && c.id === id));
-      await this.#writeAll(args.dossier, [...new Set([fileName, ...applied.dirty])].map((name) => files.get(name)!));
+      await this.#writeAll(args.dossier, ownFirst(files, file));
       const what = row.get("what")!;
       const cite = `calc=${relPath(fileName)}#${id}; title=${quote(what)}`;
       return {
@@ -552,7 +598,6 @@ export class Ledger {
 
       const batchCalcAliases = new Map<string, string>();
       const batchIds = new Set<string>();
-      const managed = new Set<string>();
       const entries: Array<{ id: string; name?: string; existing: boolean; row: Row; inputsOut: Json[] }> = [];
 
       for (let i = 0; i < args.calcs.length; i++) {
@@ -624,7 +669,6 @@ export class Ledger {
           }
 
           batchIds.add(id);
-          managed.add(key(fileName, id));
           if (item.name !== undefined) batchCalcAliases.set(item.name, id);
           entries.push({ id, ...(item.name !== undefined ? { name: item.name } : {}), existing: !!existing, row, inputsOut });
         } catch (e) {
@@ -632,7 +676,7 @@ export class Ledger {
         }
       }
 
-      const applied = this.#apply(files, managed);
+      const applied = this.#apply(files, before, { file: fileName, ids: batchIds });
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i]!;
         const mine = applied.results.get(key(fileName, entry.id));
@@ -644,7 +688,7 @@ export class Ledger {
       }
       refuseBreaking("this batch", newFailures(before, applied.results));
       const recomputed = applied.changes.filter((c) => !(c.file === relPath(fileName) && batchIds.has(c.id)));
-      await this.#writeAll(args.dossier, [...new Set([fileName, ...applied.dirty])].map((name) => files.get(name)!));
+      await this.#writeAll(args.dossier, ownFirst(files, file));
 
       return {
         dossier: args.dossier,
@@ -836,8 +880,7 @@ export class Ledger {
   async recalc(args: RecalcArgs): Promise<Json> {
     return this.#locked(args.dossier, async () => {
       const files = await this.load(args.dossier);
-      const before = new Map([...files].map(([n, f]) => [n, f.render()]));
-      const evaluatedBefore = this.evaluateAll(files);
+      const before = this.evaluateAll(files);
       const fileName = normaliseFileName(args.file);
       if (args.set && Object.keys(args.set).length) {
         if (!fileName) throw new LedgerError("set needs file: the calc file whose inputs change");
@@ -889,14 +932,14 @@ export class Ledger {
           if (change.source !== undefined) row.set("source", this.#sourceCell(file, id, change as { source: Json }));
         }
       }
-      const applied = this.#apply(files, new Set());
-      if (args.set && Object.keys(args.set).length) refuseBreaking("this change", newFailures(evaluatedBefore, applied.results));
-      const changedFiles = [...files].filter(([n, f]) => f.render() !== before.get(n));
-      await this.#writeAll(args.dossier, changedFiles.map(([, f]) => f));
+      const applied = this.#apply(files, before);
+      if (args.set && Object.keys(args.set).length) refuseBreaking("this change", newFailures(before, applied.results));
+      const changedFiles = [...files.values()].filter((f) => f.changed);
+      await this.#writeAll(args.dossier, changedFiles);
       return {
         dossier: args.dossier,
         files: [...files.keys()].map(relPath),
-        written: changedFiles.map(([n]) => relPath(n)),
+        written: changedFiles.map((f) => relPath(f.name)),
         changed: applied.changes,
         mismatches: applied.mismatches,
         errors: applied.errors,
@@ -970,13 +1013,13 @@ function calcCitation(file: CalcFile, row: Row): { file?: string; id: string } |
 }
 
 /** The row a cited input ultimately shows: follows inputs citing inputs to a calc or a plain input. */
-function citedOrigin(files: Map<string, CalcFile>, fileName: string, id: string, depth = 0): { table: "inputs" | "calcs"; row: Row } | null {
+function citedOrigin(files: Map<string, CalcFile>, fileName: string, id: string, depth = 0): { file: CalcFile; table: "inputs" | "calcs"; row: Row } | null {
   const file = files.get(fileName);
   const found = file?.row(id);
   if (!file || !found) return null;
   const next = found.table === "inputs" ? calcCitation(file, found.row) : null;
   if (next && depth < 64) return citedOrigin(files, next.file ?? fileName, next.id, depth + 1);
-  return found;
+  return { file, ...found };
 }
 
 /** A result's unit when none is asked for: its dimension, at the scale its same-unit inputs share. */

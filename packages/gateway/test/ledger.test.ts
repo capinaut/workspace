@@ -688,3 +688,144 @@ describe("calc_batch", () => {
     );
   });
 });
+
+describe("text the change doesn't need stays as written (#127)", () => {
+  const OTHER = "2026-11-22-valuation";
+  const a = (v: string) => ({ value: v, unit: "EUR m", source: { assumption: "test value" } });
+  const sourced = (v: string) => ({ value: v, unit: "EUR m", source: { citation: 'analyst=analyst; title="as reported"; as_of=2026-11-21T00:00:00Z' } });
+  let h: Harness;
+  let calcs: (name?: string) => string;
+  const text = (name?: string) => readFileSync(calcs(name), "utf8");
+  const edit = (name: string, from: string, to: string) => {
+    const was = text(name);
+    assert.ok(was.includes(from), `${from}\n${was}`);
+    writeFileSync(calcs(name), was.replace(from, to));
+  };
+
+  // margins: c1 = equity, c2 = equity / assets. valuation: i1 cites margins#c2, c1 = i1 * 2.
+  const start = async () => {
+    ({ h, calcs } = await setup());
+    for (const args of [
+      { file: FILE, what: "Equity", formula: "equity * 1", inputs: { equity: sourced("1200") }, unit: "EUR m" },
+      { file: FILE, what: "Equity / assets", formula: "c1 / assets", inputs: { assets: sourced("10500") }, unit: "%" },
+      { file: OTHER, what: "Twice", formula: "ratio * 2", inputs: { ratio: { source: { calc: `calcs/${FILE}.md#c2` } } }, unit: "%" },
+    ]) {
+      const r = await h.call("calc", { dossier: "EXB", ...args });
+      assert.ok(r.ok, JSON.stringify(r.error));
+    }
+  };
+  // Labels, number formats, spacing, columns, prose and text after the footnotes, all by hand.
+  const byHand = () => {
+    edit(OTHER, "| 22.86 | % |", "| 22.86 | % (estimate) |");
+    edit(OTHER, "| 11.43 | % |", "|  11.43%  | % (from the bank) |");
+    edit(OTHER, "## Calculations", "Read with the note on margins.\n\n## Calculations");
+    writeFileSync(calcs(OTHER), `${text(OTHER)}    ; x_mark=\"by hand\"\n\nA remark after the footnotes.`);
+  };
+
+  test("recalc with nothing to change writes nothing", async () => {
+    try {
+      await start();
+      byHand();
+      const was = [text(), text(OTHER)];
+      const r = await h.call("recalc", { dossier: "EXB" });
+      assert.ok(r.ok, JSON.stringify(r.error));
+      assert.deepEqual([r.data.changed, r.data.written], [[], []]);
+      assert.deepEqual([text(), text(OTHER)], was);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("calc and calc_batch leave files they don't reach alone, a stale row in them too", async () => {
+    try {
+      await start();
+      byHand();
+      edit(OTHER, "| 22.86 | % (estimate) | 22.8", "| 22.99 | % (estimate) | 22.9");
+      const was = text(OTHER);
+      const one = await h.call("calc", { dossier: "EXB", file: FILE, what: "New", formula: "c1 * 3", unit: "EUR m" });
+      assert.deepEqual(one.data.recomputed, []);
+      const batch = await h.call("calc_batch", { dossier: "EXB", file: "2026-11-23-decision", calcs: [{ formula: "x * 2", inputs: { x: a("4") } }] });
+      assert.deepEqual(batch.data.recomputed, []);
+      assert.equal(text(OTHER), was);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a change that reaches another file sets only the rows it moves, and says which", async () => {
+    try {
+      await start();
+      byHand();
+      const was = text(OTHER);
+      const r = await h.call("recalc", { dossier: "EXB", file: FILE, set: { i1: { value: "2100" } } });
+      assert.ok(r.ok, JSON.stringify(r.error));
+      assert.deepEqual(r.data.changed.filter((c: any) => c.file.includes(OTHER)).map((c: any) => `${c.id}.${c.field}: ${c.from} -> ${c.to}`), ["c1.result: 22.86 -> 40.00", "i1.value: 11.43% -> 20.00"]);
+      const exact = /\| (22\.857\d+) \|/.exec(was)![1]!;
+      assert.equal(text(OTHER), was.replace("| 22.86 |", "| 40.00 |").replace(`| ${exact} |`, "| 40 |").replace("|  11.43%  |", "| 20.00 |"));
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('"(estimate)" still follows the assumptions a result rests on', async () => {
+    try {
+      await start();
+      const assumed = await h.call("recalc", { dossier: "EXB", file: FILE, set: { i1: { source: { assumption: "a guess" } } } });
+      assert.ok(assumed.data.changed.some((c: any) => c.file.includes(OTHER) && c.id === "c1" && c.field === "unit" && c.to === "% (estimate)"), JSON.stringify(assumed.data.changed));
+      assert.ok(text(OTHER).includes("| 22.86 | % (estimate) |"));
+      await h.call("recalc", { dossier: "EXB", file: FILE, set: { i1: { source: sourced("1").source } } });
+      assert.ok(!text(OTHER).includes("(estimate)"), text(OTHER));
+      const asked = await h.call("calc", { dossier: "EXB", file: FILE, what: "Labelled", formula: "c1 * 1", unit: "EUR m (estimate)" });
+      assert.equal(asked.data.result.unit, "EUR m (estimate)");
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("a calc file keeps what it says around a change", () => {
+  const FILE_TEXT = [
+    "---", "kind: calcs", "---", "",
+    "## Inputs", "",
+    "|id|Input|value|unit|period|source|mine|",
+    "|---|---|---:|---|---|---|---|",
+    "| i1 | A \\| B |  1,200.0 | EUR m | 2026 | [^s1] | keep | past the last column |",
+    "", "Prose between.", "",
+    "## Calculations", "",
+    "| id | what | formula | result | unit |", "|---|---|---|---:|---|",
+    "| c1 | Short row | i1 * 1 | 1200 |",
+    "", "## Code", "", "```", "| c1 | not a row |", "```", "",
+    "[^s1]: provider=x; doc=y;", "    title=\"Z\"", "", "After the footnotes.",
+  ];
+  const file = (eol: string) => new CalcFile("x", FILE_TEXT.join(eol));
+
+  for (const [name, eol] of [["LF", "\n"], ["CRLF", "\r\n"]] as const) {
+    test(`unchanged, it renders byte for byte (${name})`, () => {
+      assert.equal(file(eol).changed, false);
+      assert.equal(file(eol).render(), FILE_TEXT.join(eol));
+    });
+
+    test(`only the changed cell, the new row and the new footnote are written (${name})`, () => {
+      const f = file(eol);
+      f.inputs.rows[0]!.set("value", "1,300.0");
+      f.calcs.rows.push(new Map([["id", "c2"], ["what", "New"], ["formula", "c1 * 2"], ["result", "2,600.0"], ["unit", "EUR m"], ["exact", "2600"]]));
+      f.addFootnote("s", "provider=new");
+      const want = [...FILE_TEXT];
+      want[8] = "| i1 | A \\| B | 1,300.0 | EUR m | 2026 | [^s1] | keep | past the last column |";
+      want[14] = "| id | what | formula | result | unit | exact |";
+      want[15] = "|---|---|---|---:|---|---|";
+      want[16] = "| c1 | Short row | i1 * 1 | 1200 | |  |";
+      want.splice(17, 0, "| c2 | New | c1 * 2 | 2,600.0 | EUR m | 2600 |");
+      want.splice(want.indexOf("    title=\"Z\"") + 1, 0, "[^s2]: provider=new");
+      assert.equal(f.render().replace(/\r\n/g, "\n"), want.join("\n"));
+      if (eol === "\r\n") assert.ok(f.render().split("\n").slice(0, -1).every((l) => l.endsWith("\r")));
+    });
+  }
+
+  test("a cell past the last column doesn't land under a column the gateway adds", () => {
+    const f = new CalcFile("x", "## Calculations\n\n| id | formula | result |\n|---|---|---|\n| c1 | 1 + 1 | 2 | 99 |\n");
+    f.calcs.rows.push(new Map([["id", "c2"], ["formula", "c1"], ["exact", "2"]]));
+    assert.equal(new CalcFile("x", f.render()).calcs.rows[0]!.get("exact"), "");
+    assert.ok(f.render().includes("| c1 | 1 + 1 | 2 |  | 99 |"));
+  });
+});
