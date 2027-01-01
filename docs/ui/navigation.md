@@ -30,7 +30,7 @@ Decided in [Information architecture and v1 screen inventory](https://github.com
   | Discover | Ideas and lookup |
   | Deep dive | Evidence and Sessions |
   | Thesis | The Thesis tab |
-  | Decision | A form on the Thesis tab, logged on the Timeline |
+  | Decision | A panel beside the Thesis, listed in it and logged on the Timeline |
   | Monitor | The Inbox and the Timeline |
   | Revisit | Thesis history and Coverage changes |
 
@@ -42,6 +42,7 @@ Decided in [Information architecture and v1 screen inventory](https://github.com
 - **`G` + a letter** jumps to a place.
 - **`J`/`K`** move through lists.
 - **Field Note capture** is `N`, from anywhere but a text field or another dialog: a small overlay with the company (filled in inside a Dossier), when it happened, what kind, the text and the "never send to the agent" switch ([Slice 2](slice-2.md#9-field-note-capture)).
+- **On the Thesis tab,** `M` switches Mandate and `L` logs a Decision. At the review desk, `↵` marks an item as right and `E` edits it ([Slice 3](slice-3.md)).
 - **Every shortcut can be changed.** Key hints show the analyst's own bindings, and a setting hides them ([Design direction](design-direction.md)).
 
 ## v1 screen inventory
@@ -52,10 +53,10 @@ The slice themes come from [First slice and build order](https://github.com/capi
 | --- | --- | --- | --- |
 | Shell | Sidebar, main area, side panel, ⌘K palette, status line | 1 | this page |
 | Sessions | All Harness sessions by state; open in the main area or the side panel | 1 | [Harness sessions](sessions.md) |
-| Dossier | Header, key-facts strip; tabs: Thesis, Evidence, Timeline, Model, Sessions | 1 (Evidence, Sessions); 3 (Thesis); 4 (Timeline); 7 (Model) | [Dossier and Thesis](dossier.md) |
+| Dossier | Header, key-facts strip; tabs: Thesis (with the Decision panel), Evidence, Timeline, Model, Sessions | 1 (Evidence, Sessions); 3 (Thesis); 4 (Timeline); 7 (Model) | [Dossier and Thesis](dossier.md) |
 | Note view | Reading view, margin marks, citation health, document viewer beside the note | 1 | [Notes and citations](notes-and-citations.md) |
 | Note editing | One editor, cite picker, cite from a document, fixing flagged citations, version history | 2 | [Notes and citations](notes-and-citations.md#editing), [Slice 2](slice-2.md) |
-| Overlays | Field Note capture (2); Decision form (3) | 2–3 | this page, [Dossier](dossier.md) |
+| Overlays | Field Note capture | 2 | this page |
 | Inbox | List and detail pane; Update Proposal card; conflict items; monitoring errors | 4 | [Inbox](inbox.md) |
 | Coverage | Dense tables (verdict, signed date, pending, last Event, citation health, price against levels); list switcher; Position columns and CSV import; Run a Method on a list | 5 | this page |
 | Ideas | Idea list; add to Coverage; run a Method on an idea | 5 | this page |

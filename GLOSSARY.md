@@ -151,6 +151,10 @@ _Avoid_: investment thesis (that was a **Mandate**), opinion, rating, tracked th
 The analyst's unsigned work on the next version of a **Thesis**, started from the agent's proposal or from blank. Only the analyst writes it, and it is not live until they **sign** it.
 _Avoid_: proposal (that is the agent's), working copy
 
+**Proposal**:
+A **Thesis** or a **Decision** the agent wrote, waiting for the analyst. It stays as the agent wrote it: the analyst works on their own draft made from it, and nothing in it counts until they **sign**. A suggested change to a signed Thesis is an **Update Proposal**.
+_Avoid_: draft (that is the analyst's), suggestion
+
 **Primary Mandate**:
 The first **Mandate** a **Dossier** lists; its **Thesis** is the Dossier's main one.
 _Avoid_: default Mandate, main Mandate
