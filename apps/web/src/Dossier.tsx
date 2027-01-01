@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import type { DossierView, EvidenceGroup, NoteSummary } from "@capinaut/contracts";
+import { convictionWord, fairValueUnit, thesisDate, verdictWord } from "@capinaut/client-runtime";
+import type { DossierView, EvidenceGroup, FairValue, LiveThesisSummary, NoteSummary } from "@capinaut/contracts";
 import { health } from "@capinaut/tokens";
 import { YourNotes } from "./AnalystNotes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
@@ -9,16 +10,22 @@ import { useKey } from "./keys.ts";
 import { NewSession } from "./NewSession.tsx";
 import { ChangedSince } from "./Review.tsx";
 import { formatDay, harnessName } from "./format.ts";
-import { dossierPath, followLink, navigate, notePath } from "./router.ts";
+import { dossierPath, followLink, navigate, notePath, type DossierTab } from "./router.ts";
 import { SessionList } from "./SessionList.tsx";
+import { ThesisTab } from "./ThesisTab.tsx";
 
 /**
- * A Dossier in slice 1: the header, the key-facts strip, and the Evidence
- * and Sessions tabs. Thesis, Timeline and Model arrive with their slices.
+ * A Dossier: the header, the key-facts strip, and the Thesis, Evidence and
+ * Sessions tabs. Timeline and Model arrive with their slices.
  */
-export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence" | "sessions" }) {
+export function Dossier({ dossierId, tab: chosen }: { dossierId: string; tab: DossierTab | undefined }) {
   const { state, error } = useWatch((c) => c.watchDossier(dossierId), dossierId);
   const dossier = state.value;
+  // At the Dossier's own address, the tab it opened on stays: a Thesis signed or deleted meanwhile doesn't swap what's being read.
+  const [openedOn, setOpenedOn] = useState<DossierTab | undefined>(undefined);
+  if (chosen !== undefined && openedOn !== undefined) setOpenedOn(undefined);
+  if (chosen === undefined && openedOn === undefined && dossier !== undefined) setOpenedOn(dossier.thesis !== undefined ? "thesis" : "evidence");
+  const tab = chosen ?? openedOn;
   const [running, setRunning] = useState(false);
   const openRun = useCallback(() => setRunning(true), []);
   useKey("r", openRun, dossier !== undefined && !running);
@@ -38,29 +45,38 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "evidence"
       <Header dossier={dossier} onRun={openRun} />
       <KeyFacts dossier={dossier} />
       <nav className="flex shrink-0 gap-4 border-b border-line px-6" aria-label="Dossier">
-        <Tab active={tab === "evidence"} onClick={() => navigate(dossierPath(dossier.id))}>
+        <Tab active={tab === "thesis"} onClick={() => navigate(dossierPath(dossier.id, "thesis"))}>
+          Thesis
+        </Tab>
+        <Tab active={tab === "evidence"} onClick={() => navigate(dossierPath(dossier.id, "evidence"))}>
           Evidence
         </Tab>
         <Tab active={tab === "sessions"} onClick={() => navigate(dossierPath(dossier.id, "sessions"))}>
           Sessions
         </Tab>
       </nav>
-      <div className="flex-1 overflow-auto px-6 py-6">
-        {tab === "evidence" ? (
-          <>
-            {dossier.evidence.length === 0 ? (
-              <Empty title="No evidence notes yet">
-                Run a Method on {dossier.name} (<Kbd>R</Kbd>) and each Playbook’s evidence note shows up here, with its citation health.
-              </Empty>
-            ) : (
-              <Evidence dossierId={dossier.id} groups={dossier.evidence} />
-            )}
-            <YourNotes dossierId={dossier.id} name={dossier.name} notes={dossier.yourNotes} fieldNotes={dossier.fieldNotes} />
-          </>
-        ) : (
-          <DossierSessions dossierId={dossier.id} name={dossier.name} />
-        )}
-      </div>
+      {tab === "thesis" ? (
+        <div className="min-h-0 flex-1">
+          <ThesisTab dossierId={dossier.id} />
+        </div>
+      ) : (
+        <div className="flex-1 overflow-auto px-6 py-6">
+          {tab === "evidence" ? (
+            <>
+              {dossier.evidence.length === 0 ? (
+                <Empty title="No evidence notes yet">
+                  Run a Method on {dossier.name} (<Kbd>R</Kbd>) and each Playbook’s evidence note shows up here, with its citation health.
+                </Empty>
+              ) : (
+                <Evidence dossierId={dossier.id} groups={dossier.evidence} />
+              )}
+              <YourNotes dossierId={dossier.id} name={dossier.name} notes={dossier.yourNotes} fieldNotes={dossier.fieldNotes} />
+            </>
+          ) : (
+            <DossierSessions dossierId={dossier.id} name={dossier.name} />
+          )}
+        </div>
+      )}
       {running && <NewSession dossier={dossier} onClose={() => setRunning(false)} />}
     </div>
   );
@@ -190,7 +206,10 @@ function Header({ dossier, onRun }: { dossier: DossierView; onRun: () => void })
   return (
     <header className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-3">
       <div className="min-w-0">
-        <h1 className="truncate text-[20px] font-semibold tracking-tight">{dossier.name}</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="truncate text-[20px] font-semibold tracking-tight">{dossier.name}</h1>
+          {dossier.thesis && <VerdictBadge dossierId={dossier.id} thesis={dossier.thesis} />}
+        </div>
         <p className="mt-0.5 text-muted">
           {listing && <span className="font-mono text-fg">{listing.ticker}</span>}
           {[listing?.mic, dossier.sector, dossier.country].filter(Boolean).map((part) => (
@@ -220,7 +239,7 @@ function Header({ dossier, onRun }: { dossier: DossierView; onRun: () => void })
 }
 
 function KeyFacts({ dossier }: { dossier: DossierView }) {
-  const { price, citations } = dossier;
+  const { price, citations, thesis } = dossier;
   return (
     <div className="mx-6 mb-3 flex shrink-0 flex-wrap gap-x-8 gap-y-2 rounded border border-line bg-panel px-4 py-2.5">
       <Fact label="Price">
@@ -236,6 +255,14 @@ function KeyFacts({ dossier }: { dossier: DossierView }) {
           </>
         )}
       </Fact>
+      {thesis?.verdict && (
+        <Fact label="Verdict">
+          {verdictWord(thesis.verdict)}
+          {thesis.conviction && <span className="text-muted"> · {convictionWord(thesis.conviction)}</span>}
+        </Fact>
+      )}
+      {thesis && <Fact label="Fair value">{thesis.fairValue ? <FairValueFact value={thesis.fairValue} /> : <span className="text-muted">—</span>}</Fact>}
+      {thesis?.signedAt && <Fact label="Signed">{thesisDate(thesis.signedAt)}</Fact>}
       <Fact label="Citations">
         <span className="font-mono">
           {citations.verified} <span className="text-verified">{health.verified.symbol}</span> {citations.toCheck}{" "}
@@ -244,6 +271,33 @@ function KeyFacts({ dossier }: { dossier: DossierView }) {
         </span>
       </Fact>
     </div>
+  );
+}
+
+function FairValueFact({ value }: { value: FairValue }) {
+  const numbers = [value.low?.text, value.high?.text].filter((n) => n !== undefined).join("–");
+  return numbers === "" ? (
+    <span className="text-muted">—</span>
+  ) : (
+    <>
+      <span className="font-mono">{numbers}</span> <span className="text-muted">{fairValueUnit(value)}</span>
+    </>
+  );
+}
+
+/** The signed Thesis's verdict under its Mandate; it opens the Thesis. */
+function VerdictBadge({ dossierId, thesis }: { dossierId: string; thesis: LiveThesisSummary }) {
+  const to = dossierPath(dossierId, "thesis");
+  return (
+    <a
+      href={to}
+      onClick={(event) => followLink(event, to)}
+      title={["Signed Thesis", thesis.version !== undefined ? `v${thesis.version}` : undefined, thesis.mandate?.path].filter(Boolean).join(" · ")}
+      className="min-w-0 truncate rounded-full border border-line bg-panel px-2.5 py-0.5 text-[12.5px] hover:bg-selected"
+    >
+      <span className="font-semibold">{thesis.verdict ? verdictWord(thesis.verdict) : "No verdict"}</span>
+      {thesis.mandate && <span className="text-muted"> · {thesis.mandate.name}</span>}
+    </a>
   );
 }
 

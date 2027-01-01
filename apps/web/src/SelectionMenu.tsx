@@ -15,8 +15,8 @@ export function SelectionMenu({
   onNavigate,
 }: {
   body: RefObject<HTMLElement | null>;
-  /** Whether a side question can be asked about this note; else why not. */
-  canAsk: Allowed<unknown>;
+  /** Whether a side question can be asked about the range; else why not. */
+  canAsk: (range: TextRange) => Allowed<unknown>;
   onAsk: (range: TextRange) => void;
   /** Whether Navigate to source has anything to follow for the range; else why not. */
   canNavigate: (range: TextRange) => Allowed<unknown>;
@@ -62,7 +62,7 @@ export function SelectionMenu({
       className="absolute z-30 flex gap-1 rounded border border-line bg-bg p-1 text-[12.5px] shadow-lg"
       style={{ top: shown.top, left: shown.left, transform: `translate(-50%, ${shown.below ? "8px" : "calc(-100% - 8px)"})` }}
     >
-      <MenuItem label="Ask a side question" can={canAsk} onChoose={() => onAsk(shown.range)} onDone={() => setShown(undefined)} />
+      <MenuItem label="Ask a side question" can={canAsk(shown.range)} onChoose={() => onAsk(shown.range)} onDone={() => setShown(undefined)} />
       <MenuItem label="Navigate to source" can={canNavigate(shown.range)} onChoose={() => onNavigate(shown.range)} onDone={() => setShown(undefined)} />
     </div>
   );
@@ -105,15 +105,18 @@ const selectedRange = (root: HTMLElement, selected: Range): TextRange | undefine
   if (first === undefined || last === undefined) return undefined;
   const from = offsetIn(first, range.startContainer === first ? range.startOffset : 0, "start");
   const to = offsetIn(last, range.endContainer === last ? range.endOffset : last.length, "end");
-  return from === undefined || to === undefined || to <= from ? undefined : { from, to };
+  if (from === undefined || to === undefined || from === to) return undefined;
+  // A Thesis's page shows its fields in another order than its file.
+  return from < to ? { from, to } : { from: to, to: from };
 };
 
 const textNodes = (root: HTMLElement): Array<Text> => {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const found: Array<Text> = [];
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    // The renderer's line breaks between a list's items are nowhere in the note's text.
-    if (node.textContent?.trim() !== "" || node.parentElement?.closest("[data-text]")) found.push(node as Text);
+    // The page's own words (a Thesis's headings), and the renderer's line breaks between a list's items, are nowhere in the note's text.
+    if (!node.parentElement?.closest("[data-from]")) continue;
+    if (node.textContent?.trim() !== "" || node.parentElement.closest("[data-text]")) found.push(node as Text);
   }
   return found;
 };

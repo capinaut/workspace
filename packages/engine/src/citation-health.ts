@@ -181,7 +181,9 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
         retry.delete(key);
         const stale = queue.findIndex((q) => q.key === key);
         if (stale >= 0) queue.splice(stale, 1);
-        queue.push({ key, dossierId, path, version });
+        // The Theses go first: a Dossier opens on its own, and the notes of every Dossier can take minutes.
+        const before = isThesisPath(path) ? queue.findIndex((q) => !isThesisPath(q.path)) : -1;
+        queue.splice(before < 0 ? queue.length : before, 0, { key, dossierId, path, version });
         queued.set(key, version);
         added = true;
       }

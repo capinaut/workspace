@@ -11,7 +11,7 @@ import { overlayOpen, paletteKey, useKey, usePaletteKey } from "./keys.ts";
 import { NoteScreen } from "./Note.tsx";
 import { Link } from "./NoteBanners.tsx";
 import { Palette } from "./Palette.tsx";
-import { dossierPath, libraryPath, navigate, notePath, parseRoute, usePathname, type Route } from "./router.ts";
+import { dossierPath, libraryPath, navigate, notePath, parseRoute, usePathname, type DossierTab, type Route } from "./router.ts";
 import { SessionScreen } from "./Session.tsx";
 import { NeedsBadge, SessionList, sessionOpens } from "./SessionList.tsx";
 
@@ -46,7 +46,7 @@ export function Shell({ snapshot }: { snapshot: ConnectionSnapshot }) {
           {snapshot.status === "disconnected" && <DisconnectedBanner snapshot={snapshot} />}
           <main className="min-h-0 flex-1 overflow-auto">
             {route.name === "dossier" ? (
-              <Dossier dossierId={route.dossierId} tab={route.tab} />
+              <Dossier key={route.dossierId} dossierId={route.dossierId} tab={route.tab} />
             ) : route.name === "note" ? (
               <NoteScreen key={`${route.dossierId}/${route.path}`} dossierId={route.dossierId} path={route.path} />
             ) : route.name === "session" ? (
@@ -229,7 +229,7 @@ function TopBar({ route }: { route: Route }) {
   );
 }
 
-function DossierCrumbs({ dossierId, tab }: { dossierId: string; tab: "evidence" | "sessions" }) {
+function DossierCrumbs({ dossierId, tab }: { dossierId: string; tab: DossierTab | undefined }) {
   const name = useWatch((c) => c.watchDossier(dossierId), dossierId).state.value?.name ?? dossierId;
   return (
     <>
@@ -265,7 +265,7 @@ function NoteCrumbs({ dossierId, path }: { dossierId: string; path: string }) {
     <>
       {link(dossierPath(dossierId), name)}
       <span aria-hidden>/</span>
-      {link(dossierPath(dossierId), "Evidence")}
+      {link(dossierPath(dossierId, "evidence"), "Evidence")}
       <span aria-hidden>/</span>
       <span className="truncate text-fg" title={notePath(dossierId, path)}>
         {title}

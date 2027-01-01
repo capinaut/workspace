@@ -7,6 +7,8 @@ import { Kbd } from "./components/Kbd.tsx";
  * candidate sources and a Side question each sit beside the note or as the page, and close with Esc.
  */
 export interface PanelControls {
+  /** What it sits beside, in its buttons' words. */
+  readonly file: "note" | "Thesis";
   readonly mode: "beside" | "page";
   /** Back beside the note; undefined when the window is too narrow for both. */
   readonly onBeside: (() => void) | undefined;
@@ -22,12 +24,12 @@ export interface PanelControls {
  * `pills` before ⤢, `links` between ⤢ and Close.
  */
 export function PanelBar({ controls, lead, pills, links }: { controls: PanelControls; lead?: ReactNode; pills?: ReactNode; links?: ReactNode }) {
-  const { mode, onBeside, onPage, onBack, onClose } = controls;
+  const { file, mode, onBeside, onPage, onBack, onClose } = controls;
   return (
     <div className="flex flex-wrap items-center gap-2">
       {mode === "page" && onBeside !== undefined && (
         <button type="button" onClick={onBeside} className="viewer-button">
-          ⇤ Show the note beside it
+          ⇤ Show the {file} beside it
         </button>
       )}
       {lead}
@@ -38,7 +40,7 @@ export function PanelBar({ controls, lead, pills, links }: { controls: PanelCont
       )}
       <span className="flex-1" />
       {pills}
-      <button type="button" onClick={onPage} className="viewer-icon" title={mode === "page" ? "Show the note beside it" : "Open as the document page"}>
+      <button type="button" onClick={onPage} className="viewer-icon" title={mode === "page" ? `Show the ${file} beside it` : "Open as the document page"}>
         ⤢
       </button>
       {links}

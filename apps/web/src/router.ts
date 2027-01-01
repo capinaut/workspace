@@ -1,12 +1,14 @@
 import { useSyncExternalStore } from "react";
-import { ANALYST_NOTES, placeOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, isThesisPath, placeOf } from "@capinaut/contracts";
 import { sideQuestionQuery } from "@capinaut/client-runtime";
 
 /**
  * Every screen has its own URL, so browser Back works and a link opens on
- * another device. Routes in slice 1:
+ * another device. The routes:
  *   /                          Sessions
- *   /dossiers/<id>             a Dossier, on Evidence
+ *   /dossiers/<id>             a Dossier, on its Thesis when it has a signed one, else on Evidence
+ *   /dossiers/<id>/thesis      a Dossier, on its Thesis, with the same queries as a note but `?history`
+ *   /dossiers/<id>/evidence    a Dossier, on Evidence
  *   /dossiers/<id>/sessions    a Dossier, on Sessions
  *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer (`&sel=120-348`
  *                              when Navigate to source opened it from a selection),
@@ -18,9 +20,11 @@ import { sideQuestionQuery } from "@capinaut/client-runtime";
  *   /sessions/<id>             a Harness session, on Results
  *   /sessions/<id>/transcript  a Harness session, on Transcript
  */
+export type DossierTab = "thesis" | "evidence" | "sessions";
 export type Route =
   | { readonly name: "sessions" }
-  | { readonly name: "dossier"; readonly dossierId: string; readonly tab: "evidence" | "sessions" }
+  /** `tab` is undefined at the Dossier's own address: it opens on its default one. */
+  | { readonly name: "dossier"; readonly dossierId: string; readonly tab: DossierTab | undefined }
   /** `path` is the note's path in the Dossier's folder, e.g. `notes/2026-12-08-valuation.md`; an Analyst note's `dossierId` is `ANALYST_NOTES`. */
   | { readonly name: "note"; readonly dossierId: string; readonly path: string }
   | { readonly name: "library" }
@@ -38,24 +42,22 @@ export const parseRoute = (pathname: string): Route => {
   const own = /^\/notes\/([^/]+)$/.exec(pathname);
   if (own) return { name: "note", dossierId: ANALYST_NOTES, path: `notes/${decodeURIComponent(own[1]!)}` };
   if (/^\/library\/?$/.test(pathname)) return { name: "library" };
-  const match = /^\/dossiers\/([^/]+)(?:\/(sessions))?\/?$/.exec(pathname);
-  if (match) {
-    return { name: "dossier", dossierId: decodeURIComponent(match[1]!), tab: match[2] === "sessions" ? "sessions" : "evidence" };
-  }
+  const match = /^\/dossiers\/([^/]+)(?:\/(thesis|evidence|sessions))?\/?$/.exec(pathname);
+  if (match) return { name: "dossier", dossierId: decodeURIComponent(match[1]!), tab: match[2] as DossierTab | undefined };
   return { name: "sessions" };
 };
 
-export const dossierPath = (dossierId: string, tab: "evidence" | "sessions" = "evidence") =>
-  `/dossiers/${encodeURIComponent(dossierId)}${tab === "sessions" ? "/sessions" : ""}`;
+export const dossierPath = (dossierId: string, tab?: DossierTab) => `/dossiers/${encodeURIComponent(dossierId)}${tab === undefined ? "" : `/${tab}`}`;
 
 export const libraryPath = "/library";
 
-/** A note's or calc file's address. An Analyst note's paths start at the research folder, and can name a Dossier's file. */
+/** A note's or calc file's address, or the Thesis's: its tab. An Analyst note's paths start at the research folder, and can name a Dossier's file. */
 export const notePath = (dossierId: string, path: string): string => {
   if (dossierId === ANALYST_NOTES) {
     const place = placeOf(path);
     return place.dossierId === ANALYST_NOTES ? `/notes/${encodeURIComponent(path.replace(/^notes\//, ""))}` : notePath(place.dossierId, place.path);
   }
+  if (isThesisPath(path)) return dossierPath(dossierId, "thesis");
   const [folder, ...rest] = path.split("/");
   return `/dossiers/${encodeURIComponent(dossierId)}/${folder}/${encodeURIComponent(rest.join("/"))}`;
 };

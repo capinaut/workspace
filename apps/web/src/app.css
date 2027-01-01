@@ -177,8 +177,17 @@ body {
   cursor: pointer;
 }
 
+/* A Thesis field's marks stand in a row after its text. */
+.field-marks {
+  white-space: nowrap;
+}
+.field-marks sup + sup {
+  margin-left: 0.3em;
+}
+
 /* Numbered citation marks: grey when verified, amber ? to check, red ✗ broken. */
-.note-body sup {
+.note-body sup,
+.field-marks sup {
   position: relative;
   top: -0.6em;
   font-size: 0.62em;

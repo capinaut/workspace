@@ -21,8 +21,8 @@ import {
   type TextRange,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
-import type { NoteView } from "@capinaut/contracts";
 import { useWatchIf } from "./connection.tsx";
+import type { ReadFile } from "./reading.ts";
 import { cameFrom, navigate } from "./router.ts";
 import { shownRange } from "./SelectionMenu.tsx";
 
@@ -51,7 +51,7 @@ export const useSearchFor = (base: string) =>
  * above it and offers Search instead; a "(section N)" scrolls to that heading. With neither, it searches.
  */
 export const useNavigateToSource = (options: {
-  readonly note: NoteView;
+  readonly note: ReadFile;
   readonly order: ReadonlyArray<MarkInText>;
   readonly target: ViewerTarget | undefined;
   readonly open: (target: ViewerTarget) => void;
@@ -95,7 +95,7 @@ export const useNavigateToSource = (options: {
 
 /** Candidate sources for a selection (step 3): what is searched for, what to say when nothing is found, and switching. */
 export const useCandidateSearch = (options: {
-  readonly note: NoteView;
+  readonly note: ReadFile;
   readonly order: ReadonlyArray<MarkInText>;
   readonly base: string;
   readonly finding: SearchTarget | undefined;
@@ -122,7 +122,7 @@ export const useCandidateSearch = (options: {
  * passage it's about stays highlighted in the note: as it was when asked, wherever it is now.
  */
 export const useSideQuestion = (options: {
-  readonly note: NoteView;
+  readonly note: ReadFile;
   readonly order: ReadonlyArray<MarkInText>;
   readonly base: string;
   readonly asking: SideQuestionTarget | undefined;
@@ -164,7 +164,7 @@ export const useSideQuestion = (options: {
 };
 
 /** Highlights a passage of the rendered note (the CSS Custom Highlight API), scrolled to once when it's out of view. */
-const usePassageHighlight = (noteBody: RefObject<HTMLElement | null>, passage: TextRange | undefined, note: NoteView) => {
+const usePassageHighlight = (noteBody: RefObject<HTMLElement | null>, passage: TextRange | undefined, note: ReadFile) => {
   const passageKey = passage === undefined ? "" : `${passage.from}-${passage.to}`;
   const scrolledTo = useRef("");
   useEffect(() => {

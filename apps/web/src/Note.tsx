@@ -3,34 +3,20 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   addCitationProblem,
-  allowed,
-  analystMarks,
-  citedCalcFiles,
-  flaggedInOrder,
-  nextFlagged,
   healthLabel,
   healthLine,
-  healthText,
   marginMark,
   markerGoes,
   markCitedFrom,
   markerPlace,
   markerProblem,
   marksInOrder,
-  openedHealth,
-  openedFrom,
-  openedIndex,
   passageChange,
   passageOf,
   plainWords,
   removalsBetween,
-  sidePanelOf,
   sourceLabel,
-  stepFrom,
-  viewerQuery,
   visibleChanges,
-  type MarkInText,
-  type ViewerTarget,
 } from "@capinaut/client-runtime";
 import {
   ANALYST_NOTES,
@@ -38,7 +24,6 @@ import {
   type Citation,
   type CitationHealth,
   type CitedPassage,
-  type HealthCounts,
   isNotePath,
   type NoteAtVersion,
   type NoteAuthor,
@@ -46,25 +31,22 @@ import {
   type NoteView,
   type VersionChange,
 } from "@capinaut/contracts";
-import { health as healthTokens } from "@capinaut/tokens";
-import { isOwn, opensToWrite, ownHistoryPath, OwnNoteMeta, useNewAnalystNote } from "./AnalystNotes.tsx";
-import { useCalcFixes } from "./CalcFixes.tsx";
+import { isOwn, opensToWrite, ownHistoryPath, OwnNoteMeta } from "./AnalystNotes.tsx";
+import { HealthStrip, useProse } from "./CitationMarks.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection, useWatch, useWatchIf } from "./connection.tsx";
 import { formatDay, formatTime, harnessName } from "./format.ts";
 import { HistoryPanel, historyQuery, parseHistoryQuery, SourcesChanged, VersionBar } from "./History.tsx";
-import { useKey, useShiftKey } from "./keys.ts";
+import { useKey } from "./keys.ts";
 import { markTitle } from "./mark-title.ts";
 import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
+import { useReading } from "./reading.ts";
+import { ReadingPanel } from "./ReadingPanel.tsx";
 import { ReviewButton, ReviewedHere, ReviewStatus, useMarkReview } from "./Review.tsx";
-import { dossierPath, libraryPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
-import { CandidateSources } from "./CandidateSources.tsx";
+import { dossierPath, libraryPath, navigate, sessionPath, useSearch } from "./router.ts";
 import { sectionLinks, sourceOffsets, type TreeNode } from "./rehype.ts";
-import { scrollToSection, useCandidateSearch, useNavigateToSource, usePanelBack, useSearchFor, useSideQuestion } from "./selection-actions.ts";
 import { SelectionMenu } from "./SelectionMenu.tsx";
-import { type PanelControls } from "./SidePanel.tsx";
-import { SideQuestionPanel } from "./SideQuestion.tsx";
-import { Viewer } from "./Viewer.tsx";
+import { SplitView } from "./SplitView.tsx";
 
 const noop = () => {};
 const NoteEditor = lazy(() => import("./NoteEditor.tsx").then((m) => ({ default: m.NoteEditor })));
@@ -116,20 +98,6 @@ export function NoteScreen({ dossierId, path }: { dossierId: string; path: strin
   return <Reading note={note} onEdit={editable ? edit : undefined} onDoneEditing={editing && isNotePath(path) ? read : undefined} />;
 }
 
-/** Below this the note is too narrow to read beside the viewer: the viewer becomes the document page. */
-const MIN_NOTE = 380;
-const MIN_VIEWER = 360;
-const WIDTH_KEY = "capinaut.viewerWidth";
-
-const storedWidth = () => {
-  try {
-    const value = Number(localStorage.getItem(WIDTH_KEY));
-    return Number.isFinite(value) && value >= MIN_VIEWER ? value : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
 /**
  * The note read, or edited in its place while `onDoneEditing` (the editor's
  * Done) is given. The document viewer opens beside either: while the note is
@@ -137,25 +105,17 @@ const storedWidth = () => {
  */
 function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() => void) | undefined; onDoneEditing: (() => void) | undefined }) {
   const editing = onDoneEditing !== undefined;
-  const citations = useMemo(() => new Map(note.citations.map((c) => [c.id.toLowerCase(), c])), [note.citations]);
   const body = note.text.slice(note.bodyStart);
-
-  // The open citation lives in the URL, so Back works and a link opens it elsewhere.
+  const order = useMemo(() => marksInOrder(note.text, note.citations), [note.text, note.citations]);
+  const noteBody = useRef<HTMLDivElement>(null);
   const search = useSearch();
-  // The side panel holds one thing at a time: a citation, candidate sources for a selection, or a Side question about it.
-  const panel = useMemo(() => sidePanelOf(search, note.path), [search, note.path]);
-  const target = panel?._tag === "Citation" ? panel.target : undefined;
-  const base = notePath(note.dossierId, note.path);
-  const open = useCallback((next: ViewerTarget) => navigate(base + viewerQuery(next, note.path)), [base, note.path]);
-  const close = useCallback(() => navigate(base), [base]);
-  const finding = panel?._tag === "Search" ? panel.target : undefined;
-  const asking = panel?._tag === "SideQuestion" ? panel.target : undefined;
-  const panelOpen = panel !== undefined;
-
-  // History, the margin's other tab, and a past version shown in place of the note.
   const historyRoute = useMemo(() => parseHistoryQuery(search), [search]);
   const versionId = historyRoute.version;
   const past = versionId !== undefined;
+  const reading = useReading(note, { order, text: noteBody, stepping: !past });
+  const { base, target, panelOpen, close, current, currentKey, currentMark, reviewNext, openSource, navigation, sideQuestion } = reading;
+
+  // History, the margin's other tab, and a past version shown in place of the note.
   const history = useWatchIf(historyRoute.open, (c) => c.watchNoteHistory(note.dossierId, note.path), `history/${note.dossierId}/${note.path}`).state.value;
   const atVersion = useWatchIf(past, (c) => c.watchNoteVersion(note.dossierId, note.path, versionId!), `version/${note.dossierId}/${note.path}/${versionId}`);
   const openVersion = useCallback((id: string | undefined) => navigate(base + historyQuery(id)), [base]);
@@ -215,188 +175,21 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
     [pickVersion, openVersion, note.latestVersion],
   );
 
-  // Each marker is opened, stepped through and flagged on its own.
-  const order = useMemo(() => marksInOrder(note.text, note.citations), [note.text, note.citations]);
-  // The opened marker (or the one a calc's citation was reached from) by its key, which edits elsewhere in the
-  // note (⇧R's status line, a session's write) don't change.
-  const opened = target === undefined ? undefined : openedFrom(target, note.path);
-  const current = opened?.citationId;
-  const currentKey = opened?.key;
-  const index = current === undefined ? -1 : openedIndex(order, current, currentKey);
-  const currentMark = order[index];
-  // The purple dot: marks whose source the analyst fixed, in the note or in a calc file it cites.
-  const calcPaths = useMemo(() => citedCalcFiles(note.citations), [note.citations]);
-  const { calcFiles, watchers: calcWatchers } = useCalcFixes(note.dossierId, calcPaths);
-  const fixedMarks = useMemo(() => analystMarks(note.text, note.authorship, order, calcFiles), [note.text, note.authorship, order, calcFiles]);
-  const openMarker = useCallback(
-    (mark: MarkInText) => open({ path: note.path, citationId: mark.citation.id, ...(mark.key !== undefined ? { marker: mark.key } : {}) }),
-    [open, note.path],
-  );
-  const step = useCallback(
-    (delta: 1 | -1) => {
-      if (order.length === 0) return;
-      openMarker(order[stepFrom(order.length, index, delta)]!);
-    },
-    [order, index, openMarker],
-  );
-  const stepNext = useCallback(() => step(1), [step]);
-  const stepBack = useCallback(() => step(-1), [step]);
-  useKey("j", stepNext, !past);
-  useKey("k", stepBack, !past);
-  // Esc closes the viewer, or goes back to now from History.
-  useKey("Escape", close, panelOpen || historyRoute.open);
+  // Esc goes back to now from History, when the side panel isn't what it closes.
+  useKey("Escape", close, historyRoute.open && !panelOpen);
   useKey("e", onEdit ?? noop, onEdit !== undefined && !past && !editing);
   // Mark reviewed (⇧R): on a past version, only on the one the analyst reviewed while the note
   // changed since. There it marks today's version, and goes back to it.
   const reviewedHere = past && note.review?.changedSince === true && versionId === note.review.version;
   const review = useMarkReview(note, { active: !editing && (!past || reviewedHere), onMarked: past ? close : undefined });
 
-  // Review flagged (⇧C): each press opens the next flagged marker.
-  const flagged = useMemo(() => flaggedInOrder(order), [order]);
-  const following = nextFlagged(flagged, currentMark);
-  const reviewNext = useCallback(() => {
-    if (following === undefined || past) return;
-    openMarker(following);
-  }, [following, openMarker, past]);
-  useShiftKey("c", reviewNext);
-
-  // The paragraph the open citation is in stays tinted; it flashes when the viewer closes.
-  const previous = useRef<{ id: string; ordinal: number } | undefined>(undefined);
-  useEffect(() => {
-    for (const element of document.querySelectorAll(".note-block-active")) element.classList.remove("note-block-active");
-    const opened = current === undefined ? previous.current : { id: current, ordinal: currentMark?.ordinal ?? 0 };
-    const mark =
-      opened === undefined ? undefined : document.querySelectorAll<HTMLElement>(`.note-body [data-cite="${CSS.escape(opened.id)}"]`)[opened.ordinal];
-    const block = mark?.closest<HTMLElement>(".note-body li, .note-body tr, .note-body > *");
-    if (current !== undefined) {
-      block?.classList.add("note-block-active");
-      const box = mark?.getBoundingClientRect();
-      if (mark && box && (box.top < 0 || box.bottom > window.innerHeight)) mark.scrollIntoView({ block: "center" });
-    } else if (block) {
-      block.classList.remove("note-block-flash");
-      void block.offsetWidth;
-      block.classList.add("note-block-flash");
-    }
-    previous.current = opened;
-  }, [current, currentMark, note]);
-
-  // The divider: the viewer's width, and the document page when the note would get too narrow.
-  const container = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const element = container.current;
-    if (element === null) return;
-    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
-    observer.observe(element);
-    setWidth(element.clientWidth);
-    return () => observer.disconnect();
-  }, []);
-  const [viewerWidth, setViewerWidth] = useState(() => storedWidth() ?? Math.round(window.innerWidth * 0.42));
-  const [pageChosen, setPageChosen] = useState(false);
-  const tooNarrow = width > 0 && width < MIN_NOTE + MIN_VIEWER;
-  const mode: "beside" | "page" = pageChosen || tooNarrow || (width > 0 && width - viewerWidth < MIN_NOTE) ? "page" : "beside";
-  const shownWidth = Math.max(MIN_VIEWER, Math.min(viewerWidth, width - MIN_NOTE));
-  const remember = (value: number) => {
-    setViewerWidth(value);
-    try {
-      localStorage.setItem(WIDTH_KEY, String(Math.round(value)));
-    } catch {
-      // A private window: the width is only for this visit.
-    }
-  };
-  const beside = () => {
-    setPageChosen(false);
-    if (width - viewerWidth < MIN_NOTE) remember(Math.round(width * 0.42));
-  };
-  const drag = (event: React.PointerEvent<HTMLDivElement>) => {
-    const element = container.current;
-    if (element === null) return;
-    // Dragging mustn't select the text it passes over.
-    event.preventDefault();
-    document.body.classList.add("dragging-divider");
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const right = element.getBoundingClientRect().right;
-    const move = (moved: PointerEvent) => {
-      const next = right - moved.clientX;
-      if (element.clientWidth - next < MIN_NOTE) {
-        setPageChosen(true);
-        up();
-        return;
-      }
-      remember(Math.max(MIN_VIEWER, next));
-    };
-    const up = () => {
-      document.body.classList.remove("dragging-divider");
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
-  const components = useMemo<Components>(
-    () => ({
-      a: ({ node: _node, href, children, ...props }) => {
-        const record = props as Record<string, unknown>;
-        if (record["data-footnote-ref"] !== undefined || record["dataFootnoteRef"] !== undefined) {
-          const id = decodeURIComponent((href ?? "").replace(/^#user-content-fn-/, "")).toLowerCase();
-          const citation = citations.get(id);
-          const ordinal = referenceOrdinal(String(record["id"] ?? ""), id);
-          const mark = order.find((m) => m.citation === citation && m.ordinal === ordinal);
-          return (
-            <CitationMark
-              citation={citation && mark?.health ? { ...citation, health: mark.health } : citation}
-              label={String(children)}
-              active={mark !== undefined && mark === currentMark}
-              fixed={mark !== undefined && fixedMarks.has(mark.at)}
-              onShow={() => (mark ? openMarker(mark) : citation && open({ path: note.path, citationId: citation.id }))}
-            />
-          );
-        }
-        // "(section N)" scrolls to the note's own heading numbered N (the sectionLinks plugin).
-        const section = record["data-section"] ?? record["dataSection"];
-        if (section !== undefined) {
-          return (
-            <a
-              href={href}
-              data-section={String(section)}
-              onClick={(event) => {
-                event.preventDefault();
-                scrollToSection(event.currentTarget.closest(".note-body"), String(section));
-              }}
-              className="text-accent underline decoration-accent/40"
-            >
-              {children}
-            </a>
-          );
-        }
-        // Links in agent text open outside, never in place of the note.
-        return (
-          <a href={href} target="_blank" rel="noreferrer noopener" className="text-accent underline decoration-accent/40">
-            {children}
-          </a>
-        );
-      },
-      // The footnote definitions are the sources, shown in the margin or below.
-      section: ({ node: _node, children, ...props }) =>
-        (props as Record<string, unknown>)["data-footnotes"] !== undefined ? null : <section>{children}</section>,
-    }),
-    [citations, order, currentMark, fixedMarks, open, openMarker, note.path],
-  );
-
+  const components = useProse(reading);
   const rehypePlugins = useMemo(
     // Offsets first: `sectionLinks` splits text that keeps its place.
     () => [sourceOffsets(note.bodyStart), marginMarks(note.authorship, note.bodyStart, note.devices), sectionLinks],
     [note.authorship, note.bodyStart, note.devices],
   );
 
-  // The selection menu's actions (docs/ui/notes-and-citations.md#selecting-text-in-a-note), each opening in the side panel.
-  const noteBody = useRef<HTMLDivElement>(null);
-  const searchFor = useSearchFor(base);
-  const navigation = useNavigateToSource({ note, order, target, open, searchFor, noteBody });
-  const candidateSearch = useCandidateSearch({ note, order, base, finding, searchFor });
-  const sideQuestion = useSideQuestion({ note, order, base, asking, noteBody });
-  const onBack = usePanelBack(base, search, note.path);
   // Cite this passage's Into this note (docs/ui/slice-2.md#7-cite-from-a-document). While the note is edited, the
   // editor puts the marker at its cursor. Else the marker goes at the end of the paragraph the analyst came from,
   // in the note as they saw it.
@@ -429,37 +222,65 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
           : undefined,
     [editing, onEdit, past, citePassage, citeFrom],
   );
-  // Cite this passage's New Analyst note: about the note's company, or the companies an Analyst note names.
-  const inDossier = note.dossierId !== ANALYST_NOTES;
   const own = isOwn(note);
-  const createNote = useNewAnalystNote();
-  const newNote = useCallback(
-    (passage: CitedPassage) =>
-      createNote({ companies: inDossier ? [note.dossierId] : (note.companies ?? []).filter((c) => !c.noDossier).map((c) => c.dossierId), passage: { ...passage, dossierId: note.dossierId } }),
-    [createNote, inDossier, note.companies, note.dossierId],
-  );
   const editorHistory = useCallback(() => {
     onDoneEditing?.();
     navigate(ownHistoryPath(note));
   }, [onDoneEditing, note]);
-  const openFromEditor = useCallback((citationId: string) => open({ path: note.path, citationId }), [open, note.path]);
   const sources = [...note.citations].sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
-  const openSource = (id: string) => open({ path: note.path, citationId: id });
-
-  // What every side panel has: beside the note or as the page, ← Back, and Close.
-  const controls: PanelControls = { mode, onBeside: tooNarrow ? undefined : beside, onPage: () => (mode === "page" ? beside() : setPageChosen(true)), onBack, onClose: close };
 
   return (
-    <div ref={container} className="relative flex h-full">
-      {calcWatchers}
-      <div className={`min-w-0 flex-1 overflow-auto ${panelOpen && mode === "page" ? "hidden" : ""}`}>
+    <>
+      {reading.calcWatchers}
+      <SplitView
+        file="note"
+        panel={
+          panelOpen
+            ? (controls) => (
+                <ReadingPanel
+                  reading={reading}
+                  controls={controls}
+                  citePassage={citeIntoNote}
+                  passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
+                />
+              )
+            : undefined
+        }
+        onBack={reading.onBack}
+        onClose={close}
+        aside={
+          editing ? null : (
+            // On a narrow screen only History shows here, over the note; the sources are below it.
+            <aside
+              className={`w-80 shrink-0 overflow-auto border-l border-line bg-bg px-5 py-6 ${
+                historyRoute.open && drawer ? "absolute inset-y-0 right-0 z-20 shadow-lg xl:static xl:shadow-none" : "hidden xl:block"
+              }`}
+              aria-label={historyRoute.open ? "History" : "Sources"}
+            >
+              <SideTabs history={historyRoute.open} onToggle={toggleHistory} />
+              {historyRoute.open ? (
+                <HistoryPanel history={history} path={note.path} playbook={note.playbook} shown={versionId} onOpen={pickVersion} />
+              ) : sources.length > 0 ? (
+                <>
+                  <Sources sources={sources} active={current} idPrefix="source" onOpen={openSource} />
+                  <p className="mt-4 text-[11.5px] text-muted">
+                    Each figure is checked against the cited page. Click a mark or a source to open it beside the note; J and K step through them.
+                  </p>
+                </>
+              ) : (
+                <p className="text-[12.5px] text-muted">No sources in this {note.path.startsWith("calcs/") ? "calc file" : "note"}.</p>
+              )}
+            </aside>
+          )
+        }
+      >
         {onDoneEditing !== undefined ? (
           <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
             <NoteEditor
               note={note}
               onDone={onDoneEditing}
               citeAtCursor={citeAtCursor}
-              onOpenSource={openFromEditor}
+              onOpenSource={openSource}
               cursorFrom={target !== undefined ? { mark: citeFrom } : own ? "end" : undefined}
               onHistory={own ? editorHistory : undefined}
             />
@@ -500,7 +321,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
                   </div>
                   <SelectionMenu
                     body={noteBody}
-                    canAsk={sideQuestion.under}
+                    canAsk={() => sideQuestion.under}
                     onAsk={sideQuestion.askAbout}
                     canNavigate={navigation.canNavigate}
                     onNavigate={navigation.navigateToSource}
@@ -516,85 +337,8 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
             )}
           </article>
         )}
-      </div>
-      {panelOpen ? (
-        <>
-          {mode === "beside" && (
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Drag to resize the viewer"
-              onPointerDown={drag}
-              className="viewer-divider"
-            />
-          )}
-          <div className="min-w-0 shrink-0" style={mode === "page" ? { flex: 1 } : { width: shownWidth }}>
-            {asking !== undefined ? (
-              <SideQuestionPanel
-                under={sideQuestion.under}
-                draft={sideQuestion.draft}
-                asked={sideQuestion.asked}
-                passageFound={sideQuestion.passageFound}
-                onAsked={sideQuestion.onAsked}
-                controls={controls}
-              />
-            ) : candidateSearch !== undefined ? (
-              <CandidateSources
-                dossierId={note.dossierId}
-                notePath={note.path}
-                {...candidateSearch}
-                controls={controls}
-                onAsk={sideQuestion.under.ok ? allowed(() => sideQuestion.askAbout(candidateSearch.target.selection)) : sideQuestion.under}
-              />
-            ) : target === undefined ? null : (
-              <Viewer
-                dossierId={note.dossierId}
-                notePath={note.path}
-                target={target}
-                noteCitation={target.path === note.path ? openedCitation(note.citations, order, target) : undefined}
-                position={index >= 0 ? { index, total: order.length } : undefined}
-                mode={mode}
-                onBeside={controls.onBeside}
-                onPage={controls.onPage}
-                onOpen={open}
-                onStep={step}
-                onClose={close}
-                onBack={onBack}
-                inSelection={navigation.inSelection}
-                searchInstead={navigation.searchInstead}
-                onNextFlagged={following !== undefined ? reviewNext : undefined}
-                calcFiles={calcFiles}
-                citePassage={citeIntoNote}
-                newNote={newNote}
-                passage={current === undefined ? undefined : passageOf(body, current, currentMark?.ordinal)}
-              />
-            )}
-          </div>
-        </>
-      ) : editing ? null : (
-        // On a narrow screen only History shows here, over the note; the sources are below it.
-        <aside
-          className={`w-80 shrink-0 overflow-auto border-l border-line bg-bg px-5 py-6 ${
-            historyRoute.open && drawer ? "absolute inset-y-0 right-0 z-20 shadow-lg xl:static xl:shadow-none" : "hidden xl:block"
-          }`}
-          aria-label={historyRoute.open ? "History" : "Sources"}
-        >
-          <SideTabs history={historyRoute.open} onToggle={toggleHistory} />
-          {historyRoute.open ? (
-            <HistoryPanel history={history} path={note.path} playbook={note.playbook} shown={versionId} onOpen={pickVersion} />
-          ) : sources.length > 0 ? (
-            <>
-              <Sources sources={sources} active={current} idPrefix="source" onOpen={openSource} />
-              <p className="mt-4 text-[11.5px] text-muted">
-                Each figure is checked against the cited page. Click a mark or a source to open it beside the note; J and K step through them.
-              </p>
-            </>
-          ) : (
-            <p className="text-[12.5px] text-muted">No sources in this {note.path.startsWith("calcs/") ? "calc file" : "note"}.</p>
-          )}
-        </aside>
-      )}
-    </div>
+      </SplitView>
+    </>
   );
 }
 
@@ -772,89 +516,6 @@ function MetaLine({
     {review.problem && <p className="-mt-3 mb-5 text-[12.5px] text-broken">{review.problem}</p>}
     {line.flagged && <HealthStrip counts={note.health} text={line.text} onReview={onReview} />}
     </>
-  );
-}
-
-/** Shown when something is flagged: a segment bar and Review flagged. */
-function HealthStrip({ counts, text, onReview }: { counts: HealthCounts; text: string; onReview: () => void }) {
-  const total = counts.verified + counts.toCheck + counts.broken + counts.couldntCheck + counts.checking;
-  const segments: Array<[number, string, string]> = [
-    [counts.verified, "bg-verified/50", "verified"],
-    [counts.toCheck, "bg-to-check", "to check"],
-    [counts.broken, "bg-broken", "broken"],
-    [counts.couldntCheck, "bg-line", "couldn’t check"],
-    [counts.checking, "bg-panel-2", "checking"],
-  ];
-  return (
-    <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded border border-line bg-panel px-3 py-2 text-[12.5px]">
-      <div className="flex h-1.5 w-full shrink-0 overflow-hidden rounded-full bg-panel-2 sm:w-40" aria-hidden>
-        {segments.map(([n, color, name]) => n > 0 && <span key={name} className={color} style={{ width: `${(n / total) * 100}%` }} />)}
-      </div>
-      <span className="min-w-0 flex-1">
-        <span className="text-to-check">{counts.toCheck > 0 && `${counts.toCheck} ${healthTokens.toCheck.symbol} `}</span>
-        <span className="text-broken">{counts.broken > 0 && `${counts.broken} ${healthTokens.broken.symbol} `}</span>
-        <span className="text-muted">
-          {text} · {counts.verified} verified
-        </span>
-      </span>
-      <button type="button" onClick={onReview} className="flex h-6 shrink-0 items-center gap-2 rounded border border-line bg-bg px-2 hover:bg-selected">
-        Review flagged <Kbd>⇧C</Kbd>
-      </button>
-    </div>
-  );
-}
-
-/** Which reference to footnote `id` a rendered mark is, from 0: the n-th is `user-content-fnref-<id>-<n>`, the first unsuffixed. */
-const referenceOrdinal = (elementId: string, id: string) => {
-  const suffix = /-(\d+)$/.exec(elementId.slice(`user-content-fnref-${id}`.length));
-  return suffix ? Number(suffix[1]) - 1 : 0;
-};
-
-/** The note's citation the viewer opened, with the health it shows (`openedHealth`). */
-const openedCitation = (citations: ReadonlyArray<Citation>, order: ReadonlyArray<MarkInText>, target: ViewerTarget): Citation | undefined => {
-  const citation = citations.find((c) => c.id === target.citationId);
-  if (citation === undefined) return undefined;
-  const { health: _health, ...rest } = citation;
-  const health = openedHealth(order, citation, target.marker);
-  return health === undefined ? rest : { ...rest, health };
-};
-
-function CitationMark({
-  citation,
-  label,
-  active,
-  fixed,
-  onShow,
-}: {
-  citation: Citation | undefined;
-  label: string;
-  active: boolean;
-  /** The analyst fixed its source: it gets the purple dot. */
-  fixed: boolean;
-  onShow: () => void;
-}) {
-  const source = citation === undefined ? undefined : sourceLabel(citation);
-  const state = citation === undefined ? "broken" : (citation.health?.state ?? (citation.kind === "note" || citation.kind === "analyst" ? "analyst" : "none"));
-  const symbol = state === "toCheck" ? healthTokens.toCheck.symbol : state === "broken" ? healthTokens.broken.symbol : "";
-  return (
-    <button
-      type="button"
-      onClick={onShow}
-      data-cite={citation?.id}
-      data-state={state}
-      data-fixed={fixed || undefined}
-      title={
-        source === undefined
-          ? "No source block for this mark"
-          : [source.title, source.detail, citation?.health ? healthText(citation.health) : undefined, fixed ? "Its source is your change" : undefined]
-              .filter(Boolean)
-              .join("\n")
-      }
-      className={`citation-mark ${active ? "citation-mark-active" : ""}`}
-    >
-      {label}
-      {symbol}
-    </button>
   );
 }
 

@@ -24,7 +24,7 @@ import { isOwn } from "./AnalystNotes.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay, formatTime } from "./format.ts";
 import { navigate, notePath } from "./router.ts";
-import { PanelBar, SearchInstead } from "./SidePanel.tsx";
+import { PanelBar, type PanelControls, SearchInstead } from "./SidePanel.tsx";
 
 /**
  * The document viewer (docs/ui/notes-and-citations.md#the-document-viewer):
@@ -39,15 +39,10 @@ export interface ViewerProps {
   /** The note's citation, for its live health; undefined for a calc file's footnote. */
   readonly noteCitation: Citation | undefined;
   readonly position: { readonly index: number; readonly total: number } | undefined;
-  readonly mode: "beside" | "page";
-  /** Undefined when the window is too narrow for the note beside it. */
-  readonly onBeside: (() => void) | undefined;
-  readonly onPage: () => void;
+  /** ← Back among them: to what the panel held before this replaced it. */
+  readonly controls: PanelControls;
   readonly onOpen: (target: ViewerTarget) => void;
   readonly onStep: (delta: 1 | -1) => void;
-  readonly onClose: () => void;
-  /** ← Back to what the panel held before this replaced it (browser Back). Undefined when it replaced nothing in the app. */
-  readonly onBack?: (() => void) | undefined;
   /** Opened by Navigate to source on a selection that touches more than one citation: each of them, listed above it. */
   readonly inSelection?: { readonly marks: ReadonlyArray<MarkInText>; readonly onOpen: (mark: MarkInText) => void } | undefined;
   /** Opened by Navigate to source from a selection: Search instead, for candidate sources, of these parts of it. */
@@ -64,6 +59,8 @@ export interface ViewerProps {
    * from here: a calc file, a note the analyst can't edit, or a past version.
    */
   readonly citePassage: { readonly cite: (passage: CitedPassage) => Promise<string | undefined>; readonly markerGoes: string } | undefined;
+  /** Why the banner offers no fix for a citation of this file: a signed version doesn't change. Undefined where it's fixed here. */
+  readonly notFixedHere?: string | undefined;
   /** Cite this passage's New Analyst note: starts one with the passage and opens it (undefined), or says why it couldn't. */
   readonly newNote: (passage: CitedPassage) => Promise<string | undefined>;
 }
@@ -111,7 +108,8 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
 };
 
 export function Viewer(props: ViewerProps) {
-  const { target, noteCitation, mode } = props;
+  const { target, noteCitation, controls } = props;
+  const { file, mode } = controls;
   // A note's citation is read again when the health it shows changes: the opened mark's own
   // (`openedHealth`), so a mark whose passage was edited is read again as checking, not kept from before.
   // Not when it's only checked again (each autosave): reading again would reset the analyst's place.
@@ -125,6 +123,7 @@ export function Viewer(props: ViewerProps) {
     notePath: props.notePath,
     target,
     health: citation?.health,
+    notFixedHere: props.notFixedHere,
     onNextFlagged: props.onNextFlagged,
     onOpen: props.onOpen,
     // What was read before the fix is stale; the note's health changing reads the opened one again.
@@ -174,7 +173,7 @@ export function Viewer(props: ViewerProps) {
     <section className="flex h-full min-w-0 flex-col bg-bg" aria-label="Document viewer">
       <header className="shrink-0 border-b border-line px-3 pt-2 pb-2 text-[12.5px]">
         <PanelBar
-          controls={{ mode, onBeside: props.onBeside, onPage: props.onPage, onBack: props.onBack ?? (nested ? () => history.back() : undefined), onClose: props.onClose }}
+          controls={{ ...controls, onBack: controls.onBack ?? (nested ? () => history.back() : undefined) }}
           lead={
             props.position !== undefined && (
               <span className="flex shrink-0 items-center gap-1 text-muted">
@@ -213,7 +212,7 @@ export function Viewer(props: ViewerProps) {
           <aside className="hidden w-72 shrink-0 overflow-auto border-r border-line px-5 py-5 text-[12.5px] md:block">
             {props.passage && (
               <>
-                <h3 className="mb-1.5 text-[11px] uppercase tracking-wide text-muted">What the note says</h3>
+                <h3 className="mb-1.5 text-[11px] uppercase tracking-wide text-muted">What the {file} says</h3>
                 <p className="mb-5 border-l-2 border-accent pl-2.5 font-read text-[14.5px] leading-snug">{props.passage}</p>
               </>
             )}
