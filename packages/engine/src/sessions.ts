@@ -21,13 +21,13 @@ import {
   researchPathOf,
   type Resume,
   SessionNotFound,
+  type SessionKind,
   type SessionListView,
   type SessionOptions,
   SessionStateConflict,
   type SessionStatus,
   type SessionSummary,
   type SessionView,
-  SIDE_QUESTION_NAME,
   type SideQuestion,
   SideQuestionRefused,
   type SubscriptionEvent,
@@ -41,12 +41,15 @@ import { inFieldNotes, isPrivateFile } from "./field-notes.ts";
 import { liveThesis } from "./thesis.ts";
 import { citedIn, sideQuestionPrompt, sideQuestionResumePrompt } from "./harness/side-question-prompt.ts";
 import { decidePermission, shellCommandOf } from "./harness/permission-policy.ts";
+import { proposalResumePrompt } from "./harness/proposal-prompt.ts";
 import { listMethods, readMethod } from "./methods.ts";
+import { mayWrite, withKind } from "./session-kinds.ts";
 import type { Stamp, Store } from "./store.ts";
 import { makeSubscriptionHub, type SubscriptionHub } from "./subscription-hub.ts";
 
 // Harness sessions on this Host (docs/ui/sessions.md): one session runs one
-// Method on one company, or answers one Side question, read-only. The Host spawns the harness, answers what the
+// Method on one company, drafts a proposal, or answers one Side question,
+// read-only. Its kind says which. The Host spawns the harness, answers what the
 // policy allows, holds what needs the analyst as Needs you cards, and keeps
 // at most `cap` sessions running; the rest queue. A usage limit stops the
 // session with the harness's reset time and pauses the queue: nothing
@@ -152,6 +155,8 @@ export interface Sessions {
    * `text` (as on disk, with markers) when known; none for any other change.
    */
   readonly authorOf: (dossierId: string, path: string, at: Date, text?: string) => NoteAuthor | undefined;
+  /** Whether a session's kind lets it write a file of its Dossier's; true for one that isn't known. */
+  readonly mayWrite: (sessionId: string, path: string) => boolean;
   /** Adds a notice to a session's transcript. */
   readonly notice: (sessionId: string, text: string) => void;
   /** Ends every run (the sessions show as stopped next time) and saves. */
@@ -170,13 +175,9 @@ interface SessionRecord {
   readonly dossierId: string;
   readonly dossierName: string;
   readonly ticker?: string;
-  readonly methodPath: string;
-  readonly methodName: string;
-  readonly playbooks: ReadonlyArray<PlaybookRef>;
+  readonly kind: SessionKind;
   readonly harness: HarnessId;
   readonly createdAt: string;
-  /** Set on a Side question: it runs no Method, and only reads. */
-  readonly sideQuestion?: SideQuestion;
   status: SessionStatus;
   statusDetail?: string;
   resetsAt?: string;
@@ -230,6 +231,9 @@ const TRANSCRIPT_IN_VIEW = 300;
 const TRANSCRIPT_KEPT = 5000;
 const STOP_GRACE_MS = 5000;
 const HARNESS_STATE_TTL_MS = 30_000;
+
+/** What a Method's session writes its evidence notes from; other kinds run none. */
+const playbooksOf = ({ kind }: Pick<SessionRecord, "kind">): ReadonlyArray<PlaybookRef> => (kind._tag === "Method" ? kind.playbooks : []);
 
 const newSessionId = () => `s_${randomBytes(12).toString("base64url")}`;
 const newNeedId = () => `n_${randomBytes(9).toString("base64url")}`;
@@ -319,7 +323,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
 
   // ---- Views -------------------------------------------------------------------
   const scanFor = (record: SessionRecord) => {
-    const scan = scanEvidence(researchFolder, record.dossierId, record.playbooks, new Date(record.createdAt));
+    const scan = scanEvidence(researchFolder, record.dossierId, playbooksOf(record), new Date(record.createdAt));
     evidence.set(record.id, scan);
     return scan;
   };
@@ -327,7 +331,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
   const currentPlaybook = (record: SessionRecord) => {
     const scan = evidence.get(record.id) ?? scanFor(record);
     const index = scan.playbooks.findIndex((p) => p.notePath === undefined);
-    return index < 0 ? undefined : record.playbooks[index]?.name;
+    return index < 0 ? undefined : playbooksOf(record)[index]?.name;
   };
 
   const publicNeed = (need: PendingNeed): NeedsYou => {
@@ -342,14 +346,13 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       dossierId: record.dossierId,
       dossierName: record.dossierName,
       ...(record.ticker ? { ticker: record.ticker } : {}),
-      methodName: record.methodName,
-      ...(record.sideQuestion ? { sideQuestion: record.sideQuestion } : {}),
+      kind: record.kind,
       harness: record.harness,
       hostName: options.hostName,
       status: record.status,
       needsYou: live.get(record.id)?.needs.length ?? 0,
       playbooksDone: scan.playbooks.filter((p) => p.notePath !== undefined).length,
-      playbooksTotal: record.playbooks.length,
+      playbooksTotal: playbooksOf(record).length,
       createdAt: record.createdAt,
       ...(record.resetsAt ? { resetsAt: record.resetsAt } : {}),
       ...(record.resumeAt ? { resumeAt: record.resumeAt } : {}),
@@ -362,9 +365,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     const omitted = Math.max(0, record.transcript.length - TRANSCRIPT_IN_VIEW);
     return {
       ...summary(record),
-      methodPath: record.methodPath,
       ...(record.statusDetail ? { statusDetail: record.statusDetail } : {}),
-      playbooks: record.playbooks.map((ref, index) => {
+      playbooks: playbooksOf(record).map((ref, index) => {
         const found = scan.playbooks[index];
         return {
           name: ref.name,
@@ -549,10 +551,11 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     dataDir: options.dataDir,
     dossierId: record.dossierId,
     dataProviderServer: DATA_PROVIDER_SERVER,
-    readOnly: record.sideQuestion !== undefined,
+    kind: record.kind._tag,
   });
   /** What a session is sent when it starts again with nothing from the analyst. */
-  const continuePrompt = (record: SessionRecord) => (record.sideQuestion !== undefined ? sideQuestionResumePrompt : resumePrompt(record.dossierId));
+  const continuePrompt = ({ kind, dossierId }: SessionRecord) =>
+    kind._tag === "SideQuestion" ? sideQuestionResumePrompt : kind._tag === "Method" ? resumePrompt(dossierId) : proposalResumePrompt(kind, dossierId);
 
   const onEvent = (record: SessionRecord, state: Live, event: HarnessEvent) => {
     // Any sign of life postpones closing the input.
@@ -805,7 +808,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
   // ---- Loading -----------------------------------------------------------------
   for (const file of readdirSync(dir).filter((f) => f.startsWith("s_") && f.endsWith(".json"))) {
     try {
-      const record = JSON.parse(readFileSync(join(dir, file), "utf8")) as SessionRecord;
+      const record = withKind(JSON.parse(readFileSync(join(dir, file), "utf8")) as Record<string, unknown>) as unknown as SessionRecord;
       if (record.status === "running") {
         record.status = "stopped";
         record.statusDetail = "The Host stopped while this session ran. Resume to continue.";
@@ -853,9 +856,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           dossierId: dossier.id,
           dossierName: dossier.name,
           ...(listing?.ticker ? { ticker: listing.ticker } : {}),
-          methodPath: method.path,
-          methodName: method.name,
-          playbooks: method.playbooks,
+          kind: { _tag: "Method", path: method.path, name: method.name, playbooks: method.playbooks },
           harness: input.harness,
           createdAt: at(),
           status: "queued",
@@ -894,13 +895,10 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           dossierId: dossier.id,
           dossierName: dossier.name,
           ...(listing?.ticker ? { ticker: listing.ticker } : {}),
-          methodPath: "",
-          methodName: SIDE_QUESTION_NAME,
-          playbooks: [],
+          kind: { _tag: "SideQuestion", ...sideQuestion },
           // The analyst's default Harness: the one this Host runs.
           harness: harness.id,
           createdAt: at(),
-          sideQuestion,
           status: "queued",
           transcript: [],
           usage: { inputTokens: 0, outputTokens: 0 },
@@ -1047,8 +1045,9 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     authorOf: (dossierId, path, at, text) => {
       const time = at.getTime();
       const until = now().getTime() - WRITE_WINDOW_MS;
-      // Several sessions can match: a call that names the file, then the session whose call just ended
-      // (its files are being read), then one still running, then the last to end.
+      // Several sessions can match: a call that names the file, then one that may write it (a draft's shell command
+      // mustn't undo a note a Method's just wrote), then the session whose call just ended (its files are being
+      // read), then one still running, then the last to end.
       let best: { readonly record: SessionRecord; readonly rank: ReadonlyArray<number> } | undefined;
       for (const [id, state] of live) {
         const record = records.get(id);
@@ -1070,13 +1069,18 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           return w.start - CLOCK_SKEW_MS <= time && time <= ended + WRITE_WINDOW_MS;
         });
         for (const w of wrote) {
-          const rank = [w.path === undefined ? 0 : 1, id === readingFor ? 1 : 0, w.end ?? Infinity, w.start];
+          const rank = [w.path === undefined ? 0 : 1, mayWrite(record.kind._tag, path) ? 1 : 0, id === readingFor ? 1 : 0, w.end ?? Infinity, w.start];
           const other = best?.rank;
           const differs = other === undefined ? 0 : rank.findIndex((r, i) => r !== other[i]);
           if (other === undefined || (differs >= 0 && rank[differs]! > other[differs]!)) best = { record, rank };
         }
       }
       return best && { _tag: "Agent", harness: best.record.harness, sessionId: best.record.id };
+    },
+
+    mayWrite: (sessionId, path) => {
+      const record = records.get(sessionId);
+      return record === undefined || mayWrite(record.kind._tag, path);
     },
 
     notice: (sessionId, text) => {

@@ -1,12 +1,13 @@
 import * as Schema from "effect/Schema";
 import { commandPayload } from "./command.ts";
+import { DecisionAction } from "./decision.ts";
 import { DossierId, NoteHomeId } from "./dossier.ts";
 import { NoteVersion, TextRange } from "./note.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
 /**
- * A Harness session: one harness run of one Method on one company, on one
- * Host. The Host spawns the harness itself (slice 1: the user's own `claude`
+ * A Harness session: one harness run on one company, on one Host: a Method,
+ * or another kind (`SessionKind`). The Host spawns the harness itself (slice 1: the user's own `claude`
  * CLI with its existing sign-in) and Clients watch and steer it.
  */
 export const SessionId = Schema.String.check(Schema.isPattern(/^s_[A-Za-z0-9_-]{8,40}$/));
@@ -196,18 +197,54 @@ export const SideQuestion = Schema.Struct({
 });
 export type SideQuestion = typeof SideQuestion.Type;
 
-/** What a Side question shows as its Method's name. */
-export const SIDE_QUESTION_NAME = "Side question";
+/**
+ * What a session is for. What it may write, what it's called and where it opens follow from it
+ * (docs/ui/sessions.md). Paths are from the research folder for a Method, a Playbook and a Mandate, and
+ * from the Dossier's folder for a Thesis and a proposal.
+ */
+export const SessionKind = Schema.Union([
+  /** Runs a Method's Playbooks, each into an evidence note. */
+  Schema.TaggedStruct("Method", { path: Schema.String, name: Schema.String, playbooks: Schema.Array(PlaybookRef) }),
+  /** Drafts a Thesis for one Mandate from the evidence, into a proposal. */
+  Schema.TaggedStruct("ThesisDraft", {
+    mandate: Schema.Struct({ path: Schema.String, name: Schema.String }),
+    /** The signed version it's drafted against, when there is one. */
+    against: Schema.optional(Schema.Number),
+    /** Whether the analyst let it read their draft; else its view is its own. */
+    readsDraft: Schema.Boolean,
+    proposalPath: Schema.String,
+  }),
+  /** Tests a Decision against a signed Thesis and writes its reasons, into a proposal. */
+  Schema.TaggedStruct("DecisionProposal", {
+    action: DecisionAction,
+    thesis: Schema.Struct({ path: Schema.String, version: Schema.Number }),
+    proposalPath: Schema.String,
+  }),
+  /** Answers a question about what the analyst is looking at; only reads. */
+  Schema.TaggedStruct("SideQuestion", SideQuestion.fields),
+]);
+export type SessionKind = typeof SessionKind.Type;
+
+/** What a session is called in lists, headers and a note's authorship. */
+export const sessionName = (kind: SessionKind): string => {
+  switch (kind._tag) {
+    case "Method":
+      return kind.name;
+    case "ThesisDraft":
+      return `Draft a Thesis · ${kind.mandate.name}`;
+    case "DecisionProposal":
+      return `Propose a Decision · ${kind.action[0]!.toUpperCase()}${kind.action.slice(1)}`;
+    case "SideQuestion":
+      return "Side question";
+  }
+};
 
 export const SessionSummary = Schema.Struct({
   id: SessionId,
   dossierId: DossierId,
   dossierName: Schema.String,
   ticker: Schema.optional(Schema.String),
-  /** The Method's name; `SIDE_QUESTION_NAME` for a Side question. */
-  methodName: Schema.String,
-  /** Set on a Side question, which runs no Method: what was asked, and about what. */
-  sideQuestion: Schema.optional(SideQuestion),
+  kind: SessionKind,
   harness: HarnessId,
   hostName: Schema.String,
   status: SessionStatus,
@@ -224,8 +261,6 @@ export type SessionSummary = typeof SessionSummary.Type;
 
 export const SessionView = Schema.Struct({
   ...SessionSummary.fields,
-  /** Empty for a Side question. */
-  methodPath: Schema.String,
   /** Why it stopped, failed or hit a limit, in the harness's words when it gave them. */
   statusDetail: Schema.optional(Schema.String),
   playbooks: Schema.Array(PlaybookProgress),

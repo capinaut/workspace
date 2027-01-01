@@ -221,12 +221,17 @@ export type FieldNoteInfo = typeof FieldNoteInfo.Type;
 export const NoteVersion = Schema.Array(Schema.String);
 export type NoteVersion = typeof NoteVersion.Type;
 
-/** A session's write would have deleted or changed the analyst's text, so the Host kept that text; or it wrote in an Analyst note or a Field Note at all. */
+/**
+ * A session's write would have deleted or changed the analyst's text, so the Host kept that text; or it wrote in an
+ * Analyst note or a Field Note at all; or it may not write the file, and all it changed was undone.
+ */
 export const AnalystTextKept = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   at: Schema.String,
   /** How many of the analyst's characters were kept; 0 when the session only added text, to an Analyst note or a Field Note, or moved it. */
   characters: Schema.Number,
+  /** Set when the whole change was undone. `savedAs`: where what was written is, from the Dossier's folder; none when the file was deleted. */
+  undone: Schema.optional(Schema.Struct({ savedAs: Schema.optional(Schema.String) })),
 });
 export type AnalystTextKept = typeof AnalystTextKept.Type;
 

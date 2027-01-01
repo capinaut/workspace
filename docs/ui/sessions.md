@@ -25,7 +25,7 @@
 - **Steering in v1 is Answer, Message and Stop.** A message is handled after the current step. There is no pause, edit or rewind; rewinding comes after v1 in [Pause, rewind or fork a research run](https://github.com/capinaut/workspace/issues/20).
 - **Permissions by default** (changed while building slice 1: the analyst wants to be asked about the research, not about tools):
   - Tool calls run without asking: Data Provider tools, reading files, the web and the shell.
-  - Writes inside that company's Dossier run. Writes elsewhere in the research folder and to analyst-only files (`thesis.md`, `decisions/`, `history/`, `field-notes/`) are refused.
+  - Writes inside that company's Dossier run. Writes elsewhere in the research folder and to analyst-only files (`thesis.md`, `thesis-<mandate-slug>.md`, `drafts/`, `decisions/`, `history/`, `field-notes/`) are refused, and a change that gets to one through the shell is undone. A Thesis draft or a Decision proposal writes less ([below](#draft-a-thesis-and-propose-a-decision)).
   - **Private Field Notes are refused** by name, and so is a search of a folder that holds one, with a message naming the folders to search instead. While there is one, so is a shell command whose reads can't be told from its text. The check isn't a sandbox: [what it doesn't cover](slice-2.md#chosen-while-building-slice-2).
   - Needs you holds the harness's questions about the research.
 

@@ -829,7 +829,7 @@ test("a session deleting an Analyst note gets it put back; a new file there is t
   await env.store.close();
 });
 
-test("the signed Thesis comes in from the Dossier's folder, and a session's write to it keeps the analyst's text", async () => {
+test("the signed Thesis comes in from the Dossier's folder, and a session's write to it is undone whole", async () => {
   const { store, files, write, read, setAuthor, researchFolder } = await setUp({ writeDelayMs: 5 });
   setAuthor({ _tag: "Disk" });
   write("MICB/thesis.md", "---\nkind: thesis\nverdict: buy\n---\n\nThe case.\n");
@@ -840,6 +840,16 @@ test("the signed Thesis comes in from the Dossier's folder, and a session's writ
   files.sync("MICB");
   // No marks of the Host's in it: it's the analyst's file.
   assert.equal(read("MICB/thesis.md"), "---\nkind: thesis\nverdict: buy\n---\n\nThe case.\n");
+  // Text only added is undone as well, and each thing written is kept aside, once.
+  for (let i = 0; i < 2; i++) {
+    write("MICB/thesis.md", "---\nkind: thesis\nverdict: buy\n---\n\nThe case.\nMore.\n", new Date(`2026-12-08T12:0${i}:00Z`));
+    files.sync("MICB");
+    assert.equal(read("MICB/thesis.md"), "---\nkind: thesis\nverdict: buy\n---\n\nThe case.\n");
+  }
+  assert.match(read("MICB/.scratch/undone/thesis.md"), /verdict: sell/);
+  assert.match(read("MICB/.scratch/undone/thesis-2.md"), /More\./);
+  assert.equal(existsSync(join(researchFolder, "dossiers/MICB/.scratch/undone/thesis-3.md")), false);
+  assert.equal(store.fileHistory("MICB", "thesis.md").length, 1);
   rmSync(join(researchFolder, "dossiers", "MICB", "thesis.md"));
   setAuthor({ _tag: "Disk" });
   files.sync("MICB");

@@ -1,8 +1,9 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { isFieldNote } from "@capinaut/contracts";
+import { ANALYST_NOTES, placeOf, type SessionKind } from "@capinaut/contracts";
 import { DATA_PROVIDER_TOOLS } from "@capinaut/gateway";
 import { FIELD_NOTE_FOLDERS, inFieldNotes } from "../field-notes.ts";
+import { isAnalystOnly, mayWrite } from "../session-kinds.ts";
 import { type HiddenFiles, hostFiles, inside, keptByGlobs, privateFieldNotes, real, wildcard } from "./hidden-files.ts";
 import { type Reach, readsIn } from "./shell-reads.ts";
 import { writesIn } from "./shell-writes.ts";
@@ -10,10 +11,11 @@ import { writesIn } from "./shell-writes.ts";
 // What a harness tool call needs from the analyst. The analyst is asked only
 // about the research (the harness's questions); tool calls run without
 // asking, including shell and web (the analyst's choice on 2026-12-08).
-// Two limits hold without asking anyone: files only the analyst writes are
-// refused, and private Field Notes are never read. The analyst's own notes
-// (the top-level `notes/`, and Field Notes) are refused to the shell too, where
-// its command plainly writes there (shell-writes.ts). What gets past that is
+// Two limits hold without asking anyone: files a session of this kind may not
+// write (session-kinds.ts) are refused, and private Field Notes are never read.
+// The shell is refused those files and the analyst's own notes (the top-level
+// `notes/`, and every Field Note) too, where its command plainly writes there
+// (shell-writes.ts). What gets past that is
 // put right by the guard on what reaches the disk (research-files.ts).
 //
 // Nothing puts a read right afterwards, so reading a private Field Note is
@@ -33,8 +35,8 @@ export interface PolicyContext {
   readonly cwd?: string | undefined;
   /** Where the Host keeps its own files. */
   readonly dataDir?: string | undefined;
-  /** A Side question's: it only reads, through the Data Provider tools and the file tools that read. */
-  readonly readOnly?: boolean | undefined;
+  /** What the session is for: says what it may write. A Side question only reads, through the Data Provider tools and the file tools that read. */
+  readonly kind: SessionKind["_tag"];
 }
 
 export type PermissionDecision =
@@ -48,9 +50,6 @@ const SUBAGENTS = new Set(["Agent", "Task"]);
 /** The harness's way of asking the analyst a question. */
 const QUESTIONS = new Set(["AskUserQuestion"]);
 
-/** Analyst-only parts of a Dossier (format v0 §2). */
-const isAnalystOnly = (path: string) => /^(thesis\.md$|history\/|decisions\/)/.test(path) || isFieldNote(path);
-
 const pathOf = (input: Record<string, unknown>) => {
   for (const key of ["file_path", "notebook_path", "path"]) {
     const value = input[key];
@@ -59,18 +58,25 @@ const pathOf = (input: Record<string, unknown>) => {
   return undefined;
 };
 
-/** Whether a shell command would write in the analyst's own notes, or in a Dossier's Field Notes. */
-const writesAnalystNotes = (command: string, { researchFolder, cwd }: PolicyContext): boolean => {
+/** Whether a shell command would write in the analyst's own notes, a Dossier's Field Notes, or what this session may not write in its own Dossier. */
+const writesRefused = (command: string, { researchFolder, dossierId, kind, cwd }: PolicyContext): boolean => {
   const roots = [...new Set([researchFolder, real(researchFolder)])];
   const dossiers = existsSync(join(researchFolder, "dossiers")) ? readdirSync(join(researchFolder, "dossiers")) : [];
   const fieldNotes = dossiers.map((id) => `dossiers/${id}/${FIELD_NOTE_FOLDERS[0]}`).filter((folder) => existsSync(join(researchFolder, folder)));
-  const notes = [...new Set(["notes", ...fieldNotes].flatMap((folder) => [...roots.map((root) => join(root, folder)), real(join(researchFolder, folder))]))];
+  const own = existsSync(join(researchFolder, "dossiers", dossierId)) ? readdirSync(join(researchFolder, "dossiers", dossierId)) : [];
+  const refused = own.filter((name) => !mayWrite(kind, name)).map((name) => `dossiers/${dossierId}/${name}`);
+  const notes = [...new Set(["notes", ...fieldNotes, ...refused].flatMap((folder) => [...roots.map((root) => join(root, folder)), real(join(researchFolder, folder))]))];
   const within = (folder: string, path: string) => inside(folder, path) !== undefined;
   // Also where there's no folder of them yet.
-  const isFieldNotes = (path: string) => roots.some((root) => inFieldNotes(inside(root, path) ?? ""));
+  const isRefused = (path: string) =>
+    roots.some((root) => {
+      const rel = inside(root, path) ?? "";
+      const at = placeOf(rel);
+      return inFieldNotes(rel) || (at.dossierId !== ANALYST_NOTES && at.dossierId === dossierId && !mayWrite(kind, at.path));
+    });
   return writesIn(
     {
-      holds: (path) => [path, real(path)].some((p) => isFieldNotes(p) || notes.some((folder) => within(folder, p))),
+      holds: (path) => [path, real(path)].some((p) => isRefused(p) || notes.some((folder) => within(folder, p))),
       under: (path) => notes.some((folder) => within(path, folder)),
       // As many of its parts as the folder has: `./*`, `not*/x.md`.
       matches: (path) => notes.some((folder) => wildcard(path.split(sep).slice(0, folder.split(sep).length).join(sep)).test(folder)),
@@ -161,13 +167,16 @@ const decideReadOnly = (tool: string, input: Record<string, unknown>, context: P
   return message === undefined ? allow : { kind: "deny", message };
 };
 
+/** What a session that ends in a proposal is told when it writes elsewhere. */
+const writesOnly = (dossier: string) => `It writes only ${dossier}proposals/, ${dossier}calcs/ and, for scratch files, ${dossier}.scratch/.`;
+
 export const decidePermission = (
   call: { readonly tool: string; readonly input: Record<string, unknown> },
   context: PolicyContext,
 ): PermissionDecision => {
   const { tool, input } = call;
   if (QUESTIONS.has(tool)) return { kind: "ask" };
-  if (context.readOnly === true) return decideReadOnly(tool, input, context);
+  if (context.kind === "SideQuestion") return decideReadOnly(tool, input, context);
 
   if (forks(tool, input)) {
     return {
@@ -198,15 +207,19 @@ export const decidePermission = (
       if (isAnalystOnly(inDossier)) {
         return { kind: "deny", message: `Only the analyst writes ${inDossier}. Write a proposal in proposals/ instead.` };
       }
+      if (!mayWrite(context.kind, inDossier)) return { kind: "deny", message: `This session may not write ${inDossier}. ${writesOnly(prefix)}` };
     }
     return allow;
   }
 
   const command = shellCommandOf(tool, input);
-  if (command !== undefined && writesAnalystNotes(command, context)) {
+  if (command !== undefined && writesRefused(command, context)) {
     return {
       kind: "deny",
-      message: "Only the analyst writes notes/ at the top of the research folder, and a Dossier's field-notes/. Read them with Read or Grep; write in this Dossier's notes/, calcs/ or proposals/ instead.",
+      message:
+        context.kind === "Method"
+          ? "Only the analyst writes notes/ at the top of the research folder, and a Dossier's field-notes/, thesis files, drafts/, history/ and decisions/. Read them with Read or Grep; write in this Dossier's notes/, calcs/ or proposals/ instead."
+          : `This session may not write there. ${writesOnly(`dossiers/${context.dossierId}/`)} Read the rest with Read or Grep.`,
     };
   }
 

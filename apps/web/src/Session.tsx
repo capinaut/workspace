@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { answersFrom, chooseOption, emptyDraft, sendsOnClick, sideQuestionWords, writeReply, type AnswerDraft } from "@capinaut/client-runtime";
-import type { NeedsYou, PlaybookProgress, Question, SessionView, TranscriptEntry } from "@capinaut/contracts";
+import { sessionName, type NeedsYou, type PlaybookProgress, type Question, type SessionKind, type SessionView, type TranscriptEntry } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
 import { describeError, formatTime, harnessName, statusLabel } from "./format.ts";
 import { askedAtPath, dossierPath, followLink, navigate, notePath, sessionPath } from "./router.ts";
@@ -45,6 +45,18 @@ export function SessionScreen({ sessionId, tab }: { sessionId: string; tab: "res
   );
 }
 
+/** The line under a session's name: what it works from. */
+const sessionAbout = (kind: Exclude<SessionKind, { _tag: "SideQuestion" }>): string => {
+  switch (kind._tag) {
+    case "Method":
+      return `Method “${kind.name}” · ${kind.playbooks.length} Playbook${kind.playbooks.length === 1 ? "" : "s"}`;
+    case "ThesisDraft":
+      return `For the Mandate “${kind.mandate.name}”${kind.against === undefined ? "" : `, against the signed v${kind.against}`}`;
+    case "DecisionProposal":
+      return `On the signed Thesis v${kind.thesis.version}`;
+  }
+};
+
 function Header({ session }: { session: SessionView }) {
   const connection = useConnection();
   const [problem, setProblem] = useState<string | undefined>();
@@ -54,7 +66,8 @@ function Header({ session }: { session: SessionView }) {
   };
   const live = session.status === "running" || session.status === "queued" || session.resumeAt !== undefined;
   // A Side question links back to the passage it was asked about.
-  const asked = session.sideQuestion;
+  const { kind } = session;
+  const asked = kind._tag === "SideQuestion" ? kind : undefined;
   const askedAt = asked === undefined ? undefined : askedAtPath(session.id, asked);
   return (
     <header className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-3">
@@ -70,7 +83,7 @@ function Header({ session }: { session: SessionView }) {
           >
             {session.dossierName}
           </a>{" "}
-          · {session.methodName}
+          · {sessionName(kind)}
         </h1>
         <p className="mt-0.5 text-muted">
           {asked !== undefined ? (
@@ -86,9 +99,7 @@ function Header({ session }: { session: SessionView }) {
               in {asked.context.note.title}
             </>
           ) : (
-            <>
-              Method “{session.methodName}” · {session.playbooksTotal} Playbook{session.playbooksTotal === 1 ? "" : "s"}
-            </>
+            kind._tag !== "SideQuestion" && sessionAbout(kind)
           )}{" "}
           · on {session.hostName} · {harnessName(session.harness)} · started {formatTime(session.createdAt)}
         </p>
@@ -182,8 +193,8 @@ function BannerButton({ onClick, children }: { onClick: () => void; children: Re
 
 function Results({ session }: { session: SessionView }) {
   const { collected } = session;
-  // A Side question writes no notes: its answer is the conversation.
-  if (session.sideQuestion !== undefined) {
+  // Only a Method writes notes. A Side question's answer is the conversation.
+  if (session.kind._tag !== "Method") {
     return (
       <div className="space-y-5">
         {session.needs.map((need) => (

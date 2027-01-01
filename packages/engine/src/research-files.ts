@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
-import { ANALYST_NOTES, type NoteAuthor, placeOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, isFieldNote, type NoteAuthor, placeOf } from "@capinaut/contracts";
 import { applyChanges, guardAnalystNote, guardSessionWrite, type Version } from "./analyst-guard.ts";
 import { renderMarkers, stripMarkers } from "./analyst-markers.ts";
 import { backoff } from "./backoff.ts";
@@ -9,17 +9,21 @@ import { fieldNoteFileOf, fieldNotePathOf, isFieldNoteFile, isPrivateFile, numbe
 import { watchFolder } from "./folder-watch.ts";
 import { type NoteHome, noteHome } from "./note-home.ts";
 import { describeNote } from "./notes.ts";
+import { isSignedOrDraft } from "./session-kinds.ts";
 import type { Store } from "./store.ts";
 
 // What a harness writes in a Dossier's folder comes into the store as
 // changes. The research folder stays the plain Markdown harnesses read and
 // write; the store adds who wrote what, and when. What comes in is evidence
-// (`notes/` and `calcs/`), Field Notes and the signed Thesis; Decisions aren't
-// read.
+// (`notes/` and `calcs/`), Field Notes, and the analyst's signed files and
+// drafts (Theses, earlier versions, Decisions).
 // Analyst edits write back with markers after a short pause or before tool
 // calls; each file's last disk version is tracked so disk edits merge cleanly.
 // A session's write can't undo the analyst's text: it is kept, and the file is
-// written again with it.
+// written again with it. What a session may not write at all, which follows
+// from its kind (session-kinds.ts), is undone whole: the file is as it was, and
+// what was written is put in the Dossier's `.scratch/undone/`, in case it was
+// the analyst's own, made while the session's command ran.
 
 // Analyst notes (the research folder's top-level `notes/`) come in the same way,
 // under `ANALYST_NOTES` in place of a Dossier's id, and so do Field Notes (a
@@ -49,6 +53,10 @@ export interface ResearchFilesOptions {
    * For an Analyst note or a Field Note, any session's write there: `kept` is 0 when it only added text, or a file.
    */
   readonly onKept?: (dossierId: string, path: string, author: NoteAuthor, kept: number) => void;
+  /** Whether a session may write a file of its Dossier's. Without it, every one but the analyst's own. */
+  readonly mayWrite?: (sessionId: string, path: string) => boolean;
+  /** A session's change to a file it may not write was undone. `savedAs`: where what it wrote is, from the Dossier's folder; none for a deletion. */
+  readonly onUndone?: (dossierId: string, path: string, author: NoteAuthor, savedAs?: string) => void;
 }
 
 export interface CreateOptions {
@@ -86,6 +94,9 @@ const sameHeads = (a: ReadonlyArray<string> | undefined, b: ReadonlyArray<string
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
+/** Where what a session wrote in a file it may not write is put, from its Dossier's folder. */
+const UNDONE = ".scratch/undone";
+
 const TEMP = ".capinaut-write";
 const tempOf = (full: string) => `${full}${TEMP}`;
 
@@ -94,6 +105,12 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   const directoryOf = (dossierId: string) => join(researchFolder, noteHome(dossierId).directory);
   const exists = (dossierId: string) => dossierId === ANALYST_NOTES || store.dossier(dossierId) !== undefined;
   const ownedByAnalyst = (dossierId: string, path: string) => noteHome(dossierId).analystsOwn(path);
+  /** Whether a change by `author` is undone whole. Analyst notes and Field Notes are guarded instead: what's added to them stays. */
+  const undoes = (dossierId: string, path: string, author: NoteAuthor) =>
+    author._tag === "Agent" &&
+    dossierId !== ANALYST_NOTES &&
+    !isFieldNote(path) &&
+    (isSignedOrDraft(path) || (author.sessionId !== undefined && options.mayWrite?.(author.sessionId, path) === false));
   /** Where files the store doesn't have yet are, when not at their paths. */
   const newPlaces = new Map<string, string>();
   /** Where a file is on disk, from its Dossier's folder. */
@@ -142,9 +159,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
         if (home.isNoteFile(file) && isNote(join(dir, file))) found.push(`${folder}/${file}`);
       }
     }
-    for (const file of home.files) {
-      const full = join(directoryOf(dossierId), file);
-      if (statOf(full) !== undefined && isNote(full)) found.push(file);
+    for (const file of statOf(directoryOf(dossierId)) === undefined ? [] : readdirSync(directoryOf(dossierId))) {
+      if (home.isOwnFile(file) && isNote(join(directoryOf(dossierId), file))) found.push(file);
     }
     return found.sort();
   };
@@ -232,6 +248,27 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     }
   };
 
+  const tellUndone = (dossierId: string, path: string, author: NoteAuthor, savedAs?: string) => {
+    try {
+      options.onUndone?.(dossierId, path, author, savedAs);
+    } catch (error) {
+      options.onWriteError?.(join(directoryOf(dossierId), path), error);
+    }
+  };
+  /** Puts what was written in a file, before it's undone, in the Dossier's `.scratch/undone/`; returns where. */
+  const saveUndone = (dossierId: string, path: string, raw: string): string => {
+    const name = path.replaceAll("/", "-");
+    mkdirSync(join(directoryOf(dossierId), UNDONE), { recursive: true });
+    for (let n = 1; ; n++) {
+      const file = `${UNDONE}/${numbered(name, n)}`;
+      const full = join(directoryOf(dossierId), file);
+      if (!existsSync(full)) writeFileSync(full, raw);
+      // The same text, undone before: as good.
+      else if (readFileSync(full, "utf8") !== raw) continue;
+      return file;
+    }
+  };
+
   /**
    * Crash recovery: `writing` is saved once the temp file is complete, and the rename removes it.
    * A temp file left over means the disk is still at `version`. Without one, the disk got
@@ -261,12 +298,14 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     let text: string;
     let mtime: Date;
     let changedAt: Date;
+    let ctime: Date;
     try {
       raw = readFileSync(full, "utf8");
       // An Analyst note has no markers of ours: any in it are the analyst's text.
       text = analystsOwn ? raw : stripMarkers(raw);
       const stat = statSync(full);
       mtime = stat.mtime;
+      ctime = stat.ctime;
       // A file moved or copied in can keep its old time, which would hide whose change it is.
       changedAt = analystsOwn && stat.ctime > mtime ? stat.ctime : mtime;
     } catch {
@@ -279,7 +318,23 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     const atDisk = known === undefined ? undefined : sameHeads(known, heads) ? current : store.fileTextAt(dossierId, path, known);
     const textDigest = digest(text);
     const resumed = diskVersions.get(key)?.guarding;
-    const authorOf = () => (resumed?.digest === textDigest ? resumed.author : by ?? options.attribute(dossierId, path, changedAt, raw));
+    const authorOf = (): NoteAuthor => {
+      if (resumed?.digest === textDigest) return resumed.author;
+      if (by !== undefined) return by;
+      const author = options.attribute(dossierId, path, changedAt, raw);
+      // One put there with its old time is still a change now, when it's by a session that may not make it.
+      const moved = author._tag === "Agent" || ctime <= changedAt ? author : options.attribute(dossierId, path, ctime, raw);
+      return undoes(dossierId, path, moved) ? moved : author;
+    };
+    // The file is left as the Host has it: written over, or gone when there's none.
+    const undo = (author: NoteAuthor): true => {
+      const savedAs = saveUndone(dossierId, path, raw);
+      if (current === undefined) rmSync(full, { force: true });
+      else setDiskVersion(key, heads, textDigest);
+      tellUndone(dossierId, path, author, savedAs);
+      if (current !== undefined && allowSchedule) writeOut(dossierId, path);
+      return true;
+    };
     // Who wrote what in a version is only worked out if the guard needs it.
     const lazy = (at: ReadonlyArray<string>, atText: string): Version => {
       let authorship: Version["authorship"] | undefined;
@@ -327,7 +382,9 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       // The note as the Host has it, also when it was removed on disk or the disk version is unknown.
       const existing = current ?? store.removedText(dossierId, path);
       const restoring = diskVersions.get(key)?.restoring;
-      const author = current === text ? undefined : restoring && (existing ?? text) === text ? restoring : authorOf();
+      const restored = restoring !== undefined && (existing ?? text) === text;
+      const author = current === text ? undefined : restored ? restoring : authorOf();
+      if (author !== undefined && !restored && undoes(dossierId, path, author)) return undo(author);
       // A session's write with nothing known of the version it came from: read against that note.
       if (existing !== undefined && heads && author?._tag === "Agent") {
         if (guarded(lazy(heads, existing), author)) return true;
@@ -346,6 +403,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       if (current === text) setDiskVersion(key, heads);
       else {
         const author = authorOf();
+        if (undoes(dossierId, path, author)) return undo(author);
         if (author._tag === "Agent") {
           // The session read the file as last written, unless this is a merge resumed after a crash:
           // then the analyst's text is kept again, though the session's own text can come out a
@@ -582,9 +640,12 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
         // Its text is in a private file: put back, it would be there for sessions to read.
         const author: NoteAuthor = [...copied.values()].includes(path) ? { _tag: "Disk" } : options.attribute(dossierId, path, new Date());
         const text = store.fileText(dossierId, path);
-        if (ownedByAnalyst(dossierId, path) && author._tag === "Agent" && text !== undefined && notOnlySessions(dossierId, path)) {
-          // Some of it isn't a session's, so it's put back. Not a deletion in its history: the note never went.
-          if (place(dossierId, path, text, author)) tellKept(dossierId, path, author, text.length);
+        const undone = undoes(dossierId, path, author);
+        if (text !== undefined && (undone || (ownedByAnalyst(dossierId, path) && author._tag === "Agent" && notOnlySessions(dossierId, path)))) {
+          // The session may not delete it, or some of it isn't a session's, so it's put back. Not a deletion in its history: the note never went.
+          if (!place(dossierId, path, text, author)) continue;
+          if (undone) tellUndone(dossierId, path, author);
+          else tellKept(dossierId, path, author, text.length);
           continue;
         }
         checkState();
@@ -610,7 +671,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
   };
 
   /** Whether what's called `name` in a Dossier's folder is one of its files, or a folder of them. */
-  const holds = (home: NoteHome, name: string) => home.folders.includes(name) || home.files.includes(name);
+  const holds = (home: NoteHome, name: string) => home.folders.includes(name) || home.isOwnFile(name);
 
   const watch = ({ debounceMs = 200 } = {}) => {
     const pending = new Set<string>();

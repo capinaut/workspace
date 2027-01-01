@@ -16,6 +16,7 @@ import {
   lineBreakOf,
   LOCATOR_KEYS,
   locatorOf,
+  isThesisPath,
   placeOf,
   QUOTE_LIMIT,
   quoteLength,
@@ -50,7 +51,11 @@ import { fieldNoteFootnote, isPrivateFile } from "./field-notes.ts";
 import { readFrontMatter, stringField } from "./front-matter.ts";
 import { noteNamed, noteTitle } from "./note-home.ts";
 import { parseCitations } from "./notes.ts";
+import { isSignedOrDraft } from "./session-kinds.ts";
 import type { Store } from "./store.ts";
+
+/** Files whose sources aren't offered: drafts, earlier versions, Decisions and other Mandates' Theses repeat what `thesis.md` and the notes have. */
+const repeatsThesis = (path: string) => isSignedOrDraft(path) && !isThesisPath(path);
 
 // The cite picker (docs/ui/slice-2.md#6-the-cite-picker): what it offers, only
 // what's recorded, ranked by a figure; and what a pick writes, by the naming
@@ -226,7 +231,9 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
       dossierId === ANALYST_NOTES
         ? dossiersFor(dossierId, target).flatMap((id) => store.files(id).map((p) => researchPathOf(id, p)))
         : store.files(dossierId)
-    ).filter((p) => p === target || offered(dossierId, p));
+    )
+      .filter((p) => p === target || offered(dossierId, p))
+      .filter((p) => p === target || !repeatsThesis(placeOf(researchPathOf(dossierId, p)).path));
     const notes = [...(dossierId === ANALYST_NOTES && target === path && saved !== undefined ? [path] : []), ...files.filter((p) => !isCalcFile(p)).sort()];
     const calcFiles = files.filter(isCalcFile).sort();
 
