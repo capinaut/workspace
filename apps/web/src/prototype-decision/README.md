@@ -18,6 +18,10 @@ Throwaway. Answers [Log a Decision, by hand and from the agent's proposal](https
 
 **Jump to…** (or `?jump=0…8`) opens a situation: no Decisions, the agent's test, testing, against the verdict, tested against an older version, a broken citation, one signed, several with a correction, no signed Thesis. `D` opens the form.
 
+## Verdict (analyst, 2027-01-01)
+
+**Form B · Beside the Thesis, with signed Decisions in the Thesis**, in a list under the verdict. Sign requires an action, a reason and a size (no size for Hold and Watch); everything else only warns, and a problem citation needs an explicit confirmation. Not picked: A · Ticket, C · Review desk, the rail and the own tab.
+
 ## What's real and what isn't
 
 - **Real:** the agent's rationale, tests, Kill criteria, arguments against and sources; the citation check (20 verified, 14 that can't be checked, none broken); DUH's closes from CEEWire, read on 2027-01-01.
