@@ -134,6 +134,8 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
   const queued = new Map<string, string>();
   let running: Promise<void> | undefined;
   let closed = false;
+  /** Ends the wait for a file to rest. */
+  let stopWaiting = () => {};
 
   const check = async (dossierId: string, path: string, version: string) => {
     const key = `${dossierId}/${path}`;
@@ -183,7 +185,13 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       const ready = queue.findIndex((q) => q.due <= Date.now());
       if (ready < 0) {
         const wait = Math.min(...queue.map((q) => q.due)) - Date.now();
-        await new Promise((resolve) => setTimeout(resolve, Math.max(1, wait)).unref?.());
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Math.max(1, wait));
+          stopWaiting = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
         continue;
       }
       const next = queue.splice(ready, 1)[0]!;
@@ -259,6 +267,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     },
     close: () => {
       closed = true;
+      stopWaiting();
       clearInterval(retryTimer);
       unsubscribe();
     },
