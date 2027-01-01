@@ -16,9 +16,9 @@ Throwaway. Answers [The Thesis tab: from the agent's draft to Sign and Revise](h
 
 **C · Review desk**, picked by the analyst on 2026-12-31. A · Form and B · Document are not going ahead as the drafting screen.
 
-Still open: how a signed Thesis reads. The desk shows it one item at a time, with nothing left to review. Proposed, not yet agreed: a signed version opens as one page, like B without its rail, and **Revise** opens the desk.
+**A signed Thesis opens as one page** (2027-01-01), like B without its rail, with the agent's questions and the analyst's answers at the end. A citation opens beside it. **Edit as v2** opens the desk. To see it: `/dossiers/DUH/thesis?variant=C&jump=5`; **Signed: Desk** on the black bar shows the option not taken.
 
-Both are clickable: `/dossiers/DUH/thesis?variant=C&jump=5` opens a signed Thesis, and **Signed: One page / Desk** on the black bar switches between them.
+**The sign dialog warns, without blocking, when the prose states a different verdict or conviction than the fields.** Found here: the verdict edited to Medium while the prose still said "BUY, low conviction". Not built in the prototype.
 
 ## What's real and what isn't
 
