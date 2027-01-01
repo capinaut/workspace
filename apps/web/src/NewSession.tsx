@@ -58,7 +58,11 @@ export function NewSession({ dossier, onClose }: { dossier: DossierView; onClose
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === "Escape") onClose();
+    if (event.key === "Escape") {
+      // Not also for what's open behind it.
+      event.stopPropagation();
+      onClose();
+    }
     else if (event.key === "ArrowDown") {
       event.preventDefault();
       setSelected((i) => Math.min(i + 1, methods.length - 1));

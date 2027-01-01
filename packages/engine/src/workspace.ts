@@ -109,6 +109,8 @@ export interface Workspace {
   readonly watchDossier: (dossierId: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<DossierView>, DossierNotFound>;
   /** A Dossier's Thesis tab: its signed Thesis, or that it has none. */
   readonly watchThesis: (dossierId: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<ThesisView>, DossierNotFound>;
+  /** A Mandate's file changed: what names it is looked up again. */
+  readonly mandatesChanged: () => void;
   /** `deviceId`: who is watching; when a device's last watch of a note ends, it has left the note, which ends its sitting. */
   readonly watchNote: (
     dossierId: string,
@@ -819,15 +821,18 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         }),
       );
 
-    const refreshAll = () => {
-      Effect.runSync(sidebar.update(sidebarView));
-      Effect.runSync(library.update(analystNotesView));
-      Effect.runSync(fieldNotes.update(fieldNotesView));
+    const refreshTheses = () => {
       for (const id of dossierHubs.keys()) refreshDossier(id);
       for (const [id, hub] of thesisHubs) {
         const record = store.dossier(id);
         if (record !== undefined) Effect.runSync(hub.update(() => thesisView(record)));
       }
+    };
+    const refreshAll = () => {
+      Effect.runSync(sidebar.update(sidebarView));
+      Effect.runSync(library.update(analystNotesView));
+      Effect.runSync(fieldNotes.update(fieldNotesView));
+      refreshTheses();
       for (const { dossierId, path, hub } of noteHubs.values()) {
         const home = homeOf(dossierId);
         const view = home === undefined ? undefined : noteView(home, path);
@@ -1010,6 +1015,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         }
         return hub.subscribe(resume);
       },
+
+      mandatesChanged: refreshTheses,
 
       readCitation: ({ dossierId, path, citationId, figure, marker }) =>
         Effect.gen(function* () {

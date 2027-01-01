@@ -341,3 +341,9 @@ test("after a calc file's fix the dot goes on the note's calc marks resting on a
   const dotted = [...analystMarks(text, [range(0, text.length, agent)], order, new Map([[calcPath, split]]))];
   assert.deepEqual(dotted, [text.indexOf("[^c5]")]);
 });
+
+test("a mark in the front matter isn't one, so the prose's are counted as the renderer has them", () => {
+  const fronted = "---\nquestion: Is 15.5%[^s1] enough?\n---\n\nIt is 15.5%.[^s1]\n";
+  const s1: Citation = { id: "s1", number: 1, kind: "provider", fields: {}, text: "" };
+  assert.deepEqual(marksInOrder(fronted, [s1]).map((m) => [m.at, m.ordinal]), [[fronted.lastIndexOf("[^s1]"), 0]]);
+});

@@ -63,7 +63,7 @@ export {
   type PassageChange, type VersionLine,
 } from "./history-display.ts";
 export {
-  convictionWord, expectedWords, fairValueUnit, oneField, signedWith, thesisDate, thesisMarks, thesisPassages, valueBar, verdictWord,
+  convictionWord, expectedWords, fairValueUnit, fieldSaysAt, oneField, signedWith, thesisDate, thesisMarks, thesisPassages, valueBar, verdictWord,
   type FieldPassage, type ValueBar,
 } from "./thesis-display.ts";
 export { headingText, NUMBERED, REFERENCE, sectionAnchor } from "./section-links.ts";

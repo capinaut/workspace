@@ -15,7 +15,7 @@ import {
 import { ANALYST_NOTES, type CitedPassage, type NoteView } from "@capinaut/contracts";
 import { useNewAnalystNote } from "./AnalystNotes.tsx";
 import { useCalcFixes } from "./CalcFixes.tsx";
-import { useKey, useShiftKey } from "./keys.ts";
+import { overlayOpen, useKey, useShiftKey } from "./keys.ts";
 import { navigate, notePath, useSearch } from "./router.ts";
 import { useCandidateSearch, useNavigateToSource, usePanelBack, useSearchFor, useSideQuestion } from "./selection-actions.ts";
 
@@ -45,7 +45,8 @@ export const useReading = (
   const base = notePath(file.dossierId, file.path);
   const open = useCallback((next: ViewerTarget) => navigate(base + viewerQuery(next, file.path)), [base, file.path]);
   const close = useCallback(() => navigate(base), [base]);
-  useKey("Escape", close, panel !== undefined);
+  // A dialog over the page (Run a Method, over the Thesis) has the keys while it's open.
+  useKey("Escape", useCallback(() => !overlayOpen() && close(), [close]), panel !== undefined);
 
   // The opened marker (or the one a calc's citation was reached from) by its key, which edits elsewhere in the
   // file (⇧R's status line, a session's write) don't change.
@@ -72,8 +73,8 @@ export const useReading = (
     },
     [order, index, openMarker],
   );
-  const stepNext = useCallback(() => step(1), [step]);
-  const stepBack = useCallback(() => step(-1), [step]);
+  const stepNext = useCallback(() => !overlayOpen() && step(1), [step]);
+  const stepBack = useCallback(() => !overlayOpen() && step(-1), [step]);
   useKey("j", stepNext, stepping);
   useKey("k", stepBack, stepping);
   // Review flagged (⇧C): each press opens the next flagged marker.
@@ -82,7 +83,7 @@ export const useReading = (
     if (following === undefined || !stepping) return;
     openMarker(following);
   }, [following, openMarker, stepping]);
-  useShiftKey("c", reviewNext);
+  useShiftKey("c", useCallback(() => !overlayOpen() && reviewNext(), [reviewNext]));
 
   // The paragraph the open citation is in stays tinted; it flashes when the viewer closes.
   const currentAt = current === undefined ? undefined : (currentMark ?? order.find((m) => m.citation.id === current))?.at;

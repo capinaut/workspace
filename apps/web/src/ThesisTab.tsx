@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import {
   convictionWord,
   fairValueUnit,
+  fieldSaysAt,
   healthLine,
   oneField,
   passageOf,
@@ -84,7 +85,7 @@ function ThesisPage({ document }: { document: ThesisDocument }) {
       ? undefined
       : currentMark.at >= bodyStart
         ? passageOf(prose, currentMark.citation.id, currentMark.ordinal)
-        : currentMark.stretch && passages.find((p) => p.from >= currentMark.stretch!.from && p.to <= currentMark.stretch!.to)?.text;
+        : fieldSaysAt(thesis, currentMark.at);
 
   const shared = { text, reading };
   const line = healthLine(document.health);
@@ -214,7 +215,7 @@ function Problems({ thesis }: { thesis: Thesis }) {
   if (thesis.problems.length === 0) return null;
   return (
     <div role="alert" className="viewer-banner mb-6 rounded border px-3 py-2" data-tone="to-check">
-      <p className="font-semibold">{thesis.problems.length === 1 ? "1 thing in thesis.md couldn’t be read" : `${thesis.problems.length} things in thesis.md couldn’t be read`}</p>
+      <p className="font-semibold">{thesis.problems.length === 1 ? "1 thing to fix in thesis.md" : `${thesis.problems.length} things to fix in thesis.md`}</p>
       <ul className="mt-1 space-y-0.5 text-muted">
         {thesis.problems.map((problem, i) => (
           <li key={i}>{problem.message}</li>
@@ -230,8 +231,8 @@ function OtherFields({ thesis }: { thesis: Thesis }) {
     <section className={`mt-10 border-t border-line pt-6 ${SMALL}`}>
       <h2 className={LABEL}>Also in the file</h2>
       <dl className="mt-2 space-y-2">
-        {thesis.other.map((field) => (
-          <div key={field.name}>
+        {thesis.other.map((field, i) => (
+          <div key={i}>
             <dt className="text-muted">{field.name}</dt>
             <dd className="font-mono text-[12px] break-words whitespace-pre-wrap">{field.text}</dd>
           </div>

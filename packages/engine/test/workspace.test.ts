@@ -390,11 +390,16 @@ test("a Dossier's header has its live Thesis, and its Thesis tab the whole of it
 });
 
 test("a Thesis tab says what of the file couldn't be read, and that its Mandate isn't there", async () => {
-  const { store, workspace } = await setUp("none");
+  const { store, workspace, researchFolder } = await setUp("none");
   store.createDossier({ id: "EXB", name: "Example Bank", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, device);
   store.writeFile("EXB", "thesis.md", thesisText, { _tag: "Disk" });
   const problems = async () => (await first(workspace.watchThesis("EXB")))[0]!.value.document!.thesis.problems.map((p) => p.message);
   assert.deepEqual(await problems(), ["Its Mandate, mandates/banks-quality.md, isn’t in the research folder."]);
+  // Added since: the Host is told, as the store doesn't hold Mandates.
+  mkdirSync(join(researchFolder, "mandates"), { recursive: true });
+  writeFileSync(join(researchFolder, "mandates/banks-quality.md"), "---\nname: Banks quality\n---\n");
+  workspace.mandatesChanged();
+  assert.deepEqual(await problems(), []);
   store.writeFile("EXB", "thesis.md", "Buy it.\n", { _tag: "Disk" });
   assert.match((await problems())[0]!, /^Its fields can’t be read/);
   await store.close();

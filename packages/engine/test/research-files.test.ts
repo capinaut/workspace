@@ -12,7 +12,7 @@ import { tempDir } from "../../gateway/test/temp-dir.ts";
 const temp = (name: string) => tempDir(`capinaut-${name}-`);
 const agent: NoteAuthor = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" };
 
-const setUp = async (dirs: { researchFolder?: string; dataDir?: string; writeDelayMs?: number; onWriteError?: (path: string, error: unknown) => void } = {}) => {
+const setUp = async (dirs: { researchFolder?: string; dataDir?: string; writeDelayMs?: number; onWriteError?: (path: string, error: unknown) => void; onMandatesChanged?: () => void } = {}) => {
   const researchFolder = dirs.researchFolder ?? temp("research");
   const dataDir = dirs.dataDir ?? temp("data");
   const store = await openStore(dataDir);
@@ -31,6 +31,7 @@ const setUp = async (dirs: { researchFolder?: string; dataDir?: string; writeDel
     stateFile: join(dataDir, "disk-versions.json"),
     writeDelayMs: dirs.writeDelayMs ?? 30,
     ...(dirs.onWriteError ? { onWriteError: dirs.onWriteError } : {}),
+    ...(dirs.onMandatesChanged ? { onMandatesChanged: dirs.onMandatesChanged } : {}),
     attribute: (dossierId, path, mtime) => {
       seen.push({ dossierId, path, mtime: mtime.getTime() });
       return author;
@@ -859,5 +860,24 @@ test("a Thesis signed by hand is found while the Host watches the folder", async
   } finally {
     stop();
   }
+  await store.close();
+});
+
+test("a change in the research folder's mandates/ is told, also when the folder is new", async (t) => {
+  let told = 0;
+  const { store, files, researchFolder } = await setUp({ onMandatesChanged: () => (told += 1) });
+  const stop = files.watch({ debounceMs: 20 });
+  t.after(stop);
+  mkdirSync(join(researchFolder, "mandates"));
+  writeFileSync(join(researchFolder, "mandates", "a.md"), "---\nname: A\n---\n");
+  await until(() => told > 0);
+  assert.ok(told > 0);
+  await new Promise((r) => setTimeout(r, 100));
+  const before = told;
+  writeFileSync(join(researchFolder, "mandates", "a.md"), "---\nname: B\n---\n");
+  await until(() => told > before);
+  assert.ok(told > before);
+  stop();
+  files.close();
   await store.close();
 });

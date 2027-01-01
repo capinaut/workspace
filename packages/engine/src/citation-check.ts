@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type CalcMismatch, calcRefOf, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, placeOf, quoteOf, quotePlaces, researchPathOf, type TextRange, textPlaceOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
+import { frontMatterEnd } from "./front-matter.ts";
 import { readThesis } from "./thesis-file.ts";
 
 // Checking a note's citations against their Data Providers (docs/ui/
@@ -272,7 +273,7 @@ const valuesIn = (text: string): Array<string> =>
  * In a table, they are the figures in the mark's cell, or when the cell has none (a "reported[^s1]" column)
  * those in the row's cells that carry no mark of their own.
  *
- * Definition lines, and marks in code, aren't searched.
+ * Definition lines, the front matter, and marks in code, aren't searched.
  *
  * In a Thesis, the labels in its fields' `cites` come first, in the order the page shows the fields
  * (`fieldMarkersIn`).
@@ -295,9 +296,11 @@ const fieldMarkersIn = (text: string, id: string, calcFile: CheckOptions["calcFi
     const marks = field.cites.map((c) => `[^${c.label}]`).join("");
     const definitions = field.cites.flatMap((c) => (bodies.has(c.label) ? [`[^${c.label}]: ${bodies.get(c.label)}`] : []));
     const labels = field.cites.filter((c) => c.label === id);
-    return proseMarkersIn([`${field.claim}${marks}`, "", ...definitions].join("\n"), id, calcFile).map((marker, i): Marker => ({
+    // A mark written in the field's own text isn't one of its citations (`readThesis` says so).
+    const claim = field.claim.replace(marker, "");
+    const found = proseMarkersIn([`${claim}${marks}`, "", ...definitions].join("\n"), id, calcFile);
+    return labels.flatMap(({ at }, i): Array<Marker> => (found[i] === undefined ? [] : [{ ...found[i], at }])).map((marker, i) => ({
       ...marker,
-      at: labels[i]!.at,
       key: `${id}#${createHash("sha256").update(`${field.name}\n${marker.passage}`).digest("hex").slice(0, 16)}${i > 0 ? `.${i}` : ""}`,
       // A valuation cites the rows its method rests on too (a multiple, a growth rate): only an amount is compared with the range.
       values: field.amountIn !== undefined && !givesAmount(definitions, id, field.amountIn, calcFile) ? [] : marker.values,
@@ -323,10 +326,12 @@ const proseMarkersIn = (text: string, id: string, calcFile?: CheckOptions["calcF
   const needle = `[^${id}]`;
   const defined = footnotes(text);
   const isSource = citedBy(defined.get(id)).kind === "source";
+  const bodyStart = frontMatterEnd(text);
   let lineStart = 0;
   for (const line of text.split(/\n/)) {
     const start = lineStart;
     lineStart += line.length + 1;
+    if (start < bodyStart) continue;
     if (definition.test(line.replace(/\r$/, ""))) continue;
     let at = line.indexOf(needle);
     for (; at >= 0; at = line.indexOf(needle, at + needle.length)) {

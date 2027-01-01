@@ -117,7 +117,7 @@ export const frontMatterRange = (text: string): TextRange | undefined => {
   const end = frontMatterEnd(text);
   if (end === 0) return undefined;
   const from = text.indexOf("\n") + 1;
-  return { from, to: text.lastIndexOf("---", end) };
+  return { from, to: text.slice(0, end).replace(/\r?\n$/, "").length - "---".length };
 };
 
 const escaped = (key: string) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

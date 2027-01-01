@@ -1,4 +1,5 @@
 import { calcRefOf, calcRows, codeAt, footnoteDefinitions, restingOn, type AuthorshipRange, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
+import { bodyStartOf } from "./note-editing.ts";
 import { parseRange, rangeParam, type TextRange } from "./text-range.ts";
 
 // What the document viewer needs that isn't drawing: the URL of an opened
@@ -108,19 +109,20 @@ export const definitionLine = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
 
 /**
  * The note's markers in reading order, each with its own health: what
- * ‹ n of N › and J/K step through. Footnote definitions, and marks in code,
- * aren't markers.
+ * ‹ n of N › and J/K step through. Footnote definitions, the front matter,
+ * and marks in code, aren't markers.
  */
 export const marksInOrder = (text: string, citations: ReadonlyArray<Citation>): Array<MarkInText> => {
   const byId = new Map(citations.map((c) => [c.id, c]));
   const inCode = codeAt(text);
+  const bodyStart = bodyStartOf(text);
   const seen = new Map<string, number>();
   const marks: Array<MarkInText> = [];
   let lineStart = 0;
   for (const line of text.split("\n")) {
     const start = lineStart;
     lineStart += line.length + 1;
-    if (definitionLine.test(line)) continue;
+    if (start < bodyStart || definitionLine.test(line)) continue;
     for (const match of line.matchAll(markPattern)) {
       const citation = byId.get(match[1]!);
       const at = start + match.index;

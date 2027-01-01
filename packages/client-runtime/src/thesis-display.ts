@@ -41,8 +41,21 @@ export const oneField = (passages: ReadonlyArray<FieldPassage>, bodyStart: numbe
 const citesInOrder = ({ valuation, pillars, killCriteria, objection, catalysts }: Thesis): ReadonlyArray<FieldCite> =>
   [valuation, valuation?.price, ...pillars, ...killCriteria, objection, ...catalysts].flatMap((field) => field?.cites ?? []);
 
+/** What the page says where a field's mark is, by the label's place in the file (`MarkInText.at`): the whole range for a fair value's. */
+export const fieldSaysAt = ({ valuation, pillars, killCriteria, objection, catalysts }: Thesis, at: number): string | undefined => {
+  const has = (field: { readonly cites: ReadonlyArray<FieldCite> } | undefined) => field?.cites.some((c) => c.at === at) === true;
+  if (has(valuation)) {
+    const { low, high, ...unit } = valuation?.fairValue ?? {};
+    const range = [low?.text, high?.text].filter((end) => end !== undefined).join(" to ");
+    return range === "" ? valuation?.method?.text : `Fair value ${range} ${fairValueUnit(unit)}`.trim();
+  }
+  const price = valuation?.price;
+  if (has(price)) return ["Price", price?.value.text, price?.currency].filter(Boolean).join(" ");
+  return [...pillars, ...killCriteria, ...(objection ? [objection] : []), ...catalysts].find(has)?.text.text;
+};
+
 /** The Thesis's markers in reading order, the fields' before the prose's (`marksInOrder`, for a page that starts with fields). */
-export const thesisMarks = (file: { readonly text: string; readonly bodyStart: number; readonly citations: ReadonlyArray<Citation>; readonly thesis: Thesis }): Array<MarkInText> => {
+export const thesisMarks = (file: { readonly text: string; readonly citations: ReadonlyArray<Citation>; readonly thesis: Thesis }): Array<MarkInText> => {
   const byId = new Map(file.citations.map((c) => [c.id, c]));
   const fields = citesInOrder(file.thesis).flatMap(({ label, at }): Array<MarkInText> => {
     const citation = byId.get(label);
@@ -51,7 +64,7 @@ export const thesisMarks = (file: { readonly text: string; readonly bodyStart: n
     const health = own?.health ?? citation.health;
     return [{ citation, at, ordinal: -1, ...(own ? { key: own.key } : {}), ...(health ? { health } : {}), ...(own?.stretch ? { stretch: own.stretch } : {}) }];
   });
-  return [...fields, ...marksInOrder(file.text, file.citations).filter((m) => m.at >= file.bodyStart)];
+  return [...fields, ...marksInOrder(file.text, file.citations)];
 };
 
 // ---- In words ------------------------------------------------------------------

@@ -84,12 +84,41 @@ test("front matter that isn't YAML names the line, and keeps what comes before i
 
 test("a signed Thesis that lacks what signing needs says so; one that isn't signed says that", () => {
   const bare = "---\nkind: thesis\nstatus: signed\npillars: []\nvaluation:\n  fair_value: null\n---\n\nText.\n";
-  assert.deepEqual(messages(bare), ["It has no Mandate.", "It has no version.", "It has no verdict.", "It has no Pillars.", "It has no Kill criteria.", "It has no signing date."]);
+  assert.deepEqual(messages(bare), [
+    "It has no company.", "It has no Mandate.", "It has no version.", "It has no verdict.", "It has no Pillars.", "It has no Catalysts.", "It has no Kill criteria.",
+    "It doesn’t say what it’s based on.", "It doesn’t say who signed it.", "It has no signing date.",
+  ]);
   // None, with the reason in the prose, is an answer.
   assert.equal(fields(bare).valuation?.fairValue, null);
   assert.deepEqual(messages("---\nkind: thesis\nstatus: draft\n---\n"), ["Its status is “draft”, so it isn’t signed."]);
   assert.equal(readThesis("---\nkind: note\n---\n\nA note on the thesis.\n"), undefined);
   assert.equal(readThesis("No front matter.\n"), undefined);
+});
+
+test("a value of the wrong kind, an empty one and a missing fair value are said", () => {
+  const line = (text: string, start: string) => text.split("\n").findIndex((l) => l.startsWith(start)) + 1;
+  const list = thesisText.replace("verdict: buy", "verdict: [buy]");
+  assert.deepEqual(messages(list), [`Line ${line(list, "verdict:")}: “verdict” should be one value, not a list or a set of fields.`]);
+  assert.deepEqual(messages(thesisText.replace("verdict: buy", 'verdict: ""')), ["It has no verdict."]);
+  const noValue = thesisText.replace('  fair_value: { low: "12.70", high: "17.31", currency: EUR, per: share }\n', "");
+  assert.match(messages(noValue)[0]!, /^The valuation has no fair value\. /);
+  // A rule right after the front matter is the prose's.
+  assert.deepEqual(messages(thesisText.replace("---\n\n# Example", "---\n---\n\n# Example")), []);
+});
+
+test("keys the format doesn't have are kept as written, wherever they are", () => {
+  const more = thesisText.replace("  cites: [c9, c10, c6]", "  cites: [c9, c10, c6]\n  scenarios: { bear: 8 }").replace("    claim: The deposit franchise holds", "    claim: The deposit franchise holds\n    weight: high");
+  assert.deepEqual(fields(more).other, [{ name: "Valuation: scenarios", text: "{ bear: 8 }" }, { name: "Pillar p2: weight", text: "high" }, { name: "x_desk", text: "kept here" }]);
+});
+
+test("a mark written in a field's text isn't one of its citations, and a label without a footnote is said", async () => {
+  const marked = thesisText.replace("(13.8%)", "(13.8%)[^c6]").replace("Is 13.8% enough?", "Is 13.8%[^c6] enough?");
+  assert.deepEqual(messages(marked), ["Pillar p1 has [^c6] in its text. A field’s citations go in its cites."]);
+  // The same markers, judged the same.
+  const key = (text: string) => markersIn(text, "c6", options.calcFile).map((m) => m.key);
+  assert.deepEqual(key(marked), key(thesisText));
+  assert.equal((await checkNote(marked, options)).get("c6")?.markers.length, 4);
+  assert.deepEqual(messages(thesisText.replace("cites: [c6, s2]", "cites: [c6, gone]")), ["Pillar p1 cites gone, which has no footnote in the file."]);
 });
 
 test("a field's citations are markers, in the page's order before the prose, and numbered so", () => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Citation, CitationHealth, FieldText, Thesis } from "@capinaut/contracts";
 import { nextFlagged } from "../src/document-display.ts";
 import { sideQuestionContext } from "../src/side-question.ts";
-import { expectedWords, fairValueUnit, oneField, signedWith, thesisDate, thesisMarks, thesisPassages, valueBar, verdictWord } from "../src/thesis-display.ts";
+import { expectedWords, fairValueUnit, fieldSaysAt, oneField, signedWith, thesisDate, thesisMarks, thesisPassages, valueBar, verdictWord } from "../src/thesis-display.ts";
 
 // Kill criteria come after Catalysts in the file, and before them on the page.
 const text = [
@@ -55,7 +55,7 @@ const citations = [
   citation("c3", 3, marker(pillarC3, "verified"), marker(killC3, "broken"), marker(at("[^c3]"), "verified")),
   citation("s2", 4, marker(catalystS2, "toCheck")),
 ];
-const order = thesisMarks({ text, bodyStart, citations, thesis });
+const order = thesisMarks({ text, citations, thesis });
 
 test("the marks go in the page's order, the fields' before the prose's; a label without a footnote has none", () => {
   assert.deepEqual(
@@ -72,6 +72,11 @@ test("the marks go in the page's order, the fields' before the prose's; a label 
   );
   // Each has its own health, not its footnote's.
   assert.deepEqual(order.map((m) => m.health?.state), ["verified", "verified", "verified", "broken", "toCheck", "verified", "verified"]);
+});
+
+test("what the page says at a field's mark: the range for the fair value's, else the field's text", () => {
+  assert.deepEqual(order.slice(0, 5).map((m) => fieldSaysAt(thesis, m.at)), ["Fair value 12.70 to 17.31 EUR a share", "Price 10.20", "Capital stays above 18%", "Below 6.0%", "Annual report"]);
+  assert.equal(fieldSaysAt(thesis, order[5]!.at), undefined);
 });
 
 test("Review flagged goes from a Kill criterion to a Catalyst, which the file has first", () => {

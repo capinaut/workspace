@@ -34,6 +34,8 @@ import type { Store } from "./store.ts";
 // records it: stopped in between, the next sync finds it where it went.
 
 export interface ResearchFilesOptions {
+  /** A file in the research folder's `mandates/` changed on disk: the store doesn't hold those. */
+  readonly onMandatesChanged?: () => void;
   readonly researchFolder: string;
   readonly store: Store;
   /** Who made the change found in this file, last modified at `mtime`, to `text` (as on disk, with markers; none when removed). */
@@ -612,12 +614,17 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
 
   const watch = ({ debounceMs = 200 } = {}) => {
     const pending = new Set<string>();
+    let mandates = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
       timer = undefined;
       const ids = [...pending];
       pending.clear();
       for (const id of ids) sync(id);
+      if (mandates) {
+        mandates = false;
+        options.onMandatesChanged?.();
+      }
     };
     const stop = watchFolder(
       researchFolder,
@@ -629,7 +636,9 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
           if (isGone(join(researchFolder, "dossiers"))) return;
           for (const id of store.dossierIds()) pending.add(id);
           if (path === "") pending.add(ANALYST_NOTES);
-        } else if (noteHome(ANALYST_NOTES).folders.includes(parts[0]!)) pending.add(ANALYST_NOTES);
+          if (path === "") mandates = true;
+        } else if (parts[0] === "mandates") mandates = true;
+        else if (noteHome(ANALYST_NOTES).folders.includes(parts[0]!)) pending.add(ANALYST_NOTES);
         else if (parts[0] !== "dossiers" || (parts.length > 2 && !holds(noteHome(parts[1]!), parts[2]!))) return;
         else pending.add(parts[1]!);
         timer ??= setTimeout(flush, debounceMs);
