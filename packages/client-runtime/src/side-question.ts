@@ -4,10 +4,11 @@
  * starts with, where it lives in the URL, and the passage it was asked about
  * found again in the note as it is now.
  */
-import { ANALYST_NOTES, dossiersOfNote, isFieldNote, PRIVATE_FIELD_NOTE_REFUSED, type NoteCompany, type NoteVersion, type SideQuestionContext } from "@capinaut/contracts";
+import { ANALYST_NOTES, dossiersOfNote, isFieldNote, isThesisPath, PRIVATE_FIELD_NOTE_REFUSED, type NoteCompany, type NoteVersion, type SideQuestionContext } from "@capinaut/contracts";
 import type { MarkInText } from "./document-display.ts";
 import { allowed, type Allowed, refused } from "./allowed.ts";
 import { headingText } from "./section-links.ts";
+import type { FieldPassage } from "./thesis-display.ts";
 import { citedBy, wordsOf } from "./selection-source.ts";
 import { parseRange, rangeParam, type TextRange } from "./text-range.ts";
 
@@ -19,6 +20,8 @@ export interface AskedNote {
   /** The whole file, front matter included: the offsets are into it. */
   readonly text: string;
   readonly version?: NoteVersion | undefined;
+  /** A Thesis's fields (`thesisPassages`): a selection in one is asked about with the field's name and text. */
+  readonly passages?: ReadonlyArray<FieldPassage> | undefined;
 }
 
 /** The heading the text at `at` is under, if any. */
@@ -42,20 +45,23 @@ const paragraphAround = (text: string, { from, to }: TextRange): string => {
  * What a Side question about `selected` starts with: the selected text and
  * its range, the note's kind, title and version, the heading it's under, the
  * paragraph around it, and the footnotes it cites (the Host resolves them).
+ * In a Thesis's fields, the field's name and its text are the heading and the
+ * paragraph.
  */
 export const sideQuestionContext = (note: AskedNote, order: ReadonlyArray<MarkInText>, selected: TextRange): SideQuestionContext => {
-  const heading = headingBefore(note.text, selected.from);
+  const field = note.passages?.find((p) => p.from <= selected.from && selected.to <= p.to);
+  const heading = field?.name ?? headingBefore(note.text, selected.from);
   return {
     note: {
       dossierId: note.dossierId,
       path: note.path,
-      kind: isFieldNote(note.path) ? "field" : note.dossierId === ANALYST_NOTES ? "analyst" : "evidence",
+      kind: isThesisPath(note.path) ? "thesis" : isFieldNote(note.path) ? "field" : note.dossierId === ANALYST_NOTES ? "analyst" : "evidence",
       title: note.title,
       ...(note.version !== undefined ? { version: note.version } : {}),
     },
     ...(heading !== undefined ? { heading } : {}),
     selection: { text: note.text.slice(selected.from, selected.to), from: selected.from, to: selected.to },
-    paragraph: paragraphAround(note.text, selected),
+    paragraph: field?.text ?? paragraphAround(note.text, selected),
     cites: citedBy(order, selected).map((mark) => mark.citation.id),
   };
 };
@@ -72,7 +78,7 @@ export const askedUnder = (note: {
   readonly companies?: ReadonlyArray<NoteCompany> | undefined;
 }): Allowed<string> => {
   if (note.fieldNote?.private === true) return refused(PRIVATE_FIELD_NOTE_REFUSED);
-  if (!note.path.startsWith("notes/") && !isFieldNote(note.path)) return refused("Side questions are asked about notes.");
+  if (!note.path.startsWith("notes/") && !isFieldNote(note.path) && !isThesisPath(note.path)) return refused("Side questions are asked about notes and a signed Thesis.");
   const [dossierId] = dossiersOfNote(note);
   return dossierId === undefined ? refused("This note names no company with a Dossier to ask about.") : allowed(dossierId);
 };
@@ -111,8 +117,16 @@ export const passageNow = (text: string, asked: TextRange & { readonly text: str
   return nearest === undefined ? undefined : { from: nearest, to: nearest + asked.text.length };
 };
 
-/** A Side question's selection as it's quoted: its plain words, without Markdown or citation marks, on one line. */
-export const quotedSelection = wordsOf;
+/** What of a Side question's context its selection is quoted from. */
+type QuotedFrom = Pick<SideQuestionContext, "selection" | "paragraph"> & { readonly note: Pick<SideQuestionContext["note"], "kind"> };
+
+/**
+ * A Side question's selection as it's quoted: its plain words, without Markdown or citation marks, on one line.
+ * In a Thesis's field that the file writes another way (an escaped quote, folded lines) the selection is all of
+ * the field, and is quoted as the page shows it.
+ */
+export const quotedSelection = ({ note, selection, paragraph }: QuotedFrom): string =>
+  wordsOf(note.kind === "thesis" && !paragraph.includes(selection.text.trim()) ? paragraph : selection.text);
 
 /**
  * How a Side question is named in lists and headers: what was asked, and the
@@ -120,9 +134,9 @@ export const quotedSelection = wordsOf;
  */
 export const sideQuestionWords = (asked: {
   readonly question: string;
-  readonly context: { readonly selection: { readonly text: string } };
+  readonly context: QuotedFrom;
 }): { readonly question: string; readonly selection: string; readonly line: string } => {
   const question = `“${asked.question}”`;
-  const selection = `“${quotedSelection(asked.context.selection.text)}”`;
+  const selection = `“${quotedSelection(asked.context)}”`;
   return { question, selection, line: `${question} about ${selection}` };
 };

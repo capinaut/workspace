@@ -53,6 +53,7 @@ import {
   type FindCompanyResult,
   isFieldNote,
   isNotePath,
+  isThesisPath,
   latestFirst,
   lineBreakOf,
   placeOf,
@@ -64,6 +65,10 @@ import {
   type SidebarView,
   type SubscriptionEvent,
   type TextChange,
+  type LiveThesisSummary,
+  type Thesis,
+  THESIS_PATH,
+  type ThesisView,
 } from "@capinaut/contracts";
 import {
   companiesChange, companiesIn, companiesOf as companiesOfNote, dossiersOf, isAnalystNote, isCalcFile, isReadablePath, mergeCompanies, newNotePath, newNoteText,
@@ -78,6 +83,8 @@ import type { CitationViewer } from "./citation-view.ts";
 import { addDefinition, type CitePicker, labelFor, makeCitePicker, ownCalcsOf } from "./cite-picker.ts";
 import type { NoteNotices } from "./note-notices.ts";
 import { aboutFieldNote, fieldNoteFileOf, isPrivateFile, keepsWords, newFieldNotePath, newFieldNoteText, numbered } from "./field-notes.ts";
+import { mandateRef } from "./thesis.ts";
+import { readThesis } from "./thesis-file.ts";
 import { countPassages, type FileVersion } from "./file-versions.ts";
 import { fieldChange } from "./front-matter.ts";
 import { noteNamed, noteTitle } from "./note-home.ts";
@@ -100,6 +107,10 @@ export interface Workspace {
   readonly setPinned: (dossierId: string, pinned: boolean, stamp: Stamp) => Effect.Effect<void, DossierNotFound>;
   readonly watchSidebar: (resume?: Resume) => Stream.Stream<SubscriptionEvent<SidebarView>>;
   readonly watchDossier: (dossierId: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<DossierView>, DossierNotFound>;
+  /** A Dossier's Thesis tab: its signed Thesis, or that it has none. */
+  readonly watchThesis: (dossierId: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<ThesisView>, DossierNotFound>;
+  /** A Mandate's file changed: what names it is looked up again. */
+  readonly mandatesChanged: () => void;
   /** `deviceId`: who is watching; when a device's last watch of a note ends, it has left the note, which ends its sitting. */
   readonly watchNote: (
     dossierId: string,
@@ -541,7 +552,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       const entry = describe(home.id, path);
       const text = textOf(home.id, path);
       if (entry === undefined || text === undefined) return undefined;
-      const kept = options.notices?.kept(home.id, path);
+      const notice = options.notices?.kept(home.id, path);
+      // A Thesis isn't edited here, which is what clears a note's: its own goes once the file changes again.
+      const kept = notice && isThesisPath(path) && notice.version?.join() !== store.fileHeads(home.id, path)?.join() ? undefined : notice;
       const authorship = store.authorship(home.id, path);
       const devices = labelsOf(authorship.map((r) => r.author));
       const citations = withHealth(home.id, path, entry.description.citations, entry.markers);
@@ -570,6 +583,45 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         removed,
         ...(removedBy ? { removedBy } : {}),
         ...(kept ? { analystTextKept: { ...(kept.sessionId ? { sessionId: kept.sessionId } : {}), at: kept.at, characters: kept.characters } } : {}),
+      };
+    };
+
+    /** A Thesis's fields, with its Mandate looked up; undefined when the file isn't a Thesis. */
+    const thesisOf = (text: string): Thesis | undefined => {
+      const fields = readThesis(text);
+      if (fields === undefined) return undefined;
+      const { cited: _, kind, mandatePath, problems: found, ...rest } = fields;
+      const problems: Thesis["problems"] =
+        kind === undefined || kind === "thesis" ? found : [{ field: "kind", message: `Its kind is “${kind}”. A signed Thesis says “kind: thesis” and “status: signed”.` }, ...found];
+      if (mandatePath === undefined) return { ...rest, problems };
+      const { found: there, ...mandate } = mandateRef(options.researchFolder, mandatePath);
+      return { ...rest, mandate, problems: there ? problems : [...problems, { field: "mandate", message: `Its Mandate, ${mandatePath}, isn’t in the research folder.` }] };
+    };
+    /** A `thesis.md` that doesn't say it's a Thesis: its front matter, when it has any, is shown as written. */
+    const noFields = (frontMatter: string): Thesis => ({
+      signed: false, pillars: [], killCriteria: [], catalysts: [], questions: [],
+      other: frontMatter === "" ? [] : [{ name: "Front matter", text: frontMatter }],
+      problems: [{
+        message: `Its fields can’t be read: the file doesn’t start with front matter that says “kind: thesis”. ${frontMatter === "" ? "The text below is the whole file." : "What it starts with is at the end of this page, as written."}`,
+      }],
+    });
+
+    const thesisView = (record: DossierRecord): ThesisView => {
+      const view = noteView(record, THESIS_PATH);
+      if (view === undefined) return { dossierId: record.id };
+      const { status: _status, review: _review, playbook: _playbook, method: _method, companies: _companies, fieldNote: _fieldNote, ...file } = view;
+      return { dossierId: record.id, document: { ...file, thesis: thesisOf(file.text) ?? noFields(file.text.slice(0, file.bodyStart).trim()) } };
+    };
+
+    /** The live Thesis for the Dossier's header: signed, and there. */
+    const liveThesisOf = (dossierId: string): LiveThesisSummary | undefined => {
+      const text = store.fileText(dossierId, THESIS_PATH);
+      const thesis = text === undefined ? undefined : thesisOf(text);
+      if (thesis?.signed !== true) return undefined;
+      const { mandate, verdict, conviction, valuation, version, signedAt } = thesis;
+      return {
+        ...(mandate ? { mandate } : {}), ...(verdict ? { verdict } : {}), ...(conviction ? { conviction } : {}),
+        ...(valuation?.fairValue !== undefined ? { fairValue: valuation.fairValue } : {}), ...(version !== undefined ? { version } : {}), ...(signedAt ? { signedAt } : {}),
       };
     };
 
@@ -680,6 +732,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const dossierView = (record: DossierRecord): DossierView => {
       const listing = primaryListing(record);
       const evidence = evidenceOf(record.id);
+      const thesis = liveThesisOf(record.id);
       // The Dossier's counts cover each Playbook's latest note.
       const citations = { verified: 0, toCheck: 0, broken: 0 };
       for (const group of evidence) {
@@ -696,6 +749,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         pinned: store.pinned().includes(record.id),
         price: prices.get(record.id)?.price ?? null,
         citations,
+        ...(thesis ? { thesis } : {}),
         evidence,
         yourNotes: analystNotesWhere(false).filter((note) => note.companies.some((c) => c.dossierId === record.id)),
         fieldNotes: fieldNotesWhere(record, false).sort(latestFirst),
@@ -714,6 +768,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       if (hub !== undefined && record !== undefined) Effect.runSync(hub.update(() => dossierView(record)));
     };
 
+    const thesisHubs = new Map<string, SubscriptionHub<ThesisView>>();
     const noteHubs = new Map<string, { readonly dossierId: string; readonly path: string; readonly hub: SubscriptionHub<NoteView> }>();
 
     // History and past versions are watched while History is open; each hub
@@ -766,11 +821,18 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         }),
       );
 
+    const refreshTheses = () => {
+      for (const id of dossierHubs.keys()) refreshDossier(id);
+      for (const [id, hub] of thesisHubs) {
+        const record = store.dossier(id);
+        if (record !== undefined) Effect.runSync(hub.update(() => thesisView(record)));
+      }
+    };
     const refreshAll = () => {
       Effect.runSync(sidebar.update(sidebarView));
       Effect.runSync(library.update(analystNotesView));
       Effect.runSync(fieldNotes.update(fieldNotesView));
-      for (const id of dossierHubs.keys()) refreshDossier(id);
+      refreshTheses();
       for (const { dossierId, path, hub } of noteHubs.values()) {
         const home = homeOf(dossierId);
         const view = home === undefined ? undefined : noteView(home, path);
@@ -844,6 +906,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       Effect.gen(function* () {
         const { text } = yield* isCalcFile(path) ? fileAt(dossierId, path) : ownFileAt(dossierId, path);
         if (text === undefined) return yield* new CitationFixRefused({ dossierId, path, citationId, reason: "removed" });
+        if (isThesisPath(path)) return yield* new CitationFixRefused({ dossierId, path, citationId, reason: "signed" });
       });
 
     const planned = (target: PreviewFixPayload) =>
@@ -940,6 +1003,20 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         fetchPrice(record);
         return hub.subscribe(resume);
       },
+
+      watchThesis: (dossierId, resume) => {
+        const record = store.dossier(dossierId);
+        if (record === undefined) return Stream.fail(new DossierNotFound({ dossierId }));
+        let hub = thesisHubs.get(dossierId);
+        if (hub === undefined) {
+          // Its whole text is in each update, as a note's is: fewer are kept for resuming.
+          hub = Effect.runSync(makeSubscriptionHub(thesisView(record), { bufferSize: 16 }));
+          thesisHubs.set(dossierId, hub);
+        }
+        return hub.subscribe(resume);
+      },
+
+      mandatesChanged: refreshTheses,
 
       readCitation: ({ dossierId, path, citationId, figure, marker }) =>
         Effect.gen(function* () {

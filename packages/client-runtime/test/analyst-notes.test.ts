@@ -34,14 +34,16 @@ test("⌘K shows the first notes found and says how many more there are; all of 
 });
 
 test("the notice on a note says whether a session went for the analyst's text, or only wrote in their note", () => {
-  assert.equal(keptHeading({ at: "2026-12-21T09:30:00Z", characters: 12 }), "A session tried to change your text; it was kept.");
-  assert.equal(keptHeading({ at: "2026-12-21T09:30:00Z", characters: 0 }), "A session wrote in this note, which is yours alone to write.");
+  assert.equal(keptHeading({ at: "2026-12-21T09:30:00Z", characters: 12 }, "notes/a.md"), "A session tried to change your text; it was kept.");
+  assert.equal(keptHeading({ at: "2026-12-21T09:30:00Z", characters: 0 }, "notes/a.md"), "A session wrote in this note, which is yours alone to write.");
+  // Signed by saving the file, which the Host can take for a running session's write.
+  assert.match(keptHeading({ at: "2026-12-21T09:30:00Z", characters: 12 }, "thesis.md"), /your earlier text was put back\. If the change was yours, save it again/);
 });
 
 test("a deleted note says who deleted it, in the banner and in History", () => {
-  assert.equal(removedHeading({ removedBy: { _tag: "Analyst" } }), "You deleted this note");
-  assert.equal(removedHeading({ removedBy: { _tag: "Disk" } }), "This note was deleted on disk, outside Capinaut");
-  assert.equal(removedHeading({}), "This note was deleted on disk, outside Capinaut");
+  assert.equal(removedHeading({ path: "notes/a.md", removedBy: { _tag: "Analyst" } }), "You deleted this note");
+  assert.equal(removedHeading({ path: "notes/a.md", removedBy: { _tag: "Disk" } }), "This note was deleted on disk, outside Capinaut");
+  assert.equal(removedHeading({ path: "notes/a.md" }), "This note was deleted on disk, outside Capinaut");
   const version: HistoryVersion = {
     id: "v", author: { _tag: "Analyst" }, startedAt: "2026-12-21T09:30:00Z", at: "2026-12-21T09:30:00Z", kind: "deleted", passages: { changed: 0, added: 0, removed: 0 },
   };

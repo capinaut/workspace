@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { DocumentReader } from "../src/citation-check.ts";
 import { makeCitationHealth } from "../src/citation-health.ts";
 import { openStore } from "../src/store.ts";
+import { thesisCalcs, thesisText } from "./thesis-fixture.ts";
 import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 const temp = () => tempDir("capinaut-health-");
@@ -192,4 +193,33 @@ test("a marker that couldn't be reached is checked again, though another marker 
   const { first, after } = await retried("Debt was 99,999.[^c1] So it grew.[^c1]\n\n[^c1]: calc=calcs/debt.md#c1\n", calc);
   assert.deepEqual(first.byId.get("c1")?.markers?.map((m) => m.state), ["broken", "couldntCheck"]);
   assert.deepEqual(after.byId.get("c1")?.markers?.map((m) => m.state), ["broken", "verified"]);
+});
+
+test("the signed Thesis is checked, its fields' citations with the prose's", async () => {
+  const { store } = await setUp();
+  const health = makeCitationHealth({ store, reader: counting().reader, dataDir: temp() });
+  store.writeFile("MICB", "calcs/thesis.md", thesisCalcs, agent);
+  store.writeFile("MICB", "thesis.md", thesisText, { _tag: "Disk" });
+  await health.idle();
+  const byId = health.results("MICB", "thesis.md")!.byId;
+  assert.deepEqual([...byId].map(([id, r]) => `${id} ${r.markers?.length}`).sort(), ["c10 2", "c6 4", "c9 2", "s1 1", "s2 3", "s3 1"]);
+  health.close();
+  await store.close();
+});
+
+test("a Thesis is checked before the notes", async () => {
+  const { store } = await setUp();
+  store.writeFile("MICB", "calcs/thesis.md", thesisCalcs, agent);
+  store.writeFile("MICB", "notes/a.md", note("33,784"), agent);
+  store.writeFile("MICB", "notes/b.md", note("33,784"), agent);
+  store.writeFile("MICB", "thesis.md", thesisText, { _tag: "Disk" });
+  const health = makeCitationHealth({ store, reader: counting().reader, dataDir: temp() });
+  const done: Array<string> = [];
+  health.subscribe(() => {
+    for (const path of ["notes/a.md", "notes/b.md", "thesis.md"]) if (!done.includes(path) && (health.results("MICB", path)?.byId.size ?? 0) > 0) done.push(path);
+  });
+  await health.idle();
+  assert.deepEqual(done, ["thesis.md", "notes/a.md", "notes/b.md"]);
+  health.close();
+  await store.close();
 });

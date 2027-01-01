@@ -1,4 +1,5 @@
 import { calcRefOf, calcRows, codeAt, footnoteDefinitions, restingOn, type AuthorshipRange, type Citation, type CitationHealth, type TextOrigin } from "@capinaut/contracts";
+import { bodyStartOf } from "./note-editing.ts";
 import { parseRange, rangeParam, type TextRange } from "./text-range.ts";
 
 // What the document viewer needs that isn't drawing: the URL of an opened
@@ -89,9 +90,9 @@ export const ownFootnote = (target: ViewerTarget, notePath: string): boolean => 
 /** A marker `[^id]` in a note's text. */
 export interface MarkInText {
   readonly citation: Citation;
-  /** Where its `[^id]` starts in the note's text (`MarkerHealth.at`). */
+  /** Where its `[^id]` starts in the note's text (`MarkerHealth.at`); for a Thesis field's, its label in `cites`. */
   readonly at: number;
-  /** Which reference to its footnote it is, from 0: the n-th `[^id]` in the text. */
+  /** Which reference to its footnote it is, from 0: the n-th `[^id]` in the text. A Thesis field's has no place in that count: -1. */
   readonly ordinal: number;
   /** Its key (`MarkerHealth.key`), which the viewer opens it by. */
   readonly key?: string;
@@ -108,19 +109,20 @@ export const definitionLine = /^\[\^[A-Za-z0-9][A-Za-z0-9_-]*\]:/;
 
 /**
  * The note's markers in reading order, each with its own health: what
- * ‹ n of N › and J/K step through. Footnote definitions, and marks in code,
- * aren't markers.
+ * ‹ n of N › and J/K step through. Footnote definitions, the front matter,
+ * and marks in code, aren't markers.
  */
 export const marksInOrder = (text: string, citations: ReadonlyArray<Citation>): Array<MarkInText> => {
   const byId = new Map(citations.map((c) => [c.id, c]));
   const inCode = codeAt(text);
+  const bodyStart = bodyStartOf(text);
   const seen = new Map<string, number>();
   const marks: Array<MarkInText> = [];
   let lineStart = 0;
   for (const line of text.split("\n")) {
     const start = lineStart;
     lineStart += line.length + 1;
-    if (definitionLine.test(line)) continue;
+    if (start < bodyStart || definitionLine.test(line)) continue;
     for (const match of line.matchAll(markPattern)) {
       const citation = byId.get(match[1]!);
       const at = start + match.index;
@@ -247,7 +249,8 @@ export const analystMarks = (
     const span = definitions.get(mark.citation.id);
     const calc = calcSource(mark.citation);
     if (
-      wrote(mark.at, mark.at + mark.citation.id.length + 3) ||
+      // A Thesis field's mark is the bare label.
+      wrote(mark.at, mark.at + mark.citation.id.length + (text.startsWith("[^", mark.at) ? 3 : 0)) ||
       (span !== undefined && wrote(span[0], span[1])) ||
       (calc !== undefined && calcFiles.get(calc.path)?.rows.has(calc.id) === true)
     )
@@ -260,9 +263,14 @@ export const analystMarks = (
 export const flaggedInOrder = (marks: ReadonlyArray<MarkInText>): Array<MarkInText> =>
   marks.filter((m) => m.health?.state === "toCheck" || m.health?.state === "broken");
 
-/** Review flagged's next: the first flagged marker after the opened one, wrapping; never the opened one itself. */
-export const nextFlagged = (flagged: ReadonlyArray<MarkInText>, opened: MarkInText | undefined): MarkInText | undefined =>
-  opened === undefined ? flagged[0] : (flagged.find((m) => m.at > opened.at) ?? flagged.find((m) => m.at !== opened.at));
+/**
+ * Review flagged's next: the first flagged marker after the opened one in `order`, wrapping; never the
+ * opened one itself. By its place in the order: a Thesis's page shows fields in another order than its file.
+ */
+export const nextFlagged = (order: ReadonlyArray<MarkInText>, opened: MarkInText | undefined): MarkInText | undefined => {
+  const index = opened === undefined ? -1 : order.findIndex((m) => m.at === opened.at);
+  return flaggedInOrder([...order.slice(index + 1), ...order.slice(0, Math.max(0, index))])[0];
+};
 
 export type DocumentBlock =
   | { readonly kind: "line"; readonly text: string }

@@ -1,4 +1,4 @@
-import type { AddCitationRefused, AnalystNotesView, AnalystNoteSummary, AnalystTextKept, NoteView } from "@capinaut/contracts";
+import { isThesisPath, type AddCitationRefused, type AnalystNotesView, type AnalystNoteSummary, type AnalystTextKept, type NoteView } from "@capinaut/contracts";
 import { addCitationProblem } from "./cite-picker.ts";
 
 // Analyst notes on a Client (docs/ui/slice-2.md#8-analyst-notes-and-the-librarys-notes-list):
@@ -32,12 +32,19 @@ export const findAnalystNotes = (view: AnalystNotesView | undefined, query: stri
   notesFound(view, query, (note) => [note.title, note.path, ...note.companies.flatMap((c) => [c.dossierId, c.name])]);
 
 /** The red banner on a deleted note: who deleted it. */
-export const removedHeading = (note: Pick<NoteView, "removedBy">): string =>
-  note.removedBy?._tag === "Analyst" ? "You deleted this note" : "This note was deleted on disk, outside Capinaut";
+export const removedHeading = (note: Pick<NoteView, "path" | "removedBy">): string => {
+  const file = isThesisPath(note.path) ? "Thesis" : "note";
+  return note.removedBy?._tag === "Analyst" ? `You deleted this ${file}` : `This ${file} was deleted on disk, outside Capinaut`;
+};
 
 /** The notice on a note about a session's write that touched the analyst's text, or wrote in an Analyst note. */
-export const keptHeading = (kept: AnalystTextKept): string =>
-  kept.characters === 0 ? "A session wrote in this note, which is yours alone to write." : "A session tried to change your text; it was kept.";
+export const keptHeading = (kept: AnalystTextKept, path: string): string =>
+  isThesisPath(path)
+    // Whose change it was goes by when it was made, and the analyst signs by saving this file.
+    ? kept.characters === 0
+      ? "Text was added to thesis.md while a session was running. If you didn’t add it, take it out."
+      : "thesis.md was changed while a session was running, so your earlier text was put back. If the change was yours, save it again once the session has finished."
+    : kept.characters === 0 ? "A session wrote in this note, which is yours alone to write." : "A session tried to change your text; it was kept.";
 
 /** ⌘K shows this many notes at first. */
 const NOTES_SHOWN = 6;

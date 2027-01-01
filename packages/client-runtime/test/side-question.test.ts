@@ -99,11 +99,15 @@ test("of several places the passage's words are, the one nearest where it was as
 });
 
 test("a side question's selection is quoted as plain words: no Markdown, no marks, one line", () => {
-  assert.equal(quotedSelection("33,784.[^s1] **Leverage**\n- rose to 3.1x"), "33,784. Leverage rose to 3.1x");
+  const quoted = (kind: "evidence" | "thesis", text: string, paragraph: string) => quotedSelection({ note: { kind }, selection: { text, from: 0, to: text.length }, paragraph });
+  assert.equal(quoted("evidence", "33,784.[^s1] **Leverage**\n- rose to 3.1x", ""), "33,784. Leverage rose to 3.1x");
+  // A Thesis's field as the page shows it, not as YAML writes it; a part of one as selected.
+  assert.equal(quoted("thesis", "It''s cheap", "It's cheap"), "It's cheap");
+  assert.equal(quoted("thesis", "above 13%", "ROTCE stays above 13%"), "above 13%");
 });
 
 test("a side question is named by what was asked and the selection it's about, in quotes", () => {
-  const words = sideQuestionWords({ question: "What supports this?", context: { selection: { text: "Leverage **rose** to 3.1x.[^c1]" } } });
+  const words = sideQuestionWords({ question: "What supports this?", context: { note: { kind: "evidence" }, selection: { text: "Leverage **rose** to 3.1x.[^c1]", from: 0, to: 31 }, paragraph: "" } });
   assert.deepEqual(words, {
     question: "“What supports this?”",
     selection: "“Leverage rose to 3.1x.”",

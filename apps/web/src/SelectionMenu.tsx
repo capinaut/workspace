@@ -15,8 +15,8 @@ export function SelectionMenu({
   onNavigate,
 }: {
   body: RefObject<HTMLElement | null>;
-  /** Whether a side question can be asked about this note; else why not. */
-  canAsk: Allowed<unknown>;
+  /** Whether a side question can be asked about the range; else why not. */
+  canAsk: (range: TextRange) => Allowed<unknown>;
   onAsk: (range: TextRange) => void;
   /** Whether Navigate to source has anything to follow for the range; else why not. */
   canNavigate: (range: TextRange) => Allowed<unknown>;
@@ -62,7 +62,7 @@ export function SelectionMenu({
       className="absolute z-30 flex gap-1 rounded border border-line bg-bg p-1 text-[12.5px] shadow-lg"
       style={{ top: shown.top, left: shown.left, transform: `translate(-50%, ${shown.below ? "8px" : "calc(-100% - 8px)"})` }}
     >
-      <MenuItem label="Ask a side question" can={canAsk} onChoose={() => onAsk(shown.range)} onDone={() => setShown(undefined)} />
+      <MenuItem label="Ask a side question" can={canAsk(shown.range)} onChoose={() => onAsk(shown.range)} onDone={() => setShown(undefined)} />
       <MenuItem label="Navigate to source" can={canNavigate(shown.range)} onChoose={() => onNavigate(shown.range)} onDone={() => setShown(undefined)} />
     </div>
   );
@@ -105,15 +105,18 @@ const selectedRange = (root: HTMLElement, selected: Range): TextRange | undefine
   if (first === undefined || last === undefined) return undefined;
   const from = offsetIn(first, range.startContainer === first ? range.startOffset : 0, "start");
   const to = offsetIn(last, range.endContainer === last ? range.endOffset : last.length, "end");
-  return from === undefined || to === undefined || to <= from ? undefined : { from, to };
+  if (from === undefined || to === undefined || from === to) return undefined;
+  // A Thesis's page shows its fields in another order than its file.
+  return from < to ? { from, to } : { from: to, to: from };
 };
 
 const textNodes = (root: HTMLElement): Array<Text> => {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const found: Array<Text> = [];
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    // The renderer's line breaks between a list's items are nowhere in the note's text.
-    if (node.textContent?.trim() !== "" || node.parentElement?.closest("[data-text]")) found.push(node as Text);
+    // The page's own words (a Thesis's headings), and the renderer's line breaks between a list's items, are nowhere in the note's text.
+    if (!node.parentElement?.closest("[data-from]")) continue;
+    if (node.textContent?.trim() !== "" || node.parentElement.closest("[data-text]")) found.push(node as Text);
   }
   return found;
 };
@@ -138,22 +141,24 @@ const offsetIn = (node: Text, offset: number, edge: "start" | "end"): number | u
 /**
  * A range of the note's text in the rendered note, the other way from
  * `selectedRange`: from the `data-from`/`data-to` of the text written in the
- * note. Undefined when none of it is shown.
+ * note. In a Thesis's field that the file writes another way (`data-whole`), all
+ * of the field. Undefined when none of it is shown.
  */
 export const shownRange = (root: HTMLElement, { from, to }: TextRange): Range | undefined => {
   let start: { node: Text; offset: number } | undefined;
   let end: { node: Text; offset: number } | undefined;
-  for (const holder of root.querySelectorAll<HTMLElement>("[data-text][data-from]")) {
+  for (const holder of root.querySelectorAll<HTMLElement>("[data-text][data-from], [data-whole][data-from]")) {
     const until = Number(holder.dataset["to"]);
     let at = Number(holder.dataset["from"]);
     if (until <= from || to <= at) continue;
+    const whole = holder.dataset["whole"] !== undefined;
     // A "(section N)" link splits the text it's in: each piece follows on from the last.
     const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode() as Text | null; node !== null; node = walker.nextNode() as Text | null) {
       const after = at + node.length;
-      if (after > from && at < to) {
-        start ??= { node, offset: Math.max(0, from - at) };
-        end = { node, offset: Math.min(node.length, to - at) };
+      if (whole || (after > from && at < to)) {
+        start ??= { node, offset: whole ? 0 : Math.max(0, from - at) };
+        end = { node, offset: whole ? node.length : Math.min(node.length, to - at) };
       }
       at = after;
     }

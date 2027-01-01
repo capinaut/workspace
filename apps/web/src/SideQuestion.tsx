@@ -96,7 +96,7 @@ function Quoted({ context, changed }: { context: SideQuestionContext; changed: b
         {context.heading !== undefined ? ` · ${context.heading}` : ""}
       </p>
       <blockquote className="mt-1.5 line-clamp-6 border-l-2 border-accent pl-2.5 font-read text-[14.5px] leading-snug">
-        {quotedSelection(context.selection.text)}
+        {quotedSelection(context)}
       </blockquote>
       {changed && <p className="mt-1.5 text-[11.5px] text-muted">The note has changed here since: this is the passage as it was when asked.</p>}
     </div>

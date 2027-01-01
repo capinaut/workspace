@@ -39,6 +39,15 @@ Decided in [The Thesis tab: from the agent's draft to Sign and Revise](https://g
 3. **Citations work as in a note.** A mark opens its source beside the page in the document viewer, and `Esc` closes it. Citation health and **Review flagged** (`⇧C`) cover the structured fields as well as the prose. On a signed version, the viewer doesn't offer fixes: those go in the next draft.
 4. **The header shows a verdict badge** with the Mandate's name. The key-facts strip adds the verdict, the fair value range and the signed date of the Thesis in view.
 5. **The selection menu works here too:** Ask a side question and Navigate to source.
+6. **What can't be read is said.** A field the page can't read, or one a signed Thesis needs and doesn't have, is listed at the top of the page. Fields the format doesn't have are shown at the end, as written.
+
+Chosen while building [#132](https://github.com/capinaut/workspace/issues/132):
+- **Addresses:** `/dossiers/DUH/thesis`, with the open citation or Side question in the query as on a note. `/dossiers/DUH` opens the default tab, and stays on it if the Thesis is signed or deleted meanwhile.
+- **Marks are numbered in the page's order,** fields first, so Kill criteria come before Catalysts whatever the order in the file.
+- **A selection's actions work within one field, or in the prose.** Across two fields they're disabled and say so.
+- **The Thesis is checked before the Dossier's notes,** since the Dossier opens on it.
+- **A change to `thesis.md` while a session is running** can't be told from the session's own, so it's undone as one. The page says so, and to save it again if it was the analyst's. Sign in the app (step 5) won't have this.
+- **The bar** is left out when its numbers can't be compared: one can't be read, or the currencies differ.
 
 ### 2. Draft a Thesis with the agent
 

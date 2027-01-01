@@ -118,7 +118,9 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   // on the note and in the session.
   let sessionsRef: Sessions | undefined;
   const notices = makeNoteNotices(join(options.dataDir, "note-notices.json"));
+  let mandatesChanged = () => {};
   const researchFiles = makeResearchFiles({
+    onMandatesChanged: () => mandatesChanged(),
     researchFolder: options.researchFolder,
     store,
     attribute: (dossierId, path, mtime, text) => sessionsRef?.authorOf(dossierId, path, mtime, text) ?? { _tag: "Disk" },
@@ -198,6 +200,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       sessionName: (sessionId) => sessions.list().sessions.find((s) => s.id === sessionId)?.methodName,
       notices,
     });
+    mandatesChanged = workspace.mandatesChanged;
     let port = 0;
 
     // A page on another site can point its own hostname at 127.0.0.1 (DNS
@@ -281,6 +284,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "analystNote.list": ({ resume }) => workspace.watchAnalystNotes(resume),
             "fieldNote.list": ({ resume }) => workspace.watchFieldNotes(resume),
             "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume, device.id),
+            "thesis.watch": ({ dossierId, resume }) => workspace.watchThesis(dossierId, resume),
             "note.history": ({ dossierId, path, resume }) => workspace.watchHistory(dossierId, path, resume),
             "note.atVersion": ({ dossierId, path, version, resume }) => workspace.watchVersion(dossierId, path, version, resume),
             "dossier.create": ({ requestId, issuerId, listingId }) =>

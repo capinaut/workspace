@@ -1,25 +1,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 import type { DataProviders } from "../src/data-providers.ts";
+import { makeNoteNotices, type NoteNotices } from "../src/note-notices.ts";
 import { openStore } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 import { fakeGateway } from "./fake-providers.ts";
+import { thesisCalcs, thesisText } from "./thesis-fixture.ts";
 import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 const temp = () => tempDir("capinaut-ws-");
 const device = { deviceId: "dev-1", requestId: "r_0123456789abcdef" };
 
-const setUp = async (providers: DataProviders | "none" = fakeGateway([{ id: "ceewire" }]).dataProviders) => {
+const setUp = async (providers: DataProviders | "none" = fakeGateway([{ id: "ceewire" }]).dataProviders, notices?: NoteNotices) => {
   const dataProviders = providers === "none" ? undefined : providers;
   const store = await openStore(temp());
   const researchFolder = temp();
   const workspace = await Effect.runPromise(
-    makeWorkspace({ store, dataProviders, gatewayConfigPath: "/home/me/.capinaut/gateway.json", researchFolder }),
+    makeWorkspace({ store, dataProviders, gatewayConfigPath: "/home/me/.capinaut/gateway.json", researchFolder, ...(notices ? { notices } : {}) }),
   );
   return { store, workspace, researchFolder };
 };
@@ -346,5 +348,115 @@ test("a note that isn't there, or a path outside the Dossier's notes, is not fou
     assert.ok(Exit.isFailure(exit), path);
     assert.match(JSON.stringify(exit.cause), new RegExp(tag), path);
   }
+  await store.close();
+});
+
+// ---- The signed Thesis ---------------------------------------------------------
+
+test("a Dossier's header has its live Thesis, and its Thesis tab the whole of it", async () => {
+  const { store, workspace, researchFolder } = await setUp("none");
+  store.createDossier({ id: "EXB", name: "Example Bank", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, device);
+  const tab = Effect.runPromise(workspace.watchThesis("EXB").pipe(Stream.take(3), Stream.runCollect));
+  await new Promise((r) => setTimeout(r, 10));
+  mkdirSync(join(researchFolder, "mandates"), { recursive: true });
+  writeFileSync(join(researchFolder, "mandates", "banks-quality.md"), "---\nkind: mandate\nname: Banks, quality\n---\n\nThe lens.\n");
+  store.writeFile("EXB", "thesis.md", thesisText, { _tag: "Disk" }, new Date("2026-12-28T16:00:00Z"));
+  const mandate = { path: "mandates/banks-quality.md", name: "Banks, quality" };
+
+  const [dossier] = await first(workspace.watchDossier("EXB"));
+  const live = dossier!.value.thesis!;
+  assert.deepEqual([live.mandate, live.verdict, live.conviction, live.version, live.signedAt], [mandate, "buy", "low", 2, "2026-12-28T16:00:00Z"]);
+  assert.deepEqual([live.fairValue?.low?.text, live.fairValue?.high?.text], ["12.70", "17.31"]);
+  // It's no evidence note.
+  assert.deepEqual(dossier!.value.evidence, []);
+
+  // A draft left in its place isn't live, and the tab says so; nor is one deleted, whose last text stays.
+  store.writeFile("EXB", "thesis.md", thesisText.replace("status: signed", "status: draft"), { _tag: "Disk" });
+  const [draft] = await first(workspace.watchDossier("EXB"));
+  assert.equal(draft!.value.thesis, undefined);
+  const [none, signed, unsigned] = await tab;
+  assert.deepEqual(none!.value, { dossierId: "EXB" });
+  const document = signed!.value.document!;
+  assert.deepEqual([document.path, document.title, document.thesis.mandate, document.thesis.problems], ["thesis.md", "Example Bank: Thesis", mandate, []]);
+  assert.equal(document.citations.find((c) => c.id === "c6")?.markers?.length, 4);
+  assert.deepEqual(unsigned!.value.document!.thesis.problems.map((p) => p.message), ["Its status is “draft”, so it isn’t signed."]);
+
+  store.writeFile("EXB", "thesis.md", thesisText, { _tag: "Disk" });
+  store.removeFile("EXB", "thesis.md", { _tag: "Disk" });
+  const [gone] = await first(workspace.watchDossier("EXB"));
+  assert.equal(gone!.value.thesis, undefined);
+  const [removed] = await first(workspace.watchThesis("EXB"));
+  assert.equal(removed!.value.document?.removed, true);
+  await store.close();
+});
+
+test("a Thesis tab says what of the file couldn't be read, and that its Mandate isn't there", async () => {
+  const { store, workspace, researchFolder } = await setUp("none");
+  store.createDossier({ id: "EXB", name: "Example Bank", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, device);
+  store.writeFile("EXB", "thesis.md", thesisText, { _tag: "Disk" });
+  const problems = async () => (await first(workspace.watchThesis("EXB")))[0]!.value.document!.thesis.problems.map((p) => p.message);
+  assert.deepEqual(await problems(), ["Its Mandate, mandates/banks-quality.md, isn’t in the research folder."]);
+  // Added since: the Host is told, as the store doesn't hold Mandates.
+  mkdirSync(join(researchFolder, "mandates"), { recursive: true });
+  writeFileSync(join(researchFolder, "mandates/banks-quality.md"), "---\nname: Banks quality\n---\n");
+  workspace.mandatesChanged();
+  assert.deepEqual(await problems(), []);
+  store.writeFile("EXB", "thesis.md", "Buy it.\n", { _tag: "Disk" });
+  assert.match((await problems())[0]!, /^Its fields can’t be read.*The text below is the whole file/);
+  // A folder by the Mandate's name, which can't be read as one.
+  store.writeFile("EXB", "thesis.md", thesisText.replace("banks-quality.md", "folder.md"), { _tag: "Disk" });
+  mkdirSync(join(researchFolder, "mandates/folder.md"));
+  workspace.mandatesChanged();
+  assert.deepEqual(await problems(), ["Its Mandate, mandates/folder.md, isn’t in the research folder."]);
+  await store.close();
+});
+
+test("a thesis.md that says it's something else is said so, and none of it is left out", async () => {
+  const { store, workspace, researchFolder } = await setUp("none");
+  mkdirSync(join(researchFolder, "mandates"), { recursive: true });
+  writeFileSync(join(researchFolder, "mandates/banks-quality.md"), "---\nname: Banks quality\n---\n");
+  store.createDossier({ id: "EXB", name: "Example Bank", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, device);
+  const read = async (text: string) => {
+    store.writeFile("EXB", "thesis.md", text, { _tag: "Disk" });
+    return (await first(workspace.watchThesis("EXB")))[0]!.value.document!.thesis;
+  };
+  const proposal = await read(thesisText.replace("kind: thesis", "kind: thesis-proposal").replace("status: signed", "status: proposed"));
+  assert.deepEqual(proposal.problems.map((p) => p.message), ["Its kind is “thesis-proposal”. A signed Thesis says “kind: thesis” and “status: signed”."]);
+  assert.equal(proposal.pillars.length, 2);
+  const wrong = await read(thesisText.replace("kind: thesis", "kind: Thesis"));
+  assert.match(wrong.problems[0]!.message, /at the end of this page, as written/);
+  assert.deepEqual(wrong.other.map((o) => o.name), ["Front matter"]);
+  assert.match(wrong.other[0]!.text, /^---\nkind: Thesis\n[\s\S]*x_desk: kept here\n---$/);
+  await store.close();
+});
+
+test("a Thesis says its text was put back, until its file changes again", async () => {
+  const notices = makeNoteNotices();
+  const { store, workspace } = await setUp("none", notices);
+  store.createDossier({ id: "EXB", name: "Example Bank", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, device);
+  store.writeFile("EXB", "thesis.md", thesisText, { _tag: "Disk" });
+  const kept = async () => (await first(workspace.watchThesis("EXB")))[0]!.value.document!.analystTextKept;
+  assert.equal(await kept(), undefined);
+  notices.setKept("EXB", "thesis.md", { sessionId: "s-1", at: "2026-12-28T17:00:00Z", characters: 12, version: store.fileHeads("EXB", "thesis.md")! });
+  assert.deepEqual(await kept(), { sessionId: "s-1", at: "2026-12-28T17:00:00Z", characters: 12 });
+  store.writeFile("EXB", "thesis.md", thesisText.replace("version: 2", "version: 3"), { _tag: "Disk" });
+  assert.equal(await kept(), undefined);
+  await store.close();
+});
+
+test("a signed Thesis isn't changed: no edit, citation, review mark or fix goes in", async () => {
+  const { store, workspace } = await setUp("none");
+  store.createDossier({ id: "EXB", name: "Example Bank", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, device);
+  store.writeFile("EXB", "calcs/thesis.md", thesisCalcs, { _tag: "Disk" });
+  store.writeFile("EXB", "thesis.md", thesisText, { _tag: "Disk" });
+  const file = { dossierId: "EXB", path: "thesis.md" };
+  const base = [...store.fileHeads("EXB", "thesis.md")!];
+  const refused = async (effect: Effect.Effect<unknown, unknown>, reason: string) =>
+    assert.match(JSON.stringify(await Effect.runPromiseExit(effect)), new RegExp(`"reason":"${reason}"`));
+  await refused(workspace.editNote({ ...file, base, changes: [{ from: thesisText.length, to: thesisText.length, insert: "x" }] }, device), "notEditable");
+  await refused(workspace.setReview({ ...file, base, status: "reviewed" }, device), "notEditable");
+  await refused(workspace.addCitation({ ...file, pick: { _tag: "Source", path: "thesis.md", citationId: "s3" } }, device), "notEditable");
+  await refused(workspace.previewFix({ ...file, citationId: "s3", how: { _tag: "UseSpot" } }), "signed");
+  assert.equal(store.fileText("EXB", "thesis.md"), thesisText);
   await store.close();
 });

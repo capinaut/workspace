@@ -1,4 +1,4 @@
-import { ANALYST_NOTES, isFieldNote, placeOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, isFieldNote, isThesisPath, placeOf, THESIS_PATH } from "@capinaut/contracts";
 import { isAnalystNoteFile, ownNoteTitle } from "./analyst-notes.ts";
 import { FIELD_NOTE_FOLDERS, fieldNoteFileOf, fieldNotePathOf, isFieldNoteFile, isPrivateFile } from "./field-notes.ts";
 import { describeNote } from "./notes.ts";
@@ -13,12 +13,14 @@ export interface NoteHome {
   readonly directory: string;
   /** The folders its files are in, from there. */
   readonly folders: ReadonlyArray<string>;
+  /** Its files that are in none of them. */
+  readonly files: ReadonlyArray<string>;
   readonly isNoteFile: (name: string) => boolean;
   /** Files whose text is all the analyst's: they carry no analyst markers, and a session's write can't undo any of it. */
   readonly analystsOwn: (path: string) => boolean;
 }
 
-const analystNotes: NoteHome = { directory: "", folders: ["notes"], isNoteFile: isAnalystNoteFile, analystsOwn: () => true };
+const analystNotes: NoteHome = { directory: "", folders: ["notes"], files: [], isNoteFile: isAnalystNoteFile, analystsOwn: () => true };
 
 export const noteHome = (dossierId: string): NoteHome =>
   dossierId === ANALYST_NOTES
@@ -26,8 +28,9 @@ export const noteHome = (dossierId: string): NoteHome =>
     : {
         directory: `dossiers/${dossierId}`,
         folders: ["notes", "calcs", ...FIELD_NOTE_FOLDERS],
+        files: [THESIS_PATH],
         isNoteFile: (name) => name.endsWith(".md"),
-        analystsOwn: isFieldNote,
+        analystsOwn: (path) => isFieldNote(path) || isThesisPath(path),
       };
 
 /**
@@ -48,5 +51,5 @@ export const noteNamed = (store: Store, researchPath: string): { readonly dossie
 /** What a note or calc file is called: the analyst's own by what they wrote. An Analyst note may name a Dossier's file, by its path from the research folder. */
 export const noteTitle = (dossierId: string, path: string, text: string): string => {
   const place = dossierId === ANALYST_NOTES ? placeOf(path) : { dossierId, path };
-  return noteHome(place.dossierId).analystsOwn(place.path) ? ownNoteTitle(text) : describeNote(path, text).title;
+  return noteHome(place.dossierId).analystsOwn(place.path) && !isThesisPath(place.path) ? ownNoteTitle(text) : describeNote(path, text).title;
 };

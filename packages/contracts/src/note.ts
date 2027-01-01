@@ -254,7 +254,7 @@ export const NoteView = Schema.Struct({
   companies: Schema.optional(Schema.Array(NoteCompany)),
   /** On a Field Note only: when it happened, what kind it is, and whether it's private. */
   fieldNote: Schema.optional(FieldNoteInfo),
-  /** Shown on the note until the analyst next edits it. */
+  /** Shown on the note until the analyst next edits it; on a Thesis, until its file next changes. */
   analystTextKept: Schema.optional(AnalystTextKept),
   /** What the devices in `authorship` are called, by id. */
   devices: Schema.Record(Schema.String, Schema.String),

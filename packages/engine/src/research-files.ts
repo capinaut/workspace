@@ -7,15 +7,15 @@ import { renderMarkers, stripMarkers } from "./analyst-markers.ts";
 import { backoff } from "./backoff.ts";
 import { fieldNoteFileOf, fieldNotePathOf, isFieldNoteFile, isPrivateFile, numbered } from "./field-notes.ts";
 import { watchFolder } from "./folder-watch.ts";
-import { noteHome } from "./note-home.ts";
+import { type NoteHome, noteHome } from "./note-home.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
 // What a harness writes in a Dossier's folder comes into the store as
 // changes. The research folder stays the plain Markdown harnesses read and
 // write; the store adds who wrote what, and when. What comes in is evidence
-// (`notes/` and `calcs/`) and Field Notes; the other analyst-only parts
-// (thesis, decisions) aren't read.
+// (`notes/` and `calcs/`), Field Notes and the signed Thesis; Decisions aren't
+// read.
 // Analyst edits write back with markers after a short pause or before tool
 // calls; each file's last disk version is tracked so disk edits merge cleanly.
 // A session's write can't undo the analyst's text: it is kept, and the file is
@@ -34,6 +34,8 @@ import type { Store } from "./store.ts";
 // records it: stopped in between, the next sync finds it where it went.
 
 export interface ResearchFilesOptions {
+  /** A file in the research folder's `mandates/` changed on disk: the store doesn't hold those. */
+  readonly onMandatesChanged?: () => void;
   readonly researchFolder: string;
   readonly store: Store;
   /** Who made the change found in this file, last modified at `mtime`, to `text` (as on disk, with markers; none when removed). */
@@ -139,6 +141,10 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       for (const file of readdirSync(dir)) {
         if (home.isNoteFile(file) && isNote(join(dir, file))) found.push(`${folder}/${file}`);
       }
+    }
+    for (const file of home.files) {
+      const full = join(directoryOf(dossierId), file);
+      if (statOf(full) !== undefined && isNote(full)) found.push(file);
     }
     return found.sort();
   };
@@ -603,14 +609,22 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     }
   };
 
+  /** Whether what's called `name` in a Dossier's folder is one of its files, or a folder of them. */
+  const holds = (home: NoteHome, name: string) => home.folders.includes(name) || home.files.includes(name);
+
   const watch = ({ debounceMs = 200 } = {}) => {
     const pending = new Set<string>();
+    let mandates = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
       timer = undefined;
       const ids = [...pending];
       pending.clear();
       for (const id of ids) sync(id);
+      if (mandates) {
+        mandates = false;
+        options.onMandatesChanged?.();
+      }
     };
     const stop = watchFolder(
       researchFolder,
@@ -622,8 +636,10 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
           if (isGone(join(researchFolder, "dossiers"))) return;
           for (const id of store.dossierIds()) pending.add(id);
           if (path === "") pending.add(ANALYST_NOTES);
-        } else if (noteHome(ANALYST_NOTES).folders.includes(parts[0]!)) pending.add(ANALYST_NOTES);
-        else if (parts[0] !== "dossiers" || (parts.length > 2 && !noteHome(parts[1]!).folders.includes(parts[2]!))) return;
+          if (path === "") mandates = true;
+        } else if (parts[0] === "mandates") mandates = true;
+        else if (noteHome(ANALYST_NOTES).folders.includes(parts[0]!)) pending.add(ANALYST_NOTES);
+        else if (parts[0] !== "dossiers" || (parts.length > 2 && !holds(noteHome(parts[1]!), parts[2]!))) return;
         else pending.add(parts[1]!);
         timer ??= setTimeout(flush, debounceMs);
       },

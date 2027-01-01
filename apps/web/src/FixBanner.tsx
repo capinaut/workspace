@@ -37,6 +37,8 @@ export interface CitationFixContext {
   readonly target: ViewerTarget;
   /** The opened citation's health, as the banner shows it. */
   readonly health: CitationHealth | undefined;
+  /** Why none of the file's citations are fixed here. */
+  readonly notFixedHere: string | undefined;
   /** Opens the next flagged citation in the note (Review flagged's next); undefined when no other is flagged. */
   readonly onNextFlagged: (() => void) | undefined;
   readonly onOpen: (target: ViewerTarget) => void;
@@ -47,6 +49,8 @@ export interface CitationFixContext {
 export interface CitationFix {
   readonly state: FixState;
   readonly offer: FixOffer;
+  /** Said in place of a fix. */
+  readonly notFixedHere: string | undefined;
   /** A calc file's reach, read before ⏎ so it shows first. */
   readonly reach: { readonly file: string; readonly reach: FixReach } | undefined;
   /** Another flagged citation for ⏎ to go to once the fix is applied. */
@@ -77,10 +81,10 @@ const fixOf = (dossierId: string, notePath: string, target: Pick<ViewerTarget, "
 /** The banner's fix for the opened citation: its step, kept per opened citation, and ⏎ / Esc while it's shown. */
 export const useCitationFix = (context: CitationFixContext): CitationFix => {
   const connection = useConnection();
-  const { dossierId, notePath, target, health } = context;
+  const { dossierId, notePath, target, health, notFixedHere } = context;
   const key = keyOf(target);
   // Only a note's own citation is fixed from here; a calc mark's fix goes to its calc file on the Host.
-  const fixable = ownFootnote(target, notePath) && health !== undefined;
+  const fixable = notFixedHere === undefined && ownFootnote(target, notePath) && health !== undefined;
   const offer: FixOffer = fixable ? fixOffer(health) : "none";
 
   const [held, setHeld] = useState<{ key: string; state: FixState }>({ key, state: idleFix });
@@ -200,7 +204,7 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
         ? { file: reach.file, reach: reach.reach }
         : undefined;
   const ask = { dossierId, path: notePath, fixing: { citationId, ...(marker !== undefined ? { marker } : {}) } };
-  return { state, offer, reach: shownReach, nextFlagged: context.onNextFlagged !== undefined, ask, send: (event) => void send(event) };
+  return { state, offer, notFixedHere, reach: shownReach, nextFlagged: context.onNextFlagged !== undefined, ask, send: (event) => void send(event) };
 };
 
 const showingPick = (state: FixState) => (state.step === "previewing" || state.step === "confirm") && state.pick !== undefined;
@@ -210,14 +214,15 @@ export function Banner({ health, fix }: { health: CitationHealth | undefined; fi
   const { state, offer } = fix;
   const done = state.step === "done";
   const tone = done ? "analyst" : health?.state === "toCheck" ? "to-check" : health?.state === "broken" ? "broken" : "muted";
-  const reason = health === undefined ? undefined : noSpotReason(health);
+  const flagged = health?.state === "toCheck" || health?.state === "broken";
+  const reason = health === undefined ? undefined : fix.notFixedHere !== undefined ? (flagged ? fix.notFixedHere : undefined) : noSpotReason(health);
   const showing = state.step === "confirm" || state.step === "applying" ? state.preview : undefined;
   return (
     <div className="viewer-banner mx-4 mt-4 rounded border px-3 py-2.5 text-[12.5px]" data-tone={tone}>
       <p className="font-semibold">{done ? fixDone(state.preview).heading : health ? healthHeading(health) : ""}</p>
       {!done && health?.detail && <p className="mt-0.5 text-muted">{health.detail}</p>}
       {fix.reach && <ReachLine file={fix.reach.file} reach={fix.reach.reach} />}
-      {!done && health?.mismatch !== undefined && (
+      {!done && fix.notFixedHere === undefined && health?.mismatch !== undefined && (
         <p className="mt-1 text-muted">A fix never changes a number: correcting it is your own edit in the note.</p>
       )}
       {state.step === "idle" && reason && <p className="mt-1 text-muted">{reason}</p>}

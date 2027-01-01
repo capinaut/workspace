@@ -12,7 +12,7 @@ import { tempDir } from "../../gateway/test/temp-dir.ts";
 const temp = (name: string) => tempDir(`capinaut-${name}-`);
 const agent: NoteAuthor = { _tag: "Agent", harness: "claude-code", sessionId: "s_0123456789" };
 
-const setUp = async (dirs: { researchFolder?: string; dataDir?: string; writeDelayMs?: number; onWriteError?: (path: string, error: unknown) => void } = {}) => {
+const setUp = async (dirs: { researchFolder?: string; dataDir?: string; writeDelayMs?: number; onWriteError?: (path: string, error: unknown) => void; onMandatesChanged?: () => void } = {}) => {
   const researchFolder = dirs.researchFolder ?? temp("research");
   const dataDir = dirs.dataDir ?? temp("data");
   const store = await openStore(dataDir);
@@ -31,6 +31,7 @@ const setUp = async (dirs: { researchFolder?: string; dataDir?: string; writeDel
     stateFile: join(dataDir, "disk-versions.json"),
     writeDelayMs: dirs.writeDelayMs ?? 30,
     ...(dirs.onWriteError ? { onWriteError: dirs.onWriteError } : {}),
+    ...(dirs.onMandatesChanged ? { onMandatesChanged: dirs.onMandatesChanged } : {}),
     attribute: (dossierId, path, mtime) => {
       seen.push({ dossierId, path, mtime: mtime.getTime() });
       return author;
@@ -50,7 +51,7 @@ test("notes and calcs the harness writes come in as changes, attributed and time
   write("MICB/notes/2026-12-08-capital.md", "# Capital\n");
   write("MICB/calcs/2026-12-08-capital.md", "# Calcs\n");
   // Other parts of the Dossier aren't evidence, and other files aren't notes.
-  write("MICB/thesis.md", "Buy.\n");
+  write("MICB/dossier.md", "Moldindconbank\n");
   write("MICB/notes/scratch.txt", "x");
   files.sync();
   assert.deepEqual(store.files("MICB"), ["calcs/2026-12-08-capital.md", "notes/2026-12-08-capital.md"]);
@@ -826,4 +827,57 @@ test("a session deleting an Analyst note gets it put back; a new file there is t
   assert.equal(env.text(), undefined);
   env.files.close();
   await env.store.close();
+});
+
+test("the signed Thesis comes in from the Dossier's folder, and a session's write to it keeps the analyst's text", async () => {
+  const { store, files, write, read, setAuthor, researchFolder } = await setUp({ writeDelayMs: 5 });
+  setAuthor({ _tag: "Disk" });
+  write("MICB/thesis.md", "---\nkind: thesis\nverdict: buy\n---\n\nThe case.\n");
+  files.sync();
+  assert.deepEqual(store.files("MICB"), ["thesis.md"]);
+  setAuthor(agent);
+  write("MICB/thesis.md", "---\nkind: thesis\nverdict: sell\n---\n\nThe case.\n", new Date("2026-12-08T11:00:00Z"));
+  files.sync("MICB");
+  // No marks of the Host's in it: it's the analyst's file.
+  assert.equal(read("MICB/thesis.md"), "---\nkind: thesis\nverdict: buy\n---\n\nThe case.\n");
+  rmSync(join(researchFolder, "dossiers", "MICB", "thesis.md"));
+  setAuthor({ _tag: "Disk" });
+  files.sync("MICB");
+  assert.deepEqual(store.files("MICB"), []);
+  await store.close();
+});
+
+test("a Thesis signed by hand is found while the Host watches the folder", async () => {
+  const { store, files, write, setAuthor } = await setUp();
+  setAuthor({ _tag: "Disk" });
+  files.sync();
+  const stop = files.watch({ debounceMs: 10 });
+  try {
+    write("MICB/events.md", "# Events\n");
+    write("MICB/thesis.md", "---\nkind: thesis\n---\n");
+    for (let i = 0; i < 100 && store.files("MICB").length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(store.files("MICB"), ["thesis.md"]);
+  } finally {
+    stop();
+  }
+  await store.close();
+});
+
+test("a change in the research folder's mandates/ is told, also when the folder is new", async (t) => {
+  let told = 0;
+  const { store, files, researchFolder } = await setUp({ onMandatesChanged: () => (told += 1) });
+  const stop = files.watch({ debounceMs: 20 });
+  t.after(stop);
+  mkdirSync(join(researchFolder, "mandates"));
+  writeFileSync(join(researchFolder, "mandates", "a.md"), "---\nname: A\n---\n");
+  await until(() => told > 0);
+  assert.ok(told > 0);
+  await new Promise((r) => setTimeout(r, 100));
+  const before = told;
+  writeFileSync(join(researchFolder, "mandates", "a.md"), "---\nname: B\n---\n");
+  await until(() => told > before);
+  assert.ok(told > before);
+  stop();
+  files.close();
+  await store.close();
 });
