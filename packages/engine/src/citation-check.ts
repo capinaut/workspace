@@ -299,25 +299,39 @@ const fieldMarkersIn = (text: string, id: string, calcFile: CheckOptions["calcFi
     // A mark written in the field's own text isn't one of its citations (`readThesis` says so).
     const claim = withoutMarkers(field.claim);
     const passage = claim.replace(/\s+/g, " ").trim();
+    const cited = field.cites.map((c) => citedBy(defined.get(c.label)));
+    const stated = statedIn(field, claim, cited, calcFile);
     return field.cites.flatMap(({ label, at }, i): Array<Marker> => {
       if (label !== id) return [];
-      const ahead = field.cites.slice(0, i).map((c) => citedBy(defined.get(c.label)));
-      const { figures, values } = vouchedFor(claim, { isSource: own.kind === "source", ahead, stacked: field.cites.length > 1 }, calcFile);
-      const compared = field.threshold ? SAYS_TODAYS.test(claim) : field.amountIn === undefined || givesAmount(own, field.amountIn, calcFile);
+      const { figures, values } = vouchedFor(stated, { isSource: own.kind === "source", ahead: cited.slice(0, i), stacked: cited.length > 1 }, calcFile);
+      const compared = field.fairValue === undefined || givesAmount(own, field.fairValue, calcFile);
       return [{ at, key: keyOf(`${field.name}\n${passage}`), figures: unique(figures), values: compared ? unique(values) : [], passage, stretch: field.range }];
     });
   });
 };
 
-/** A condition that ends with today's figure in parentheses: "falls below 8.5% (13.8%)". */
+/**
+ * The part of a field's text whose figures its citations are checked for; with none, they're judged by their
+ * spots. Not a Kill criterion's threshold, only today's figure after it. Not a fair value whose ends its calcs
+ * already give: the rest it cites is what those rest on. Nor the numbers of a method with no fair value.
+ */
+const statedIn = (field: CitedField, claim: string, cited: ReadonlyArray<ReturnType<typeof citedBy>>, calcFile: CheckOptions["calcFile"] | undefined): string => {
+  if (field.threshold) return SAYS_TODAYS.exec(claim)?.[0] ?? "";
+  const { fairValue } = field;
+  if (fairValue === undefined) return claim;
+  const results = calcFile === undefined ? [] : cited.flatMap((mark) => (mark.kind === "calc" && givesAmount(mark, fairValue, calcFile) ? calcResultsOf(mark.ref, calcFile) : []));
+  return fairValue.ends.every((end) => results.some((result) => sameValue(end, result, { rescaled: false }))) ? "" : claim;
+};
+
+/** Today's figure, in parentheses at the end of a condition: "falls below 8.5% (13.8%)". */
 const SAYS_TODAYS = /\(\s*[~≈]?\s*(?:[A-Z]{3}\s*|[$€£]\s*)?[-+−]?\d[^()]*\)[\s.]*$/u;
 
 /**
  * Whether a cited calc row gives an amount of what the fair value is of: a unit in its currency, and per what
  * it's per ("EUR per share") or nothing else ("EUR"). Not "EUR m", the whole company's. True when it can't be told.
  */
-const givesAmount = (cited: ReturnType<typeof citedBy>, { currency, per }: NonNullable<CitedField["amountIn"]>, calcFile: CheckOptions["calcFile"] | undefined): boolean => {
-  if (cited.kind !== "calc") return true;
+const givesAmount = (cited: ReturnType<typeof citedBy>, { currency, per }: NonNullable<CitedField["fairValue"]>, calcFile: CheckOptions["calcFile"] | undefined): boolean => {
+  if (cited.kind !== "calc" || currency === undefined) return true;
   const [path = "", row = ""] = cited.ref.split("#");
   const file = calcFile?.(path);
   const found = file === undefined ? undefined : calcRowsOf(file).get(row);

@@ -213,6 +213,35 @@ test("a fair value per share isn't compared with the whole company's value", asy
   assert.equal(await at(thesisCalcs.replace("| 17.31 | EUR per share | 17.313 |", "| 18.40 | EUR | 18.4 |")), "broken");
 });
 
+test("a Kill criterion's threshold isn't looked for in the filing it cites, but today's figure after it is", async () => {
+  const state = async (condition: string) => {
+    const text = thesisText.replace('"CET1 falls below 8.5%", status: watch, cites: [c6]', `"${condition}", status: watch, cites: [s3]`);
+    return (await checkNote(text, options)).get("s3")?.markers[0]?.state;
+  };
+  assert.equal(await state("CET1 falls below 15.5%"), "verified");
+  assert.equal(await state("CET1 falls below 15.5% (20.7%)"), "verified");
+  assert.equal(await state("CET1 falls below 15.5% (21.9%)"), "broken");
+});
+
+test("what a fair value rests on isn't compared with it, once its calcs give both ends", async () => {
+  const states = async (text: string, calcs = thesisCalcs) => {
+    const results = await checkNote(text, { ...options, calcFile: () => calcs });
+    return fields(text).cited[0]!.cites.map(({ label, at }) => {
+      const key = markersIn(text, label, () => calcs).find((m) => m.at === at)!.key;
+      return `${label} ${results.get(label)?.markers.find((m) => m.key === key)?.state}`;
+    });
+  };
+  const eps = thesisCalcs.replace("| 13.8 | % | 13.8 |", "| 1.15 | EUR per share | 1.15 |");
+  assert.deepEqual(await states(thesisText, eps), ["c9 verified", "c10 verified", "c6 verified"]);
+  // A filing it rests on, first in the list.
+  assert.deepEqual(await states(thesisText.replace("cites: [c9, c10, c6]", "cites: [s3, c9, c10]")), ["s3 verified", "c9 verified", "c10 verified"]);
+  // A calc outside the range is still found, when an end isn't given.
+  assert.deepEqual((await states(thesisText.replace('high: "17.31"', 'high: "15.31"'), eps))[0], "c9 broken");
+  // No fair value: the method's multiple isn't what its calcs give.
+  const none = thesisText.replace(/fair_value: \{.*\}/, "fair_value: null").replace(/method: ".*"/, 'method: "P/E of 15.0x"');
+  assert.deepEqual(await states(none), ["c9 verified", "c10 verified", "c6 verified"]);
+});
+
 test("a field's citations are checked like marks stacked after its text", async () => {
   const states = async (text: string) => {
     const results = await checkNote(text, options);

@@ -14,8 +14,8 @@ import type { Store } from "./store.ts";
 // What a harness writes in a Dossier's folder comes into the store as
 // changes. The research folder stays the plain Markdown harnesses read and
 // write; the store adds who wrote what, and when. What comes in is evidence
-// (`notes/` and `calcs/`) and Field Notes; the other analyst-only parts
-// (thesis, decisions) aren't read.
+// (`notes/` and `calcs/`), Field Notes and the signed Thesis; Decisions aren't
+// read.
 // Analyst edits write back with markers after a short pause or before tool
 // calls; each file's last disk version is tracked so disk edits merge cleanly.
 // A session's write can't undo the analyst's text: it is kept, and the file is

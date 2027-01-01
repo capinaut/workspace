@@ -117,6 +117,9 @@ test("Search instead offers the uncited part beside the whole selection only whe
 test("a selection that cuts a mark doesn't search for what's left of it", () => {
   const cut = { from: span("Loans were").from, to: span("[^s1]").from + 3 };
   assert.equal(searchOfSelection(text, order, cut, "all"), "Loans were 33,784.");
+  // A Thesis's field that YAML writes another way.
+  const folded = ">-\n  It''s cheap";
+  assert.equal(searchOfSelection(folded, [], { from: 0, to: folded.length }, "all", [{ name: "Pillar p1", text: "It's cheap", from: 0, to: folded.length }]), "It's cheap");
 });
 
 test("a search rides in the URL, with the candidate source opened", () => {

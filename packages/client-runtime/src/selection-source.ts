@@ -7,6 +7,7 @@
 import type { AuthorshipRange } from "@capinaut/contracts";
 import { markPattern, type MarkInText } from "./document-display.ts";
 import { plainWords } from "./history-display.ts";
+import type { FieldPassage } from "./thesis-display.ts";
 import { NOT_CONNECTED, NOTE_GONE } from "./note-display.ts";
 import { parseRange, rangeParam, type TextRange } from "./text-range.ts";
 import { headingText, NUMBERED, REFERENCE } from "./section-links.ts";
@@ -132,16 +133,18 @@ const searchedPieces = (text: string, order: ReadonlyArray<MarkInText>, selected
  * What to search the company's documents for, for `selected`: its words,
  * without Markdown or citation marks (a mark it cuts is left out whole). With
  * `uncited`, only the text outside the stretches of the citations it touches.
- * Undefined when that leaves nothing.
+ * Undefined when that leaves nothing. `fields`: a Thesis's, searched for as the
+ * page shows them, which YAML can write another way.
  */
 export const searchOfSelection = (
   text: string,
   order: ReadonlyArray<MarkInText>,
   selected: TextRange,
   part: SearchPart,
+  fields: ReadonlyArray<FieldPassage> = [],
 ): string | undefined => {
   const words = searchedPieces(text, order, selected, part)
-    .map((piece) => wordsOf(text.slice(piece.from, piece.to)))
+    .map((piece) => wordsOf(fields.find((f) => f.from === piece.from && f.to === piece.to)?.text ?? text.slice(piece.from, piece.to)))
     .filter((w) => w !== "")
     .join(" ");
   return words === "" ? undefined : words;

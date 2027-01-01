@@ -61,10 +61,10 @@ export const useNavigateToSource = (options: {
   const { note, order, target, open, searchFor, noteBody } = options;
   const canNavigate = useCallback(
     (range: TextRange): Allowed<true> =>
-      sourceOfSelection(note.text, order, range)._tag === "Uncited" && searchOfSelection(note.text, order, range, "all") === undefined
+      sourceOfSelection(note.text, order, range)._tag === "Uncited" && searchOfSelection(note.text, order, range, "all", note.passages) === undefined
         ? refused("Nothing in the selection to search for")
         : allowed(true),
-    [note.text, order],
+    [note.text, note.passages, order],
   );
   const navigateToSource = useCallback(
     (range: TextRange) => {
@@ -106,14 +106,14 @@ export const useCandidateSearch = (options: {
     if (finding === undefined) return undefined;
     return {
       target: finding,
-      query: searchOfSelection(note.text, order, finding.selection, finding.part),
+      query: searchOfSelection(note.text, order, finding.selection, finding.part, note.passages),
       // Whose text it is, said when the search finds nothing (step 5).
       nothingFound: nothingFoundLine(note.text, note.authorship, order, finding),
       parts: searchParts(note.text, order, finding.selection),
       onSearch: (part: SearchPart) => searchFor(finding.selection, part),
       onOpen: (index: number) => navigate(base + searchTargetQuery({ ...finding, open: index })),
     };
-  }, [note.text, note.authorship, order, base, finding, searchFor]);
+  }, [note.text, note.passages, note.authorship, order, base, finding, searchFor]);
 };
 
 /**

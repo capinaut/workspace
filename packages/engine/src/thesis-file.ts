@@ -35,9 +35,9 @@ export interface CitedField {
   /** Where the field's own text is in the file. */
   readonly range: TextRange;
   readonly cites: ReadonlyArray<FieldCite>;
-  /** Set on the valuation, what its fair value is in: it also cites rows its method uses, which aren't a value per share. */
-  readonly amountIn?: { readonly currency: string; readonly per?: string };
-  /** Set on a Kill criterion: its numbers are its threshold, not what its calcs give today. */
+  /** Set on the valuation: the ends of its range (none without a fair value) and what they're in. It also cites what its method uses, which isn't the range. */
+  readonly fairValue?: { readonly ends: ReadonlyArray<string>; readonly currency?: string; readonly per?: string };
+  /** Set on a Kill criterion: its numbers are its threshold, not what its citations say today. */
   readonly threshold?: true;
 }
 
@@ -360,7 +360,7 @@ const valuationField = ({ method, fairValue, price, cites }: Valuation): CitedFi
     claim: ends.length > 0 ? `${currency ? `${currency} ` : ""}${ends.map((end) => end.text).join("–")}` : (method?.text ?? ""),
     range: holdsPrice && ends.length > 0 ? around(ends) : all,
     cites,
-    ...(currency ? { amountIn: { currency, ...(per ? { per } : {}) } } : {}),
+    fairValue: { ends: ends.map((end) => end.text), ...(currency ? { currency } : {}), ...(per ? { per } : {}) },
   };
 };
 
