@@ -1,14 +1,31 @@
 import { sideQuestionWords } from "@capinaut/client-runtime";
 import { sessionName, type SessionSummary } from "@capinaut/contracts";
 import { formatTime, harnessName, statusLabel } from "./format.ts";
-import { askedAtPath, followLink, sessionPath } from "./router.ts";
+import { askedAtPath, followLink, notePath, sessionPath } from "./router.ts";
 
 /**
  * Where a row opens: a session's own screen, or for a Side question, the
  * note it was asked about with it in the side panel and the passage, as it
- * was when asked, highlighted.
+ * was when asked, highlighted. A finished Thesis draft opens its proposal.
  */
-export const sessionOpens = (s: SessionSummary) => (s.kind._tag === "SideQuestion" ? askedAtPath(s.id, s.kind) : sessionPath(s.id));
+export const sessionOpens = (s: SessionSummary) =>
+  s.kind._tag === "SideQuestion"
+    ? askedAtPath(s.id, s.kind)
+    : s.kind._tag === "ThesisDraft" && s.status === "finished" && s.proposal?.state === "ready"
+      ? notePath(s.dossierId, s.kind.proposalPath)
+      : sessionPath(s.id);
+
+/** What came of a session, at the end of its row. */
+const outcome = (s: SessionSummary): string => {
+  switch (s.kind._tag) {
+    case "SideQuestion":
+      return s.kind.context.note.title;
+    case "Method":
+      return `${s.playbooksDone} of ${s.playbooksTotal} notes`;
+    default:
+      return s.status !== "finished" || s.proposal === undefined ? "" : s.proposal.state === "ready" ? "Proposal" : "Can’t be used";
+  }
+};
 
 /** Sessions as rows: the Sessions place, and a Dossier's Sessions tab. */
 export function SessionList({ sessions, showCompany = true }: { sessions: ReadonlyArray<SessionSummary>; showCompany?: boolean }) {
@@ -44,7 +61,7 @@ function SessionRow({ s, showCompany }: { s: SessionSummary; showCompany: boolea
         {s.needsYou > 0 && <NeedsBadge count={s.needsYou} />}
         <span className="w-24 shrink-0 text-muted">{statusLabel[s.status]}</span>
         <span className="w-24 shrink-0 truncate text-right text-muted" title={s.kind._tag === "SideQuestion" ? s.kind.context.note.title : undefined}>
-          {s.kind._tag === "SideQuestion" ? s.kind.context.note.title : s.kind._tag === "Method" ? `${s.playbooksDone} of ${s.playbooksTotal} notes` : ""}
+          {outcome(s)}
         </span>
         <span className="hidden w-40 shrink-0 truncate text-right text-[12px] text-muted md:block">
           {harnessName(s.harness)} · {formatTime(s.createdAt)}

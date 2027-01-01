@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { fieldNoteKind, fieldNoteWhen, ownNoteProblem, privateCitedLine } from "@capinaut/client-runtime";
 import {
-  ANALYST_NOTES, type AnalystNoteSummary, type CreateAnalystNotePayload, type FieldNoteSummary, isFieldNote, latestFirst, type NoteCompany, type NoteView,
+  ANALYST_NOTES, type AnalystNoteSummary, type CreateAnalystNotePayload, type FieldNoteSummary, isFieldNote, isMandatePath, latestFirst, type NoteCompany, type NoteView,
 } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { NeedsALook } from "./components/NeedsALook.tsx";
@@ -211,6 +211,7 @@ export function OwnNoteMeta(props: MetaProps) {
   const { note } = props;
   if (note.removed) return null;
   if (note.fieldNote !== undefined) return <FieldNoteMeta {...props} info={note.fieldNote} />;
+  if (isMandatePath(note.path)) return <MetaLine {...props}>{() => <span className="text-analyst">✎ Your Mandate</span>}</MetaLine>;
   if (note.companies === undefined) return null;
   const companies = note.companies;
   const set = (run: Run, next: ReadonlyArray<NoteCompany>) => run(() => connection.setNoteCompanies({ path: note.path, base: note.version, companies: next.map((c) => c.dossierId) }));
@@ -271,7 +272,7 @@ function MetaLine({
   remove,
   below,
   children,
-}: MetaProps & { remove: Parameters<Run>[0]; below?: ReactNode; children: (run: Run, busy: boolean) => ReactNode }) {
+}: MetaProps & { /** Deletes it; without one, it isn't deleted here. */ remove?: Parameters<Run>[0]; below?: ReactNode; children: (run: Run, busy: boolean) => ReactNode }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
@@ -313,17 +314,19 @@ function MetaLine({
               History
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setAsking(true)}
-            disabled={busy || asking}
-            className="flex h-6 items-center rounded border border-line bg-bg px-2 text-fg hover:bg-selected disabled:opacity-60"
-          >
-            Delete…
-          </button>
+          {remove && (
+            <button
+              type="button"
+              onClick={() => setAsking(true)}
+              disabled={busy || asking}
+              className="flex h-6 items-center rounded border border-line bg-bg px-2 text-fg hover:bg-selected disabled:opacity-60"
+            >
+              Delete…
+            </button>
+          )}
         </span>
       </div>
-      {asking && (
+      {asking && remove && (
         <div
           role="alertdialog"
           aria-label="Delete this note?"

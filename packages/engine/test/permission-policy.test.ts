@@ -735,6 +735,11 @@ test("a Thesis draft and a Decision proposal write only proposals/, calcs/ and s
     }
     const refused = decision("Write", { file_path: "dossiers/MICB/notes/a.md" });
     assert.match(refused.kind === "deny" ? refused.message : "", /writes only dossiers\/MICB\/proposals\/, dossiers\/MICB\/calcs\/ and, for scratch files, dossiers\/MICB\/\.scratch\//);
+    // It finishes before asking: a question goes in the proposal.
+    const asked = decision("AskUserQuestion", { questions: [] });
+    assert.match(asked.kind === "deny" ? asked.message : "", /put the question in it/);
+    assert.equal(decision("Write", { file_path: "mandates/value.md" }).kind, "deny");
+    assert.equal(decision("Bash", { command: "echo x > mandates/value.md" }).kind, "deny");
     // The rest is as in a deep dive: tools, the web and the shell run without asking.
     for (const [tool, input] of [["WebFetch", { url: "https://example.com" }], ["mcp__capinaut__calc", {}], ["Bash", { command: "ls dossiers/MICB/notes" }], ["Read", { file_path: "dossiers/MICB/notes/a.md" }]] as const)
       assert.equal(decision(tool, input).kind, "allow", tool);

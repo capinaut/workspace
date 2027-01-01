@@ -1,3 +1,4 @@
+import { isMandatePath } from "./mandate.ts";
 import * as Schema from "effect/Schema";
 import { CitePick } from "./cite-picker.ts";
 import { commandPayload } from "./command.ts";
@@ -19,8 +20,8 @@ export const FIELD_NOTES = "field-notes/";
 /** Whether a path in a Dossier is a Field Note's. */
 export const isFieldNote = (path: string): boolean => path.startsWith(FIELD_NOTES);
 
-/** Whether a path, in a Dossier or among the Analyst notes, is a note's: text the analyst can edit, not a calc file. */
-export const isNotePath = (path: string): boolean => path.startsWith("notes/") || isFieldNote(path);
+/** Whether a path, in a Dossier or among the Analyst notes, is a note's, or a Mandate's: text the analyst can edit, not a calc file. */
+export const isNotePath = (path: string): boolean => path.startsWith("notes/") || isFieldNote(path) || isMandatePath(path);
 
 /** A Field Note as lists show it. */
 export const FieldNoteSummary = Schema.Struct({

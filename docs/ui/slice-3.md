@@ -69,6 +69,18 @@ Chosen while building [#133](https://github.com/capinaut/workspace/issues/133):
 - **Nothing written is lost:** what was undone is put in the Dossier's `.scratch/undone/`, and the session and the file's page say where. It can have been the analyst's own, saved in a text editor while the session's command ran.
 - **When a deep dive runs at the same time,** a note changed by a shell command counts as the deep dive's, so a draft's session can't undo it.
 
+Chosen while building [#134](https://github.com/capinaut/workspace/issues/134):
+- **Mandates open in the note editor,** at `/mandates/<file>`, and the Host keeps their version history as it does a note's. They aren't among the Library's notes, and there is no Delete for them yet. The name asked for in **New Mandate…** goes in the front matter, which the editor doesn't show; to rename one, change `name` in its file.
+- **The Host carries the two example Mandates,** so copying them in works without the Harness Pack installed. One already there by its file name stays as it is.
+- **The Mandate is picked for the analyst only when it's clear which:** the signed Thesis's, the first in the Dossier's `mandates`, or the only one there is.
+- **An evidence note's date** is the day its research goes up to (`research_cutoff`), or the day it was written.
+- **The check asks for what the format requires of a signed Thesis,** but for the signing, and for `conviction`, `objection` and `questions` too. It runs when the agent is done: once to send it back, and again at the end. It also runs after each later message to the session, unless the analyst has accepted or dismissed the proposal.
+- **A proposal is offered while its file says `status: proposed`.** One made with the Harness Pack outside Capinaut is offered too, with what's wrong with it listed on its page.
+- **With no signed Thesis, the newest proposal shows on the tab.** With one, a line above it links to the proposal, which has an address of its own (`/dossiers/<id>/proposals/<file>`).
+- **Citations in a proposal are checked** like a signed Thesis's. They aren't fixed there: a proposal stays as the agent wrote it. Its sources aren't offered in the cite picker.
+- **The agent can't ask under Needs you** while it drafts. It's told to put the question in the proposal.
+- **A Dossier made for a company whose folder already has notes** opens with them at once.
+
 ### 3. Go through the draft at the desk
 
 Decided in [The Thesis tab](https://github.com/capinaut/workspace/issues/124) (variant C, the review desk) and [Thesis files on disk](https://github.com/capinaut/workspace/issues/122).

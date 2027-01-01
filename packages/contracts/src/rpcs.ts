@@ -29,6 +29,7 @@ import {
   FieldNotesEvent,
   SetPrivatePayload,
 } from "./field-notes.ts";
+import { AddExampleMandatesPayload, CreateMandatePayload, CreateMandateResult } from "./mandate.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
 import { CitationFixPreview, CitationFixRefused, FixCitationPayload, FixCitationResult, PreviewFixPayload } from "./citation-fix.ts";
 import { CandidateSources, NoCompanyToSearch, PassageView, ReadPassagePayload, SearchDocumentsPayload } from "./candidate-source.ts";
@@ -53,8 +54,10 @@ import {
 import {
   AnswerPayload,
   AskSideQuestionPayload,
+  DraftThesisPayload,
   HarnessNotReady,
   MessagePayload,
+  MandateNotFound,
   MethodNotFound,
   ResumeSessionPayload,
   SessionEvent,
@@ -67,6 +70,7 @@ import {
   SideQuestionRefused,
   StartSessionPayload,
   StopSessionPayload,
+  ThesisDraftRefused,
   WatchSessionPayload,
 } from "./session.ts";
 import { SubscribePayload } from "./subscription.ts";
@@ -218,6 +222,8 @@ export const CreateAnalystNoteRpc = Rpc.make("analystNote.create", {
   success: CreateAnalystNoteResult,
   error: Schema.Union([DossierNotFound, AddCitationRefused]),
 });
+export const CreateMandateRpc = Rpc.make("mandate.create", { payload: CreateMandatePayload, success: CreateMandateResult });
+export const AddExampleMandatesRpc = Rpc.make("mandate.addExamples", { payload: AddExampleMandatesPayload, success: Schema.Void });
 export const SetNoteCompaniesRpc = Rpc.make("analystNote.setCompanies", {
   payload: SetNoteCompaniesPayload,
   success: Schema.Void,
@@ -285,6 +291,11 @@ export const AskSideQuestionRpc = Rpc.make("session.askSideQuestion", {
   success: Schema.Struct({ sessionId: SessionId }),
   error: Schema.Union([DossierNotFound, NoteNotFound, SideQuestionRefused, HarnessNotReady]),
 });
+export const DraftThesisRpc = Rpc.make("session.draftThesis", {
+  payload: DraftThesisPayload,
+  success: Schema.Struct({ sessionId: SessionId }),
+  error: Schema.Union([DossierNotFound, MandateNotFound, ThesisDraftRefused, HarnessNotReady]),
+});
 export const AnswerRpc = Rpc.make("session.answer", {
   payload: AnswerPayload,
   success: Schema.Void,
@@ -331,6 +342,8 @@ export class HostRpcs extends RpcGroup.make(
   RestoreNoteRpc,
   RestoreVersionRpc,
   SetReviewRpc,
+  CreateMandateRpc,
+  AddExampleMandatesRpc,
   CreateAnalystNoteRpc,
   SetNoteCompaniesRpc,
   DeleteAnalystNoteRpc,
@@ -344,6 +357,7 @@ export class HostRpcs extends RpcGroup.make(
   SessionRpc,
   StartSessionRpc,
   AskSideQuestionRpc,
+  DraftThesisRpc,
   AnswerRpc,
   MessageRpc,
   StopSessionRpc,

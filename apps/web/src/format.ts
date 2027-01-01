@@ -60,6 +60,10 @@ export const describeError = (error: { readonly _tag: string }): string => {
       return harnessLine(e["state"], "this Host").text;
     case "MethodNotFound":
       return `There’s no Method at ${e["methodPath"]}.`;
+    case "MandateNotFound":
+      return `There’s no Mandate at ${e["mandatePath"]} any more.`;
+    case "ThesisDraftRefused":
+      return e["reason"] === "running" ? "The agent is already drafting a Thesis for this Mandate." : "There are no evidence notes to draft from. Run a Method first.";
     case "DossierNotFound":
       return `No Dossier “${e["dossierId"]}” on this Host.`;
     case "SessionNotFound":

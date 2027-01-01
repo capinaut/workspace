@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { answersFrom, chooseOption, emptyDraft, sendsOnClick, sideQuestionWords, writeReply, type AnswerDraft } from "@capinaut/client-runtime";
 import { sessionName, type NeedsYou, type PlaybookProgress, type Question, type SessionKind, type SessionView, type TranscriptEntry } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
+import { DraftThesisButton } from "./DraftThesis.tsx";
 import { describeError, formatTime, harnessName, statusLabel } from "./format.ts";
 import { askedAtPath, dossierPath, followLink, navigate, notePath, sessionPath } from "./router.ts";
 
@@ -172,6 +173,29 @@ function StatusBanner({ session }: { session: SessionView }) {
     );
   } else if (session.status === "queued") {
     body = <span>Waiting for a free slot on {session.hostName}. It starts by itself when one frees up.</span>;
+  } else if (session.status === "finished" && session.kind._tag === "ThesisDraft" && session.proposal !== undefined) {
+    const { kind, proposal } = session;
+    const to = notePath(session.dossierId, kind.proposalPath);
+    body =
+      proposal.state === "ready" ? (
+        <>
+          <span className="flex-1">The proposal is ready.</span>
+          <a href={to} onClick={(event) => followLink(event, to)} className="flex h-7 shrink-0 items-center rounded border border-line bg-panel px-3 hover:bg-selected">
+            Read the proposal
+          </a>
+        </>
+      ) : (
+        <div className="flex-1">
+          <p>
+            <span className="font-semibold">The proposal can’t be used.</span> Send the session a message to have it put right.
+          </p>
+          <ul className="mt-1 text-muted">
+            {proposal.problems.map((problem, i) => (
+              <li key={i}>{problem}</li>
+            ))}
+          </ul>
+        </div>
+      );
   } else {
     return null;
   }
@@ -236,8 +260,20 @@ function Results({ session }: { session: SessionView }) {
             </p>
             <p className="pt-1 text-[11.5px] text-muted">Each note shows its citation health when you open it.</p>
           </div>
+          {session.status === "finished" && <DraftFromResults session={session} />}
         </section>
       </div>
+    </div>
+  );
+}
+
+/** A finished deep dive leads on to a Thesis drafted from its notes. */
+function DraftFromResults({ session: { dossierId, dossierName } }: { session: SessionView }) {
+  const dossier = useWatch((c) => c.watchDossier(dossierId), dossierId).state.value;
+  if (dossier === undefined) return null;
+  return (
+    <div className="mt-4">
+      <DraftThesisButton dossier={{ id: dossierId, name: dossierName }} hasEvidence={dossier.evidence.length > 0} />
     </div>
   );
 }

@@ -10,6 +10,7 @@ import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { startHost, type HostOptions, type RunningHost } from "../src/host.ts";
 import { openStore } from "../src/store.ts";
 import { fakeGateway } from "./fake-providers.ts";
+import { proposalText } from "./thesis-fixture.ts";
 import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 const hosts: Array<RunningHost> = [];
@@ -1099,4 +1100,76 @@ put('proposals/a.md', 'Proposed.')
       assert.equal(sessionName(list().state.value!.sessions[0]!.kind), { Method: "Quick look", ThesisDraft: "Draft a Thesis · Value", DecisionProposal: "Propose a Decision · Add", SideQuestion: "" }[kind._tag]);
     }),
   );
+});
+
+test("a folder with no Mandate gets the examples or a new one, and a draft's proposal opens on the Thesis tab", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const day = new Date().toISOString().slice(0, 10);
+  const path = `dossiers/EXB/proposals/${day}-thesis-proposal-non-banks-growth-v1.md`;
+  const content = proposalText("mandates/non-banks-growth-v1.md");
+  const host = await start({ researchFolder, harness: fakeClaude([{ tool: "Write", input: { file_path: path, content }, writeFile: { path, content } }]) });
+  const { connection } = await signedIn(host);
+  const created = await connection.createDossier({ issuerId: "ceewire:iss-1" });
+  assert.ok(created.ok, JSON.stringify(created));
+  const { dossierId } = created.value;
+  const at = path.replace("dossiers/EXB/", "");
+  const signed = keep(connection.watchThesis(dossierId));
+  const proposal = keep(connection.watchThesis(dossierId, at));
+  const library = keep(connection.watchAnalystNotes());
+  await until(() => signed().state.value !== undefined && proposal().state.value !== undefined && library().state.value !== undefined, "the Thesis tab");
+  assert.deepEqual(signed().state.value, { dossierId, proposals: [] });
+
+  const options = async () => {
+    const read = await connection.sessionOptions(dossierId);
+    assert.ok(read.ok);
+    return read.value;
+  };
+  assert.deepEqual((await options()).mandates, []);
+  assert.ok((await connection.addExampleMandates()).ok);
+  const made = await connection.createMandate("Small caps: Bulgaria");
+  assert.deepEqual(made.ok && made.value, { path: "mandates/small-caps-bulgaria.md" });
+  assert.match(readFileSync(join(researchFolder, "mandates/small-caps-bulgaria.md"), "utf8"), /^---\nkind: mandate\nname: "Small caps: Bulgaria"\n---\n\n# Small caps: Bulgaria\n/);
+  assert.deepEqual((await options()).mandates.map((m) => m.path).sort(), ["mandates/banks-long-term-quality-value.md", "mandates/non-banks-growth-v1.md", "mandates/small-caps-bulgaria.md"]);
+  // It's written in the note editor, and isn't one of the Library's notes.
+  const mandate = keep(connection.watchNote(ANALYST_NOTES, "mandates/small-caps-bulgaria.md"));
+  await until(() => mandate().state.value !== undefined, "the Mandate");
+  const open = mandate().state.value!;
+  assert.deepEqual([open.title, open.companies, library().state.value!.notes], ["Small caps: Bulgaria", undefined, []]);
+  assert.ok((await connection.editNote({ dossierId: ANALYST_NOTES, path: open.path, base: open.version, changes: [{ from: open.text.length, to: open.text.length, insert: "Only cheap ones.\n" }] })).ok);
+  await until(() => readFileSync(join(researchFolder, "mandates/small-caps-bulgaria.md"), "utf8").includes("Only cheap ones."), "the Mandate on disk");
+  assert.equal((await fetch(`${host.origin}/mandates/small-caps-bulgaria.md`, { headers: { accept: "text/html" } })).status, (await fetch(`${host.origin}/notes/a.md`, { headers: { accept: "text/html" } })).status);
+
+  const draft = () => connection.draftThesis({ dossierId, mandatePath: "mandates/non-banks-growth-v1.md" });
+  const refused = await draft();
+  assert.equal(!refused.ok && refused.error._tag, "ThesisDraftRefused");
+  mkdirSync(join(researchFolder, "dossiers", dossierId, "notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers", dossierId, "notes/2026-12-08-moat.md"), "---\nkind: note\nplaybook: Moat\nresearch_cutoff: 2026-12-08\n---\n# Moat\n");
+  const dossier = keep(connection.watchDossier(dossierId));
+  await until(() => dossier().state.value?.evidence.length === 1, "the evidence note");
+  assert.deepEqual((await options()).evidence.map((n) => [n.path, n.playbook, n.date]), [["notes/2026-12-08-moat.md", "Moat", "2026-12-08"]]);
+  const started = await draft();
+  assert.ok(started.ok, JSON.stringify(started));
+  await until(() => proposal().state.value!.document !== undefined, "the proposal", 10_000);
+  const { document } = proposal().state.value!;
+  assert.deepEqual([document!.path, document!.thesis.problems, document!.thesis.mandate?.path, document!.thesis.pillars[0]!.suggested], [at, [], "mandates/non-banks-growth-v1.md", true]);
+  await until(() => signed().state.value!.proposals.length === 1, "the proposal in the list");
+  assert.deepEqual([signed().state.value!.document, signed().state.value!.proposals[0]!.path, signed().state.value!.proposals[0]!.verdict], [undefined, at, "buy"]);
+  // A fix is refused, as on a signed Thesis: a proposal stays as the agent wrote it.
+  const fix = await connection.previewFix({ dossierId, path: at, citationId: "s1", how: { _tag: "UseSpot" } });
+  assert.equal(!fix.ok && fix.error._tag === "CitationFixRefused" && fix.error.reason, "proposal");
+
+  // Dealt with, it's no longer offered.
+  writeFileSync(join(researchFolder, path), content.replace("status: proposed", "status: dismissed"));
+  await until(() => signed().state.value!.proposals.length === 0 && proposal().state.value!.document === undefined, "the proposal to go");
+});
+
+test("a Dossier made for a company whose folder already has notes opens with them", async () => {
+  const researchFolder = temp("capinaut-research-");
+  mkdirSync(join(researchFolder, "dossiers/EXB/notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers/EXB/notes/2026-12-08-moat.md"), "---\nkind: note\nplaybook: Moat\n---\n# Moat\n");
+  const { connection } = await signedIn(await start({ researchFolder }));
+  const created = await connection.createDossier({ issuerId: "ceewire:iss-1" });
+  assert.deepEqual(created, { ok: true, value: { dossierId: "EXB" } });
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => dossier().state.value?.evidence.length === 1, "the note");
 });

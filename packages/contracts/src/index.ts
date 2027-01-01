@@ -10,6 +10,7 @@ export * from "./decision.ts";
 export * from "./dossier.ts";
 export * from "./field-notes.ts";
 export * from "./host.ts";
+export * from "./mandate.ts";
 export * from "./note.ts";
 export * from "./note-text.ts";
 export * from "./calc-file.ts";

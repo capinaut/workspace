@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { MandateRef } from "./mandate.ts";
 import { NoteView, TextRange } from "./note.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
@@ -12,6 +13,8 @@ import { Resume, subscriptionEvent } from "./subscription.ts";
 /** The signed Thesis's file, from the Dossier's folder. */
 export const THESIS_PATH = "thesis.md";
 export const isThesisPath = (path: string): boolean => path === THESIS_PATH;
+/** A file in the Dossier's `proposals/`, as the agent wrote it: a Thesis proposal opens as the signed Thesis does. */
+export const isProposalPath = (path: string): boolean => /^proposals\/[^/\\]+\.md$/.test(path);
 
 /** From the strongest yes to the strongest no. */
 export const Verdict = Schema.Literals(["strong-buy", "buy", "accumulate", "hold", "trim", "sell", "avoid"]);
@@ -64,9 +67,12 @@ export const Valuation = Schema.Struct({
 });
 export type Valuation = typeof Valuation.Type;
 
-export const Pillar = Schema.Struct({ id: Schema.String, text: FieldText, cites });
+/** The agent chose its threshold itself, and the analyst hasn't said it's right. */
+const suggested = Schema.optional(Schema.Boolean);
+
+export const Pillar = Schema.Struct({ id: Schema.String, text: FieldText, cites, suggested });
 export type Pillar = typeof Pillar.Type;
-export const KillCriterion = Schema.Struct({ id: Schema.String, text: FieldText, status: Schema.optional(KillStatus), cites });
+export const KillCriterion = Schema.Struct({ id: Schema.String, text: FieldText, status: Schema.optional(KillStatus), cites, suggested });
 export type KillCriterion = typeof KillCriterion.Type;
 /** `expected` is a date (`2027-02-11`), a month (`2027-04`) or words. */
 export const Catalyst = Schema.Struct({ id: Schema.String, text: FieldText, expected: Schema.optional(Schema.String), cites });
@@ -99,10 +105,6 @@ export const CitationsAtSigning = Schema.Struct({
 });
 export type CitationsAtSigning = typeof CitationsAtSigning.Type;
 
-/** The Mandate a Thesis is judged against: its file, and its name (the file's, when it isn't in the research folder). */
-export const MandateRef = Schema.Struct({ path: Schema.String, name: Schema.String });
-export type MandateRef = typeof MandateRef.Type;
-
 /** What of a Thesis file couldn't be read, or is missing, in plain words. */
 export const ThesisProblem = Schema.Struct({
   /** The field it's in, e.g. `pillars`; none for the front matter as a whole. */
@@ -121,6 +123,8 @@ export const Thesis = Schema.Struct({
   version: Schema.optional(Schema.Number),
   signedAt: Schema.optional(Schema.String),
   citationsAtSigning: Schema.optional(CitationsAtSigning),
+  /** On a proposal: the signed version it would replace. */
+  againstVersion: Schema.optional(Schema.Number),
   mandate: Schema.optional(MandateRef),
   verdict: Schema.optional(Verdict),
   conviction: Schema.optional(Conviction),
@@ -145,16 +149,28 @@ const { status: _status, review: _review, playbook: _playbook, method: _method, 
 export const ThesisDocument = Schema.Struct({ ...fileFields, thesis: Thesis });
 export type ThesisDocument = typeof ThesisDocument.Type;
 
+/** A Thesis proposal waiting for the analyst, as the Thesis tab offers it. */
+export const ThesisProposalSummary = Schema.Struct({
+  path: Schema.String,
+  mandate: Schema.optional(MandateRef),
+  verdict: Schema.optional(Verdict),
+  writtenAt: Schema.String,
+});
+export type ThesisProposalSummary = typeof ThesisProposalSummary.Type;
+
 /** A Dossier's Thesis tab. */
 export const ThesisView = Schema.Struct({
   dossierId: Schema.String,
-  /** None while the Dossier has no Thesis. */
+  /** The signed Thesis, or the proposal asked for. None while there isn't one, or the proposal isn't waiting (any more). */
   document: Schema.optional(ThesisDocument),
+  /** The proposals waiting, newest first. One whose session hasn't finished it, or couldn't, isn't among them. */
+  proposals: Schema.Array(ThesisProposalSummary),
 });
 export type ThesisView = typeof ThesisView.Type;
 
 export const ThesisEvent = subscriptionEvent(ThesisView);
-export const WatchThesisPayload = Schema.Struct({ dossierId: Schema.String, resume: Schema.optional(Resume) });
+/** `path`: a proposal to show in place of the signed Thesis. */
+export const WatchThesisPayload = Schema.Struct({ dossierId: Schema.String, path: Schema.optional(Schema.String), resume: Schema.optional(Resume) });
 
 /** The live Thesis as the Dossier's header and key facts show it. */
 export const LiveThesisSummary = Schema.Struct({

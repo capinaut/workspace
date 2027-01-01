@@ -38,7 +38,7 @@ import type { Store } from "./store.ts";
 // records it: stopped in between, the next sync finds it where it went.
 
 export interface ResearchFilesOptions {
-  /** A file in the research folder's `mandates/` changed on disk: the store doesn't hold those. */
+  /** A file in the research folder's `mandates/` changed on disk; called once the store has it. */
   readonly onMandatesChanged?: () => void;
   readonly researchFolder: string;
   readonly store: Store;
@@ -698,9 +698,10 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
           for (const id of store.dossierIds()) pending.add(id);
           if (path === "") pending.add(ANALYST_NOTES);
           if (path === "") mandates = true;
-        } else if (parts[0] === "mandates") mandates = true;
-        else if (noteHome(ANALYST_NOTES).folders.includes(parts[0]!)) pending.add(ANALYST_NOTES);
-        else if (parts[0] !== "dossiers" || (parts.length > 2 && !holds(noteHome(parts[1]!), parts[2]!))) return;
+        } else if (noteHome(ANALYST_NOTES).folders.includes(parts[0]!)) {
+          pending.add(ANALYST_NOTES);
+          if (parts[0] === "mandates") mandates = true;
+        } else if (parts[0] !== "dossiers" || (parts.length > 2 && !holds(noteHome(parts[1]!), parts[2]!))) return;
         else pending.add(parts[1]!);
         timer ??= setTimeout(flush, debounceMs);
       },

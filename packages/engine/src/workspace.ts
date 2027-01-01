@@ -8,6 +8,7 @@ import {
   type AnalystNotesView,
   type CreateAnalystNotePayload,
   type CreateAnalystNoteResult,
+  type DraftEvidence,
   type AddCitationResult,
   type CiteCandidates,
   type CiteCandidatesPayload,
@@ -53,6 +54,7 @@ import {
   type FindCompanyResult,
   isFieldNote,
   isNotePath,
+  isProposalPath,
   isThesisPath,
   latestFirst,
   lineBreakOf,
@@ -68,10 +70,12 @@ import {
   type LiveThesisSummary,
   type Thesis,
   THESIS_PATH,
+  type ThesisDocument,
+  type ThesisProposalSummary,
   type ThesisView,
 } from "@capinaut/contracts";
 import {
-  companiesChange, companiesIn, companiesOf as companiesOfNote, dossiersOf, isAnalystNote, isCalcFile, isReadablePath, mergeCompanies, newNotePath, newNoteText,
+  companiesChange, companiesIn, companiesOf as companiesOfNote, dossiersOf, isAnalystNote, isAnalystsFile, isCalcFile, isReadablePath, mergeCompanies, newNotePath, newNoteText,
 } from "./analyst-notes.ts";
 import { type DataProviders, ProvidersError } from "./data-providers.ts";
 import { chooseDossierId } from "./dossier-id.ts";
@@ -83,10 +87,12 @@ import type { CitationViewer } from "./citation-view.ts";
 import { addDefinition, type CitePicker, labelFor, makeCitePicker, ownCalcsOf } from "./cite-picker.ts";
 import type { NoteNotices } from "./note-notices.ts";
 import { aboutFieldNote, fieldNoteFileOf, isPrivateFile, keepsWords, newFieldNotePath, newFieldNoteText, numbered } from "./field-notes.ts";
+import { exampleMandates, newMandatePath, newMandateText } from "./mandates.ts";
 import { mandateRef } from "./thesis.ts";
 import { readThesis } from "./thesis-file.ts";
+import { isOpenProposal } from "./thesis-proposal.ts";
 import { countPassages, type FileVersion } from "./file-versions.ts";
-import { fieldChange } from "./front-matter.ts";
+import { fieldChange, readFrontMatter, stringField } from "./front-matter.ts";
 import { noteNamed, noteTitle } from "./note-home.ts";
 import { describeNote, type NoteDescription, parseCitations } from "./notes.ts";
 import type { CreateOptions } from "./research-files.ts";
@@ -107,10 +113,16 @@ export interface Workspace {
   readonly setPinned: (dossierId: string, pinned: boolean, stamp: Stamp) => Effect.Effect<void, DossierNotFound>;
   readonly watchSidebar: (resume?: Resume) => Stream.Stream<SubscriptionEvent<SidebarView>>;
   readonly watchDossier: (dossierId: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<DossierView>, DossierNotFound>;
-  /** A Dossier's Thesis tab: its signed Thesis, or that it has none. */
-  readonly watchThesis: (dossierId: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<ThesisView>, DossierNotFound>;
-  /** A Mandate's file changed: what names it is looked up again. */
-  readonly mandatesChanged: () => void;
+  /** A Dossier's Thesis tab: its signed Thesis, or that it has none, and the proposals waiting. `path`: one of those to show in its place. */
+  readonly watchThesis: (dossierId: string, path?: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<ThesisView>, DossierNotFound>;
+  /** A Mandate's file changed, or a session's proposal can be shown now or no longer: the Theses are looked at again. */
+  readonly refreshTheses: () => void;
+  /** What a Thesis is drafted from: the latest evidence note of each Playbook, newest first. */
+  readonly evidenceNotes: (dossierId: string) => ReadonlyArray<DraftEvidence>;
+  /** Makes an empty Mandate, in a file named after it. */
+  readonly createMandate: (input: { readonly name: string }, stamp: Stamp) => Effect.Effect<{ readonly path: string }>;
+  /** Copies the Harness Pack's example Mandates in; one that's there stays as it is. */
+  readonly addExampleMandates: (stamp: Stamp) => Effect.Effect<void>;
   /** `deviceId`: who is watching; when a device's last watch of a note ends, it has left the note, which ends its sitting. */
   readonly watchNote: (
     dossierId: string,
@@ -249,6 +261,8 @@ export interface WorkspaceOptions {
   readonly fixer?: CitationFixer;
   /** The cite picker's candidates and what a pick writes; without one, sources aren't checked for the figure. */
   readonly picker?: CitePicker;
+  /** Called once a Dossier is made, to read what its folder already holds. */
+  readonly onDossierCreated?: (dossierId: string) => void;
   /** Called after the analyst edits a note, to write it out. */
   readonly onNoteEdited?: (dossierId: string, path: string) => void;
   /** Writes a note deleted on disk back, as `author`'s change; false if there's nothing to restore. */
@@ -265,6 +279,8 @@ export interface WorkspaceOptions {
   readonly deviceLabel?: (deviceId: string) => string | undefined;
   /** What a Harness session is called in a note's history: its Method. */
   readonly sessionName?: (sessionId: string) => string | undefined;
+  /** Whether an open proposal can be shown yet (`Sessions.offers`); without it, all are. */
+  readonly proposalOffered?: (dossierId: string, path: string, text: string) => boolean;
 }
 
 /** A sitting of the analyst's ends after this long without an edit. */
@@ -340,7 +356,14 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       });
     /** The same, to change: a Dossier's note is only read from the Analyst notes (its calc files a fix can change). */
     const ownFileAt = (dossierId: string, path: string) =>
-      dossierId === ANALYST_NOTES && !isAnalystNote(dossierId, path) ? Effect.fail(new NoteNotFound({ dossierId, path })) : fileAt(dossierId, path);
+      dossierId === ANALYST_NOTES && !isAnalystsFile(dossierId, path) ? Effect.fail(new NoteNotFound({ dossierId, path })) : fileAt(dossierId, path);
+
+    /** Writes a new file of the analyst's own; false when one on disk the Host hasn't read yet has the name. */
+    const createOwn = (path: string, text: string, author: NoteAuthor): boolean => {
+      if (options.createFile) return options.createFile(ANALYST_NOTES, path, text, author);
+      store.writeFile(ANALYST_NOTES, path, text, author, now());
+      return true;
+    };
 
     /** Deletes one of the analyst's own notes; nothing when it's deleted already. */
     const deleteOwn = (dossierId: string, path: string, stamp: Stamp) => {
@@ -495,7 +518,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const analystNotesWhere = (deleted: boolean): Array<AnalystNoteSummary> =>
       store
         .files(ANALYST_NOTES, { removed: true })
-        .filter((path) => (store.fileText(ANALYST_NOTES, path) === undefined) === deleted)
+        .filter((path) => isAnalystNote(ANALYST_NOTES, path) && (store.fileText(ANALYST_NOTES, path) === undefined) === deleted)
         .flatMap((path) => {
           const summary = summaryOf(ANALYST_NOTES, path);
           const text = textOf(ANALYST_NOTES, path);
@@ -553,8 +576,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       const text = textOf(home.id, path);
       if (entry === undefined || text === undefined) return undefined;
       const notice = options.notices?.kept(home.id, path);
-      // A Thesis isn't edited here, which is what clears a note's: its own goes once the file changes again.
-      const kept = notice && isThesisPath(path) && notice.version?.join() !== store.fileHeads(home.id, path)?.join() ? undefined : notice;
+      // A Thesis or a proposal isn't edited here, which is what clears a note's: its own goes once the file changes again.
+      const kept = notice && (isThesisPath(path) || isProposalPath(path)) && notice.version?.join() !== store.fileHeads(home.id, path)?.join() ? undefined : notice;
       const authorship = store.authorship(home.id, path);
       const devices = labelsOf(authorship.map((r) => r.author));
       const citations = withHealth(home.id, path, entry.description.citations, entry.markers);
@@ -586,13 +609,13 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       };
     };
 
-    /** A Thesis's fields, with its Mandate looked up; undefined when the file isn't a Thesis. */
-    const thesisOf = (text: string): Thesis | undefined => {
+    /** A Thesis's fields, with its Mandate looked up; undefined when the file isn't a Thesis. `expected`: what its file should be. */
+    const thesisOf = (text: string, expected: "thesis" | "thesis-proposal" = "thesis"): Thesis | undefined => {
       const fields = readThesis(text);
       if (fields === undefined) return undefined;
       const { cited: _, kind, mandatePath, problems: found, ...rest } = fields;
       const problems: Thesis["problems"] =
-        kind === undefined || kind === "thesis" ? found : [{ field: "kind", message: `Its kind is “${kind}”. A signed Thesis says “kind: thesis” and “status: signed”.` }, ...found];
+        kind === undefined || kind === expected ? found : [{ field: "kind", message: `Its kind is “${kind}”. A signed Thesis says “kind: thesis” and “status: signed”.` }, ...found];
       if (mandatePath === undefined) return { ...rest, problems };
       const { found: there, ...mandate } = mandateRef(options.researchFolder, mandatePath);
       return { ...rest, mandate, problems: there ? problems : [...problems, { field: "mandate", message: `Its Mandate, ${mandatePath}, isn’t in the research folder.` }] };
@@ -606,11 +629,29 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       }],
     });
 
-    const thesisView = (record: DossierRecord): ThesisView => {
-      const view = noteView(record, THESIS_PATH);
-      if (view === undefined) return { dossierId: record.id };
+    const thesisDocument = (record: DossierRecord, path: string): ThesisDocument | undefined => {
+      const view = noteView(record, path);
+      if (view === undefined) return undefined;
       const { status: _status, review: _review, playbook: _playbook, method: _method, companies: _companies, fieldNote: _fieldNote, ...file } = view;
-      return { dossierId: record.id, document: { ...file, thesis: thesisOf(file.text) ?? noFields(file.text.slice(0, file.bodyStart).trim()) } };
+      return { ...file, thesis: thesisOf(file.text, isProposalPath(path) ? "thesis-proposal" : "thesis") ?? noFields(file.text.slice(0, file.bodyStart).trim()) };
+    };
+    /** A Dossier's Thesis proposals waiting for the analyst, newest first. */
+    const proposalsOf = (dossierId: string): Array<ThesisProposalSummary> =>
+      store
+        .files(dossierId)
+        .flatMap((path) => {
+          const text = isProposalPath(path) ? store.fileText(dossierId, path) : undefined;
+          if (text === undefined || !isOpenProposal(text) || options.proposalOffered?.(dossierId, path, text) === false) return [];
+          const thesis = thesisOf(text, "thesis-proposal");
+          const writtenAt = describe(dossierId, path)?.summary.updatedAt ?? "";
+          return [{ path, ...(thesis?.mandate ? { mandate: thesis.mandate } : {}), ...(thesis?.verdict ? { verdict: thesis.verdict } : {}), writtenAt }];
+        })
+        .sort((a, b) => b.writtenAt.localeCompare(a.writtenAt) || b.path.localeCompare(a.path));
+    /** The signed Thesis, or the proposal at `path` while it waits. */
+    const thesisView = (record: DossierRecord, path?: string): ThesisView => {
+      const proposals = proposalsOf(record.id);
+      const document = path === undefined || proposals.some((p) => p.path === path) ? thesisDocument(record, path ?? THESIS_PATH) : undefined;
+      return { dossierId: record.id, ...(document ? { document } : {}), proposals };
     };
 
     /** The live Thesis for the Dossier's header: signed, and there. */
@@ -768,7 +809,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       if (hub !== undefined && record !== undefined) Effect.runSync(hub.update(() => dossierView(record)));
     };
 
-    const thesisHubs = new Map<string, SubscriptionHub<ThesisView>>();
+    // By Dossier and the proposal shown, if any.
+    const thesisHubs = new Map<string, { readonly dossierId: string; readonly path: string | undefined; readonly hub: SubscriptionHub<ThesisView> }>();
     const noteHubs = new Map<string, { readonly dossierId: string; readonly path: string; readonly hub: SubscriptionHub<NoteView> }>();
 
     // History and past versions are watched while History is open; each hub
@@ -823,9 +865,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
 
     const refreshTheses = () => {
       for (const id of dossierHubs.keys()) refreshDossier(id);
-      for (const [id, hub] of thesisHubs) {
-        const record = store.dossier(id);
-        if (record !== undefined) Effect.runSync(hub.update(() => thesisView(record)));
+      for (const { dossierId, path, hub } of thesisHubs.values()) {
+        const record = store.dossier(dossierId);
+        if (record !== undefined) Effect.runSync(hub.update(() => thesisView(record, path)));
       }
     };
     const refreshAll = () => {
@@ -907,6 +949,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         const { text } = yield* isCalcFile(path) ? fileAt(dossierId, path) : ownFileAt(dossierId, path);
         if (text === undefined) return yield* new CitationFixRefused({ dossierId, path, citationId, reason: "removed" });
         if (isThesisPath(path)) return yield* new CitationFixRefused({ dossierId, path, citationId, reason: "signed" });
+        if (isProposalPath(path)) return yield* new CitationFixRefused({ dossierId, path, citationId, reason: "proposal" });
       });
 
     const planned = (target: PreviewFixPayload) =>
@@ -986,6 +1029,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           yield* Effect.try(() => writeDossierFile(options.researchFolder, record)).pipe(
             Effect.catch((error) => Effect.logWarning(`Couldn't write ${id}/dossier.md: ${String(error)}`)),
           );
+          options.onDossierCreated?.(id);
           return { dossierId: id };
         }),
 
@@ -1004,19 +1048,50 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         return hub.subscribe(resume);
       },
 
-      watchThesis: (dossierId, resume) => {
+      watchThesis: (dossierId, path, resume) => {
         const record = store.dossier(dossierId);
         if (record === undefined) return Stream.fail(new DossierNotFound({ dossierId }));
-        let hub = thesisHubs.get(dossierId);
-        if (hub === undefined) {
+        const key = `${dossierId}\n${path ?? ""}`;
+        let entry = thesisHubs.get(key);
+        if (entry === undefined) {
           // Its whole text is in each update, as a note's is: fewer are kept for resuming.
-          hub = Effect.runSync(makeSubscriptionHub(thesisView(record), { bufferSize: 16 }));
-          thesisHubs.set(dossierId, hub);
+          entry = { dossierId, path, hub: Effect.runSync(makeSubscriptionHub(thesisView(record, path), { bufferSize: 16 })) };
+          thesisHubs.set(key, entry);
         }
-        return hub.subscribe(resume);
+        return entry.hub.subscribe(resume);
       },
 
-      mandatesChanged: refreshTheses,
+      refreshTheses,
+
+      evidenceNotes: (dossierId) =>
+        evidenceOf(dossierId).map(({ latest: { path, title, playbook, writtenAt } }) => {
+          // A note copied in was written before the Host first read it.
+          const cutoff = stringField(readFrontMatter(store.fileText(dossierId, path) ?? ""), "research_cutoff");
+          const date = cutoff !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(cutoff) ? cutoff : writtenAt.slice(0, 10);
+          return { path, title, ...(playbook ? { playbook } : {}), date };
+        }),
+
+      createMandate: ({ name }, stamp) =>
+        Effect.sync(() => {
+          const author: NoteAuthor = { _tag: "Analyst", device: stamp.deviceId };
+          const taken = new Set(store.files(ANALYST_NOTES, { removed: true }));
+          for (let n = 1; ; n++) {
+            const path = newMandatePath(name, n);
+            if (taken.has(path) || !createOwn(path, newMandateText(name), author)) continue;
+            return { path };
+          }
+        }),
+
+      addExampleMandates: (stamp) =>
+        Effect.sync(() => {
+          const author: NoteAuthor = { _tag: "Analyst", device: stamp.deviceId };
+          for (const { path, text } of exampleMandates()) {
+            if (store.fileText(ANALYST_NOTES, path) !== undefined) continue;
+            // One deleted before comes back as the analyst left it.
+            if (store.removedText(ANALYST_NOTES, path) !== undefined && options.restoreFile) options.restoreFile(ANALYST_NOTES, path, author);
+            else createOwn(path, text, author);
+          }
+        }),
 
       readCitation: ({ dossierId, path, citationId, figure, marker }) =>
         Effect.gen(function* () {
@@ -1219,16 +1294,15 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
             const path = newNotePath(ids, date, n);
             // A deleted note keeps its name, so Restore can put it back.
             if (taken.has(path)) continue;
-            // A file on disk the Host hasn't read yet has the name: the next one.
-            if (options.createFile?.(ANALYST_NOTES, path, text, author) === false) continue;
-            if (!options.createFile) store.writeFile(ANALYST_NOTES, path, text, author, now());
-            return { path };
+            if (createOwn(path, text, author)) return { path };
           }
         }),
 
       setNoteCompanies: ({ path, base, companies }, stamp) =>
         Effect.gen(function* () {
           const dossierId = ANALYST_NOTES;
+          // A Mandate names no company.
+          if (!isAnalystNote(dossierId, path)) return yield* new NoteNotFound({ dossierId, path });
           const { text } = yield* ownFileAt(dossierId, path).pipe(Effect.catchTag("DossierNotFound", Effect.die));
           const refuse = (reason: NoteEditRefused["reason"]) => new NoteEditRefused({ dossierId, path, reason });
           const heads = store.fileHeads(dossierId, path);

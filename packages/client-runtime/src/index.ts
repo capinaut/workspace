@@ -22,7 +22,7 @@ export { applyEvent, emptySubscription, resumeFrom, type SubscriptionState } fro
 export { answersFrom, chooseOption, emptyDraft, sendsOnClick, writeReply, type AnswerDraft } from "./answer-draft.ts";
 export {
   calcFileName, fixDiffLines, fixDone, fixOffer, fixProblem, fixSummary, foundDivider, healthHeading, healthLabel, healthLine, healthText, marginMark,
-  nextReviewStatus, noSpotReason, NOT_CONNECTED, NOT_EDITABLE, NOTE_GONE, passageLabel, reachNoteLine, reachText, reviewLine, SIGNED_UNCHANGED, sourceLabel,
+  nextReviewStatus, noSpotReason, NOT_CONNECTED, NOT_EDITABLE, NOTE_GONE, passageLabel, PROPOSAL_UNCHANGED, reachNoteLine, reachText, reviewLine, SIGNED_UNCHANGED, sourceLabel,
   type FixDiffLine, type FixError, type FixOffer, type HealthLine, type MarginMark, type MarkKind, type ReviewLine, type SourceLabel,
 } from "./note-display.ts";
 export { addCitationProblem, candidateNote, candidatesProblem, citeOpenerBefore, rankedBy, searchCandidates, sentenceBefore } from "./cite-picker.ts";
@@ -66,6 +66,7 @@ export {
   convictionWord, expectedWords, fairValueUnit, fieldSaysAt, oneField, signedWith, thesisDate, thesisMarks, thesisPassages, valueBar, verdictWord,
   type FieldPassage, type ValueBar,
 } from "./thesis-display.ts";
+export { draftState, type DraftState } from "./thesis-drafts.ts";
 export { headingText, NUMBERED, REFERENCE, sectionAnchor } from "./section-links.ts";
 export {
   CANDIDATE_SOURCE,

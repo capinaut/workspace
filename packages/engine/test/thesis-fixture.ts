@@ -72,3 +72,13 @@ export const thesisCalcs = `# Calcs
 
 [^s1]: provider=ceewire; doc=d1; page=4; as_of=x
 `;
+
+/** The same Thesis as the agent proposes it (FORMAT.md §3.2), for a Mandate. */
+export const proposalText = (mandate = "mandates/banks-quality.md"): string =>
+  thesisText
+    .replace("kind: thesis\n", "kind: thesis-proposal\n")
+    .replace("mandates/banks-quality.md", mandate)
+    .replace(/^status: signed.*\nversion: 2$/m, "status: proposed\nagainst_version: 1")
+    .replace(/^signed_by: .*\nsigned_at: .*\ncitations_at_signing: .*\nx_desk: .*$/m, "written_by: agent")
+    .replace("    answer: Yes at this price\n    status: answered\n    answered_at: 2026-12-27\n", "    status: open\n")
+    .replace("cites: [c6, s2] }", "cites: [c6, s2], suggested: true }");

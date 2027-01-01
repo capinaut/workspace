@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { MandateRef } from "@capinaut/contracts";
+import { isMandatePath, type MandateRef } from "@capinaut/contracts";
 import { frontMatterEnd, readFrontMatter, stringField } from "./front-matter.ts";
+import { mandateName } from "./mandates.ts";
 
 // A Dossier's Thesis and its Mandate, as read from the research folder for
 // what a session starts with. A Thesis is live only once the analyst signs it
@@ -31,18 +32,15 @@ const read = (file: string): string | undefined => {
   }
 };
 
-/** A Mandate's name: its front matter's `name`, else its file name. */
-const nameOf = (path: string, text: string) => stringField(readFrontMatter(text), "name") ?? path.replace(/^mandates\//, "").replace(/\.md$/, "");
-
 /** The Mandate a Thesis names, by its file (`mandates/x.md`) or by its name, in the research folder's `mandates/`. */
 const mandateOf = (researchFolder: string, named: string): LiveThesis["mandate"] => {
   const folder = join(researchFolder, "mandates");
   const files = existsSync(folder) ? readdirSync(folder).filter((f) => f.endsWith(".md")).map((f) => `mandates/${f}`) : [];
   for (const path of files) {
     const text = read(join(researchFolder, path)) ?? "";
-    if (path === named || path === `mandates/${named}` || nameOf(path, text) === named) {
+    if (path === named || path === `mandates/${named}` || mandateName(path, text) === named) {
       const shown = text.length > MANDATE_CHARS ? `${text.slice(0, MANDATE_CHARS)}\n[… the rest is in ${path}]` : text;
-      return { path, name: nameOf(path, text), text: shown.trim() };
+      return { path, name: mandateName(path, text), text: shown.trim() };
     }
   }
   return undefined;
@@ -51,8 +49,8 @@ const mandateOf = (researchFolder: string, named: string): LiveThesis["mandate"]
 /** The Mandate a Thesis names, by its path in the research folder, as its page names it. `found`: the file is there. */
 export const mandateRef = (researchFolder: string, path: string): MandateRef & { readonly found: boolean } => {
   // Only a file directly in `mandates/`: the path comes from a file anyone may have written.
-  const text = /^mandates\/[^/\\]+\.md$/.test(path) ? read(join(researchFolder, path)) : undefined;
-  return { path, name: nameOf(path, text ?? ""), found: text !== undefined };
+  const text = isMandatePath(path) ? read(join(researchFolder, path)) : undefined;
+  return { path, name: mandateName(path, text ?? ""), found: text !== undefined };
 };
 
 /** The Dossier's live Thesis (`thesis.md`, signed), with its Mandate resolved; undefined when it has none. */

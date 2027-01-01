@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ANALYST_NOTES, type CitationHealth, isNotePath, isThesisPath, researchPathOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, type CitationHealth, isNotePath, isProposalPath, isThesisPath, researchPathOf } from "@capinaut/contracts";
 import { checkNote, footnotes, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck, noProviders } from "./citation-check.ts";
 import type { Store } from "./store.ts";
+import { isOpenProposal } from "./thesis-proposal.ts";
 
 /**
  * A footnote's result as kept: its check, or from checks before markers were
@@ -173,16 +174,19 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     let added = false;
     for (const dossierId of [...store.dossierIds(), ANALYST_NOTES]) {
       for (const path of store.files(dossierId)) {
-        if (!isNotePath(path) && !isThesisPath(path)) continue;
+        if (!isNotePath(path) && !isThesisPath(path) && !isProposalPath(path)) continue;
         const key = `${dossierId}/${path}`;
         const version = versionOf(dossierId, path);
         if (version === undefined || queued.get(key) === version) continue;
         if (saved.get(key)?.version === version && !retry.has(key)) continue;
+        // One the analyst has dealt with, or an Update Proposal, isn't shown.
+        if (isProposalPath(path) && !isOpenProposal(store.fileText(dossierId, path) ?? "")) continue;
         retry.delete(key);
         const stale = queue.findIndex((q) => q.key === key);
         if (stale >= 0) queue.splice(stale, 1);
-        // The Theses go first: a Dossier opens on its own, and the notes of every Dossier can take minutes.
-        const before = isThesisPath(path) ? queue.findIndex((q) => !isThesisPath(q.path)) : -1;
+        // The Theses and proposals go first: a Dossier opens on its own, and the notes of every Dossier can take minutes.
+        const isFirst = (p: string) => isThesisPath(p) || isProposalPath(p);
+        const before = isFirst(path) ? queue.findIndex((q) => !isFirst(q.path)) : -1;
         queue.splice(before < 0 ? queue.length : before, 0, { key, dossierId, path, version });
         queued.set(key, version);
         added = true;

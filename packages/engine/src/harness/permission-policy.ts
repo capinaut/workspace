@@ -14,7 +14,7 @@ import { writesIn } from "./shell-writes.ts";
 // Two limits hold without asking anyone: files a session of this kind may not
 // write (session-kinds.ts) are refused, and private Field Notes are never read.
 // The shell is refused those files and the analyst's own notes (the top-level
-// `notes/`, and every Field Note) too, where its command plainly writes there
+// `notes/` and `mandates/`, and every Field Note) too, where its command plainly writes there
 // (shell-writes.ts). What gets past that is
 // put right by the guard on what reaches the disk (research-files.ts).
 //
@@ -65,7 +65,7 @@ const writesRefused = (command: string, { researchFolder, dossierId, kind, cwd }
   const fieldNotes = dossiers.map((id) => `dossiers/${id}/${FIELD_NOTE_FOLDERS[0]}`).filter((folder) => existsSync(join(researchFolder, folder)));
   const own = existsSync(join(researchFolder, "dossiers", dossierId)) ? readdirSync(join(researchFolder, "dossiers", dossierId)) : [];
   const refused = own.filter((name) => !mayWrite(kind, name)).map((name) => `dossiers/${dossierId}/${name}`);
-  const notes = [...new Set(["notes", ...fieldNotes, ...refused].flatMap((folder) => [...roots.map((root) => join(root, folder)), real(join(researchFolder, folder))]))];
+  const notes = [...new Set(["notes", "mandates", ...fieldNotes, ...refused].flatMap((folder) => [...roots.map((root) => join(root, folder)), real(join(researchFolder, folder))]))];
   const within = (folder: string, path: string) => inside(folder, path) !== undefined;
   // Also where there's no folder of them yet.
   const isRefused = (path: string) =>
@@ -170,12 +170,16 @@ const decideReadOnly = (tool: string, input: Record<string, unknown>, context: P
 /** What a session that ends in a proposal is told when it writes elsewhere. */
 const writesOnly = (dossier: string) => `It writes only ${dossier}proposals/, ${dossier}calcs/ and, for scratch files, ${dossier}.scratch/.`;
 
+/** A session that ends in a proposal doesn't wait for the analyst (docs/ui/sessions.md). */
+const FINISH_FIRST =
+  "Don't stop to ask the analyst. Finish the proposal on your own assumption, and put the question in it: what you assumed, and whether another answer could change the verdict.";
+
 export const decidePermission = (
   call: { readonly tool: string; readonly input: Record<string, unknown> },
   context: PolicyContext,
 ): PermissionDecision => {
   const { tool, input } = call;
-  if (QUESTIONS.has(tool)) return { kind: "ask" };
+  if (QUESTIONS.has(tool)) return context.kind === "ThesisDraft" || context.kind === "DecisionProposal" ? { kind: "deny", message: FINISH_FIRST } : { kind: "ask" };
   if (context.kind === "SideQuestion") return decideReadOnly(tool, input, context);
 
   if (forks(tool, input)) {
@@ -218,7 +222,7 @@ export const decidePermission = (
       kind: "deny",
       message:
         context.kind === "Method"
-          ? "Only the analyst writes notes/ at the top of the research folder, and a Dossier's field-notes/, thesis files, drafts/, history/ and decisions/. Read them with Read or Grep; write in this Dossier's notes/, calcs/ or proposals/ instead."
+          ? "Only the analyst writes notes/ and mandates/ at the top of the research folder, and a Dossier's field-notes/, thesis files, drafts/, history/ and decisions/. Read them with Read or Grep; write in this Dossier's notes/, calcs/ or proposals/ instead."
           : `This session may not write there. ${writesOnly(`dossiers/${context.dossierId}/`)} Read the rest with Read or Grep.`,
     };
   }
