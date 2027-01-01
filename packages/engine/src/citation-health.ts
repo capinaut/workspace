@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ANALYST_NOTES, type CitationHealth, isNotePath, isProposalPath, isThesisPath, researchPathOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, type CitationHealth, isDraftPath, isEditablePath, isProposalPath, isThesisPath, researchPathOf } from "@capinaut/contracts";
 import { checkNote, footnotes, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck, noProviders } from "./citation-check.ts";
 import type { Store } from "./store.ts";
 import { isOpenProposal } from "./thesis-proposal.ts";
@@ -32,7 +32,7 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
 });
 
 // Citation health on the Host (docs/ui/notes-and-citations.md#citation-health):
-// every evidence note, Analyst note and signed Thesis is checked when it arrives and again whenever it, or a
+// every evidence note, Analyst note, signed Thesis, open proposal and draft is checked when it arrives and again whenever it, or a
 // calc file in its Dossier (or one an Analyst note cites), changes. Results are kept on disk by version, so
 // a restart checks nothing that hasn't changed. Document text is never kept.
 
@@ -44,6 +44,8 @@ export interface NoteHealth {
 
 export interface CitationHealthService {
   readonly results: (dossierId: string, path: string) => NoteHealth | undefined;
+  /** A file about to be made as a copy of another starts with its results, until its own check is done. */
+  readonly startFrom: (dossierId: string, path: string, from: string) => void;
   readonly subscribe: (listener: () => void) => () => void;
   /** Resolves once nothing is waiting to be checked. */
   readonly idle: () => Promise<void>;
@@ -174,7 +176,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     let added = false;
     for (const dossierId of [...store.dossierIds(), ANALYST_NOTES]) {
       for (const path of store.files(dossierId)) {
-        if (!isNotePath(path) && !isThesisPath(path) && !isProposalPath(path)) continue;
+        if (!isEditablePath(path) && !isThesisPath(path) && !isProposalPath(path)) continue;
         const key = `${dossierId}/${path}`;
         const version = versionOf(dossierId, path);
         if (version === undefined || queued.get(key) === version) continue;
@@ -184,8 +186,8 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
         retry.delete(key);
         const stale = queue.findIndex((q) => q.key === key);
         if (stale >= 0) queue.splice(stale, 1);
-        // The Theses and proposals go first: a Dossier opens on its own, and the notes of every Dossier can take minutes.
-        const isFirst = (p: string) => isThesisPath(p) || isProposalPath(p);
+        // The Theses, drafts and proposals go first: a Dossier opens on its own, and the notes of every Dossier can take minutes.
+        const isFirst = (p: string) => isThesisPath(p) || isProposalPath(p) || isDraftPath(p);
         const before = isFirst(path) ? queue.findIndex((q) => !isFirst(q.path)) : -1;
         queue.splice(before < 0 ? queue.length : before, 0, { key, dossierId, path, version });
         queued.set(key, version);
@@ -213,6 +215,11 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       const checking = queued.has(key);
       if (entry === undefined && !checking) return undefined;
       return { checking, byId: new Map(Object.entries(entry?.byId ?? {})) };
+    },
+    startFrom: (dossierId, path, from) => {
+      const entry = saved.get(`${dossierId}/${from}`);
+      // Of no version: the new file is checked all the same.
+      if (entry !== undefined) saved.set(`${dossierId}/${path}`, { version: "", byId: entry.byId });
     },
     subscribe: (listener) => {
       listeners.add(listener);

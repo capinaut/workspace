@@ -89,6 +89,7 @@ const fakeHealth = (store: Store) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    startFrom: () => {},
     idle: async () => {},
     close: () => {},
   };

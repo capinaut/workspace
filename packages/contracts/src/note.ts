@@ -295,7 +295,7 @@ export const EditNoteResult = Schema.Struct({ version: NoteVersion, revision: Sc
 export type EditNoteResult = typeof EditNoteResult.Type;
 
 /**
- * - `notEditable`: only notes are edited here (`notes/*.md`, `field-notes/*.md`), not calc files.
+ * - `notEditable`: only notes (`notes/*.md`, `field-notes/*.md`) and Thesis drafts are edited here, not calc files.
  * - `unknownVersion`: the note never had `base`.
  * - `badChanges`: changes overlap, aren't sorted, or fall outside the body.
  * - `removed`: the note was deleted on disk; restore it first.
@@ -423,8 +423,6 @@ export const NoteAtVersion = Schema.Struct({
   devices: Schema.Record(Schema.String, Schema.String),
 });
 export type NoteAtVersion = typeof NoteAtVersion.Type;
-
-export const NoteAtVersionEvent = subscriptionEvent(NoteAtVersion);
 
 export const WatchNoteVersionPayload = Schema.Struct({
   dossierId: Schema.String,

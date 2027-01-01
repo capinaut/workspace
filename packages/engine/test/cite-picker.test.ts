@@ -74,6 +74,7 @@ const fakeHealth = (store: Store) => {
       return byId === undefined ? undefined : { checking: false, byId };
     },
     subscribe: () => () => {},
+    startFrom: () => {},
     idle: async () => {},
     close: () => {},
   };

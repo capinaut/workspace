@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AuthorshipRange, NoteAuthor } from "@capinaut/contracts";
-import { applyChanges, guardAnalystNote, guardSessionWrite, type Version } from "../src/analyst-guard.ts";
+import { applyTextChanges as applyChanges } from "@capinaut/contracts";
+import { guardAnalystNote, guardSessionWrite, type Version } from "../src/analyst-guard.ts";
 
 const agent: NoteAuthor = { _tag: "Agent", harness: "claude-code" };
 const analyst: NoteAuthor = { _tag: "Analyst", device: "dev-1" };

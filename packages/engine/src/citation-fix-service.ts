@@ -196,17 +196,19 @@ export const makeCitationFixer = (options: CitationFixerOptions): CitationFixer 
     let movingKeys: Array<string>;
     if (subject.kind === "note") {
       // A marker fails by its stored health; one still checking, or that couldn't be checked, may still verify.
-      const markers = markersIn(text, label, (p) => store.fileText(dossierId, p));
-      if (subject.marker !== undefined && !markers.some((m) => m.key === subject.marker!.key)) return refused("stale");
+      const all = markersIn(text, label, (p) => store.fileText(dossierId, p));
+      // A Thesis draft's fields cite it too, by its label alone.
+      if (all.some((m) => !text.startsWith("[^", m.at))) markers = all.map((m) => m.at);
+      if (subject.marker !== undefined && !all.some((m) => m.key === subject.marker!.key)) return refused("stale");
       // Opened from Sources, with no marker: the one the footnote's spot was found for.
-      const opened = subject.marker ?? markers.find((m) => sameSpot(markerResult(subject.footnote, m.key)?.found, spot));
-      const fails = markers.map((m) => m.key === opened?.key || flagged(markerResult(subject.footnote, m.key)));
-      let moves = await Promise.all(markers.map(async (m, i) => fails[i]! && (m.key === opened?.key || (await to.takes(m.figures, opened !== undefined)))));
+      const opened = subject.marker ?? all.find((m) => sameSpot(markerResult(subject.footnote, m.key)?.found, spot));
+      const fails = all.map((m) => m.key === opened?.key || flagged(markerResult(subject.footnote, m.key)));
+      let moves = await Promise.all(all.map(async (m, i) => fails[i]! && (m.key === opened?.key || (await to.takes(m.figures, opened !== undefined)))));
       if (to.takesAllWhenNone && !moves.includes(true)) moves = fails;
-      failing = markers.filter((_, i) => fails[i]).map((m) => m.at);
-      moving = markers.filter((_, i) => moves[i]).map((m) => m.at);
-      movingKeys = markers.filter((_, i) => moves[i]).map((m) => m.key);
-      if (markers.length > 0 && moving.length === 0) return refused("noSpot");
+      failing = all.filter((_, i) => fails[i]).map((m) => m.at);
+      moving = all.filter((_, i) => moves[i]).map((m) => m.at);
+      movingKeys = all.filter((_, i) => moves[i]).map((m) => m.key);
+      if (all.length > 0 && moving.length === 0) return refused("noSpot");
     } else {
       // A calc file's inputs on that footnote, checked now: failing where it points, and shown where the fix sends them.
       const rows = inputsCiting(text, label);

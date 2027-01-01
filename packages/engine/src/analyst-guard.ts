@@ -1,5 +1,5 @@
 import diff from "fast-diff";
-import type { AuthorshipRange, TextChange } from "@capinaut/contracts";
+import { applyTextChanges, type AuthorshipRange, type TextChange } from "@capinaut/contracts";
 import { fieldValueRange, frontMatterEnd, setStringField } from "./front-matter.ts";
 
 // A session can't undo the analyst's text (docs/ui/notes-and-citations.md,
@@ -121,16 +121,6 @@ const changesOf = (a: string, b: string): Array<Change> =>
     return out;
   });
 
-/** Applies sorted, non-overlapping `changes` to `text`. */
-export const applyChanges = (text: string, changes: ReadonlyArray<TextChange>): string => {
-  let out = "";
-  let at = 0;
-  for (const c of changes) {
-    out += text.slice(at, c.from) + c.insert;
-    at = c.to;
-  }
-  return out + text.slice(at);
-};
 
 /**
  * The analyst's text in `text`, each passage widened to whole words: an

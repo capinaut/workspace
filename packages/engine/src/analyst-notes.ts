@@ -1,4 +1,4 @@
-import { ANALYST_NOTES, dossiersOfNote, isMandatePath, isThesisPath, lineBreakOf, type NoteCompany, placeOf, type TextChange } from "@capinaut/contracts";
+import { ANALYST_NOTES, dossiersOfNote, isDraftPath, isMandatePath, isThesisPath, lineBreakOf, type NoteCompany, placeOf, type TextChange } from "@capinaut/contracts";
 import { isFieldNoteFile, isPrivateFile } from "./field-notes.ts";
 import { fieldChange, fieldRange, frontMatterEnd, LIST_ITEM, listField, listItem, readFrontMatter, stringField } from "./front-matter.ts";
 import type { Store } from "./store.ts";
@@ -22,7 +22,7 @@ import type { Store } from "./store.ts";
 export const isAnalystNoteFile = (name: string) => name.endsWith(".md") && !name.startsWith(".") && name.toLowerCase() !== "readme.md";
 
 const ANALYST_NOTE = /^notes\/[^/\\]+\.md$/;
-const isDossierFile = (path: string) => /^(notes|calcs|proposals)\/[^/\\]+\.md$/.test(path) || isThesisPath(path) || (isFieldNoteFile(path) && !isPrivateFile(path));
+const isDossierFile = (path: string) => /^(notes|calcs|proposals)\/[^/\\]+\.md$/.test(path) || isThesisPath(path) || isDraftPath(path) || (isFieldNoteFile(path) && !isPrivateFile(path));
 
 /** Whether a path names an Analyst note's file (not one of a Dossier's). */
 export const isAnalystNote = (dossierId: string, path: string) => dossierId === ANALYST_NOTES && ANALYST_NOTE.test(path);
@@ -30,7 +30,7 @@ export const isAnalystNote = (dossierId: string, path: string) => dossierId === 
 export const isAnalystsFile = (dossierId: string, path: string) => isAnalystNote(dossierId, path) || (dossierId === ANALYST_NOTES && isMandatePath(path));
 
 /**
- * What a Client may name in a Dossier, or under `ANALYST_NOTES`: its signed Thesis, or a note, calc
+ * What a Client may name in a Dossier, or under `ANALYST_NOTES`: its signed Thesis, a draft of one, or a note, calc
  * file, proposal or Field Note directly in its folder (a private one by the same path). From the Analyst notes, a Mandate, or a
  * Dossier's file by its path from the research folder, too. The store then holds it or not:
  * no path from a Client reaches the disk.

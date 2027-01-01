@@ -35,6 +35,7 @@ const fakeHealth = (textNow: () => string | undefined) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    startFrom: () => {},
     idle: async () => {},
     close: () => {},
   };

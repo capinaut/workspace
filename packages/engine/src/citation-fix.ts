@@ -1,4 +1,4 @@
-import { calcRefOf, calcRows, codeAt, footnoteDefinitions, type FoundSpot, lineBreakOf, restingOn, type TextChange } from "@capinaut/contracts";
+import { applyTextChanges, calcRefOf, calcRows, codeAt, footnoteDefinitions, type FoundSpot, lineBreakOf, restingOn, type TextChange } from "@capinaut/contracts";
 import { KEY_ORDER } from "@capinaut/gateway";
 
 // What fixing a flagged citation writes (docs/ui/slice-2.md §5, rules of
@@ -166,22 +166,11 @@ export const relocateChanges = (block: SourceBlock, spot: FoundSpot): Array<Text
   return changes;
 };
 
-/** Applies sorted, non-overlapping changes to a text. */
-export const applyChanges = (text: string, changes: ReadonlyArray<TextChange>): string => {
-  let out = "";
-  let at = 0;
-  for (const c of changes) {
-    out += text.slice(at, c.from) + c.insert;
-    at = c.to;
-  }
-  return out + text.slice(at);
-};
-
 /** Use this spot on one footnote definition (its text): see `relocateChanges`. */
 export const relocate = (definitionText: string, spot: FoundSpot): string => {
   const block = sourceBlocks(definitionText)[0];
   if (!block) throw new Error("Not a footnote definition");
-  return applyChanges(definitionText, relocateChanges(block, spot));
+  return applyTextChanges(definitionText, relocateChanges(block, spot));
 };
 
 // ---- Labels -----------------------------------------------------------------------
@@ -226,7 +215,7 @@ export const planFix = (input: {
   /**
    * Where every marker of the footnote starts, when not every `[^label]` in
    * the file is one: a calc file's are its input rows' source cells
-   * (`inputMarkers`). Default: each `[^label]` outside definitions and code.
+   * (`inputMarkers`), and a Thesis draft's are also the labels in its fields' `cites`. Default: each `[^label]` outside definitions and code.
    */
   readonly markers?: ReadonlyArray<number>;
   /**
@@ -252,7 +241,7 @@ export const planFix = (input: {
   if (input.moving.length === 0 && markers.length > 0) throw new Error(`No marker ${mark} moves`);
   const relocation = relocateChanges(block, spot);
   const before = text.slice(block.from, block.to);
-  const after = applyChanges(before, relocation.map((c) => ({ ...c, from: c.from - block.from, to: c.to - block.from })));
+  const after = applyTextChanges(before, relocation.map((c) => ({ ...c, from: c.from - block.from, to: c.to - block.from })));
   if (markers.every((at) => input.failing.includes(at)))
     return { changes: relocation, removed: linesIn(before), added: wrapped(linesIn(after), date), inPlace: true };
 
@@ -260,7 +249,7 @@ export const planFix = (input: {
   const same = blocks.find((b) => b.label !== label && sameFields(b.fields, fixed));
   // A provider source: the next `s` label (#54 rule 13), whatever the old one is called.
   const newLabel = same?.label ?? nextLabel(text, "s");
-  const swaps = [...new Set(input.moving)].map((at) => ({ from: at, to: at + mark.length, insert: `[^${newLabel}]` }));
+  const swaps = [...new Set(input.moving)].map((at) => swapAt(text, at, label, newLabel));
   if (same) return { changes: swaps.sort((a, b) => a.from - b.from), removed: [], added: [], inPlace: false, newLabel };
   const line = `[^${newLabel}]:${after.slice(mark.length + 1)}`;
   // On the line after the old footnote, so the new line alone is the analyst's (and wrapped on disk).
@@ -315,7 +304,7 @@ export const planPick = (input: {
     const line = `${mark}: ${body}`;
     return { changes: [{ from: block.from, to: block.to, insert: line }], removed: linesIn(before), added: wrapped(linesIn(line), date), inPlace: true };
   }
-  const swaps = [...new Set(input.moving)].map((at) => ({ from: at, to: at + mark.length, insert: `[^${to.label}]` }));
+  const swaps = [...new Set(input.moving)].map((at) => swapAt(text, at, label, to.label));
   const line = `[^${to.label}]: ${body}`;
   const eol = lineBreakOf(text);
   const next = text.indexOf("\n", block.to);
@@ -336,6 +325,10 @@ export const planPick = (input: {
     newLabel: to.label,
   };
 };
+
+/** A marker sent to another footnote: `[^label]` in the text, or only the label in a Thesis field's `cites`. */
+const swapAt = (text: string, at: number, label: string, to: string): TextChange =>
+  text.startsWith(`[^${label}]`, at) ? { from: at, to: at + label.length + 3, insert: `[^${to}]` } : { from: at, to: at + label.length, insert: to };
 
 /** The same source: the same keys with the same values, in the same order. */
 export const sameFields = (a: ReadonlyArray<SourceField>, b: ReadonlyArray<SourceField>) =>
