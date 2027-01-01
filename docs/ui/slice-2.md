@@ -221,4 +221,4 @@ Commands still never carry an author: the Host adds who and which device.
 
 ## After slice 2
 
-[Slice 1's table](slice-1.md#after-slice-1) holds the order of the slices after it. Slice 3, Thesis and sign-off, is planned after slice 2 is used.
+[Slice 1's table](slice-1.md#after-slice-1) holds the order of the slices after it. [Slice 3](slice-3.md), Thesis and sign-off, is next.

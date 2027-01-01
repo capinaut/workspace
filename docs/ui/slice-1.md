@@ -88,7 +88,7 @@ Each slice needs the one before it, and all eight are v1.
 | Slice | Theme | UI it brings |
 | --- | --- | --- |
 | 2 | Write your own | Note editing, version history, Analyst notes, Field Note capture, cite picker, cite from a document, fixing flagged citations, Mark reviewed ([Slice 2](slice-2.md)) |
-| 3 | Thesis and sign-off | Thesis tab, Sign, Log a Decision |
+| 3 | Thesis and sign-off | Thesis tab, Draft a Thesis with the agent, Sign, several Mandates, Log a Decision ([Slice 3](slice-3.md)) |
 | 4 | Monitoring and the Inbox | [Inbox](inbox.md) as home, Timeline, urgent proposals, conflict items, monitoring errors |
 | 5 | Lists at scale | Coverage, Ideas, Method grid, Trial runs in the Library |
 | 6 | Many devices | Desktop app, sync, LAN, VPN and relay, paired browsers and phones, Host-only states, offline queue |

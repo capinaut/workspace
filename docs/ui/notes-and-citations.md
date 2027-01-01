@@ -16,8 +16,8 @@ The headline of v1 is **checked citations you can click through**.
 
 ![Note, reading view](images/note-reading.png)
 
-- **Agent-written notes open in reading view** with **Edit**. These are evidence notes and proposals.
-- **The analyst's own writing opens ready to edit.** This covers Analyst notes, Field Notes and Thesis drafts.
+- **Agent-written notes open in reading view** with **Edit**. These are evidence notes.
+- **The analyst's own writing opens ready to edit.** This covers Analyst notes and Field Notes. A Thesis proposal or draft opens at the review desk ([Dossier and Thesis](dossier.md#thesis)).
 - **Authorship shows as margin marks:** dotted for the agent, solid purple for the analyst, dashed for changed on disk. Hovering shows who, when and which device; clicking opens [Version history](#version-history) at the version that wrote the passage. Margin marks come from version history.
   - **How it's kept:** the Host keeps every note and calc file in the Dossier's folder as Automerge text. When a file changes on disk, the Host records the change. **A change is a session's only when that session wrote the file:** a Write or Edit tool call names the file, and the change follows it; after a `Bash` call, a short time window decides. Any other change, such as an edit in a text editor, is recorded as "changed on disk" and gets a dashed mark.
 - **A meta line** shows status (draft or reviewed), who wrote the note and when, the Playbook, and citation health.
@@ -187,4 +187,4 @@ Decided in [Version history: going back through a note's changes](https://github
 - **A version opens as the note was then,** its changes tinted and old wording struck through, with **Restore this version** and **Back to now** (`Esc`), and `[` `]` to step.
 - **Citations on a past version aren't checked:** the strip says so and the marks are plain numbers.
 
-The details are in [Slice 2](slice-2.md#3-go-back-through-a-notes-changes). Slice 3 adds the Thesis, with signed versions as milestones.
+The details are in [Slice 2](slice-2.md#3-go-back-through-a-notes-changes). Slice 3 adds the Thesis, with signed versions as milestones and its draft's sittings between them.
