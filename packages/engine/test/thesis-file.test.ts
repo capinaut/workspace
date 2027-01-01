@@ -211,6 +211,8 @@ test("a fair value per share isn't compared with the whole company's value", asy
   assert.equal(await at(thesisCalcs.replace("| 17.31 | EUR per share | 17.313 |", "| 812 | EUR m | 812.4 |")), "verified");
   assert.equal(await at(thesisCalcs.replace("| 17.31 | EUR per share | 17.313 |", "| 18.40 | EUR/share | 18.4 |")), "broken");
   assert.equal(await at(thesisCalcs.replace("| 17.31 | EUR per share | 17.313 |", "| 18.40 | EUR | 18.4 |")), "broken");
+  assert.equal(await at(thesisCalcs.replace("| 17.31 | EUR per share | 17.313 |", "| 18.40 | EUR (estimate) | 18.4 |")), "broken");
+  assert.equal(await at(thesisCalcs.replace("| 17.31 | EUR per share | 17.313 |", "| 812 | EUR m (estimate) | 812.4 |")), "verified");
 });
 
 test("a Kill criterion's threshold isn't looked for in the filing it cites, but today's figure after it is", async () => {
@@ -221,6 +223,8 @@ test("a Kill criterion's threshold isn't looked for in the filing it cites, but 
   assert.equal(await state("CET1 falls below 15.5%"), "verified");
   assert.equal(await state("CET1 falls below 15.5% (20.7%)"), "verified");
   assert.equal(await state("CET1 falls below 15.5% (21.9%)"), "broken");
+  assert.equal(await state("CET1 falls below 15.5% (now 20.7%)"), "verified");
+  assert.equal(await state("CET1 falls below 15.5% (now 21.9%)"), "broken");
 });
 
 test("what a fair value rests on isn't compared with it, once its calcs give both ends", async () => {

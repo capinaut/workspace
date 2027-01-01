@@ -323,8 +323,8 @@ const statedIn = (field: CitedField, claim: string, cited: ReadonlyArray<ReturnT
   return fairValue.ends.every((end) => results.some((result) => sameValue(end, result, { rescaled: false }))) ? "" : claim;
 };
 
-/** Today's figure, in parentheses at the end of a condition: "falls below 8.5% (13.8%)". */
-const SAYS_TODAYS = /\(\s*[~≈]?\s*(?:[A-Z]{3}\s*|[$€£]\s*)?[-+−]?\d[^()]*\)[\s.]*$/u;
+/** Today's figure, in parentheses at the end of a condition: "falls below 8.5% (13.8%)", "(now 13.8%)". */
+const SAYS_TODAYS = /\(\s*(?:(?:[Nn]ow|[Cc]urrently|[Tt]oday):?\s+)?[~≈]?\s*(?:[A-Z]{3}\s*|[$€£]\s*)?[-+−]?\d[^()]*\)[\s.]*$/u;
 
 /**
  * Whether a cited calc row gives an amount of what the fair value is of: a unit in its currency, and per what
@@ -336,7 +336,8 @@ const givesAmount = (cited: ReturnType<typeof citedBy>, { currency, per }: NonNu
   const file = calcFile?.(path);
   const found = file === undefined ? undefined : calcRowsOf(file).get(row);
   if (found === undefined) return true;
-  const unit = rowValue(found).unit?.trim() ?? "";
+  // Without the ledger's notes: "EUR (estimate)".
+  const unit = rowValue(found).unit.replace(/(?:\s*\([^()]*\))+\s*$/, "").trim();
   return unit.includes(currency) && (per === undefined || unit === currency || unit.toLowerCase().includes(per.toLowerCase()));
 };
 
