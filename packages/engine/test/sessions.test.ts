@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "
 import { join, relative } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { ANALYST_NOTES, type SessionView } from "@capinaut/contracts";
+import { ANALYST_NOTES, type SessionKind, sessionName, type SessionView } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { makeResearchFiles, type ResearchFiles } from "../src/research-files.ts";
 import { makeSessions, type Sessions } from "../src/sessions.ts";
@@ -173,7 +173,7 @@ test("a deep dive runs the Method; its tool calls need no one; notes show under 
   assert.match(id, /^s_/);
   const done = await statusIs(sessions, id, "finished");
 
-  assert.equal(done.methodName, "Banks short");
+  assert.equal(sessionName(done.kind), "Banks short");
   assert.equal(done.dossierName, "Moldindconbank");
   assert.deepEqual(
     done.playbooks.map((p) => [p.name, p.state, p.citations]),
@@ -967,8 +967,8 @@ test("a Side question starts from a question and its context, reads, and is refu
   // The session list shows it as a Side question, its context kept to link back to the passage.
   const listed = sessions.list().sessions.find((s) => s.id === id)!;
   assert.equal(listed.harness, "claude-code");
-  assert.equal(listed.methodName, "Side question");
-  assert.deepEqual(listed.sideQuestion, { question: "What supports this?", context: sideContext });
+  assert.equal(sessionName(listed.kind), "Side question");
+  assert.deepEqual(listed.kind, { _tag: "SideQuestion", question: "What supports this?", context: sideContext });
   assert.equal(listed.playbooksTotal, 0);
   assert.deepEqual(done.playbooks, []);
 });
@@ -1018,7 +1018,7 @@ test("a Side question keeps its context across a Host restart, and a message con
   await fixture.sessions.close();
   const again = await fixture.reopen();
   t.after(() => again.close());
-  assert.deepEqual(again.list().sessions.find((s) => s.id === id)?.sideQuestion, { question: "What supports this?", context: sideContext });
+  assert.deepEqual(again.list().sessions.find((s) => s.id === id)?.kind, { _tag: "SideQuestion", question: "What supports this?", context: sideContext });
   await Effect.runPromise(again.message(id, "And the peers?", analyst));
   const done = await waitFor(() => {
     const v = view(again, id);
@@ -1044,4 +1044,75 @@ test("a Side question needs a known Dossier and note, and never sends a private 
   const privateNote = { ...sideContext, note: { dossierId: "MICB", path: "field-notes/2026-12-02-call.md", kind: "field" as const, title: "Call" }, cites: [] };
   assert.match(await failure("MICB", privateNote), /SideQuestionRefused/);
   assert.deepEqual(sessions.list().sessions, []);
+});
+
+test("a session stored before there were kinds still opens, as the Method or Side question it was", async (t) => {
+  const fixture = await setUp({ resumeScript: [{ text: "More." }] });
+  const common = { dossierId: "MICB", dossierName: "Moldindconbank", ticker: "MICB", harness: "claude-code", createdAt: "2026-12-08T10:00:00.000Z", status: "finished", usage: { inputTokens: 1, outputTokens: 2 } };
+  const transcript = [{ _tag: "Text", at: "2026-12-08T10:00:00.000Z", text: "Done." }];
+  const playbooks = [{ path: "methods/playbooks/capital.md", name: "Capital, Leverage & Solvency" }];
+  const store = (id: string, record: object) => writeFileSync(join(fixture.dataDir, "sessions", `${id}.json`), JSON.stringify({ id, ...common, transcript, harnessSessionId: "h-1", ...record }));
+  store("s_oldmethod1", { methodPath: "methods/banks-short.md", methodName: "Banks short", playbooks });
+  store("s_oldquestion", { methodPath: "", methodName: "Side question", playbooks: [], sideQuestion: { question: "Why?", context: sideContext } });
+  await fixture.sessions.close();
+  const sessions = await fixture.reopen();
+  t.after(() => sessions.close());
+
+  const method = view(sessions, "s_oldmethod1");
+  assert.deepEqual(method.kind, { _tag: "Method", path: "methods/banks-short.md", name: "Banks short", playbooks });
+  assert.deepEqual([sessionName(method.kind), method.playbooksTotal, method.playbooks[0]?.name, method.transcript.length], ["Banks short", 1, "Capital, Leverage & Solvency", 1]);
+  assert.deepEqual(view(sessions, "s_oldquestion").kind, { _tag: "SideQuestion", question: "Why?", context: sideContext });
+  // It goes on, and is saved with its kind.
+  await Effect.runPromise(sessions.message("s_oldmethod1", "Go on", analyst));
+  await waitFor(() => view(sessions, "s_oldmethod1").status === "finished" && view(sessions, "s_oldmethod1").transcript.some((e) => e._tag === "Text" && e.text === "More."), "the follow-up");
+  await sessions.close();
+  const saved = JSON.parse(readFileSync(join(fixture.dataDir, "sessions", "s_oldmethod1.json"), "utf8"));
+  assert.deepEqual([saved.kind, saved.methodPath, saved.playbooks], [method.kind, undefined, undefined]);
+});
+
+test("a Thesis draft and a Decision proposal have their own names, and run with their kind's limits", async (t) => {
+  const write = (path: string) => ({ tool: "Write", input: { file_path: `dossiers/MICB/${path}`, content: "x" }, writeFile: { path: `dossiers/MICB/${path}`, content: "x" } });
+  const fixture = await setUp({ script: ["proposals/a.md", "calcs/a.md", ".scratch/a.md", "notes/a.md", "drafts/a.md", "thesis-value.md", "dossier.md"].map(write) });
+  await fixture.sessions.close();
+  const kinds: Record<string, SessionKind> = {
+    s_thesisdraft: { _tag: "ThesisDraft", mandate: { path: "mandates/quality.md", name: "Quality compounders" }, readsDraft: false, proposalPath: "proposals/a.md" },
+    s_decisionprop: { _tag: "DecisionProposal", action: "buy", thesis: { path: "thesis.md", version: 1 }, proposalPath: "proposals/a.md" },
+  };
+  for (const [id, kind] of Object.entries(kinds)) {
+    writeFileSync(
+      join(fixture.dataDir, "sessions", `${id}.json`),
+      JSON.stringify({ id, kind, dossierId: "MICB", dossierName: "Moldindconbank", harness: "claude-code", createdAt: "2026-12-08T10:00:00.000Z", status: "queued", nextPrompt: "Draft it.", transcript: [], usage: { inputTokens: 0, outputTokens: 0 } }),
+    );
+  }
+  const sessions = await fixture.reopen();
+  t.after(() => sessions.close());
+  assert.deepEqual(Object.values(kinds).map(sessionName), ["Draft a Thesis · Quality compounders", "Propose a Decision · Buy"]);
+  for (const id of Object.keys(kinds)) {
+    const done = await statusIs(sessions, id, "finished");
+    assert.deepEqual(done.transcript.flatMap((e) => (e._tag === "Tool" ? [e.status] : [])), ["ok", "ok", "ok", "denied", "denied", "denied", "denied"], id);
+    assert.deepEqual([done.playbooksTotal, done.playbooks], [0, []]);
+  }
+});
+
+test("a note changed while a deep dive's shell and a Thesis draft's both run is the deep dive's, which may write it", async (t) => {
+  const fixture = await setUp({ script: [{ tool: "Bash", input: { command: "echo" }, writeFile: { path: "dossiers/MICB/.scratch/x", content: "x" }, hold: 1500 }] });
+  await fixture.sessions.close();
+  const kinds: Record<string, SessionKind> = {
+    s_thedeepdive: { _tag: "Method", path: "methods/banks-short.md", name: "Banks short", playbooks: [] },
+    // Starts later, so it would otherwise be taken for the last to have written.
+    s_thesisdraft: { _tag: "ThesisDraft", mandate: { path: "mandates/quality.md", name: "Quality" }, readsDraft: false, proposalPath: "proposals/a.md" },
+  };
+  Object.entries(kinds).forEach(([id, kind], i) =>
+    writeFileSync(
+      join(fixture.dataDir, "sessions", `${id}.json`),
+      JSON.stringify({ id, kind, dossierId: "MICB", dossierName: "Moldindconbank", harness: "claude-code", createdAt: `2026-12-08T10:00:0${i}.000Z`, status: "queued", nextPrompt: "Go.", transcript: [], usage: { inputTokens: 0, outputTokens: 0 } }),
+    ),
+  );
+  const sessions = await fixture.reopen();
+  t.after(() => sessions.close());
+  const running = (id: string) => view(sessions, id).transcript.some((e) => e._tag === "Tool" && e.status === "running");
+  await waitFor(() => Object.keys(kinds).every(running), "both shells");
+  const author = await waitFor(() => sessions.authorOf("MICB", "notes/a.md", new Date()), "an author");
+  assert.equal(author._tag === "Agent" && author.sessionId, "s_thedeepdive");
+  assert.deepEqual([sessions.mayWrite("s_thedeepdive", "notes/a.md"), sessions.mayWrite("s_thesisdraft", "notes/a.md"), sessions.mayWrite("s_gone", "notes/a.md")], [true, false, true]);
 });

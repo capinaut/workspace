@@ -453,3 +453,11 @@ test("My own statement names the analyst by the Host's setting, else their git n
   assert.equal(analystNameOf(undefined, found("root", "niki")), "niki");
   assert.equal(analystNameOf(undefined, found("Administrator", "root")), "Administrator");
 });
+
+test("the signed Thesis's sources are offered; those of a draft, an earlier version, a Decision or another Mandate's Thesis aren't", async () => {
+  const { store, candidates } = await setUp({ body: "Income 617,636.\n" });
+  const source = (title: string, page: number) => `Income.[^s1]\n\n[^s1]: provider=ceewire; doc=d1; title="${title}"; page=${page}; as_of=x\n`;
+  ["thesis.md", "thesis-value.md", "drafts/thesis-value.md", "history/thesis-v1.md", "decisions/2026-12-01-buy.md"].forEach((path, i) => store.writeFile("DUH", path, source(path, i + 1), { _tag: "Disk" }));
+  assert.deepEqual((await candidates({})).candidates.filter((c) => c.group === "source").map((c) => c.title), ["thesis.md"]);
+  await store.close();
+});

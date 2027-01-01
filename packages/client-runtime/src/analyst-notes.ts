@@ -37,13 +37,18 @@ export const removedHeading = (note: Pick<NoteView, "path" | "removedBy">): stri
   return note.removedBy?._tag === "Analyst" ? `You deleted this ${file}` : `This ${file} was deleted on disk, outside Capinaut`;
 };
 
+/** Whose change it was goes by when it was made, so it can have been the analyst's own, and is told so. */
+const undoneHeading = (path: string, savedAs: string | undefined): string => {
+  const file = isThesisPath(path) ? "thesis.md" : "This note";
+  return savedAs === undefined
+    ? `${file} was deleted while a session that may not change it was running, so it was put back.`
+    : `${file} was changed while a session that may not change it was running, so it was put back as it was. What was written is in ${savedAs}. If the change was yours, save it again once the session has finished.`;
+};
+
 /** The notice on a note about a session's write that touched the analyst's text, or wrote in an Analyst note. */
 export const keptHeading = (kept: AnalystTextKept, path: string): string =>
-  isThesisPath(path)
-    // Whose change it was goes by when it was made, and the analyst signs by saving this file.
-    ? kept.characters === 0
-      ? "Text was added to thesis.md while a session was running. If you didn’t add it, take it out."
-      : "thesis.md was changed while a session was running, so your earlier text was put back. If the change was yours, save it again once the session has finished."
+  kept.undone !== undefined
+    ? undoneHeading(path, kept.undone.savedAs)
     : kept.characters === 0 ? "A session wrote in this note, which is yours alone to write." : "A session tried to change your text; it was kept.";
 
 /** ⌘K shows this many notes at first. */

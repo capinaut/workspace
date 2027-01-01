@@ -582,7 +582,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           : {}),
         removed,
         ...(removedBy ? { removedBy } : {}),
-        ...(kept ? { analystTextKept: { ...(kept.sessionId ? { sessionId: kept.sessionId } : {}), at: kept.at, characters: kept.characters } } : {}),
+        ...(kept ? { analystTextKept: { ...(kept.sessionId ? { sessionId: kept.sessionId } : {}), at: kept.at, characters: kept.characters, ...(kept.undone ? { undone: kept.undone } : {}) } } : {}),
       };
     };
 

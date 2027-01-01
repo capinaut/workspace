@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decidePermission } from "../src/harness/permission-policy.ts";
 
-const where = { researchFolder: "/home/a/research", dossierId: "MICB", dataProviderServer: "capinaut" };
+const where = { researchFolder: "/home/a/research", dossierId: "MICB", dataProviderServer: "capinaut", kind: "Method" } as const;
 const decide = (tool: string, input: Record<string, unknown>) => decidePermission({ tool, input }, where).kind;
 
 test("only questions go to the analyst; tools run without asking", () => {
@@ -50,7 +50,7 @@ test("forked subagents are refused so Playbooks run in fresh contexts; general-p
 });
 
 test("analyst-only files are refused, never asked", () => {
-  for (const path of ["thesis.md", "decisions/2026-12-08-buy.md", "history/thesis-v1.md", "field-notes/2026-12-01-call.md"]) {
+  for (const path of ["thesis.md", "thesis-quality-value.md", "drafts/thesis-quality-value.md", "drafts/decision-2026-12-08-buy.md", "decisions/2026-12-08-buy.md", "history/thesis-v1.md", "field-notes/2026-12-01-call.md"]) {
     const decision = decidePermission({ tool: "Write", input: { file_path: `/home/a/research/dossiers/MICB/${path}` } }, where);
     assert.equal(decision.kind, "deny", path);
   }
@@ -688,7 +688,7 @@ test("a session's plain writes to Field Notes are refused, from the shell too", 
 
 test("a Side question is read-only: the Data Provider tools and reading run, every write and anything else is refused", () => {
   const { researchFolder, home } = withPrivateNote();
-  const readOnly = { ...where, researchFolder, dataDir: join(home, "host"), readOnly: true };
+  const readOnly = { ...where, researchFolder, dataDir: join(home, "host"), kind: "SideQuestion" } as const;
   const kind = (tool: string, input: Record<string, unknown>) => decidePermission({ tool, input }, readOnly).kind;
   // The gateway's Data Provider tools, and reading the Dossier.
   for (const tool of ["read_document", "search_documents", "get_facts", "list_filings", "resolve"])
@@ -717,4 +717,37 @@ test("a Side question is read-only: the Data Provider tools and reading run, eve
   // What it's told says why.
   const refused = decidePermission({ tool: "Write", input: { file_path: "dossiers/MICB/notes/x.md" } }, readOnly);
   assert.equal(refused.kind === "deny" && /Side question/.test(refused.message) && /read-only/.test(refused.message), true);
+});
+
+test("a Thesis draft and a Decision proposal write only proposals/, calcs/ and scratch files", () => {
+  const { researchFolder } = withPrivateNote();
+  for (const folder of ["notes", "proposals", "calcs", "drafts"]) mkdirSync(join(researchFolder, "dossiers/MICB", folder), { recursive: true });
+  for (const kind of ["ThesisDraft", "DecisionProposal"] as const) {
+    const at = { ...where, researchFolder, kind };
+    const decision = (tool: string, input: Record<string, unknown>) => decidePermission({ tool, input }, at);
+    for (const path of ["dossiers/MICB/proposals/a.md", "dossiers/MICB/calcs/a.md", "dossiers/MICB/.scratch/a.md", "/tmp/a.md"]) {
+      assert.equal(decision("Write", { file_path: path }).kind, "allow", path);
+      assert.equal(decision("Bash", { command: `echo x > ${path}` }).kind, "allow", path);
+    }
+    for (const path of ["notes/a.md", "drafts/thesis-value.md", "thesis.md", "thesis-value.md", "decisions/a.md", "history/a.md", "dossier.md"]) {
+      assert.equal(decision("Edit", { file_path: `dossiers/MICB/${path}` }).kind, "deny", path);
+      assert.equal(decision("Bash", { command: `echo x > dossiers/MICB/${path}` }).kind, "deny", path);
+    }
+    const refused = decision("Write", { file_path: "dossiers/MICB/notes/a.md" });
+    assert.match(refused.kind === "deny" ? refused.message : "", /writes only dossiers\/MICB\/proposals\/, dossiers\/MICB\/calcs\/ and, for scratch files, dossiers\/MICB\/\.scratch\//);
+    // The rest is as in a deep dive: tools, the web and the shell run without asking.
+    for (const [tool, input] of [["WebFetch", { url: "https://example.com" }], ["mcp__capinaut__calc", {}], ["Bash", { command: "ls dossiers/MICB/notes" }], ["Read", { file_path: "dossiers/MICB/notes/a.md" }]] as const)
+      assert.equal(decision(tool, input).kind, "allow", tool);
+  }
+});
+
+test("a Method's plain shell writes to signed files and drafts are refused; its evidence notes and reads run", () => {
+  const { researchFolder } = withPrivateNote();
+  const kind = (command: string) => decidePermission({ tool: "Bash", input: { command } }, { ...where, researchFolder }).kind;
+  mkdirSync(join(researchFolder, "dossiers/MICB/drafts"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers/MICB/thesis.md"), "Mine.\n");
+  for (const command of ["sed -i s/buy/sell/ dossiers/MICB/thesis.md", "echo x > dossiers/MICB/thesis-value.md", "rm -r dossiers/MICB/drafts", "cp a.md dossiers/MICB/drafts/", "cd dossiers/MICB && mv /tmp/x.md decisions/", "rm dossiers/MICB/*.md"])
+    assert.equal(kind(command), "deny", command);
+  for (const command of ["echo x > dossiers/MICB/notes/a.md", "cp dossiers/MICB/thesis.md dossiers/MICB/.scratch/", "echo x > dossiers/MICB/proposals/a.md", "echo x > dossiers/MICB/dossier.md", "touch dossiers/MICB/notes/thesis-x.md"])
+    assert.equal(kind(command), "allow", command);
 });

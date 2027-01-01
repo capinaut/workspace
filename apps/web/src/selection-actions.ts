@@ -140,7 +140,8 @@ export const useSideQuestion = (options: {
   );
   const askedId = asking?._tag === "Asked" ? asking.sessionId : undefined;
   const askedSession = useWatchIf(askedId !== undefined, (c) => c.watchSession(askedId!), `session/${askedId}`);
-  const askedContext = askedSession.state.value?.sideQuestion?.context;
+  const askedKind = askedSession.state.value?.kind;
+  const askedContext = askedKind?._tag === "SideQuestion" ? askedKind.context : undefined;
   // Sent: its session takes the draft's place, and Back skips the draft.
   const onAsked = useCallback((sessionId: string) => navigate(base + sideQuestionQuery({ _tag: "Asked", sessionId }), { replace: true }), [base]);
   const passageAsked = useMemo(

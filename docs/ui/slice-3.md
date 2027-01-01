@@ -46,7 +46,7 @@ Chosen while building [#132](https://github.com/capinaut/workspace/issues/132):
 - **Marks are numbered in the page's order,** fields first, so Kill criteria come before Catalysts whatever the order in the file.
 - **A selection's actions work within one field, or in the prose.** Across two fields they're disabled and say so.
 - **The Thesis is checked before the Dossier's notes,** since the Dossier opens on it.
-- **A change to `thesis.md` while a session is running** can't be told from the session's own, so it's undone as one. The page says so, and to save it again if it was the analyst's. Sign in the app (step 5) won't have this.
+- **A change to `thesis.md` while a session is running** can't be told from the session's own, so it's undone as one. The page says so, where what was written is, and to save it again if it was the analyst's. Sign in the app (step 5) won't have this.
 - **The bar** is left out when its numbers can't be compared: one can't be read, or the currencies differ.
 
 ### 2. Draft a Thesis with the agent
@@ -60,6 +60,14 @@ Decided in [Sessions that aren't a Method](https://github.com/capinaut/workspace
 5. **It finishes before asking.** Each question goes in the proposal, with what the agent assumed and whether another answer could change the verdict.
 6. **The Host checks the proposal before showing it.** When a required field is missing or the file can't be read, the agent gets one chance to fix it. After that, the tab says what's wrong.
 7. **While it runs,** the tab shows "The agent is drafting…" with a link to the session. In the Sessions list it's "Draft a Thesis · Quality compounders". A finished one opens its proposal.
+
+Chosen while building [#133](https://github.com/capinaut/workspace/issues/133):
+- **Each session has a kind:** Method, Thesis draft, Decision proposal or Side question. What it may write, its name and how it opens follow from that. Sessions stored before this open as the Method or Side question they were.
+- **What no session writes** is now also `thesis-<mandate-slug>.md` and `drafts/`, beside `thesis.md`, `history/`, `decisions/` and Field Notes.
+- **Plain shell writes there are refused before they run,** as for Analyst notes, so the agent is told why.
+- **What gets past that is undone whole,** added text too. It covers the signed files and drafts for every session, and evidence notes for a Thesis draft or a Decision proposal. An Analyst note or a Field Note still keeps what a session added to it.
+- **Nothing written is lost:** what was undone is put in the Dossier's `.scratch/undone/`, and the session and the file's page say where. It can have been the analyst's own, saved in a text editor while the session's command ran.
+- **When a deep dive runs at the same time,** a note changed by a shell command counts as the deep dive's, so a draft's session can't undo it.
 
 ### 3. Go through the draft at the desk
 

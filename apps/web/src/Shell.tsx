@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { connectionLabel, connectionShortLabel, type ConnectionSnapshot } from "@capinaut/client-runtime";
-import { ANALYST_NOTES } from "@capinaut/contracts";
+import { ANALYST_NOTES, sessionName } from "@capinaut/contracts";
 import { LibraryNotes } from "./AnalystNotes.tsx";
 import { CaptureContext } from "./capture.ts";
 import { Kbd } from "./components/Kbd.tsx";
@@ -159,14 +159,14 @@ function Sidebar({ snapshot, route, onFind }: { snapshot: ConnectionSnapshot; ro
                     <NeedsBadge count={s.needsYou} />
                   ) : s.status !== "running" ? (
                     <span className="shrink-0 text-[11px] text-muted">{s.status === "queued" ? "queued" : "limit"}</span>
-                  ) : s.sideQuestion !== undefined ? undefined : (
+                  ) : s.kind._tag !== "Method" ? undefined : (
                     <span className="shrink-0 text-[11px] text-muted">
                       {s.playbooksDone}/{s.playbooksTotal}
                     </span>
                   )
                 }
               >
-                {s.methodName}
+                {sessionName(s.kind)}
               </NavItem>
             ))}
           </ul>
@@ -316,7 +316,7 @@ function SessionCrumbs({ sessionId }: { sessionId: string }) {
         Sessions
       </a>
       <span aria-hidden>/</span>
-      <span className="truncate text-fg">{session ? `${session.dossierName} · ${session.methodName}` : "…"}</span>
+      <span className="truncate text-fg">{session ? `${session.dossierName} · ${sessionName(session.kind)}` : "…"}</span>
     </>
   );
 }

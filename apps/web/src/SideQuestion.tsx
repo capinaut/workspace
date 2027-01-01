@@ -31,7 +31,7 @@ export interface SideQuestionPanelProps {
 export function SideQuestionPanel(props: SideQuestionPanelProps) {
   const { asked } = props;
   const session = asked?.session;
-  const context = session?.sideQuestion?.context ?? props.draft;
+  const context = (session?.kind._tag === "SideQuestion" ? session.kind.context : undefined) ?? props.draft;
   return (
     <section className="flex h-full min-w-0 flex-col bg-bg" aria-label="Side question">
       <header className="shrink-0 border-b border-line px-3 pt-2 pb-2 text-[12.5px]">

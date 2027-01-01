@@ -17,6 +17,7 @@ import {
   type HostStatus,
   SESSION_PATH,
   WS_PATH,
+  sessionName,
   sessionSecretFromProtocols,
 } from "@capinaut/contracts";
 import { createGatewayFromFile } from "@capinaut/gateway";
@@ -143,6 +144,30 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
         }
       }
     },
+    mayWrite: (sessionId, path) => sessionsRef?.mayWrite(sessionId, path) ?? true,
+    onUndone: (dossierId, path, author, savedAs) => {
+      const sessionId = author._tag === "Agent" ? author.sessionId : undefined;
+      const version = store.fileHeads(dossierId, path);
+      const text = store.fileText(dossierId, path);
+      try {
+        // A file that wasn't there has no page to say it on.
+        if (text !== undefined) {
+          notices.setKept(dossierId, path, {
+            ...(sessionId ? { sessionId } : {}), at: new Date().toISOString(), characters: text.length,
+            undone: savedAs === undefined ? {} : { savedAs }, ...(version ? { version } : {}),
+          });
+        }
+      } finally {
+        if (sessionId) {
+          sessionsRef?.notice(
+            sessionId,
+            savedAs === undefined
+              ? `This session deleted ${path}, which it may not change. The Host put it back.`
+              : `This session wrote to ${path}, which it may not change. The Host undid it: ${text === undefined ? "the file is gone again" : "the file is as it was"}. What was written is in dossiers/${dossierId}/${savedAs}.`,
+          );
+        }
+      }
+    },
   });
   const sessions = await makeSessions({
     dataDir: options.dataDir,
@@ -197,7 +222,10 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       removeFile: (dossierId, path, author) => researchFiles.remove(dossierId, path, author),
       restoreFile: (dossierId, path, author) => researchFiles.restore(dossierId, path, author),
       deviceLabel: (deviceId) => auth.label(deviceId),
-      sessionName: (sessionId) => sessions.list().sessions.find((s) => s.id === sessionId)?.methodName,
+      sessionName: (sessionId) => {
+        const session = sessions.list().sessions.find((s) => s.id === sessionId);
+        return session && sessionName(session.kind);
+      },
       notices,
     });
     mandatesChanged = workspace.mandatesChanged;

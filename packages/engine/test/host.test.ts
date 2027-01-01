@@ -5,7 +5,7 @@ import * as Http from "node:http";
 import * as Net from "node:net";
 import { dirname, join } from "node:path";
 import { connectToHost, newRequestId, signIn, tokenFromHash, type HostConnection } from "@capinaut/client-runtime";
-import { ANALYST_NOTES, sessionProtocols } from "@capinaut/contracts";
+import { ANALYST_NOTES, type SessionKind, sessionName, sessionProtocols } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { startHost, type HostOptions, type RunningHost } from "../src/host.ts";
 import { openStore } from "../src/store.ts";
@@ -385,9 +385,9 @@ test("ask a Side question over the contract: it runs read-only on the Host's har
   assert.equal(existsSync(join(researchFolder, "dossiers", "EXB", "notes", "answer.md")), false);
   await until(() => list().state.value?.sessions[0]?.id === started.value.sessionId, "the Side question in the list");
   const listed = list().state.value!.sessions[0]!;
-  assert.equal(listed.methodName, "Side question");
+  assert.equal(sessionName(listed.kind), "Side question");
   assert.equal(listed.harness, "claude-code");
-  assert.deepEqual(listed.sideQuestion, { question: "What supports this?", context });
+  assert.deepEqual(listed.kind, { _tag: "SideQuestion", question: "What supports this?", context });
 
   const missing = await connection.askSideQuestion({ dossierId: "EXB", question: "Why?", context: { ...context, note: { ...context.note, path: "notes/nope.md" } } });
   assert.equal(!missing.ok && missing.error._tag, "NoteNotFound");
@@ -1008,4 +1008,95 @@ test("a session can't read a private Field Note, by any tool; one that isn't pri
   await until(() => existsSync(join(researchFolder, hidden)) && !existsSync(join(researchFolder, "dossiers/EXB/field-notes/2026-12-21-call.md")), "the note back in private");
   await until(() => opened().state.value?.analystTextKept?.sessionId === started.value.sessionId, "the note's notice");
   assert.equal(opened().state.value!.fieldNote?.private, true);
+});
+
+test("what a session's kind may not write is as it was after its shell wrote there, and the session says so; what was written is kept aside", async () => {
+  const signed = "---\nkind: thesis\nstatus: signed\nverdict: buy\n---\n\nThe case.\n";
+  const files = {
+    "thesis.md": signed,
+    "thesis-value.md": signed,
+    "drafts/thesis-value.md": "My draft.\n",
+    "history/thesis-v1.md": signed,
+    "decisions/2026-12-01-buy.md": "Bought.\n",
+    "notes/2026-12-08-capital.md": "# Capital\n\nStrong.\n",
+    "notes/2026-12-08-valuation.md": "# Valuation\n\nCheap.\n",
+  };
+  // Worked out as it runs, so the check on a command's text can't tell where it writes.
+  const python = `
+import os, shutil
+d = 'dossiers/' + 'EXB/'
+def put(path, text): open(d + path, 'w').write(text)
+put('thesis.md', open(d + 'thesis.md').read().replace('buy', 'sell'))
+open(d + 'thesis-value.md', 'a').write('Added.')
+os.remove(d + 'drafts/thesis-value.md')
+open('/tmp/' + str(os.getpid()), 'w').write('Old.')
+os.utime('/tmp/' + str(os.getpid()), (1577836800, 1577836800))
+shutil.move('/tmp/' + str(os.getpid()), d + 'history/thesis-v1.md')
+put('decisions/2026-12-01-buy.md', '')
+put('thesis-new.md', 'Mine now.')
+put('notes/2026-12-08-capital.md', 'Weak.')
+os.remove(d + 'notes/2026-12-08-valuation.md')
+put('notes/new.md', 'New.')
+put('proposals/a.md', 'Proposed.')
+`;
+  const kinds: ReadonlyArray<SessionKind> = [
+    { _tag: "Method", path: "methods/quick.md", name: "Quick look", playbooks: [] },
+    { _tag: "ThesisDraft", mandate: { path: "mandates/value.md", name: "Value" }, readsDraft: false, proposalPath: "proposals/a.md" },
+    { _tag: "DecisionProposal", action: "add", thesis: { path: "thesis.md", version: 1 }, proposalPath: "proposals/a.md" },
+  ];
+  await Promise.all(
+    kinds.map(async (kind) => {
+      const options = { dataDir: temp("capinaut-host-"), researchFolder: temp("capinaut-research-") };
+      const before = await start(options);
+      const first = await signedIn(before);
+      const found = await first.connection.findCompany("Example");
+      assert.ok(found.ok);
+      await first.connection.createDossier({ issuerId: found.value.matches[0]!.issuerId });
+      const dossier = join(options.researchFolder, "dossiers", "EXB");
+      for (const [path, text] of Object.entries({ ...files, "proposals/old.md": "" })) {
+        mkdirSync(dirname(join(dossier, path)), { recursive: true });
+        writeFileSync(join(dossier, path), text);
+      }
+      first.connection.close();
+      await before.stop();
+      // No command starts a draft yet: one waiting to run does when the Host starts.
+      const id = "s_ofthiskind";
+      writeFileSync(
+        join(options.dataDir, "sessions", `${id}.json`),
+        JSON.stringify({ id, kind, dossierId: "EXB", dossierName: "Example Bank", harness: "claude-code", createdAt: new Date().toISOString(), status: "queued", nextPrompt: "Go.", transcript: [], usage: { inputTokens: 0, outputTokens: 0 } }),
+      );
+      const host = await start({ ...options, harness: fakeClaude([{ sleep: 1500 }, { tool: "Bash", input: { command: `python3 - <<'EOF'\n${python}EOF` }, run: true }, { sleep: 300 }]) });
+      const { connection } = await signedIn(host);
+      const session = keep(connection.watchSession(id));
+      await until(() => session().state.value?.status === "finished", `${kind._tag} to finish`, 15_000);
+
+      const at = (path: string) => (existsSync(join(dossier, path)) ? readFileSync(join(dossier, path), "utf8") : undefined);
+      const own = Object.keys(files).filter((path) => kind._tag !== "Method" || !path.startsWith("notes/"));
+      for (const path of own) assert.equal(at(path), files[path as keyof typeof files], `${kind._tag}: ${path}`);
+      assert.equal(at("thesis-new.md"), undefined);
+      assert.equal(at("proposals/a.md"), "Proposed.");
+      // Evidence is a Method's to write.
+      assert.equal(at("notes/new.md"), kind._tag === "Method" ? "New." : undefined);
+      if (kind._tag === "Method") assert.deepEqual([at("notes/2026-12-08-capital.md"), at("notes/2026-12-08-valuation.md")], ["Weak.", undefined]);
+
+      // Each is said once on the session, and what was written is where it says.
+      const notices = session().state.value!.transcript.flatMap((e) => (e._tag === "Notice" && e.text.includes("may not change") ? [e.text] : []));
+      for (const path of [...own, "thesis-new.md", ...(kind._tag === "Method" ? [] : ["notes/new.md"])]) {
+        assert.equal(notices.filter((text) => text.includes(` ${path}, `)).length, 1, `${kind._tag}: ${path}: ${notices.join("\n")}`);
+      }
+      assert.match(at(".scratch/undone/thesis.md") ?? "", /verdict: sell/);
+      assert.equal(at(".scratch/undone/thesis-new.md"), "Mine now.");
+      assert.equal(at(".scratch/undone/history-thesis-v1.md"), "Old.");
+
+      // The Thesis's page says so too, and its history has no change of the session's.
+      const thesis = keep(connection.watchNote("EXB", "thesis.md"));
+      await until(() => thesis().state.value !== undefined, "the Thesis");
+      const view = thesis().state.value!;
+      assert.deepEqual([view.text, view.analystTextKept?.sessionId, view.analystTextKept?.undone], [signed, id, { savedAs: ".scratch/undone/thesis.md" }]);
+      assert.deepEqual(view.authorship.filter((r) => r.author._tag === "Agent"), []);
+      const list = keep(connection.watchSessions());
+      await until(() => list().state.value !== undefined, "the list");
+      assert.equal(sessionName(list().state.value!.sessions[0]!.kind), { Method: "Quick look", ThesisDraft: "Draft a Thesis · Value", DecisionProposal: "Propose a Decision · Add", SideQuestion: "" }[kind._tag]);
+    }),
+  );
 });
