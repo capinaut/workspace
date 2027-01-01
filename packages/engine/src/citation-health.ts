@@ -65,6 +65,8 @@ export interface CitationHealthOptions {
   readonly now?: () => Date;
   /** How often notes a provider couldn't be reached for are checked again. Default 15 minutes. */
   readonly retryMs?: number;
+  /** How long a file checked before must go unchanged before it's checked again, so typing in it doesn't keep the Host busy. Default 0. */
+  readonly settleMs?: number;
 }
 
 /** Bumped when the checks change, so saved results from older checks are redone. */
@@ -81,6 +83,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
   const { store } = options;
   const now = options.now ?? (() => new Date());
   const reader = options.reader ?? noProviders;
+  const settleMs = options.settleMs ?? 0;
   const file = join(options.dataDir, "citation-health.json");
 
   const saved = new Map<string, Saved>(
@@ -127,7 +130,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     return [`checks@${CHECKS_VERSION}`, noteVersion, ...calcs].join("|");
   };
 
-  const queue: Array<{ key: string; dossierId: string; path: string; version: string }> = [];
+  const queue: Array<{ key: string; dossierId: string; path: string; version: string; due: number }> = [];
   const queued = new Map<string, string>();
   let running: Promise<void> | undefined;
   let closed = false;
@@ -174,8 +177,16 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
   };
 
   const drain = async () => {
+    // Not in the change that asked for it: that one is answered first.
+    await new Promise((resolve) => setImmediate(resolve));
     while (queue.length > 0 && !closed) {
-      const next = queue.shift()!;
+      const ready = queue.findIndex((q) => q.due <= Date.now());
+      if (ready < 0) {
+        const wait = Math.min(...queue.map((q) => q.due)) - Date.now();
+        await new Promise((resolve) => setTimeout(resolve, Math.max(1, wait)).unref?.());
+        continue;
+      }
+      const next = queue.splice(ready, 1)[0]!;
       queued.delete(next.key);
       // Skip work a newer version has made stale.
       if (versionOf(next.dossierId, next.path) !== next.version) continue;
@@ -207,7 +218,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
         // The Theses, drafts and proposals go first: a Dossier opens on its own, and the notes of every Dossier can take minutes.
         const isFirst = (p: string) => isThesisPath(p) || isProposalPath(p) || isDraftPath(p);
         const before = isFirst(path) ? queue.findIndex((q) => !isFirst(q.path)) : -1;
-        queue.splice(before < 0 ? queue.length : before, 0, { key, dossierId, path, version });
+        queue.splice(before < 0 ? queue.length : before, 0, { key, dossierId, path, version, due: saved.has(key) ? Date.now() + settleMs : 0 });
         queued.set(key, version);
         added = true;
       }

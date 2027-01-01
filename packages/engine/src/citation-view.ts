@@ -68,7 +68,7 @@ export interface CitationViewer {
 /** Shown when no provider citation in the cited document can be found by figure: the opening of the text. */
 const OPENING_CHARS = 20_000;
 
-const titleOf = (fields: Map<string, string> | undefined, fallback: string) =>
+const titleOf = (fields: ReadonlyMap<string, string> | undefined, fallback: string) =>
   fields?.get("title") ?? fields?.get("dataset") ?? fields?.get("doc") ?? fields?.get("url") ?? fallback;
 
 export const makeCitationViewer = (options: CitationViewerOptions): CitationViewer => {

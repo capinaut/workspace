@@ -12,7 +12,7 @@ const definition = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:\s?(.*)$/;
 const reference = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\](?!:)/g;
 
 /** The first key decides the kind (format v0 §4.2). */
-const kindOf = (fields: Map<string, string>): Citation["kind"] => {
+const kindOf = (fields: ReadonlyMap<string, string>): Citation["kind"] => {
   const first = fields.keys().next().value;
   return first === "provider" || first === "calc" || first === "note" || first === "analyst" ? first : "other";
 };

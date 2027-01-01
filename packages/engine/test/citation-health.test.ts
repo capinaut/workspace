@@ -77,6 +77,27 @@ test("until the recheck, a citation whose source changed has no result; the othe
   await store.close();
 });
 
+test("a file being typed in is checked again once it rests; a new one at once", async () => {
+  const { store } = await setUp();
+  const { reader, reads } = counting();
+  const health = makeCitationHealth({ store, reader, dataDir: temp(), settleMs: 300 });
+  const at = Date.now();
+  store.writeFile("MICB", "notes/debt.md", note("33,784"), agent);
+  assert.equal(reads.length, 0); // the change is answered before its check starts
+  await health.idle();
+  assert.ok(Date.now() - at < 300);
+  const before = health.results("MICB", "notes/debt.md")!.byId.get("s1");
+  for (const figure of ["33,785", "33,786", "99,999"]) {
+    store.writeFile("MICB", "notes/debt.md", note(figure), agent);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(health.results("MICB", "notes/debt.md")?.byId.get("s1"), before);
+  }
+  await health.idle();
+  assert.equal(states(health).s1, "broken");
+  health.close();
+  await store.close();
+});
+
 test("results are kept across a restart; an unchanged note isn't checked again", async () => {
   const healthDir = temp();
   const { store, dataDir } = await setUp();

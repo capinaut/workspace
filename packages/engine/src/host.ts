@@ -199,7 +199,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   // Every evidence note's citations are checked through the gateway, again whenever it changes.
   // One reader for both, so the viewer opens a page the check just read without another call.
   const reader = dataProviders === undefined ? undefined : providerReader(dataProviders);
-  const health = makeCitationHealth({ store, reader, dataDir: options.dataDir });
+  const health = makeCitationHealth({ store, reader, dataDir: options.dataDir, settleMs: 1000 });
   const citations = makeCitationViewer({ store, reader, health });
   const candidates = makeCandidateSources({ store, providers: dataProviders, reader });
   const picker = makeCitePicker({ store, reader, health, researchFolder: options.researchFolder, analyst: options.analystName });

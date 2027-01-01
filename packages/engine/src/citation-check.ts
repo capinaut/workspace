@@ -83,9 +83,23 @@ export interface CheckOptions {
 const definition = /^\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]:\s?(.*)$/;
 const marker = /\[\^([A-Za-z0-9][A-Za-z0-9_-]*)\]/g;
 
+/** Keeps the answers for the last `size` texts: one check asks the same of a page's numbers and a file's footnotes for every citation. */
+const remembered = <A>(size: number, of: (text: string) => A): ((text: string) => A) => {
+  const known = new Map<string, A>();
+  return (text) => {
+    const before = known.get(text);
+    if (before !== undefined) return before;
+    const answer = of(text);
+    if (known.size >= size) known.delete(known.keys().next().value!);
+    known.set(text, answer);
+    return answer;
+  };
+};
+
 /** Footnote definitions by label, with continuation lines (four spaces) joined (format v0 §4.2). */
-export const footnotes = (text: string): Map<string, Map<string, string>> =>
-  new Map([...footnoteBodies(text)].map(([label, body]) => [label, sourceFields(body)]));
+export const footnotes: (text: string) => ReadonlyMap<string, ReadonlyMap<string, string>> = remembered(
+  16, (text) => new Map([...footnoteBodies(text)].map(([label, body]) => [label, sourceFields(body)])),
+);
 
 /** Each footnote definition's text as written, by its label: continuation lines (four spaces) joined. */
 export const footnoteBodies = (text: string): Map<string, string> => {
@@ -131,9 +145,11 @@ const DATE = /\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?
 const NUMBER =
   /(?<![\p{L}\d.,])(?:\d{1,3}(?:[,.   '’]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)(?!\d)/gu;
 
+const NUMBERS_KEPT = 20_000;
+
 const digits = (token: string) => token.replace(/\D/g, "");
 /** A written number's digits from its first non-zero one (`001` → `1`). */
-const unpadded = (token: string) => digits(token).replace(/^0+/, "");
+const unpadded = remembered(NUMBERS_KEPT, (token) => digits(token).replace(/^0+/, ""));
 
 const isYear = (token: string) => /^\d{4}$/.test(token) && Number(token) >= 1900 && Number(token) <= 2099;
 const isFigure = (token: string) => digits(token).length >= 3 && !isYear(token);
@@ -483,7 +499,7 @@ interface Reading {
  * thousands; with both `,` and `.` the last one is the decimal mark; a lone
  * separator before exactly three digits could be either, so both are kept.
  */
-const readingsOf = (token: string): Array<Reading> => {
+const readingsOf = remembered(NUMBERS_KEPT, (token): ReadonlyArray<Reading> => {
   const plain = token.replace(/[   '’]/g, "");
   const read = (thousands: string, decimal: string | undefined): Reading => {
     const [integer = "", fraction = ""] = (decimal ? plain.split(decimal) : [plain]) as Array<string>;
@@ -503,10 +519,10 @@ const readingsOf = (token: string): Array<Reading> => {
   const other = separator === "," ? "." : ",";
   const asDecimal = read(other, separator);
   return /[.,]\d{3}$/.test(plain) ? [read(separator, undefined), asDecimal] : [asDecimal];
-};
+});
 
 /** Significant digits, so a coarse page number can't vouch for a precise figure. */
-const significant = (token: string) => unpadded(token).replace(/0+$/, "").length;
+const significant = remembered(NUMBERS_KEPT, (token) => unpadded(token).replace(/0+$/, "").length);
 
 // A note may state a figure in units where the document reports thousands or millions.
 const SCALES = [1, 1e3, 1e6, 1e9, 1e-3, 1e-6, 1e-9];
@@ -700,7 +716,7 @@ const DATASET_TOOLS = /^get_(prices|fx|estimates|events)$/;
  * A source with no document to read: no `doc`, or one that describes a
  * dataset or tool call ("get_prices (listing …)"), as some harnesses write.
  */
-export const isDataset = (fields: Map<string, string>) => {
+export const isDataset = (fields: ReadonlyMap<string, string>) => {
   const doc = fields.get("doc");
   return doc === undefined || /\s/.test(doc.trim()) || /^get_/.test(doc) || DATASET_TOOLS.test(fields.get("tool") ?? "");
 };
@@ -715,7 +731,7 @@ const worstOf = <R extends CheckResult>(results: ReadonlyArray<R>): R => {
 
 export interface Checker {
   /** A provider citation's source block, with the figures it vouches for. */
-  readonly checkSource: (fields: Map<string, string>, figures: ReadonlyArray<string>) => Promise<CheckResult>;
+  readonly checkSource: (fields: ReadonlyMap<string, string>, figures: ReadonlyArray<string>) => Promise<CheckResult>;
   /** A calc row, `calcs/x.md#c1`: the worst of what it rests on; undefined when only assumptions. */
   readonly checkCalc: (ref: string) => Promise<CheckResult | undefined>;
   /**
@@ -770,7 +786,7 @@ export const makeChecker = (options: CheckOptions): Checker => {
         ? result("couldntCheck", wontOpen(provider, read.message))
         : { ...result("couldntCheck", `Couldn’t reach ${provider}: ${read.message}`), unreachable: true as const };
 
-  const checkSource = async (fields: Map<string, string>, figures: ReadonlyArray<string>): Promise<CheckResult> => {
+  const checkSource = async (fields: ReadonlyMap<string, string>, figures: ReadonlyArray<string>): Promise<CheckResult> => {
     const provider = fields.get("provider")!;
     const doc = fields.get("doc");
     if (provider === "web") return result("couldntCheck", "A web page: the Host doesn’t fetch the web to check it.");
