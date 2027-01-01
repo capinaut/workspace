@@ -135,18 +135,14 @@ export const Thesis = Schema.Struct({
 });
 export type Thesis = typeof Thesis.Type;
 
-const { dossierId, dossierName, path, title, writtenBy, writtenAt, updatedAt, citationCount, health, version, latestVersion, revision, text, bodyStart, authorship, citations, removed, removedBy, devices } =
-  NoteView.fields;
+/** A note's that a Thesis doesn't have: its `status` is signed, or it isn't one. */
+const { status: _status, review: _review, playbook: _playbook, method: _method, companies: _companies, fieldNote: _fieldNote, ...fileFields } = NoteView.fields;
 
 /**
  * The Thesis's file, read as a note's is, with its fields. Its citations are the fields' as well as the prose's:
  * they're numbered in the order the page shows them, and a field's marker is at its label in `cites`.
  */
-export const ThesisDocument = Schema.Struct({
-  dossierId, dossierName, path, title, writtenBy, writtenAt, updatedAt, citationCount, health, version, latestVersion, revision, text, bodyStart,
-  authorship, citations, removed, removedBy, devices,
-  thesis: Thesis,
-});
+export const ThesisDocument = Schema.Struct({ ...fileFields, thesis: Thesis });
 export type ThesisDocument = typeof ThesisDocument.Type;
 
 /** A Dossier's Thesis tab. */

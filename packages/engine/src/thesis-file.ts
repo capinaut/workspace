@@ -35,12 +35,16 @@ export interface CitedField {
   /** Where the field's own text is in the file. */
   readonly range: TextRange;
   readonly cites: ReadonlyArray<FieldCite>;
-  /** Set on the valuation, in its currency: it also cites rows its method uses, which aren't a value per share. */
-  readonly amountIn?: string;
+  /** Set on the valuation, what its fair value is in: it also cites rows its method uses, which aren't a value per share. */
+  readonly amountIn?: { readonly currency: string; readonly per?: string };
+  /** Set on a Kill criterion: its numbers are its threshold, not what its calcs give today. */
+  readonly threshold?: true;
 }
 
 /** A Thesis's fields as its file has them. The Mandate is named, not looked up. */
 export interface ThesisFields extends Omit<Thesis, "mandate"> {
+  /** `thesis`, `thesis-proposal` or `thesis-draft`; none when the front matter can't be read that far. */
+  readonly kind?: string;
   readonly mandatePath?: string;
   readonly cited: ReadonlyArray<CitedField>;
 }
@@ -183,12 +187,21 @@ const read = (text: string): ThesisFields | undefined => {
     });
 
   // ---- The fields -------------------------------------------------------------
+  const kind = wordAt(top, "kind");
+  // The line looked for above was another kind's, or in another field's text.
+  if (kind === undefined ? doc.errors.length === 0 : !KINDS.has(kind)) return undefined;
   const signed = wordAt(top, "status") === "signed";
-  const isThesis = wordAt(top, "kind") === "thesis";
-  if (isThesis && !signed) {
+  if (kind === "thesis" && !signed) {
     const status = wordAt(top, "status");
     problem(status === undefined ? "It has no status, so it isn’t signed." : `Its status is ${quoted(status)}, so it isn’t signed.`, "status");
   }
+  const empty = (node: Node | undefined) => node === undefined || isNull(node) || (isScalar(node) && String(node.value).trim() === "");
+  /** What the format requires inside a field, said when a signed Thesis doesn't have it. */
+  const requires = (map: YAMLMap | undefined, what: string, field: string, ...names: ReadonlyArray<string>) => {
+    if (!signed || map === undefined) return;
+    const missing = names.filter((name) => empty(nodeAt(map, name)));
+    if (missing.length > 0) problem(`${what} has no ${missing.length === 1 ? missing[0]! : choices(missing)}.`, field);
+  };
   const dayAt = (map: YAMLMap | undefined, key: string, what: string): string | undefined => {
     const word = wordAt(map, key);
     if (word === undefined || !Number.isNaN(Date.parse(word))) return word;
@@ -212,6 +225,7 @@ const read = (text: string): ThesisFields | undefined => {
     if (map === undefined) return undefined;
     const [low, high, currency, per] = [fieldAt(map, "low"), fieldAt(map, "high"), wordAt(map, "currency"), wordAt(map, "per")];
     keepOthers(map, INSIDE.fairValue, "Fair value");
+    requires(map, "The fair value", "valuation", "currency", "per");
     if (low === undefined || high === undefined) problem(`The fair value has no ${low === undefined ? (high === undefined ? "low or high" : "low") : "high"} end.`, "valuation");
     return { ...(low ? { low } : {}), ...(high ? { high } : {}), ...(currency ? { currency } : {}), ...(per ? { per } : {}) };
   };
@@ -224,6 +238,7 @@ const read = (text: string): ThesisFields | undefined => {
       problem("The price has no value.", "valuation");
       return undefined;
     }
+    requires(map, "The price", "valuation", "currency", "date", "cite");
     const [currency, date] = [wordAt(map, "currency"), dayAt(map, "date", "The price’s date")];
     return { value, ...(currency ? { currency } : {}), ...(date ? { date } : {}), cites: citesAt(map, "cite", "the price", "valuation") };
   };
@@ -232,16 +247,21 @@ const read = (text: string): ThesisFields | undefined => {
     const [method, fairValue, price] = [claimAt(valuationMap, "method", "The valuation’s method", "valuation"), fairValueOf(), priceOf()];
     keepOthers(valuationMap, INSIDE.valuation, "Valuation");
     if (nodeAt(valuationMap, "fair_value") === undefined) problem("The valuation has no fair value. “fair_value: null” says there is none, with the reason in the prose.", "valuation");
+    if (signed && nodeAt(valuationMap, "price") === undefined) problem("The valuation has no price. “price: null” says there is none.", "valuation");
+    requires(valuationMap, "The valuation", "valuation", "method", "cites");
     return { ...(method ? { method } : {}), ...(fairValue !== undefined ? { fairValue } : {}), ...(price ? { price } : {}), cites: citesAt(valuationMap, "cites", "the valuation", "valuation") };
   };
   const valuation = valuationOf();
 
   const pillars = itemsAt("pillars", "Pillars", "Pillar", "claim", INSIDE.pillar);
+  for (const { map, name } of pillars) requires(map, name, "pillars", "cites");
   const criteria = itemsAt("kill_criteria", "Kill criteria", "Kill criterion", "condition", INSIDE.killCriterion).map((item) => ({
     ...item,
     status: oneOf(item.map, "status", KillStatus.literals, `The status of ${item.name}`, "kill_criteria"),
   }));
+  for (const { map, name } of criteria) requires(map, name, "kill_criteria", "status");
   const catalysts = itemsAt("catalysts", "Catalysts", "Catalyst", "event", INSIDE.catalyst).map((item) => ({ ...item, expected: wordAt(item.map, "expected") }));
+  for (const { map, name } of catalysts) requires(map, name, "catalysts", "expected");
   const objectionMap = mapAt(top, "objection", "The strongest objection", "objection");
   const objectionText = claimAt(objectionMap, "text", "The strongest objection", "objection");
   keepOthers(objectionMap, INSIDE.objection, "Strongest objection");
@@ -256,6 +276,7 @@ const read = (text: string): ThesisFields | undefined => {
       problem(`${name} has no text (question).`, "questions");
       return [];
     }
+    requires(map, name, "questions", "status");
     const [assumed, answer, status, answeredAt] = [
       fieldAt(map, "assumed"), fieldAt(map, "answer"), oneOf(map, "status", QuestionStatus.literals, `The status of ${name}`, "questions"), wordAt(map, "answered_at"),
     ];
@@ -276,7 +297,6 @@ const read = (text: string): ThesisFields | undefined => {
 
   // A signed Thesis has all of these; one that doesn't was signed by hand without them.
   if (signed && top !== undefined) {
-    const empty = (node: Node | undefined) => node === undefined || isNull(node) || (isScalar(node) && String(node.value).trim() === "");
     const missing = ([
       ["company", "company"], ["mandate", "Mandate"], ["version", "version"], ["verdict", "verdict"], ["valuation", "valuation"], ["pillars", "Pillars", "some"],
       ["catalysts", "Catalysts"], ["kill_criteria", "Kill criteria", "some"], ["based_on", ""], ["signed_by", ""], ["signed_at", "signing date"],
@@ -296,7 +316,7 @@ const read = (text: string): ThesisFields | undefined => {
     ...(valuation === undefined ? [] : [valuationField(valuation)]),
     ...(valuation?.price === undefined ? [] : [field({ name: "Price", text: valuation.price.value, cites: valuation.price.cites })]),
     ...pillars.map(field),
-    ...criteria.map(field),
+    ...criteria.map((item) => ({ ...field(item), threshold: true as const })),
     ...(objection ? [field({ name: "Strongest objection", ...objection })] : []),
     ...catalysts.map(field),
   ];
@@ -306,6 +326,7 @@ const read = (text: string): ThesisFields | undefined => {
   }
   const mandatePath = wordAt(top, "mandate");
   return {
+    ...(kind ? { kind } : {}),
     signed,
     ...(version !== undefined ? { version } : {}),
     ...(signedAt ? { signedAt } : {}),
@@ -326,15 +347,20 @@ const read = (text: string): ThesisFields | undefined => {
 };
 
 /** The valuation's marks are about its fair value, written so the marks follow the range; with none, about its method. */
-const valuationField = ({ method, fairValue, cites }: Valuation): CitedField => {
-  const { low, high, currency } = fairValue ?? {};
-  const texts = [method, low, high].filter((t) => t !== undefined);
+const valuationField = ({ method, fairValue, price, cites }: Valuation): CitedField => {
+  const { low, high, currency, per } = fairValue ?? {};
+  const ends = [low, high].filter((t) => t !== undefined);
+  const around = (texts: ReadonlyArray<FieldText>): TextRange =>
+    texts.length === 0 ? { from: 0, to: 0 } : { from: Math.min(...texts.map((t) => t.from)), to: Math.max(...texts.map((t) => t.to)) };
+  const all = around(method ? [method, ...ends] : ends);
+  // The price has its own citation: written between the two, it isn't this one's.
+  const holdsPrice = price !== undefined && all.from < price.value.to && price.value.from < all.to;
   return {
     name: "Fair value",
-    claim: low && high ? `${currency ? `${currency} ` : ""}${low.text}–${high.text}` : (method?.text ?? ""),
-    range: texts.length === 0 ? { from: 0, to: 0 } : { from: Math.min(...texts.map((t) => t.from)), to: Math.max(...texts.map((t) => t.to)) },
+    claim: ends.length > 0 ? `${currency ? `${currency} ` : ""}${ends.map((end) => end.text).join("–")}` : (method?.text ?? ""),
+    range: holdsPrice && ends.length > 0 ? around(ends) : all,
     cites,
-    ...(currency ? { amountIn: currency } : {}),
+    ...(currency ? { amountIn: { currency, ...(per ? { per } : {}) } } : {}),
   };
 };
 

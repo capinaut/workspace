@@ -21,7 +21,7 @@ import {
 import type { FieldCite, FieldText, KillStatus, Thesis, ThesisDocument, ThesisQuestion, Valuation } from "@capinaut/contracts";
 import { CitationMark, HealthStrip, useProse } from "./CitationMarks.tsx";
 import { useWatch } from "./connection.tsx";
-import { RemovedBanner } from "./NoteBanners.tsx";
+import { KeptNotice, RemovedBanner } from "./NoteBanners.tsx";
 import { type Reading, useReading } from "./reading.ts";
 import { ReadingPanel } from "./ReadingPanel.tsx";
 import { sectionLinks, sourceOffsets } from "./rehype.ts";
@@ -58,6 +58,7 @@ const KILL_STATUS: Record<KillStatus, { readonly word: string; readonly tone: st
 const SMALL = "font-ui text-[13px] leading-normal";
 const LABEL = "font-ui text-[11px] font-medium uppercase tracking-wide text-muted";
 
+// Lists are keyed by place: an id can be missing or there twice, which the page says, until the analyst fixes it.
 function ThesisPage({ document }: { document: ThesisDocument }) {
   const { thesis, text, bodyStart } = document;
   const passages = useMemo(() => thesisPassages(thesis), [thesis]);
@@ -105,6 +106,7 @@ function ThesisPage({ document }: { document: ThesisDocument }) {
         <article className="mx-auto max-w-[44rem] px-10 pt-7 pb-24 font-read text-[18px] leading-[1.55]">
           <div className={SMALL}>
             <RemovedBanner note={document} />
+            <KeptNotice note={document} />
             <SignedLine thesis={thesis} />
             {line.flagged ? <HealthStrip counts={document.health} text={line.text} onReview={reading.reviewNext} /> : <p className="mb-5 text-muted">{line.text}</p>}
             <Problems thesis={thesis} />
@@ -118,16 +120,16 @@ function ThesisPage({ document }: { document: ThesisDocument }) {
               {thesis.valuation && <ValuationFields valuation={thesis.valuation} {...shared} />}
 
               <Section title="Pillars" show={thesis.pillars.length > 0}>
-                {thesis.pillars.map((pillar) => (
-                  <Item key={pillar.id} id={pillar.id}>
+                {thesis.pillars.map((pillar, i) => (
+                  <Item key={i} id={pillar.id}>
                     <Field field={pillar.text} cites={pillar.cites} {...shared} />
                   </Item>
                 ))}
               </Section>
               <Section title="Kill criteria" show={thesis.killCriteria.length > 0}>
-                {thesis.killCriteria.map((criterion) => (
+                {thesis.killCriteria.map((criterion, i) => (
                   <Item
-                    key={criterion.id}
+                    key={i}
                     id={criterion.id}
                     meta={
                       criterion.status === undefined ? (
@@ -151,8 +153,8 @@ function ThesisPage({ document }: { document: ThesisDocument }) {
                 )}
               </Section>
               <Section title="Catalysts" show={thesis.catalysts.length > 0}>
-                {thesis.catalysts.map((catalyst) => (
-                  <Item key={catalyst.id} id={catalyst.id} meta={catalyst.expected && <span className="text-muted">{expectedWords(catalyst.expected)}</span>}>
+                {thesis.catalysts.map((catalyst, i) => (
+                  <Item key={i} id={catalyst.id} meta={catalyst.expected && <span className="text-muted">{expectedWords(catalyst.expected)}</span>}>
                     <Field field={catalyst.text} cites={catalyst.cites} {...shared} />
                   </Item>
                 ))}
@@ -175,8 +177,8 @@ function ThesisPage({ document }: { document: ThesisDocument }) {
                 <section className={`mt-10 border-t border-line pt-6 ${SMALL}`}>
                   <h2 className={LABEL}>What the agent asked, and your answers</h2>
                   <div className="mt-1 divide-y divide-line">
-                    {thesis.questions.map((question) => (
-                      <Question key={question.id} question={question} {...shared} />
+                    {thesis.questions.map((question, i) => (
+                      <Question key={i} question={question} {...shared} />
                     ))}
                   </div>
                 </section>
@@ -272,11 +274,11 @@ interface FieldsProps {
 
 /** A field's text, kept selectable as its place in the file, with its marks after it. */
 function Field({ field, cites = [], text, reading }: FieldsProps & { field: FieldText; cites?: ReadonlyArray<FieldCite> }) {
-  // Where YAML wrote it another way (an escaped quote, a folded line), a selection in it is taken as the whole field.
+  // Where YAML wrote it another way (an escaped quote, a folded line), a selection in it is taken as the whole field (`data-whole`).
   const asWritten = text.slice(field.from, field.to) === field.text;
   return (
     <>
-      <span data-from={field.from} data-to={field.to} data-text={asWritten || undefined}>
+      <span data-from={field.from} data-to={field.to} data-text={asWritten || undefined} data-whole={!asWritten || undefined}>
         {field.text}
       </span>
       <FieldMarks cites={cites} reading={reading} />

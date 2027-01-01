@@ -117,8 +117,16 @@ export const passageNow = (text: string, asked: TextRange & { readonly text: str
   return nearest === undefined ? undefined : { from: nearest, to: nearest + asked.text.length };
 };
 
-/** A Side question's selection as it's quoted: its plain words, without Markdown or citation marks, on one line. */
-export const quotedSelection = wordsOf;
+/** What of a Side question's context its selection is quoted from. */
+type QuotedFrom = Pick<SideQuestionContext, "selection" | "paragraph"> & { readonly note: Pick<SideQuestionContext["note"], "kind"> };
+
+/**
+ * A Side question's selection as it's quoted: its plain words, without Markdown or citation marks, on one line.
+ * In a Thesis's field that the file writes another way (an escaped quote, folded lines) the selection is all of
+ * the field, and is quoted as the page shows it.
+ */
+export const quotedSelection = ({ note, selection, paragraph }: QuotedFrom): string =>
+  wordsOf(note.kind === "thesis" && !paragraph.includes(selection.text.trim()) ? paragraph : selection.text);
 
 /**
  * How a Side question is named in lists and headers: what was asked, and the
@@ -126,9 +134,9 @@ export const quotedSelection = wordsOf;
  */
 export const sideQuestionWords = (asked: {
   readonly question: string;
-  readonly context: { readonly selection: { readonly text: string } };
+  readonly context: QuotedFrom;
 }): { readonly question: string; readonly selection: string; readonly line: string } => {
   const question = `“${asked.question}”`;
-  const selection = `“${quotedSelection(asked.context.selection.text)}”`;
+  const selection = `“${quotedSelection(asked.context)}”`;
   return { question, selection, line: `${question} about ${selection}` };
 };

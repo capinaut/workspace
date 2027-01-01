@@ -59,12 +59,12 @@ export function RemovedBanner({ note }: { note: Pick<NoteView, "dossierId" | "pa
 }
 
 /** A session's write would have undone the analyst's text, which the Host kept, or was in an Analyst note. Shown until the analyst next edits. */
-export function KeptNotice({ note }: { note: NoteView }) {
+export function KeptNotice({ note }: { note: Pick<NoteView, "path" | "analystTextKept"> }) {
   const kept = note.analystTextKept;
   if (kept === undefined) return null;
   return (
     <p className="mb-5 rounded border border-line bg-panel px-3 py-2 text-[12.5px] text-muted">
-      <span className="text-analyst">{keptHeading(kept)}</span>{" "}
+      <span className="text-analyst">{keptHeading(kept, note.path)}</span>{" "}
       {kept.sessionId ? (
         <>
           See <Link to={sessionPath(kept.sessionId)}>the session</Link>.

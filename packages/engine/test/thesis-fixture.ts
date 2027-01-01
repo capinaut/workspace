@@ -18,6 +18,7 @@ pillars:
   - { id: p1, claim: "ROTCE without gains stays above 13% (13.8%)", cites: [c6, s2] }
   - id: p2
     claim: The deposit franchise holds
+    cites: []
 catalysts:
   - { id: k1, event: "FY2026 annual report", expected: 2027-04, cites: [s2] }
 kill_criteria:

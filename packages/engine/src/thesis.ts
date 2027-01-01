@@ -22,7 +22,14 @@ export interface LiveThesis {
   readonly mandateNamed?: string | undefined;
 }
 
-const read = (file: string): string | undefined => (existsSync(file) ? readFileSync(file, "utf8") : undefined);
+/** A file's text; undefined when it isn't there or can't be read, as a folder of that name can't. */
+const read = (file: string): string | undefined => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+};
 
 /** A Mandate's name: its front matter's `name`, else its file name. */
 const nameOf = (path: string, text: string) => stringField(readFrontMatter(text), "name") ?? path.replace(/^mandates\//, "").replace(/\.md$/, "");

@@ -55,7 +55,7 @@ test("what can't be read is said, and the rest is still read", () => {
     .replace("verdict: buy", "verdict: strong buy")
     .replace("version: 2", "version: two")
     .replace("status: watch", "status: amber")
-    .replace("  - id: p2\n    claim: The deposit franchise holds", "  - id: p1\n  - just words")
+    .replace("  - id: p2\n    claim: The deposit franchise holds\n    cites: []", "  - id: p1\n  - just words")
     .replace('{ low: "12.70", high: "17.31", currency: EUR, per: share }', "about fifteen")
     .replace("cites: [s2] }\nkill", 'cites: [s2, "s 9"] }\nkill');
   assert.deepEqual(messages(bad), [
@@ -85,6 +85,7 @@ test("front matter that isn't YAML names the line, and keeps what comes before i
 test("a signed Thesis that lacks what signing needs says so; one that isn't signed says that", () => {
   const bare = "---\nkind: thesis\nstatus: signed\npillars: []\nvaluation:\n  fair_value: null\n---\n\nText.\n";
   assert.deepEqual(messages(bare), [
+    "The valuation has no price. “price: null” says there is none.", "The valuation has no method or cites.",
     "It has no company.", "It has no Mandate.", "It has no version.", "It has no verdict.", "It has no Pillars.", "It has no Catalysts.", "It has no Kill criteria.",
     "It doesn’t say what it’s based on.", "It doesn’t say who signed it.", "It has no signing date.",
   ]);
@@ -104,6 +105,28 @@ test("a value of the wrong kind, an empty one and a missing fair value are said"
   assert.match(messages(noValue)[0]!, /^The valuation has no fair value\. /);
   // A rule right after the front matter is the prose's.
   assert.deepEqual(messages(thesisText.replace("---\n\n# Example", "---\n---\n\n# Example")), []);
+});
+
+test("what the format requires inside a field is said on a signed Thesis only", () => {
+  const bare = thesisText
+    .replace("currency: EUR, per: share }", "currency: EUR }")
+    .replace(", date: 2026-12-23, cite: s1 }", " }")
+    .replace("    cites: []\n", "")
+    .replace("status: watch, ", "")
+    .replace("expected: 2027-04, ", "")
+    .replace("    status: answered\n", "");
+  assert.deepEqual(messages(bare), [
+    "The fair value has no per.", "The price has no date or cite.", "Pillar p2 has no cites.", "Kill criterion x1 has no status.", "Catalyst k1 has no expected.",
+    "Question q1 has no status.",
+  ]);
+  assert.deepEqual(messages(bare.replace("status: signed", "status: draft")), ["Its status is “draft”, so it isn’t signed."]);
+  assert.deepEqual(messages(thesisText.replace(/  price: .*/, "  price: null")), []);
+});
+
+test("only a Thesis, a proposal or a draft is read as one", () => {
+  assert.equal(fields(thesisText.replace("kind: thesis", 'kind: "thesis-proposal" # mine')).kind, "thesis-proposal");
+  assert.equal(readThesis(thesisText.replace("kind: thesis", "kind: thesis-notes")), undefined);
+  assert.equal(readThesis('---\nkind: note\nabout: "a line of\nkind: thesis\n  in it"\n---\n\nText.\n'), undefined);
 });
 
 test("keys the format doesn't have are kept as written, wherever they are", () => {
@@ -140,6 +163,54 @@ test("a field's citation keeps its key when another field changes, and not when 
   const after = key(thesisText.replace("stays above 13%", "stays above 14%"));
   assert.notEqual(after[0], before[0]);
   assert.deepEqual(after.slice(1), before.slice(1));
+});
+
+test("a field's whole text is judged, whatever is written in it", () => {
+  for (const claim of ["ROTCE stays above 13.8% [adjusted]", "``` ROTCE 13.8%", "|ROTCE 13.8%| stays above 10%", "~~~ 13.8%"]) {
+    const [found, ...others] = markersIn(thesisText.replace("ROTCE without gains stays above 13% (13.8%)", claim).replace("cites: [c6, s2]", "cites: [s2]"), "s2");
+    assert.ok(others.length > 0, claim);
+    assert.ok(found!.figures.includes("13.8"), claim);
+    assert.equal(found!.passage, claim);
+  }
+});
+
+test("two items with the same id and text have markers of their own", () => {
+  const twice = thesisText.replace("  - id: p2\n    claim: The deposit franchise holds\n    cites: []", '  - { id: p1, claim: "ROTCE without gains stays above 13% (13.8%)", cites: [s2] }');
+  const keys = markersIn(twice, "s2").map((m) => m.key);
+  assert.equal(keys.length, 4);
+  assert.equal(new Set(keys).size, 4);
+});
+
+test("a price written between the method and the fair value keeps its own citation", () => {
+  const price = /  price: .*\n/.exec(thesisText)![0];
+  const between = thesisText.replace(price, "").replace("  fair_value:", `${price}  fair_value:`);
+  const t = fields(between);
+  const { from, to } = markersIn(between, "c9", options.calcFile)[0]!.stretch;
+  assert.ok(to <= t.valuation!.price!.value.from || from >= t.valuation!.price!.value.to);
+  assert.ok(from <= t.valuation!.fairValue!.low!.from && t.valuation!.fairValue!.high!.to <= to);
+});
+
+test("a label without a footnote takes no citation number", () => {
+  const numbers = describeNote("thesis.md", thesisText.replace("cites: [c6, s2]", "cites: [c6, gone, s2]")).citations.map((c) => c.number);
+  assert.deepEqual([...numbers].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6]);
+});
+
+test("a Kill criterion's threshold isn't compared with its calc, but today's figure after it is", async () => {
+  const state = async (condition: string) => {
+    const text = thesisText.replace("CET1 falls below 8.5%", condition);
+    const at = fields(text).cited.find((f) => f.name === "Kill criterion x1")!.cites[0]!.at;
+    const marker = markersIn(text, "c6", options.calcFile).find((m) => m.at === at)!;
+    return (await checkNote(text, options)).get("c6")?.markers.find((m) => m.key === marker.key)?.state;
+  };
+  for (const condition of ["falls below 8.5%", "falls to 10.0%", "ROTCE ≤ 10.0%", "lower than 10.0%", "below the hurdle of 10.0%", "below 10.0% (13.8%)"]) assert.equal(await state(condition), "verified", condition);
+  assert.equal(await state("ROTCE below 10.0% (15.8%)"), "broken");
+});
+
+test("a fair value per share isn't compared with the whole company's value", async () => {
+  const at = (calcs: string) => checkNote(thesisText, { ...options, calcFile: () => calcs }).then((r) => r.get("c9")?.markers[0]?.state);
+  assert.equal(await at(thesisCalcs.replace("| 17.31 | EUR per share | 17.313 |", "| 812 | EUR m | 812.4 |")), "verified");
+  assert.equal(await at(thesisCalcs.replace("| 17.31 | EUR per share | 17.313 |", "| 18.40 | EUR/share | 18.4 |")), "broken");
+  assert.equal(await at(thesisCalcs.replace("| 17.31 | EUR per share | 17.313 |", "| 18.40 | EUR | 18.4 |")), "broken");
 });
 
 test("a field's citations are checked like marks stacked after its text", async () => {

@@ -552,7 +552,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       const entry = describe(home.id, path);
       const text = textOf(home.id, path);
       if (entry === undefined || text === undefined) return undefined;
-      const kept = options.notices?.kept(home.id, path);
+      const notice = options.notices?.kept(home.id, path);
+      // A Thesis isn't edited here, which is what clears a note's: its own goes once the file changes again.
+      const kept = notice && isThesisPath(path) && notice.version?.join() !== store.fileHeads(home.id, path)?.join() ? undefined : notice;
       const authorship = store.authorship(home.id, path);
       const devices = labelsOf(authorship.map((r) => r.author));
       const citations = withHealth(home.id, path, entry.description.citations, entry.markers);
@@ -588,29 +590,27 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const thesisOf = (text: string): Thesis | undefined => {
       const fields = readThesis(text);
       if (fields === undefined) return undefined;
-      const { cited: _, mandatePath, problems, ...rest } = fields;
+      const { cited: _, kind, mandatePath, problems: found, ...rest } = fields;
+      const problems: Thesis["problems"] =
+        kind === undefined || kind === "thesis" ? found : [{ field: "kind", message: `Its kind is “${kind}”. A signed Thesis says “kind: thesis” and “status: signed”.` }, ...found];
       if (mandatePath === undefined) return { ...rest, problems };
-      const { found, ...mandate } = mandateRef(options.researchFolder, mandatePath);
-      return { ...rest, mandate, problems: found ? problems : [...problems, { field: "mandate", message: `Its Mandate, ${mandatePath}, isn’t in the research folder.` }] };
+      const { found: there, ...mandate } = mandateRef(options.researchFolder, mandatePath);
+      return { ...rest, mandate, problems: there ? problems : [...problems, { field: "mandate", message: `Its Mandate, ${mandatePath}, isn’t in the research folder.` }] };
     };
-    const noFields: Thesis = {
-      signed: false, pillars: [], killCriteria: [], catalysts: [], questions: [], other: [],
-      problems: [{ message: "Its fields can’t be read: the file doesn’t start with front matter that says “kind: thesis”. The text below is the whole file." }],
-    };
+    /** A `thesis.md` that doesn't say it's a Thesis: its front matter, when it has any, is shown as written. */
+    const noFields = (frontMatter: string): Thesis => ({
+      signed: false, pillars: [], killCriteria: [], catalysts: [], questions: [],
+      other: frontMatter === "" ? [] : [{ name: "Front matter", text: frontMatter }],
+      problems: [{
+        message: `Its fields can’t be read: the file doesn’t start with front matter that says “kind: thesis”. ${frontMatter === "" ? "The text below is the whole file." : "What it starts with is at the end of this page, as written."}`,
+      }],
+    });
 
     const thesisView = (record: DossierRecord): ThesisView => {
       const view = noteView(record, THESIS_PATH);
       if (view === undefined) return { dossierId: record.id };
-      const {
-        dossierId, dossierName, path, title, writtenBy, writtenAt, updatedAt, citationCount, health, version, latestVersion, revision, text, bodyStart, authorship, citations, removed, removedBy, devices,
-      } = view;
-      return {
-        dossierId,
-        document: {
-          dossierId, dossierName, path, title, writtenBy, writtenAt, updatedAt, citationCount, health, version, latestVersion, revision, text, bodyStart, authorship, citations, removed,
-          ...(removedBy ? { removedBy } : {}), devices, thesis: thesisOf(text) ?? noFields,
-        },
-      };
+      const { status: _status, review: _review, playbook: _playbook, method: _method, companies: _companies, fieldNote: _fieldNote, ...file } = view;
+      return { dossierId: record.id, document: { ...file, thesis: thesisOf(file.text) ?? noFields(file.text.slice(0, file.bodyStart).trim()) } };
     };
 
     /** The live Thesis for the Dossier's header: signed, and there. */

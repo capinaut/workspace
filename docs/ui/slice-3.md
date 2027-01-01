@@ -46,6 +46,7 @@ Chosen while building [#132](https://github.com/capinaut/workspace/issues/132):
 - **Marks are numbered in the page's order,** fields first, so Kill criteria come before Catalysts whatever the order in the file.
 - **A selection's actions work within one field, or in the prose.** Across two fields they're disabled and say so.
 - **The Thesis is checked before the Dossier's notes,** since the Dossier opens on it.
+- **A change to `thesis.md` while a session is running** can't be told from the session's own, so it's undone as one. The page says so, and to save it again if it was the analyst's. Sign in the app (step 5) won't have this.
 - **The bar** is left out when its numbers can't be compared: one can't be read, or the currencies differ.
 
 ### 2. Draft a Thesis with the agent

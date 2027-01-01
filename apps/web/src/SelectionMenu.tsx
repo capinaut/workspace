@@ -141,22 +141,24 @@ const offsetIn = (node: Text, offset: number, edge: "start" | "end"): number | u
 /**
  * A range of the note's text in the rendered note, the other way from
  * `selectedRange`: from the `data-from`/`data-to` of the text written in the
- * note. Undefined when none of it is shown.
+ * note. In a Thesis's field that the file writes another way (`data-whole`), all
+ * of the field. Undefined when none of it is shown.
  */
 export const shownRange = (root: HTMLElement, { from, to }: TextRange): Range | undefined => {
   let start: { node: Text; offset: number } | undefined;
   let end: { node: Text; offset: number } | undefined;
-  for (const holder of root.querySelectorAll<HTMLElement>("[data-text][data-from]")) {
+  for (const holder of root.querySelectorAll<HTMLElement>("[data-text][data-from], [data-whole][data-from]")) {
     const until = Number(holder.dataset["to"]);
     let at = Number(holder.dataset["from"]);
     if (until <= from || to <= at) continue;
+    const whole = holder.dataset["whole"] !== undefined;
     // A "(section N)" link splits the text it's in: each piece follows on from the last.
     const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode() as Text | null; node !== null; node = walker.nextNode() as Text | null) {
       const after = at + node.length;
-      if (after > from && at < to) {
-        start ??= { node, offset: Math.max(0, from - at) };
-        end = { node, offset: Math.min(node.length, to - at) };
+      if (whole || (after > from && at < to)) {
+        start ??= { node, offset: whole ? 0 : Math.max(0, from - at) };
+        end = { node, offset: whole ? node.length : Math.min(node.length, to - at) };
       }
       at = after;
     }

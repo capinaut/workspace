@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 import type { DataProviders } from "../src/data-providers.ts";
+import { makeNoteNotices, type NoteNotices } from "../src/note-notices.ts";
 import { openStore } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 import { fakeGateway } from "./fake-providers.ts";
@@ -15,12 +16,12 @@ import { tempDir } from "../../gateway/test/temp-dir.ts";
 const temp = () => tempDir("capinaut-ws-");
 const device = { deviceId: "dev-1", requestId: "r_0123456789abcdef" };
 
-const setUp = async (providers: DataProviders | "none" = fakeGateway([{ id: "ceewire" }]).dataProviders) => {
+const setUp = async (providers: DataProviders | "none" = fakeGateway([{ id: "ceewire" }]).dataProviders, notices?: NoteNotices) => {
   const dataProviders = providers === "none" ? undefined : providers;
   const store = await openStore(temp());
   const researchFolder = temp();
   const workspace = await Effect.runPromise(
-    makeWorkspace({ store, dataProviders, gatewayConfigPath: "/home/me/.capinaut/gateway.json", researchFolder }),
+    makeWorkspace({ store, dataProviders, gatewayConfigPath: "/home/me/.capinaut/gateway.json", researchFolder, ...(notices ? { notices } : {}) }),
   );
   return { store, workspace, researchFolder };
 };
@@ -401,7 +402,45 @@ test("a Thesis tab says what of the file couldn't be read, and that its Mandate 
   workspace.mandatesChanged();
   assert.deepEqual(await problems(), []);
   store.writeFile("EXB", "thesis.md", "Buy it.\n", { _tag: "Disk" });
-  assert.match((await problems())[0]!, /^Its fields can’t be read/);
+  assert.match((await problems())[0]!, /^Its fields can’t be read.*The text below is the whole file/);
+  // A folder by the Mandate's name, which can't be read as one.
+  store.writeFile("EXB", "thesis.md", thesisText.replace("banks-quality.md", "folder.md"), { _tag: "Disk" });
+  mkdirSync(join(researchFolder, "mandates/folder.md"));
+  workspace.mandatesChanged();
+  assert.deepEqual(await problems(), ["Its Mandate, mandates/folder.md, isn’t in the research folder."]);
+  await store.close();
+});
+
+test("a thesis.md that says it's something else is said so, and none of it is left out", async () => {
+  const { store, workspace, researchFolder } = await setUp("none");
+  mkdirSync(join(researchFolder, "mandates"), { recursive: true });
+  writeFileSync(join(researchFolder, "mandates/banks-quality.md"), "---\nname: Banks quality\n---\n");
+  store.createDossier({ id: "EXB", name: "Example Bank", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, device);
+  const read = async (text: string) => {
+    store.writeFile("EXB", "thesis.md", text, { _tag: "Disk" });
+    return (await first(workspace.watchThesis("EXB")))[0]!.value.document!.thesis;
+  };
+  const proposal = await read(thesisText.replace("kind: thesis", "kind: thesis-proposal").replace("status: signed", "status: proposed"));
+  assert.deepEqual(proposal.problems.map((p) => p.message), ["Its kind is “thesis-proposal”. A signed Thesis says “kind: thesis” and “status: signed”."]);
+  assert.equal(proposal.pillars.length, 2);
+  const wrong = await read(thesisText.replace("kind: thesis", "kind: Thesis"));
+  assert.match(wrong.problems[0]!.message, /at the end of this page, as written/);
+  assert.deepEqual(wrong.other.map((o) => o.name), ["Front matter"]);
+  assert.match(wrong.other[0]!.text, /^---\nkind: Thesis\n[\s\S]*x_desk: kept here\n---$/);
+  await store.close();
+});
+
+test("a Thesis says its text was put back, until its file changes again", async () => {
+  const notices = makeNoteNotices();
+  const { store, workspace } = await setUp("none", notices);
+  store.createDossier({ id: "EXB", name: "Example Bank", issuerIds: [], listings: [], createdAt: "2026-12-08T10:00:00Z" }, device);
+  store.writeFile("EXB", "thesis.md", thesisText, { _tag: "Disk" });
+  const kept = async () => (await first(workspace.watchThesis("EXB")))[0]!.value.document!.analystTextKept;
+  assert.equal(await kept(), undefined);
+  notices.setKept("EXB", "thesis.md", { sessionId: "s-1", at: "2026-12-28T17:00:00Z", characters: 12, version: store.fileHeads("EXB", "thesis.md")! });
+  assert.deepEqual(await kept(), { sessionId: "s-1", at: "2026-12-28T17:00:00Z", characters: 12 });
+  store.writeFile("EXB", "thesis.md", thesisText.replace("version: 2", "version: 3"), { _tag: "Disk" });
+  assert.equal(await kept(), undefined);
   await store.close();
 });
 

@@ -3,7 +3,7 @@ import { type CalcMismatch, calcRefOf, calcRows, codeAt, describeLocator, type F
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
 import { frontMatterEnd } from "./front-matter.ts";
-import { readThesis } from "./thesis-file.ts";
+import { type CitedField, readThesis } from "./thesis-file.ts";
 
 // Checking a note's citations against their Data Providers (docs/ui/
 // notes-and-citations.md#citation-health). Citation syntax v0 has no quoted
@@ -291,38 +291,87 @@ export const markersIn = (text: string, id: string, calcFile?: CheckOptions["cal
 const fieldMarkersIn = (text: string, id: string, calcFile: CheckOptions["calcFile"] | undefined): Array<Marker> => {
   const citing = readThesis(text)?.cited.filter((field) => field.cites.some((c) => c.label === id)) ?? [];
   if (citing.length === 0) return [];
-  const bodies = footnoteBodies(text);
+  const defined = footnotes(text);
+  const own = citedBy(defined.get(id));
+  // Two items can have the same id, or none, and the same text.
+  const keyOf = keysOf(id);
   return citing.flatMap((field) => {
-    const marks = field.cites.map((c) => `[^${c.label}]`).join("");
-    const definitions = field.cites.flatMap((c) => (bodies.has(c.label) ? [`[^${c.label}]: ${bodies.get(c.label)}`] : []));
-    const labels = field.cites.filter((c) => c.label === id);
     // A mark written in the field's own text isn't one of its citations (`readThesis` says so).
-    const claim = field.claim.replace(marker, "");
-    const found = proseMarkersIn([`${claim}${marks}`, "", ...definitions].join("\n"), id, calcFile);
-    return labels.flatMap(({ at }, i): Array<Marker> => (found[i] === undefined ? [] : [{ ...found[i], at }])).map((marker, i) => ({
-      ...marker,
-      key: `${id}#${createHash("sha256").update(`${field.name}\n${marker.passage}`).digest("hex").slice(0, 16)}${i > 0 ? `.${i}` : ""}`,
-      // A valuation cites the rows its method rests on too (a multiple, a growth rate): only an amount is compared with the range.
-      values: field.amountIn !== undefined && !givesAmount(definitions, id, field.amountIn, calcFile) ? [] : marker.values,
-      stretch: field.range,
-    }));
+    const claim = withoutMarkers(field.claim);
+    const passage = claim.replace(/\s+/g, " ").trim();
+    return field.cites.flatMap(({ label, at }, i): Array<Marker> => {
+      if (label !== id) return [];
+      const ahead = field.cites.slice(0, i).map((c) => citedBy(defined.get(c.label)));
+      const { figures, values } = vouchedFor(claim, { isSource: own.kind === "source", ahead, stacked: field.cites.length > 1 }, calcFile);
+      const compared = field.threshold ? SAYS_TODAYS.test(claim) : field.amountIn === undefined || givesAmount(own, field.amountIn, calcFile);
+      return [{ at, key: keyOf(`${field.name}\n${passage}`), figures: unique(figures), values: compared ? unique(values) : [], passage, stretch: field.range }];
+    });
   });
 };
 
-/** Whether the calc row a footnote cites has a unit in `currency`; true when that can't be told. */
-const givesAmount = (definitions: ReadonlyArray<string>, id: string, currency: string, calcFile: CheckOptions["calcFile"] | undefined): boolean => {
-  const cited = citedBy(footnotes(definitions.join("\n")).get(id));
+/** A condition that ends with today's figure in parentheses: "falls below 8.5% (13.8%)". */
+const SAYS_TODAYS = /\(\s*[~≈]?\s*(?:[A-Z]{3}\s*|[$€£]\s*)?[-+−]?\d[^()]*\)[\s.]*$/u;
+
+/**
+ * Whether a cited calc row gives an amount of what the fair value is of: a unit in its currency, and per what
+ * it's per ("EUR per share") or nothing else ("EUR"). Not "EUR m", the whole company's. True when it can't be told.
+ */
+const givesAmount = (cited: ReturnType<typeof citedBy>, { currency, per }: NonNullable<CitedField["amountIn"]>, calcFile: CheckOptions["calcFile"] | undefined): boolean => {
   if (cited.kind !== "calc") return true;
   const [path = "", row = ""] = cited.ref.split("#");
   const file = calcFile?.(path);
   const found = file === undefined ? undefined : calcRowsOf(file).get(row);
-  return found === undefined || rowValue(found).unit?.includes(currency) === true;
+  if (found === undefined) return true;
+  const unit = rowValue(found).unit?.trim() ?? "";
+  return unit.includes(currency) && (per === undefined || unit === currency || unit.toLowerCase().includes(per.toLowerCase()));
+};
+
+/** A footnote's marker keys, by what each marks; the same again is numbered (`.n`). */
+const keysOf = (id: string) => {
+  const repeats = new Map<string, number>();
+  return (marked: string): string => {
+    const hash = createHash("sha256").update(marked).digest("hex").slice(0, 16);
+    const repeat = repeats.get(hash) ?? 0;
+    repeats.set(hash, repeat + 1);
+    return `${id}#${hash}${repeat > 0 ? `.${repeat}` : ""}`;
+  };
+};
+
+/**
+ * What a mark vouches for in its stretch of text. `ahead`: what the marks it's stacked after cite; `stacked`:
+ * there are marks right before or after it.
+ *
+ * Which of the stretch's figures a stacked source vouches for can't be told: the leader is checked
+ * against them all; a later source's own figures would flag those another source vouches for.
+ * A source after an Analyst note or statement (`[^n1][^s1]`) leads in its place. After a calc, it's
+ * checked against the figures of the calc's clause the calc didn't compute (`3,372 (reported), a
+ * shortfall of 272 (computed).[^c51][^s8]`); with none left, it vouches for an input: judged by its spot.
+ */
+const vouchedFor = (
+  stretch: string,
+  { isSource, ahead, stacked }: { readonly isSource: boolean; readonly ahead: ReadonlyArray<ReturnType<typeof citedBy>>; readonly stacked: boolean },
+  calcFile: CheckOptions["calcFile"] | undefined,
+): { readonly figures: Array<string>; readonly values: Array<string> } => {
+  const calcs = ahead.flatMap((mark) => (mark.kind === "calc" ? [mark.ref] : []));
+  const figures =
+    ahead.length === 0 ? numbersIn(withoutMarkers(stretch))
+    : !isSource || ahead.some((mark) => mark.kind === "source") ? []
+    : calcs.length === 0 ? numbersIn(withoutMarkers(stretch))
+    : notComputed(stretch, calcs, calcFile);
+  // Compared only when a number is attached to the mark; then any number in its clause may be the result
+  // ("MDL 880.7m vs MDL 816.2m, +7.9%"), or in its whole stretch when marks stacked after it share that.
+  const attached = attachedValues(stretch);
+  const covered = stacked ? stretch : clauseOf(stretch);
+  return { figures, values: attached.length === 0 ? [] : [...valuesIn(covered).filter((v) => !attached.includes(v)), ...attached] };
 };
 
 const proseMarkersIn = (text: string, id: string, calcFile?: CheckOptions["calcFile"]): Array<Marker> => {
   const found: Array<Marker> = [];
   const inCode = codeAt(text);
-  const repeats = new Map<string, number>();
+  // Identical passages of one footnote are numbered in order, so another inserted above shifts them.
+  // That's accepted: the same passage citing the same footnote is the same claim, and with no ids in the
+  // Markdown, order is all that tells exact duplicates apart.
+  const keyOf = keysOf(id);
   const needle = `[^${id}]`;
   const defined = footnotes(text);
   const isSource = citedBy(defined.get(id)).kind === "source";
@@ -360,33 +409,11 @@ const proseMarkersIn = (text: string, id: string, calcFile?: CheckOptions["calcF
       } else {
         stretchFrom = start + Math.max(before.lastIndexOf("]"), -1) + 1;
         stretch = before.slice(stretchFrom - start);
-        // Which of the stretch's figures a stacked source vouches for can't be told: the leader is checked
-        // against them all; a later source's own figures would flag those another source vouches for.
-        // A source after an Analyst note or statement (`[^n1][^s1]`) leads in its place. After a calc, it's
-        // checked against the figures of the calc's clause the calc didn't compute (`3,372 (reported), a
-        // shortfall of 272 (computed).[^c51][^s8]`); with none left, it vouches for an input: judged by its spot.
-        const calcs = ahead.flatMap((mark) => (mark.kind === "calc" ? [mark.ref] : []));
-        figures =
-          !follower ? numbersIn(withoutMarkers(stretch))
-          : !isSource || ahead.some((mark) => mark.kind === "source") ? []
-          : calcs.length === 0 ? numbersIn(withoutMarkers(stretch))
-          : notComputed(stretch, calcs, calcFile);
-        // Compared only when a number is attached to the mark; then any number in its clause may be the result
-        // ("MDL 880.7m vs MDL 816.2m, +7.9%"), or in its whole stretch when marks stacked after it share that.
-        const attached = attachedValues(stretch);
-        const covered = stacked ? stretch : clauseOf(stretch);
-        values = attached.length === 0 ? [] : [...valuesIn(covered).filter((v) => !attached.includes(v)), ...attached];
+        ({ figures, values } = vouchedFor(stretch, { isSource, ahead, stacked }, calcFile));
       }
       const passage = withoutMarkers(/^\s*\|/.test(line) ? line : stretch).replace(/\s+/g, " ").trim();
-      const hash = createHash("sha256").update(passage).digest("hex").slice(0, 16);
-      // Identical passages of one footnote are numbered in order (`.n`), so another inserted above shifts them.
-      // That's accepted: the same passage citing the same footnote is the same claim, and with no ids in the
-      // Markdown, order is all that tells exact duplicates apart.
-      const repeat = repeats.get(hash) ?? 0;
-      repeats.set(hash, repeat + 1);
-      const key = `${id}#${hash}${repeat > 0 ? `.${repeat}` : ""}`;
       const stretchTo = /^\s*\|/.test(line) ? start + line.length : start + at + needle.length;
-      found.push({ at: start + at, key, figures: unique(figures), values: unique(values), passage, stretch: { from: stretchFrom, to: stretchTo } });
+      found.push({ at: start + at, key: keyOf(passage), figures: unique(figures), values: unique(values), passage, stretch: { from: stretchFrom, to: stretchTo } });
     }
   }
   return found;
