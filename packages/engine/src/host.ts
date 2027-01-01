@@ -39,7 +39,7 @@ import { makeResearchFiles } from "./research-files.ts";
 import { makeSessions, type Sessions } from "./sessions.ts";
 import { openStore } from "./store.ts";
 import { makeSubscriptionHub } from "./subscription-hub.ts";
-import { makeWorkspace } from "./workspace.ts";
+import { makeWorkspace, type Workspace } from "./workspace.ts";
 
 export interface HostOptions {
   /** Where the Host keeps its identity and the devices allowed in. */
@@ -119,9 +119,10 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   // on the note and in the session.
   let sessionsRef: Sessions | undefined;
   const notices = makeNoteNotices(join(options.dataDir, "note-notices.json"));
-  let mandatesChanged = () => {};
+  let refreshTheses = () => {};
+  let evidenceNotes: Workspace["evidenceNotes"] = () => [];
   const researchFiles = makeResearchFiles({
-    onMandatesChanged: () => mandatesChanged(),
+    onMandatesChanged: () => refreshTheses(),
     researchFolder: options.researchFolder,
     store,
     attribute: (dossierId, path, mtime, text) => sessionsRef?.authorOf(dossierId, path, mtime, text) ?? { _tag: "Disk" },
@@ -186,6 +187,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     ...(options.sessionCap !== undefined ? { cap: options.sessionCap } : {}),
     // Its shell can reach the Analyst notes too: they're put right before its next tool call.
     onFilesWritten: (dossierId) => [dossierId, ANALYST_NOTES].forEach((id) => researchFiles.sync(id)),
+    evidence: (dossierId) => evidenceNotes(dossierId),
+    onDraftChanged: () => refreshTheses(),
     // Sessions read Analyst notes too: both are written first.
     beforeTool: (dossierId) => [dossierId, ANALYST_NOTES].every((id) => researchFiles.flush(id)),
   });
@@ -216,6 +219,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       candidates,
       fixer,
       picker,
+      onDossierCreated: (dossierId) => researchFiles.sync(dossierId),
       onNoteEdited: (dossierId, path) => researchFiles.edited(dossierId, path),
       createFile: (dossierId, path, text, author, how) => researchFiles.create(dossierId, path, text, author, how),
       moveFile: (dossierId, path, isPrivate, author, requestId) => researchFiles.move(dossierId, path, isPrivate, author, requestId),
@@ -226,9 +230,11 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
         const session = sessions.list().sessions.find((s) => s.id === sessionId);
         return session && sessionName(session.kind);
       },
+      proposalOffered: sessions.offers,
       notices,
     });
-    mandatesChanged = workspace.mandatesChanged;
+    refreshTheses = workspace.refreshTheses;
+    evidenceNotes = workspace.evidenceNotes;
     let port = 0;
 
     // A page on another site can point its own hostname at 127.0.0.1 (DNS
@@ -312,7 +318,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "analystNote.list": ({ resume }) => workspace.watchAnalystNotes(resume),
             "fieldNote.list": ({ resume }) => workspace.watchFieldNotes(resume),
             "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume, device.id),
-            "thesis.watch": ({ dossierId, resume }) => workspace.watchThesis(dossierId, resume),
+            "thesis.watch": ({ dossierId, path, resume }) => workspace.watchThesis(dossierId, path, resume),
             "note.history": ({ dossierId, path, resume }) => workspace.watchHistory(dossierId, path, resume),
             "note.atVersion": ({ dossierId, path, version, resume }) => workspace.watchVersion(dossierId, path, version, resume),
             "dossier.create": ({ requestId, issuerId, listingId }) =>
@@ -331,6 +337,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "analystNote.setCompanies": ({ requestId, path, base, companies }) =>
               once(requestId, workspace.setNoteCompanies({ path, base, companies }, stamp(requestId))),
             "analystNote.delete": ({ requestId, path }) => once(requestId, workspace.deleteAnalystNote({ path }, stamp(requestId))),
+            "mandate.create": ({ requestId, name }) => once(requestId, workspace.createMandate({ name }, stamp(requestId))),
+            "mandate.addExamples": ({ requestId }) => once(requestId, workspace.addExampleMandates(stamp(requestId))),
             "fieldNote.capture": ({ requestId, ...input }) => once(requestId, workspace.captureFieldNote(input, stamp(requestId))),
             "fieldNote.setPrivate": ({ requestId, ...input }) => once(requestId, workspace.setPrivate(input, stamp(requestId))),
             "fieldNote.delete": ({ requestId, ...input }) => once(requestId, workspace.deleteFieldNote(input, stamp(requestId))),
@@ -344,6 +352,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               once(requestId, sessions.start({ dossierId, methodPath, harness }, stamp(requestId))),
             "session.askSideQuestion": ({ requestId, dossierId, question, context }) =>
               once(requestId, sessions.askSideQuestion({ dossierId, question, context }, stamp(requestId))),
+            "session.draftThesis": ({ requestId, ...input }) => once(requestId, sessions.draftThesis(input, stamp(requestId))),
             "session.answer": ({ requestId, sessionId, needId, answer }) =>
               once(requestId, sessions.answer(sessionId, needId, answer, stamp(requestId))),
             "session.message": ({ requestId, sessionId, text }) =>
@@ -376,6 +385,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               yield* router.add("GET", "/dossiers/*", app);
               yield* router.add("GET", "/sessions/*", app);
               yield* router.add("GET", "/notes/*", app);
+              yield* router.add("GET", "/mandates/*", app);
               yield* router.add("GET", "/*", guarded(serveFile));
             }),
           )

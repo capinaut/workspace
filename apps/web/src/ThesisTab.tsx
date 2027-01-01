@@ -3,11 +3,14 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   convictionWord,
+  draftState,
+  type DraftState,
   fairValueUnit,
   fieldSaysAt,
   healthLine,
   oneField,
   passageOf,
+  PROPOSAL_UNCHANGED,
   SIGNED_UNCHANGED,
   signedWith,
   thesisDate,
@@ -18,12 +21,15 @@ import {
   verdictWord,
   type TextRange,
 } from "@capinaut/client-runtime";
-import type { FieldCite, FieldText, KillStatus, Thesis, ThesisDocument, ThesisQuestion, Valuation } from "@capinaut/contracts";
+import { type DossierView, type FieldCite, type FieldText, isProposalPath, type KillStatus, type SessionSummary, type Thesis, type ThesisDocument, type ThesisProposalSummary, type ThesisQuestion, type Valuation } from "@capinaut/contracts";
 import { CitationMark, HealthStrip, useProse } from "./CitationMarks.tsx";
-import { useWatch } from "./connection.tsx";
-import { KeptNotice, RemovedBanner } from "./NoteBanners.tsx";
+import { useWatch, useWatchIf } from "./connection.tsx";
+import { DraftThesisButton } from "./DraftThesis.tsx";
+import { formatTime } from "./format.ts";
+import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { type Reading, useReading } from "./reading.ts";
 import { ReadingPanel } from "./ReadingPanel.tsx";
+import { dossierPath, notePath, sessionPath } from "./router.ts";
 import { sectionLinks, sourceOffsets } from "./rehype.ts";
 import { SelectionMenu } from "./SelectionMenu.tsx";
 import { SplitView } from "./SplitView.tsx";
@@ -31,22 +37,104 @@ import { SplitView } from "./SplitView.tsx";
 /**
  * A Dossier's Thesis tab (docs/ui/slice-3.md#1-read-a-signed-thesis): the
  * signed Thesis as one page, its structured fields and then its prose, read
- * as a note is: a mark opens its source beside it.
+ * as a note is: a mark opens its source beside it. `proposal`: one of the
+ * agent's waiting, by its path, shown the same way in its place; with no
+ * signed Thesis, the newest one shows by itself.
  */
-export function ThesisTab({ dossierId }: { dossierId: string }) {
-  const view = useWatch((c) => c.watchThesis(dossierId), `thesis/${dossierId}`).state.value;
-  if (view === undefined) return <div className="px-6 py-5 text-muted">Opening the Thesis…</div>;
-  if (view.document === undefined) {
+export function ThesisTab({ dossier, proposal, onRun }: { dossier: DossierView; proposal: string | undefined; onRun: () => void }) {
+  const signed = useWatch((c) => c.watchThesis(dossier.id), `thesis/${dossier.id}`).state.value;
+  const shown = proposal ?? (signed !== undefined && signed.document === undefined ? signed.proposals[0]?.path : undefined);
+  const proposed = useWatchIf(shown !== undefined, (c) => c.watchThesis(dossier.id, shown), `thesis/${dossier.id}/${shown}`).state.value;
+  const sessions = useWatch((c) => c.watchSessions(), "sessions").state.value?.sessions ?? [];
+  const view = shown === undefined ? signed : proposed;
+  if (signed === undefined || view === undefined) return <div className="px-6 py-5 text-muted">Opening the Thesis…</div>;
+  const session = sessions.find((s) => s.dossierId === dossier.id && s.kind._tag === "ThesisDraft" && s.kind.proposalPath === shown);
+  const drafts = draftState(sessions, dossier.id, view.document?.updatedAt);
+  const waiting = signed.proposals.filter((p) => p.path !== shown);
+  const lines = <TabLines dossierId={dossier.id} drafts={drafts} waiting={waiting} signed={shown !== undefined && signed.document !== undefined} />;
+  if (view.document !== undefined) return <ThesisPage key={view.document.path} document={view.document} session={session} signedVersion={signed.document?.thesis.version} lines={lines} />;
+  if (proposal !== undefined) {
     return (
-      <div className="max-w-md px-6 py-6">
-        <h2 className="text-[14px] font-semibold">No signed Thesis yet</h2>
-        <p className="mt-1.5 text-muted">
-          A signed Thesis is <code className="font-mono text-[12px]">thesis.md</code> in this Dossier’s folder. It opens here as one page.
+      <div className="max-w-xl px-6 py-6">
+        <h2 className="text-[14px] font-semibold">This proposal isn’t waiting for you</h2>
+        <p className="mt-1.5 mb-4 text-muted">
+          It was accepted or dismissed, its file is gone, or the agent hasn’t finished it. {session && <Link to={sessionPath(session.id, "transcript")}>How it went</Link>}
         </p>
+        {lines}
       </div>
     );
   }
-  return <ThesisPage document={view.document} />;
+  const hasEvidence = dossier.evidence.length > 0;
+  return (
+    <div className="max-w-xl px-6 py-6">
+      {lines}
+      <h2 className="text-[14px] font-semibold">No signed Thesis yet</h2>
+      <p className="mt-1.5 mb-4 text-muted">
+        The agent can draft one from your evidence notes, against one of your Mandates. It ends in a proposal you read here; nothing is signed without you.
+      </p>
+      <DraftThesisButton dossier={dossier} hasEvidence={hasEvidence} />
+      {!hasEvidence && (
+        <button type="button" onClick={onRun} className="mt-3 h-7 rounded border border-line bg-panel px-2.5 hover:bg-selected">
+          Run a Method
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** What's going on beside what the tab shows: drafts under way or come to nothing, and proposals waiting. */
+function TabLines({ dossierId, drafts, waiting, signed }: { dossierId: string; drafts: ReadonlyArray<DraftState>; waiting: ReadonlyArray<ThesisProposalSummary>; signed: boolean }) {
+  if (drafts.length === 0 && waiting.length === 0 && !signed) return null;
+  return (
+    <div className="mb-5 space-y-2 font-ui text-[13px] leading-normal">
+      {drafts.map((draft) => (
+        <DraftLine key={draft.session.id} draft={draft} />
+      ))}
+      {waiting.map((p) => (
+        <p key={p.path} className="rounded border border-line bg-panel px-3 py-2">
+          <Link to={notePath(dossierId, p.path)}>
+            {p.verdict ? `The agent proposes ${verdictWord(p.verdict)}` : "A proposal by the agent"}
+            {p.mandate && ` for ${p.mandate.name}`}
+          </Link>{" "}
+          <span className="text-muted">· {formatTime(p.writtenAt)}</span>
+        </p>
+      ))}
+      {signed && (
+        <p>
+          <Link to={dossierPath(dossierId, "thesis")}>Back to the signed Thesis</Link>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function DraftLine({ draft: { session, state } }: { draft: DraftState }) {
+  const mandate = session.kind.mandate.name;
+  if (state === "drafting") {
+    return (
+      <p role="status" className="rounded border border-line bg-panel px-3 py-2">
+        {session.status === "queued" ? `A draft for ${mandate} waits for a free slot.` : `The agent is drafting a Thesis for ${mandate}…`} <Link to={sessionPath(session.id)}>Open the session</Link>
+      </p>
+    );
+  }
+  const problems = session.proposal?.problems ?? [];
+  return (
+    <div role="status" className="viewer-banner rounded border px-3 py-2" data-tone="to-check">
+      <p>
+        <span className="font-semibold">
+          {state === "unusable" ? `The agent’s proposal for ${mandate} can’t be used.` : `The draft for ${mandate} ended before its proposal was ready.`}
+        </span>{" "}
+        <Link to={sessionPath(session.id)}>Open the session</Link>
+      </p>
+      {problems.length > 0 && (
+        <ul className="mt-1 space-y-0.5 text-muted">
+          {problems.map((problem, i) => (
+            <li key={i}>{problem}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 const KILL_STATUS: Record<KillStatus, { readonly word: string; readonly tone: string }> = {
@@ -59,8 +147,16 @@ const SMALL = "font-ui text-[13px] leading-normal";
 const LABEL = "font-ui text-[11px] font-medium uppercase tracking-wide text-muted";
 
 // Lists are keyed by place: an id can be missing or there twice, which the page says, until the analyst fixes it.
-function ThesisPage({ document }: { document: ThesisDocument }) {
+function ThesisPage({ document, session, signedVersion, lines }: {
+  document: ThesisDocument;
+  /** The session that drafted it, for a proposal of one here. */
+  session: SessionSummary | undefined;
+  signedVersion: number | undefined;
+  /** What's shown over it: other drafts and proposals. */
+  lines: ReactNode;
+}) {
   const { thesis, text, bodyStart } = document;
+  const proposal = isProposalPath(document.path);
   const passages = useMemo(() => thesisPassages(thesis), [thesis]);
   const file = useMemo(() => ({ ...document, passages }), [document, passages]);
   const order = useMemo(() => thesisMarks(document), [document]);
@@ -97,7 +193,7 @@ function ThesisPage({ document }: { document: ThesisDocument }) {
         file="Thesis"
         panel={
           reading.panelOpen
-            ? (controls) => <ReadingPanel reading={reading} controls={controls} citePassage={undefined} notFixedHere={SIGNED_UNCHANGED} passage={passage} />
+            ? (controls) => <ReadingPanel reading={reading} controls={controls} citePassage={undefined} notFixedHere={proposal ? PROPOSAL_UNCHANGED : SIGNED_UNCHANGED} passage={passage} />
             : undefined
         }
         onBack={reading.onBack}
@@ -107,9 +203,10 @@ function ThesisPage({ document }: { document: ThesisDocument }) {
           <div className={SMALL}>
             <RemovedBanner note={document} />
             <KeptNotice note={document} />
-            <SignedLine thesis={thesis} />
+            {lines}
+            {proposal ? <ProposalLine thesis={thesis} writtenAt={document.updatedAt} session={session} signedVersion={signedVersion} /> : <SignedLine thesis={thesis} />}
             {line.flagged ? <HealthStrip counts={document.health} text={line.text} onReview={reading.reviewNext} /> : <p className="mb-5 text-muted">{line.text}</p>}
-            <Problems thesis={thesis} />
+            <Problems thesis={thesis} file={document.path} />
           </div>
           <div className="relative">
             <div ref={page}>
@@ -121,7 +218,7 @@ function ThesisPage({ document }: { document: ThesisDocument }) {
 
               <Section title="Pillars" show={thesis.pillars.length > 0}>
                 {thesis.pillars.map((pillar, i) => (
-                  <Item key={i} id={pillar.id}>
+                  <Item key={i} id={pillar.id} meta={pillar.suggested && <Suggested />}>
                     <Field field={pillar.text} cites={pillar.cites} {...shared} />
                   </Item>
                 ))}
@@ -132,11 +229,14 @@ function ThesisPage({ document }: { document: ThesisDocument }) {
                     key={i}
                     id={criterion.id}
                     meta={
-                      criterion.status === undefined ? (
-                        <span className="text-muted">No status</span>
-                      ) : (
-                        <span className={KILL_STATUS[criterion.status].tone}>{KILL_STATUS[criterion.status].word}</span>
-                      )
+                      <>
+                        {criterion.status === undefined ? (
+                          <span className="text-muted">No status</span>
+                        ) : (
+                          <span className={KILL_STATUS[criterion.status].tone}>{KILL_STATUS[criterion.status].word}</span>
+                        )}
+                        {criterion.suggested && <Suggested />}
+                      </>
                     }
                   >
                     <Field field={criterion.text} cites={criterion.cites} {...shared} />
@@ -175,7 +275,7 @@ function ThesisPage({ document }: { document: ThesisDocument }) {
 
               {thesis.questions.length > 0 && (
                 <section className={`mt-10 border-t border-line pt-6 ${SMALL}`}>
-                  <h2 className={LABEL}>What the agent asked, and your answers</h2>
+                  <h2 className={LABEL}>{proposal ? "What the agent asks you" : "What the agent asked, and your answers"}</h2>
                   <div className="mt-1 divide-y divide-line">
                     {thesis.questions.map((question, i) => (
                       <Question key={i} question={question} {...shared} />
@@ -212,12 +312,51 @@ function SignedLine({ thesis }: { thesis: Thesis }) {
   );
 }
 
+/** That it's the agent's and not signed, when it was written and by which session, the Mandate it's judged against, and the version it would replace. */
+function ProposalLine({ thesis, writtenAt, session, signedVersion }: { thesis: Thesis; writtenAt: string; session: SessionSummary | undefined; signedVersion: number | undefined }) {
+  const against = thesis.againstVersion;
+  return (
+    <p className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <span className="rounded-full border border-accent px-2.5 py-0.5 text-accent">
+        <b className="font-semibold">The agent’s proposal</b> · not signed
+      </span>
+      <span className="text-muted">
+        {formatTime(writtenAt)}
+        {session && (
+          <>
+            {" · "}
+            <Link to={sessionPath(session.id, "transcript")}>How it was drafted</Link>
+          </>
+        )}
+      </span>
+      {thesis.mandate && (
+        <span className="text-muted" title={thesis.mandate.path}>
+          Judged against {thesis.mandate.name}
+        </span>
+      )}
+      {against !== undefined && (
+        <span className="text-muted">
+          Drafted against v{against}
+          {signedVersion !== undefined && signedVersion > against && `, you’ve since signed v${signedVersion}`}
+        </span>
+      )}
+    </p>
+  );
+}
+
+/** On a Pillar or Kill criterion whose threshold is the agent's own. */
+const Suggested = () => (
+  <span className="text-accent" title="The agent chose this threshold itself: it isn’t from your Mandate">
+    Suggested by the agent
+  </span>
+);
+
 /** What of the file couldn't be read, or is missing. */
-function Problems({ thesis }: { thesis: Thesis }) {
+function Problems({ thesis, file }: { thesis: Thesis; file: string }) {
   if (thesis.problems.length === 0) return null;
   return (
     <div role="alert" className="viewer-banner mb-6 rounded border px-3 py-2" data-tone="to-check">
-      <p className="font-semibold">{thesis.problems.length === 1 ? "1 thing to fix in thesis.md" : `${thesis.problems.length} things to fix in thesis.md`}</p>
+      <p className="font-semibold">{thesis.problems.length === 1 ? "1 thing" : `${thesis.problems.length} things`} to fix in {file}</p>
       <ul className="mt-1 space-y-0.5 text-muted">
         {thesis.problems.map((problem, i) => (
           <li key={i}>{problem.message}</li>

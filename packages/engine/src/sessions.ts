@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,10 +9,13 @@ import {
   isFieldNote,
   type Answer,
   DossierNotFound,
+  type DraftEvidence,
   type HarnessId,
   HarnessNotReady,
   type HarnessState,
+  MandateNotFound,
   MethodNotFound,
+  type MandateRef,
   type NeedsYou,
   type NoteAuthor,
   NoteNotFound,
@@ -31,6 +34,8 @@ import {
   type SideQuestion,
   SideQuestionRefused,
   type SubscriptionEvent,
+  THESIS_PATH,
+  ThesisDraftRefused,
   type TranscriptEntry,
 } from "@capinaut/contracts";
 import { stripMarkers } from "./analyst-markers.ts";
@@ -41,10 +46,13 @@ import { inFieldNotes, isPrivateFile } from "./field-notes.ts";
 import { liveThesis } from "./thesis.ts";
 import { citedIn, sideQuestionPrompt, sideQuestionResumePrompt } from "./harness/side-question-prompt.ts";
 import { decidePermission, shellCommandOf } from "./harness/permission-policy.ts";
-import { proposalResumePrompt } from "./harness/proposal-prompt.ts";
+import { fixProposalPrompt, proposalResumePrompt, thesisDraftPrompt } from "./harness/proposal-prompt.ts";
+import { exampleMandates, listMandates, mandateSlug, primaryMandate } from "./mandates.ts";
 import { listMethods, readMethod } from "./methods.ts";
 import { mayWrite, withKind } from "./session-kinds.ts";
 import type { Stamp, Store } from "./store.ts";
+import { readThesis } from "./thesis-file.ts";
+import { isSettledProposal, proposalProblems } from "./thesis-proposal.ts";
 import { makeSubscriptionHub, type SubscriptionHub } from "./subscription-hub.ts";
 
 // Harness sessions on this Host (docs/ui/sessions.md): one session runs one
@@ -77,6 +85,10 @@ export interface SessionsOptions {
   readonly onFilesWritten?: (dossierId: string) => void;
   /** Writes the analyst's pending edits to disk; false if some couldn't be written. */
   readonly beforeTool?: (dossierId: string) => boolean;
+  /** The evidence notes a Thesis is drafted from: the latest of each Playbook, newest first. */
+  readonly evidence?: (dossierId: string) => ReadonlyArray<DraftEvidence>;
+  /** Called when a Thesis draft's proposal may be offered now, or no longer. */
+  readonly onDraftChanged?: (dossierId: string) => void;
   readonly now?: () => Date;
 }
 
@@ -141,6 +153,11 @@ export interface Sessions {
     input: SideQuestion & { readonly dossierId: string },
     stamp: Stamp,
   ) => Effect.Effect<{ readonly sessionId: string }, DossierNotFound | NoteNotFound | SideQuestionRefused | HarnessNotReady>;
+  /** Starts a session that drafts a Thesis against a Mandate and ends in a proposal. */
+  readonly draftThesis: (
+    input: { readonly dossierId: string; readonly mandatePath: string; readonly instructions?: string | undefined },
+    stamp: Stamp,
+  ) => Effect.Effect<{ readonly sessionId: string }, DossierNotFound | MandateNotFound | ThesisDraftRefused | HarnessNotReady>;
   readonly resume: (
     sessionId: string,
     when: "now" | "reset",
@@ -157,6 +174,11 @@ export interface Sessions {
   readonly authorOf: (dossierId: string, path: string, at: Date, text?: string) => NoteAuthor | undefined;
   /** Whether a session's kind lets it write a file of its Dossier's; true for one that isn't known. */
   readonly mayWrite: (sessionId: string, path: string) => boolean;
+  /**
+   * Whether a proposal's file, with this text, can be shown: not while a session is still writing it, nor one that
+   * failed the Host's check or whose session was stopped first. True for a file no session here wrote.
+   */
+  readonly offers: (dossierId: string, path: string, text: string) => boolean;
   /** Adds a notice to a session's transcript. */
   readonly notice: (sessionId: string, text: string) => void;
   /** Ends every run (the sessions show as stopped next time) and saves. */
@@ -187,6 +209,8 @@ interface SessionRecord {
   nextPrompt?: string;
   transcript: TranscriptEntry[];
   usage: { inputTokens: number; outputTokens: number; costUsd?: number };
+  /** A Thesis draft's last finished check: of the text with this digest, and what was wrong with it. */
+  proposal?: { state: "ready" | "unusable"; digest?: string; problems: ReadonlyArray<string> };
 }
 
 interface Live {
@@ -224,6 +248,8 @@ interface Live {
   readonly notRun: Set<string>;
   /** Where the harness's shell was as each tool call came. */
   readonly cwds: Map<string, string>;
+  /** The session was told what's wrong with its proposal: it's asked once a run. */
+  askedToFix?: boolean;
   killTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -237,6 +263,8 @@ const playbooksOf = ({ kind }: Pick<SessionRecord, "kind">): ReadonlyArray<Playb
 
 const newSessionId = () => `s_${randomBytes(12).toString("base64url")}`;
 const newNeedId = () => `n_${randomBytes(9).toString("base64url")}`;
+
+const digestOf = (text: string) => createHash("sha256").update(stripMarkers(text)).digest("hex").slice(0, 32);
 
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -347,6 +375,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       dossierName: record.dossierName,
       ...(record.ticker ? { ticker: record.ticker } : {}),
       kind: record.kind,
+      ...(record.proposal ? { proposal: { state: record.proposal.state, problems: record.proposal.problems } } : {}),
       harness: record.harness,
       hostName: options.hostName,
       status: record.status,
@@ -405,7 +434,14 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     const hub = hubs.get(id);
     if (hub !== undefined) Effect.runSync(hub.update(() => sessionView(record)));
     Effect.runSync(listHub.update(listView));
+    if (record.kind._tag !== "ThesisDraft") return;
+    const offered = `${record.status} ${record.proposal?.state ?? ""} ${record.proposal?.digest ?? ""}`;
+    if (drafts.get(id) === offered) return;
+    drafts.set(id, offered);
+    options.onDraftChanged?.(record.dossierId);
   };
+  /** What each Thesis draft's proposal was last offered by. */
+  const drafts = new Map<string, string>();
 
   const add = (record: SessionRecord, entry: TranscriptEntry) => {
     record.transcript.push(entry);
@@ -441,7 +477,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     if (path === "") return undefined;
     for (const root of new Set([researchFolder, realResearchFolder])) {
       const rel = relative(root, resolve(researchFolder, path)).split(sep).join("/");
-      if (rel.startsWith(`dossiers/${dossierId}/`) || rel.startsWith("notes/") || inFieldNotes(rel)) return rel;
+      if (rel.startsWith(`dossiers/${dossierId}/`) || rel.startsWith("notes/") || rel.startsWith("mandates/") || inFieldNotes(rel)) return rel;
     }
     return undefined;
   };
@@ -534,13 +570,38 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       state.flushingFor = undefined;
     }
   };
-  const endWhenIdle = (state: Live) => {
+  /** A Thesis draft's proposal as it's on disk, and what's wrong with it; undefined for another kind, and for one the analyst has dealt with. */
+  const checkProposal = (record: SessionRecord): { readonly digest?: string; readonly problems: ReadonlyArray<string> } | undefined => {
+    if (record.kind._tag !== "ThesisDraft") return undefined;
+    let text: string | undefined;
+    try {
+      text = stripMarkers(readFileSync(join(researchFolder, "dossiers", record.dossierId, record.kind.proposalPath), "utf8"));
+    } catch {
+      // None was written.
+    }
+    // A session asked something later leaves the outcome as the analyst set it.
+    if (record.proposal?.state === "ready" && text !== undefined && isSettledProposal(text)) return undefined;
+    return { ...(text === undefined ? {} : { digest: digestOf(text) }), problems: proposalProblems(text, record.kind.mandate.path) };
+  };
+  /** Whether a finished Thesis draft is sent back, once, to put its proposal right. */
+  const askToFix = (record: SessionRecord, state: Live): boolean => {
+    const problems = state.askedToFix ? [] : (checkProposal(record)?.problems ?? []);
+    if (problems.length === 0 || record.kind._tag !== "ThesisDraft") return false;
+    state.askedToFix = true;
+    state.pendingTurns += 1;
+    add(record, { _tag: "Notice", at: at(), text: `The Host checked the proposal and asked the agent to fix it:\n${problems.map((p) => `- ${p}`).join("\n")}` });
+    state.run.send(fixProposalPrompt(`dossiers/${record.dossierId}/${record.kind.proposalPath}`, problems));
+    changed(record.id);
+    return true;
+  };
+  const endWhenIdle = (record: SessionRecord, state: Live) => {
     if (state.idleTimer !== undefined) clearTimeout(state.idleTimer);
     state.idleTimer = undefined;
     if (state.ending || state.inTurn || state.background > 0 || state.pendingTurns > 0) return;
     state.idleTimer = setTimeout(() => {
       state.idleTimer = undefined;
       if (state.ending || state.inTurn || state.background > 0 || state.pendingTurns > 0) return;
+      if (askToFix(record, state)) return;
       state.ending = true;
       state.run.end();
     }, idleEndMs);
@@ -570,7 +631,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         break;
       case "background":
         state.background = event.running;
-        endWhenIdle(state);
+        endWhenIdle(record, state);
         break;
       case "text":
         add(record, { _tag: "Text", at: at(), text: event.text });
@@ -714,7 +775,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           break;
         }
         if (!event.ok && !state.stopping) add(record, { _tag: "Notice", at: at(), text: event.error ?? "The harness reported an error." });
-        endWhenIdle(state);
+        endWhenIdle(record, state);
         break;
       }
       case "exit": {
@@ -727,7 +788,10 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         if (record.status === "running" && !closing) {
           if (event.code === 0) {
             record.status = "finished";
-            add(record, { _tag: "Notice", at: at(), text: "Finished." });
+            const checked = checkProposal(record);
+            if (checked !== undefined) record.proposal = { state: checked.problems.length === 0 ? "ready" : "unusable", ...checked };
+            const problems = checked?.problems ?? [];
+            add(record, { _tag: "Notice", at: at(), text: problems.length === 0 ? "Finished." : `Finished, but the proposal can’t be used:\n${problems.map((p) => `- ${p}`).join("\n")}` });
           } else {
             record.status = "failed";
             const lastLines = event.stderr.split("\n").slice(-3).join("\n").trim();
@@ -832,6 +896,27 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       return record === undefined ? Effect.fail(new SessionNotFound({ sessionId })) : Effect.succeed(record);
     });
 
+  /** A Dossier's signed Thesis: `thesis.md`, or with a Mandate, the one for that Mandate. */
+  const signedThesis = (dossierId: string, mandate?: MandateRef) => {
+    for (const path of mandate === undefined ? [THESIS_PATH] : [THESIS_PATH, `thesis-${mandateSlug(mandate.path)}.md`]) {
+      const thesis = readThesis(store.fileText(dossierId, path) ?? "");
+      if (thesis?.signed !== true) continue;
+      if (mandate === undefined || thesis.mandatePath === mandate.path || thesis.mandatePath === mandate.name) return { path, version: thesis.version, mandate: thesis.mandatePath };
+    }
+    return undefined;
+  };
+  /** A new proposal's file: one nothing has, had, or is to be written by another session. */
+  const newProposalPath = (dossierId: string, mandate: MandateRef) => {
+    const taken = new Set([
+      ...store.files(dossierId, { removed: true }),
+      ...[...records.values()].flatMap((r) => (r.dossierId === dossierId && "proposalPath" in r.kind ? [r.kind.proposalPath] : [])),
+    ]);
+    for (let n = 1; ; n++) {
+      const path = `proposals/${at().slice(0, 10)}-thesis-proposal-${mandateSlug(mandate.path)}${n === 1 ? "" : `-${n}`}.md`;
+      if (!taken.has(path) && !existsSync(join(researchFolder, "dossiers", dossierId, path))) return path;
+    }
+  };
+
   const conflict = (record: SessionRecord, message: string) =>
     Effect.fail(new SessionStateConflict({ sessionId: record.id, status: record.status, message }));
 
@@ -840,7 +925,13 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       Effect.gen(function* () {
         if (store.dossier(dossierId) === undefined) return yield* Effect.fail(new DossierNotFound({ dossierId }));
         const harnessNow = yield* Effect.promise(harnessState);
-        return { hostName: options.hostName, researchFolder, methods: listMethods(researchFolder), harness: harnessNow, slots: slots() };
+        const mandates = listMandates(researchFolder);
+        const signed = signedThesis(dossierId)?.mandate;
+        const mandate = mandates.find((m) => m.path === signed || m.name === signed) ?? primaryMandate(researchFolder, dossierId, mandates);
+        return {
+          hostName: options.hostName, researchFolder, methods: listMethods(researchFolder), mandates, ...(mandate ? { mandate: mandate.path } : {}),
+          exampleMandates: exampleMandates().map((m) => m.name), evidence: options.evidence?.(dossierId) ?? [], harness: harnessNow, slots: slots(),
+        };
       }),
 
     start: (input, stamp) =>
@@ -911,6 +1002,50 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
             ask: sideQuestion,
             company: { dossier, thesis: liveThesis(researchFolder, dossier.id) },
             cited: citedIn({ dossierId: note.dossierId, text: stripMarkers(noteText) }, context.cites, (id, path) => store.fileText(id, path)),
+            dataProviderServer: mcpConfigPath === undefined ? undefined : DATA_PROVIDER_SERVER,
+          }),
+        );
+        return { sessionId: record.id };
+      }),
+
+    draftThesis: ({ dossierId, mandatePath, instructions }, stamp) =>
+      Effect.gen(function* () {
+        const dossier = store.dossier(dossierId);
+        if (dossier === undefined) return yield* Effect.fail(new DossierNotFound({ dossierId }));
+        const mandate = listMandates(researchFolder).find((m) => m.path === mandatePath);
+        if (mandate === undefined) return yield* Effect.fail(new MandateNotFound({ mandatePath }));
+        const evidence = options.evidence?.(dossierId) ?? [];
+        if (evidence.length === 0) return yield* Effect.fail(new ThesisDraftRefused({ reason: "noEvidence" }));
+        yield* requireReady;
+        // One at a time for a company and Mandate: two would answer the same question.
+        const other = [...records.values()].find(
+          (r) => r.dossierId === dossierId && r.kind._tag === "ThesisDraft" && r.kind.mandate.path === mandatePath && (r.status === "running" || r.status === "queued"),
+        );
+        if (other !== undefined) return yield* Effect.fail(new ThesisDraftRefused({ reason: "running", sessionId: other.id }));
+        const listing = dossier.listings.find((l) => l.listingId === dossier.primaryListingId) ?? dossier.listings[0];
+        const signed = signedThesis(dossierId, mandate);
+        const proposalPath = newProposalPath(dossierId, mandate);
+        const asked = instructions?.trim() || undefined;
+        const record: SessionRecord = {
+          id: newSessionId(),
+          dossierId: dossier.id,
+          dossierName: dossier.name,
+          ...(listing?.ticker ? { ticker: listing.ticker } : {}),
+          kind: { _tag: "ThesisDraft", mandate, ...(signed?.version === undefined ? {} : { against: signed.version }), readsDraft: false, proposalPath },
+          harness: harness.id,
+          createdAt: at(),
+          status: "queued",
+          transcript: [],
+          usage: { inputTokens: 0, outputTokens: 0 },
+        };
+        add(record, { _tag: "Analyst", at: at(), text: `Draft a Thesis for ${mandate.name}${asked === undefined ? "" : `\n\n${asked}`}`, deviceId: stamp.deviceId });
+        records.set(record.id, record);
+        enqueue(
+          record,
+          thesisDraftPrompt({
+            company: { dossierId: dossier.id, name: dossier.name, issuerIds: dossier.issuerIds, ticker: listing?.ticker, mic: listing?.mic },
+            mandate, evidence, signed, instructions: asked, proposalPath,
+            cutoff: at().slice(0, 10),
             dataProviderServer: mcpConfigPath === undefined ? undefined : DATA_PROVIDER_SERVER,
           }),
         );
@@ -1019,7 +1154,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         yield* requireReady;
         add(record, { _tag: "Analyst", at: at(), text: "Resumed", deviceId: stamp.deviceId });
         queuePaused = false;
-        enqueue(record, continuePrompt(record));
+        // Stopped while it was queued: it has been sent nothing yet.
+        enqueue(record, record.harnessSessionId === undefined && record.nextPrompt !== undefined ? record.nextPrompt : continuePrompt(record));
         pump();
       }),
 
@@ -1081,6 +1217,13 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     mayWrite: (sessionId, path) => {
       const record = records.get(sessionId);
       return record === undefined || mayWrite(record.kind._tag, path);
+    },
+
+    offers: (dossierId, path, text) => {
+      const record = [...records.values()].find((r) => r.dossierId === dossierId && r.kind._tag === "ThesisDraft" && r.kind.proposalPath === path);
+      if (record === undefined) return true;
+      if (record.proposal?.state !== "ready") return false;
+      return record.status === "finished" || record.proposal.digest === digestOf(text);
     },
 
     notice: (sessionId, text) => {

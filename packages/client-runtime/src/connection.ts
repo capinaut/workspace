@@ -40,6 +40,7 @@ import {
   type NoteHistory,
   type NoteVersionNotFound,
   type NoteView,
+  type ThesisDraftRefused,
   type ThesisView,
   type RequestId,
   type TextChange,
@@ -54,6 +55,7 @@ import {
   type Answer,
   type HarnessId,
   type HarnessNotReady,
+  type MandateNotFound,
   type MethodNotFound,
   type SessionListView,
   type SessionNotFound,
@@ -188,6 +190,16 @@ export interface HostConnection {
   readonly askSideQuestion: (
     input: SideQuestion & { readonly dossierId: string },
   ) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | NoteNotFound | SideQuestionRefused | HarnessNotReady | Disconnected>>;
+  /** Starts a session on the Host's default harness that drafts a Thesis and ends in a proposal. */
+  readonly draftThesis: (input: {
+    readonly dossierId: string;
+    readonly mandatePath: string;
+    readonly instructions?: string;
+  }) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | MandateNotFound | ThesisDraftRefused | HarnessNotReady | Disconnected>>;
+  /** Makes an empty Mandate; its file is opened in the note editor. */
+  readonly createMandate: (name: string) => Promise<Result<{ readonly path: string }, Disconnected>>;
+  /** Copies the Harness Pack's example Mandates into the research folder. */
+  readonly addExampleMandates: () => Promise<Result<void, Disconnected>>;
   readonly answer: (
     sessionId: string,
     needId: string,
@@ -216,8 +228,8 @@ export interface HostConnection {
   readonly restoreNote: (dossierId: string, path: string) => Promise<Result<void, DossierNotFound | NoteNotFound | Disconnected>>;
   /** A note or calc file in a Dossier, by its path in the Dossier's folder. */
   readonly watchNote: (dossierId: string, path: string) => Watch<NoteView, DossierNotFound | NoteNotFound>;
-  /** A Dossier's signed Thesis; a view without one while it has none. */
-  readonly watchThesis: (dossierId: string) => Watch<ThesisView, DossierNotFound>;
+  /** A Dossier's signed Thesis, or the proposal at `path` while it waits; a view without one while there is none. */
+  readonly watchThesis: (dossierId: string, path?: string) => Watch<ThesisView, DossierNotFound>;
   /** A note's or calc file's versions, newest first. */
   readonly watchNoteHistory: (dossierId: string, path: string) => Watch<NoteHistory, DossierNotFound | NoteNotFound>;
   /** A note or calc file as it was at a version. */
@@ -376,7 +388,7 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
         payload,
         { isRetryable: isTransport, retries: 10, ...(requestId !== undefined ? { requestId } : {}) },
       ).pipe(
-        Effect.mapError((e) => (isTransport(e) ? ({ _tag: "Disconnected" } as Disconnected) : (e as E | Disconnected))),
+        Effect.mapError((e) => (isTransport(e) ? ({ _tag: "Disconnected" } as Disconnected) : (e as Exclude<E, RpcClientError.RpcClientError> | Disconnected))),
       ),
     );
 
@@ -504,6 +516,9 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     sessionOptions: (dossierId) => read((client) => client["session.options"]({ dossierId })),
     startSession: (input) => command((client, payload) => client["session.start"](payload), { ...input }),
     askSideQuestion: (input) => command((client, payload) => client["session.askSideQuestion"](payload), { ...input }),
+    draftThesis: (input) => command((client, payload) => client["session.draftThesis"](payload), { ...input }),
+    createMandate: (name) => command((client, payload) => client["mandate.create"](payload), { name }),
+    addExampleMandates: () => command((client, payload) => client["mandate.addExamples"](payload), {}),
     answer: (sessionId, needId, answer) =>
       command((client, payload) => client["session.answer"](payload), { sessionId, needId, answer }),
     message: (sessionId, text) => command((client, payload) => client["session.message"](payload), { sessionId, text }),
@@ -521,7 +536,8 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       watch<NoteView, DossierNotFound | NoteNotFound>(`note/${dossierId}/${path}`, (client, resume) =>
         client["note.watch"]({ dossierId, path, resume }),
       ),
-    watchThesis: (dossierId) => watch<ThesisView, DossierNotFound>(`thesis/${dossierId}`, (client, resume) => client["thesis.watch"]({ dossierId, resume })),
+    watchThesis: (dossierId, path) =>
+      watch<ThesisView, DossierNotFound>(`thesis/${dossierId}/${path ?? ""}`, (client, resume) => client["thesis.watch"]({ dossierId, ...(path === undefined ? {} : { path }), resume })),
     watchNoteHistory: (dossierId, path) =>
       watch<NoteHistory, DossierNotFound | NoteNotFound>(`history/${dossierId}/${path}`, (client, resume) =>
         client["note.history"]({ dossierId, path, resume }),

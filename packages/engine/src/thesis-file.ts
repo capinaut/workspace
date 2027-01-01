@@ -53,7 +53,7 @@ const KINDS = new Set(["thesis", "thesis-proposal", "thesis-draft"]);
 /** What the format has at the top level; anything else is the file's own (`other`). */
 const KNOWN = new Set([
   "kind", "company", "issuer", "mandate", "status", "version", "verdict", "conviction", "valuation", "pillars", "catalysts", "kill_criteria", "objection",
-  "questions", "based_on", "research_cutoff", "signed_by", "signed_at", "citations_at_signing", "written_by", "against_version", "from_proposal",
+  "questions", "based_on", "research_cutoff", "signed_by", "signed_at", "citations_at_signing", "written_by", "against_version", "from_proposal", "dismiss_reason",
 ]);
 const keys = (...names: ReadonlyArray<string>): ReadonlySet<string> => new Set(names);
 /** What the format has inside each field. */
@@ -61,8 +61,8 @@ const INSIDE = {
   valuation: keys("method", "fair_value", "price", "cites"),
   fairValue: keys("low", "high", "currency", "per"),
   price: keys("value", "currency", "date", "cite"),
-  pillar: keys("id", "claim", "cites"),
-  killCriterion: keys("id", "condition", "status", "cites"),
+  pillar: keys("id", "claim", "cites", "suggested"),
+  killCriterion: keys("id", "condition", "status", "cites", "suggested"),
   catalyst: keys("id", "event", "expected", "cites"),
   objection: keys("text", "cites"),
   question: keys("id", "question", "assumed", "changes_verdict", "answer", "status", "answered_at"),
@@ -196,9 +196,12 @@ const read = (text: string): ThesisFields | undefined => {
     problem(status === undefined ? "It has no status, so it isn’t signed." : `Its status is ${quoted(status)}, so it isn’t signed.`, "status");
   }
   const empty = (node: Node | undefined) => node === undefined || isNull(node) || (isScalar(node) && String(node.value).trim() === "");
-  /** What the format requires inside a field, said when a signed Thesis doesn't have it. */
+  // What the format requires is asked of a signed Thesis and of a proposal; a draft is still being written.
+  const proposal = kind === "thesis-proposal";
+  const whole = signed || proposal;
+  /** What the format requires inside a field, said when a whole Thesis doesn't have it. */
   const requires = (map: YAMLMap | undefined, what: string, field: string, ...names: ReadonlyArray<string>) => {
-    if (!signed || map === undefined) return;
+    if (!whole || map === undefined) return;
     const missing = names.filter((name) => empty(nodeAt(map, name)));
     if (missing.length > 0) problem(`${what} has no ${missing.length === 1 ? missing[0]! : choices(missing)}.`, field);
   };
@@ -212,6 +215,10 @@ const read = (text: string): ThesisFields | undefined => {
   const versionText = wordAt(top, "version");
   const version = versionText !== undefined && /^[1-9]\d*$/.test(versionText) ? Number(versionText) : undefined;
   if (versionText !== undefined && version === undefined) problem(`The version is ${quoted(versionText)}, which isn’t a whole number.`, "version");
+
+  const againstText = wordAt(top, "against_version");
+  const againstVersion = againstText !== undefined && /^[1-9]\d*$/.test(againstText) ? Number(againstText) : undefined;
+  if (againstText !== undefined && againstVersion === undefined) problem(`The version it’s drafted against is ${quoted(againstText)}, which isn’t a whole number.`, "against_version");
 
   const verdict = oneOf(top, "verdict", Verdict.literals, "The verdict", "verdict");
   const conviction = oneOf(top, "conviction", Conviction.literals, "The conviction", "conviction");
@@ -247,7 +254,7 @@ const read = (text: string): ThesisFields | undefined => {
     const [method, fairValue, price] = [claimAt(valuationMap, "method", "The valuation’s method", "valuation"), fairValueOf(), priceOf()];
     keepOthers(valuationMap, INSIDE.valuation, "Valuation");
     if (nodeAt(valuationMap, "fair_value") === undefined) problem("The valuation has no fair value. “fair_value: null” says there is none, with the reason in the prose.", "valuation");
-    if (signed && nodeAt(valuationMap, "price") === undefined) problem("The valuation has no price. “price: null” says there is none.", "valuation");
+    if (whole && nodeAt(valuationMap, "price") === undefined) problem("The valuation has no price. “price: null” says there is none.", "valuation");
     requires(valuationMap, "The valuation", "valuation", "method", "cites");
     return { ...(method ? { method } : {}), ...(fairValue !== undefined ? { fairValue } : {}), ...(price ? { price } : {}), cites: citesAt(valuationMap, "cites", "the valuation", "valuation") };
   };
@@ -295,12 +302,15 @@ const read = (text: string): ThesisFields | undefined => {
     return 0;
   };
 
-  // A signed Thesis has all of these; one that doesn't was signed by hand without them.
-  if (signed && top !== undefined) {
+  // A signed Thesis has all of these; one that doesn't was signed by hand without them. So has a proposal, but for the signing.
+  if (whole && top !== undefined) {
     const missing = ([
-      ["company", "company"], ["mandate", "Mandate"], ["version", "version"], ["verdict", "verdict"], ["valuation", "valuation"], ["pillars", "Pillars", "some"],
-      ["catalysts", "Catalysts"], ["kill_criteria", "Kill criteria", "some"], ["based_on", ""], ["signed_by", ""], ["signed_at", "signing date"],
-    ] as const).filter(([key, , some]) => {
+      ["company", "company"], ["mandate", "Mandate"], ...(signed ? ([["version", "version"]] as const) : []), ["verdict", "verdict"], ["valuation", "valuation"], ["pillars", "Pillars", "some"],
+      ["catalysts", "Catalysts"], ["kill_criteria", "Kill criteria", "some"], ["based_on", ""],
+      ...(signed
+        ? ([["signed_by", ""], ["signed_at", "signing date"]] as const)
+        : ([["conviction", "conviction"], ["objection", "strongest objection"], ["questions", "questions (“questions: []” says there are none)"]] as const)),
+    ] as ReadonlyArray<readonly [key: string, name: string, some?: string]>).filter(([key, , some]) => {
       const node = nodeAt(top, key);
       return empty(node) || (some !== undefined && isSeq(node) && node.items.length === 0);
     });
@@ -325,18 +335,20 @@ const read = (text: string): ThesisFields | undefined => {
     for (const { label } of cites) if (!defined.has(label)) problem(`${name} cites ${label}, which has no footnote in the file.`);
   }
   const mandatePath = wordAt(top, "mandate");
+  const suggestedIn = (map: YAMLMap) => (wordAt(map, "suggested") === "true" ? { suggested: true } : {});
   return {
     ...(kind ? { kind } : {}),
     signed,
     ...(version !== undefined ? { version } : {}),
+    ...(againstVersion !== undefined ? { againstVersion } : {}),
     ...(signedAt ? { signedAt } : {}),
     ...(countsMap ? { citationsAtSigning: { broken: count("broken"), toCheck: count("to_check"), unreachable: count("unreachable"), cannotCheck: count("cannot_check") } } : {}),
     ...(mandatePath ? { mandatePath } : {}),
     ...(verdict ? { verdict } : {}),
     ...(conviction ? { conviction } : {}),
     ...(valuation ? { valuation } : {}),
-    pillars: pillars.map(({ id, text, cites }): Pillar => ({ id, text, cites })),
-    killCriteria: criteria.map(({ id, text, status, cites }): KillCriterion => ({ id, text, ...(status ? { status } : {}), cites })),
+    pillars: pillars.map(({ map, id, text, cites }): Pillar => ({ id, text, cites, ...suggestedIn(map) })),
+    killCriteria: criteria.map(({ map, id, text, status, cites }): KillCriterion => ({ id, text, ...(status ? { status } : {}), cites, ...suggestedIn(map) })),
     ...(objection ? { objection } : {}),
     catalysts: catalysts.map(({ id, text, expected, cites }): Catalyst => ({ id, text, ...(expected ? { expected } : {}), cites })),
     questions,

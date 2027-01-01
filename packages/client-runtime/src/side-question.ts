@@ -4,7 +4,7 @@
  * starts with, where it lives in the URL, and the passage it was asked about
  * found again in the note as it is now.
  */
-import { ANALYST_NOTES, dossiersOfNote, isFieldNote, isThesisPath, PRIVATE_FIELD_NOTE_REFUSED, type NoteCompany, type NoteVersion, type SideQuestionContext } from "@capinaut/contracts";
+import { ANALYST_NOTES, dossiersOfNote, isFieldNote, isProposalPath, isThesisPath, PRIVATE_FIELD_NOTE_REFUSED, type NoteCompany, type NoteVersion, type SideQuestionContext } from "@capinaut/contracts";
 import type { MarkInText } from "./document-display.ts";
 import { allowed, type Allowed, refused } from "./allowed.ts";
 import { headingText } from "./section-links.ts";
@@ -55,7 +55,7 @@ export const sideQuestionContext = (note: AskedNote, order: ReadonlyArray<MarkIn
     note: {
       dossierId: note.dossierId,
       path: note.path,
-      kind: isThesisPath(note.path) ? "thesis" : isFieldNote(note.path) ? "field" : note.dossierId === ANALYST_NOTES ? "analyst" : "evidence",
+      kind: isThesisPath(note.path) ? "thesis" : isProposalPath(note.path) ? "proposal" : isFieldNote(note.path) ? "field" : note.dossierId === ANALYST_NOTES ? "analyst" : "evidence",
       title: note.title,
       ...(note.version !== undefined ? { version: note.version } : {}),
     },
@@ -78,7 +78,9 @@ export const askedUnder = (note: {
   readonly companies?: ReadonlyArray<NoteCompany> | undefined;
 }): Allowed<string> => {
   if (note.fieldNote?.private === true) return refused(PRIVATE_FIELD_NOTE_REFUSED);
-  if (!note.path.startsWith("notes/") && !isFieldNote(note.path) && !isThesisPath(note.path)) return refused("Side questions are asked about notes and a signed Thesis.");
+  if (!note.path.startsWith("notes/") && !isFieldNote(note.path) && !isThesisPath(note.path) && !isProposalPath(note.path)) {
+    return refused("Side questions are asked about notes and a Thesis.");
+  }
   const [dossierId] = dossiersOfNote(note);
   return dossierId === undefined ? refused("This note names no company with a Dossier to ask about.") : allowed(dossierId);
 };
@@ -126,7 +128,7 @@ type QuotedFrom = Pick<SideQuestionContext, "selection" | "paragraph"> & { reado
  * the field, and is quoted as the page shows it.
  */
 export const quotedSelection = ({ note, selection, paragraph }: QuotedFrom): string =>
-  wordsOf(note.kind === "thesis" && !paragraph.includes(selection.text.trim()) ? paragraph : selection.text);
+  wordsOf((note.kind === "thesis" || note.kind === "proposal") && !paragraph.includes(selection.text.trim()) ? paragraph : selection.text);
 
 /**
  * How a Side question is named in lists and headers: what was asked, and the

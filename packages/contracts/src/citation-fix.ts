@@ -104,11 +104,12 @@ export type FixCitationResult = typeof FixCitationResult.Type;
  * - `stale`: the citation, or what fixing it writes, changed since the preview: preview it again;
  * - `unknownVersion`: the file never had `base`;
  * - `removed`: the file was deleted on disk;
- * - `signed`: it was opened from a signed Thesis, which doesn't change: a fix goes in the next draft.
+ * - `signed`: it was opened from a signed Thesis, which doesn't change: a fix goes in the next draft;
+ * - `proposal`: it was opened from a proposal, which stays as the agent wrote it.
  */
 export class CitationFixRefused extends Schema.TaggedError<CitationFixRefused>()("CitationFixRefused", {
   dossierId: Schema.String,
   path: Schema.String,
   citationId: Schema.String,
-  reason: Schema.Literals(["noSpot", "notRecorded", "mismatch", "notFlagged", "stale", "unknownVersion", "removed", "signed"]),
+  reason: Schema.Literals(["noSpot", "notRecorded", "mismatch", "notFlagged", "stale", "unknownVersion", "removed", "signed", "proposal"]),
 }) {}

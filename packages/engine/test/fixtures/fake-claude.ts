@@ -44,6 +44,8 @@ const sessionId = resumeAt >= 0 ? argv[resumeAt + 1]! : randomUUID();
 // A resumed run echoes unless FAKE_CLAUDE_RESUME_SCRIPT says otherwise.
 const scriptText = resumeAt >= 0 ? process.env["FAKE_CLAUDE_RESUME_SCRIPT"] : (process.env["FAKE_CLAUDE_SCRIPT"] ?? "[]");
 const firstScript: Step[] | undefined = scriptText === undefined ? undefined : JSON.parse(scriptText);
+/** What the second message of a run does, instead of being echoed. */
+const nextScript: Step[] | undefined = process.env["FAKE_CLAUDE_NEXT_SCRIPT"] ? JSON.parse(process.env["FAKE_CLAUDE_NEXT_SCRIPT"]) : undefined;
 
 const send = (message: unknown) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const assistant = (content: unknown[]) =>
@@ -181,14 +183,15 @@ const runSteps = async (steps: Step[], content: string) => {
 const queue: string[] = [];
 let busy = false;
 let inputEnded = false;
-let first = true;
+let handled = 0;
 const pump = async () => {
   if (busy) return;
   busy = true;
   while (queue.length > 0) {
     const content = queue.shift()!;
-    await runSteps(first && firstScript !== undefined ? firstScript : [{ text: `Heard: ${content}` }], content);
-    first = false;
+    const script = handled === 0 ? firstScript : handled === 1 ? nextScript : undefined;
+    handled += 1;
+    await runSteps(script ?? [{ text: `Heard: ${content}` }], content);
   }
   busy = false;
   if (inputEnded) {

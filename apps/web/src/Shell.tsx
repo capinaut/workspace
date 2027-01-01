@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { connectionLabel, connectionShortLabel, type ConnectionSnapshot } from "@capinaut/client-runtime";
-import { ANALYST_NOTES, sessionName } from "@capinaut/contracts";
+import { ANALYST_NOTES, isMandatePath, sessionName } from "@capinaut/contracts";
 import { LibraryNotes } from "./AnalystNotes.tsx";
 import { CaptureContext } from "./capture.ts";
 import { Kbd } from "./components/Kbd.tsx";
@@ -46,7 +46,7 @@ export function Shell({ snapshot }: { snapshot: ConnectionSnapshot }) {
           {snapshot.status === "disconnected" && <DisconnectedBanner snapshot={snapshot} />}
           <main className="min-h-0 flex-1 overflow-auto">
             {route.name === "dossier" ? (
-              <Dossier key={route.dossierId} dossierId={route.dossierId} tab={route.tab} />
+              <Dossier key={route.dossierId} dossierId={route.dossierId} tab={route.tab} proposal={route.proposal} />
             ) : route.name === "note" ? (
               <NoteScreen key={`${route.dossierId}/${route.path}`} dossierId={route.dossierId} path={route.path} />
             ) : route.name === "session" ? (
@@ -118,7 +118,7 @@ function Sidebar({ snapshot, route, onFind }: { snapshot: ConnectionSnapshot; ro
           Sessions
         </NavItem>
         <NavItem
-          active={route.name === "library" || (route.name === "note" && route.dossierId === ANALYST_NOTES)}
+          active={route.name === "library" || (route.name === "note" && route.dossierId === ANALYST_NOTES && !isMandatePath(route.path))}
           onClick={() => navigate(libraryPath)}
           icon={<LibraryIcon />}
         >
@@ -288,6 +288,17 @@ function AnalystNoteCrumbs({ path }: { path: string }) {
       {text}
     </a>
   );
+  if (isMandatePath(path)) {
+    return (
+      <>
+        <span>Mandates</span>
+        <span aria-hidden>/</span>
+        <span className="truncate text-fg" title={path}>
+          {title}
+        </span>
+      </>
+    );
+  }
   return (
     <>
       {library("Library")}

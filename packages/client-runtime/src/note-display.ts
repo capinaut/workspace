@@ -298,6 +298,8 @@ export const PICK_NOT_RECORDED = "That source isn’t recorded any more, or can�
 export const FILE_DELETED = "The file was deleted on disk. Restore it first.";
 /** A flagged citation of a signed Thesis: in the viewer, in place of the fix. */
 export const SIGNED_UNCHANGED = "A signed version doesn’t change: fix it in the next draft.";
+/** The same on a proposal. */
+export const PROPOSAL_UNCHANGED = "A proposal stays as the agent wrote it: fix it in your draft.";
 /** A passage over `QUOTE_LIMIT` characters: on the Cite this passage card, and when the Host refuses it. */
 export const TOO_LONG = `Too long to cite: ${QUOTE_LIMIT} characters at most. Select less.`;
 /** A citation can go only into a note the analyst edits: from the cite picker, and from the Cite this passage card. */
@@ -329,6 +331,8 @@ export const fixProblem = (error: FixError): string => {
           return FILE_DELETED;
         case "signed":
           return SIGNED_UNCHANGED;
+        case "proposal":
+          return PROPOSAL_UNCHANGED;
       }
   }
 };

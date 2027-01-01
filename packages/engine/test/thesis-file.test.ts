@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { checkNote, type DocumentReader, markersIn } from "../src/citation-check.ts";
 import { describeNote } from "../src/notes.ts";
 import { readThesis } from "../src/thesis-file.ts";
-import { thesisCalcs, thesisText } from "./thesis-fixture.ts";
+import { thesisCalcs, thesisText, proposalText } from "./thesis-fixture.ts";
 
 const fields = (text = thesisText) => {
   const thesis = readThesis(text);
@@ -270,4 +270,18 @@ test("a field's citations are checked like marks stacked after its text", async 
   assert.deepEqual(wrong["Fair value"], ["c9 broken", "c10 verified", "c6 verified"]);
   // The figure isn't the calc's, so the source beside it is checked for it too, as in the prose.
   assert.deepEqual(wrong["Pillar p1"], ["c6 broken", "s2 broken"]);
+});
+
+test("a proposal says which version it's against and what the agent suggested, and what it lacks", () => {
+  const whole = readThesis(proposalText())!;
+  assert.deepEqual([whole.kind, whole.signed, whole.againstVersion, whole.problems, whole.other], ["thesis-proposal", false, 1, [], []]);
+  assert.deepEqual(whole.pillars.map((p) => p.suggested), [true, undefined]);
+  const without = (pattern: RegExp) => readThesis(proposalText().replace(pattern, ""))!.problems.map((p) => p.message);
+  assert.deepEqual(without(/^objection:\n(  .*\n)+/m), ["It has no strongest objection."]);
+  assert.deepEqual(without(/^questions:\n(  .*\n)+/m), ["It has no questions (“questions: []” says there are none)."]);
+  assert.deepEqual(without(/^based_on:\n(  .*\n)+/m), ["It doesn’t say what it’s based on."]);
+  assert.deepEqual(without(/^conviction: .*\n/m), ["It has no conviction."]);
+  assert.deepEqual(readThesis(proposalText().replace(/^questions:\n(  .*\n)+/m, "questions: []\n"))!.problems, []);
+  // A draft is still being written: what it lacks isn't said.
+  assert.deepEqual(readThesis(proposalText().replace("thesis-proposal", "thesis-draft").replace(/^objection:\n(  .*\n)+/m, ""))!.problems, []);
 });

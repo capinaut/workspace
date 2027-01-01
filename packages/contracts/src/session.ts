@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { commandPayload } from "./command.ts";
 import { DecisionAction } from "./decision.ts";
 import { DossierId, NoteHomeId } from "./dossier.ts";
+import { MandateRef } from "./mandate.ts";
 import { NoteVersion, TextRange } from "./note.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
@@ -61,11 +62,21 @@ export const Slots = Schema.Struct({
 });
 export type Slots = typeof Slots.Type;
 
-/** What the new-session dialog needs, for one Dossier. */
+/** An evidence note a Thesis is drafted from: the latest of its Playbook. `date`: the day its research goes up to, else the day it was written. */
+export const DraftEvidence = Schema.Struct({ path: Schema.String, title: Schema.String, playbook: Schema.optional(Schema.String), date: Schema.String });
+export type DraftEvidence = typeof DraftEvidence.Type;
+
+/** What the dialogs that start a session need, for one Dossier. */
 export const SessionOptions = Schema.Struct({
   hostName: Schema.String,
   researchFolder: Schema.String,
   methods: Schema.Array(MethodSummary),
+  mandates: Schema.Array(MandateRef),
+  /** The Mandate to draft against unless the analyst picks another: its signed Thesis's, else `dossier.md`'s first. */
+  mandate: Schema.optional(Schema.String),
+  /** The names of the Harness Pack's example Mandates, offered when there are none. */
+  exampleMandates: Schema.Array(Schema.String),
+  evidence: Schema.Array(DraftEvidence),
   harness: HarnessState,
   slots: Slots,
 });
@@ -174,7 +185,7 @@ export const SideQuestionContext = Schema.Struct({
     /** From that Dossier's folder (from the research folder for an Analyst note), as `note.watch` takes it. */
     path: Schema.String,
     /** `thesis` for the signed Thesis, whose selection can be in a field of its front matter. */
-    kind: Schema.Literals(["evidence", "analyst", "field", "thesis"]),
+    kind: Schema.Literals(["evidence", "analyst", "field", "thesis", "proposal"]),
     title: Schema.String,
     /** The note's version when asked. */
     version: Schema.optional(NoteVersion),
@@ -207,7 +218,7 @@ export const SessionKind = Schema.Union([
   Schema.TaggedStruct("Method", { path: Schema.String, name: Schema.String, playbooks: Schema.Array(PlaybookRef) }),
   /** Drafts a Thesis for one Mandate from the evidence, into a proposal. */
   Schema.TaggedStruct("ThesisDraft", {
-    mandate: Schema.Struct({ path: Schema.String, name: Schema.String }),
+    mandate: MandateRef,
     /** The signed version it's drafted against, when there is one. */
     against: Schema.optional(Schema.Number),
     /** Whether the analyst let it read their draft; else its view is its own. */
@@ -245,6 +256,8 @@ export const SessionSummary = Schema.Struct({
   dossierName: Schema.String,
   ticker: Schema.optional(Schema.String),
   kind: SessionKind,
+  /** What the Host found in a finished Thesis draft's proposal. `problems`: why it can't be used, in plain words. */
+  proposal: Schema.optional(Schema.Struct({ state: Schema.Literals(["ready", "unusable"]), problems: Schema.Array(Schema.String) })),
   harness: HarnessId,
   hostName: Schema.String,
   status: SessionStatus,
@@ -311,6 +324,14 @@ export class SideQuestionRefused extends Schema.TaggedError<SideQuestionRefused>
   message: Schema.String,
 }) {}
 
+/** A Thesis can't be drafted now: there are no evidence notes to draft from, or a session is drafting one for the same Mandate (`sessionId`). */
+export class ThesisDraftRefused extends Schema.TaggedError<ThesisDraftRefused>()("ThesisDraftRefused", {
+  reason: Schema.Literals(["noEvidence", "running"]),
+  sessionId: Schema.optional(Schema.String),
+}) {}
+
+export class MandateNotFound extends Schema.TaggedError<MandateNotFound>()("MandateNotFound", { mandatePath: Schema.String }) {}
+
 /** The command doesn't fit the session's state, e.g. answering a question already answered. */
 export class SessionStateConflict extends Schema.TaggedError<SessionStateConflict>()("SessionStateConflict", {
   sessionId: Schema.String,
@@ -326,6 +347,14 @@ export const StartSessionPayload = commandPayload({
   dossierId: DossierId,
   methodPath: Schema.String,
   harness: HarnessId,
+});
+
+/** Starts a Thesis draft on the Host's default harness. */
+export const DraftThesisPayload = commandPayload({
+  dossierId: DossierId,
+  mandatePath: Schema.String,
+  /** What the analyst asks of this draft. */
+  instructions: Schema.optional(Schema.String),
 });
 
 export const Answer = Schema.Union([

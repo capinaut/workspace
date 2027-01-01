@@ -1,12 +1,13 @@
-import { ANALYST_NOTES, placeOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, isMandatePath, placeOf } from "@capinaut/contracts";
 import { isAnalystNoteFile, ownNoteTitle } from "./analyst-notes.ts";
 import { FIELD_NOTE_FOLDERS, fieldNoteFileOf, fieldNotePathOf, isFieldNoteFile, isPrivateFile } from "./field-notes.ts";
+import { mandateName } from "./mandates.ts";
 import { describeNote } from "./notes.ts";
 import { isAnalystOnly, isSignedOrDraft } from "./session-kinds.ts";
 import type { Store } from "./store.ts";
 
-// Notes and calcs are in a Dossier, or are the analyst's own at the top of the
-// research folder, under `ANALYST_NOTES` in place of a Dossier's id. What
+// Notes, calcs and proposals are in a Dossier, or are the analyst's own (their
+// notes and Mandates) at the top of the research folder, under `ANALYST_NOTES` in place of a Dossier's id. What
 // differs between the two on disk, and how a note is called, is here.
 
 export interface NoteHome {
@@ -21,14 +22,14 @@ export interface NoteHome {
   readonly analystsOwn: (path: string) => boolean;
 }
 
-const analystNotes: NoteHome = { directory: "", folders: ["notes"], isOwnFile: () => false, isNoteFile: isAnalystNoteFile, analystsOwn: () => true };
+const analystNotes: NoteHome = { directory: "", folders: ["notes", "mandates"], isOwnFile: () => false, isNoteFile: isAnalystNoteFile, analystsOwn: () => true };
 
 export const noteHome = (dossierId: string): NoteHome =>
   dossierId === ANALYST_NOTES
     ? analystNotes
     : {
         directory: `dossiers/${dossierId}`,
-        folders: ["notes", "calcs", "drafts", "history", "decisions", ...FIELD_NOTE_FOLDERS],
+        folders: ["notes", "calcs", "proposals", "drafts", "history", "decisions", ...FIELD_NOTE_FOLDERS],
         isOwnFile: (name) => name.endsWith(".md") && isSignedOrDraft(name),
         isNoteFile: (name) => name.endsWith(".md"),
         analystsOwn: isAnalystOnly,
@@ -52,5 +53,6 @@ export const noteNamed = (store: Store, researchPath: string): { readonly dossie
 /** What a note or calc file is called: the analyst's own by what they wrote. An Analyst note may name a Dossier's file, by its path from the research folder. */
 export const noteTitle = (dossierId: string, path: string, text: string): string => {
   const place = dossierId === ANALYST_NOTES ? placeOf(path) : { dossierId, path };
+  if (place.dossierId === ANALYST_NOTES && isMandatePath(place.path)) return mandateName(place.path, text);
   return noteHome(place.dossierId).analystsOwn(place.path) && !isSignedOrDraft(place.path) ? ownNoteTitle(text) : describeNote(path, text).title;
 };

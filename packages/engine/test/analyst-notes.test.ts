@@ -343,7 +343,7 @@ test("an earlier version is restored; the note is never reviewed", async () => {
   );
 });
 
-test("a path from a Client reaches only Analyst notes the Host has, never outside notes/", async () => {
+test("a path from a Client reaches only Analyst notes and Mandates the Host has, never outside their folders", async () => {
   const env = await setUp();
   env.put("mandates/value.md", "Mine.\n");
   env.put("notes/private/x.md", "Not listed.\n");
@@ -354,7 +354,8 @@ test("a path from a Client reaches only Analyst notes the Host has, never outsid
     assert.equal(refusal(await env.setCompanies(path, [])), "NoteNotFound", path);
     const edited = refusal(await env.run(env.workspace.editNote({ dossierId: ANALYST_NOTES, path, base: [], changes: [] }, env.stamp())));
     // A Dossier's note opens from an Analyst note that cites it, but changes only as that Dossier's.
-    assert.equal(edited, path.startsWith("dossiers/DUH/") ? "NoteEditRefused: notEditable" : "NoteNotFound", path);
+    // A Mandate is written in the same editor, but names no company and isn't deleted here.
+    assert.equal(edited, path.startsWith("dossiers/DUH/") ? "NoteEditRefused: notEditable" : path === "mandates/value.md" ? "NoteEditRefused: unknownVersion" : "NoteNotFound", path);
   }
   assert.equal(env.disk("mandates/value.md"), "Mine.\n");
   assert.equal(env.onDisk(`dossiers/DUH/${evidence}`), true);

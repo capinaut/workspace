@@ -18,7 +18,7 @@ import { ThesisTab } from "./ThesisTab.tsx";
  * A Dossier: the header, the key-facts strip, and the Thesis, Evidence and
  * Sessions tabs. Timeline and Model arrive with their slices.
  */
-export function Dossier({ dossierId, tab: chosen }: { dossierId: string; tab: DossierTab | undefined }) {
+export function Dossier({ dossierId, tab: chosen, proposal }: { dossierId: string; tab: DossierTab | undefined; proposal: string | undefined }) {
   const { state, error } = useWatch((c) => c.watchDossier(dossierId), dossierId);
   const dossier = state.value;
   // At the Dossier's own address, the tab it opened on stays: a Thesis signed or deleted meanwhile doesn't swap what's being read.
@@ -57,7 +57,7 @@ export function Dossier({ dossierId, tab: chosen }: { dossierId: string; tab: Do
       </nav>
       {tab === "thesis" ? (
         <div className="min-h-0 flex-1">
-          <ThesisTab dossierId={dossier.id} />
+          <ThesisTab dossier={dossier} proposal={proposal} onRun={openRun} />
         </div>
       ) : (
         <div className="flex-1 overflow-auto px-6 py-6">

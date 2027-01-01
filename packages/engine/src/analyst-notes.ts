@@ -1,4 +1,4 @@
-import { ANALYST_NOTES, dossiersOfNote, isThesisPath, lineBreakOf, type NoteCompany, placeOf, type TextChange } from "@capinaut/contracts";
+import { ANALYST_NOTES, dossiersOfNote, isMandatePath, isThesisPath, lineBreakOf, type NoteCompany, placeOf, type TextChange } from "@capinaut/contracts";
 import { isFieldNoteFile, isPrivateFile } from "./field-notes.ts";
 import { fieldChange, fieldRange, frontMatterEnd, LIST_ITEM, listField, listItem, readFrontMatter, stringField } from "./front-matter.ts";
 import type { Store } from "./store.ts";
@@ -22,21 +22,23 @@ import type { Store } from "./store.ts";
 export const isAnalystNoteFile = (name: string) => name.endsWith(".md") && !name.startsWith(".") && name.toLowerCase() !== "readme.md";
 
 const ANALYST_NOTE = /^notes\/[^/\\]+\.md$/;
-const isDossierFile = (path: string) => /^(notes|calcs)\/[^/\\]+\.md$/.test(path) || isThesisPath(path) || (isFieldNoteFile(path) && !isPrivateFile(path));
+const isDossierFile = (path: string) => /^(notes|calcs|proposals)\/[^/\\]+\.md$/.test(path) || isThesisPath(path) || (isFieldNoteFile(path) && !isPrivateFile(path));
 
 /** Whether a path names an Analyst note's file (not one of a Dossier's). */
 export const isAnalystNote = (dossierId: string, path: string) => dossierId === ANALYST_NOTES && ANALYST_NOTE.test(path);
+/** Whether a path is a file of the analyst's own at the top of the research folder: an Analyst note, or a Mandate. */
+export const isAnalystsFile = (dossierId: string, path: string) => isAnalystNote(dossierId, path) || (dossierId === ANALYST_NOTES && isMandatePath(path));
 
 /**
  * What a Client may name in a Dossier, or under `ANALYST_NOTES`: its signed Thesis, or a note, calc
- * file or Field Note directly in its folder (a private one by the same path). From the Analyst notes, a Dossier's file
- * by its path from the research folder too. The store then holds it or not:
+ * file, proposal or Field Note directly in its folder (a private one by the same path). From the Analyst notes, a Mandate, or a
+ * Dossier's file by its path from the research folder, too. The store then holds it or not:
  * no path from a Client reaches the disk.
  */
 export const isReadablePath = (dossierId: string, path: string): boolean => {
   if (dossierId !== ANALYST_NOTES) return isDossierFile(path);
   const place = placeOf(path);
-  return place.dossierId === ANALYST_NOTES ? ANALYST_NOTE.test(path) : isDossierFile(place.path);
+  return place.dossierId === ANALYST_NOTES ? isAnalystsFile(dossierId, path) : isDossierFile(place.path);
 };
 
 /** Whether a path, from a Dossier's folder or the research folder, is a calc file. */

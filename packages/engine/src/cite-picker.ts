@@ -16,6 +16,7 @@ import {
   lineBreakOf,
   LOCATOR_KEYS,
   locatorOf,
+  isProposalPath,
   isThesisPath,
   placeOf,
   QUOTE_LIMIT,
@@ -54,8 +55,8 @@ import { parseCitations } from "./notes.ts";
 import { isSignedOrDraft } from "./session-kinds.ts";
 import type { Store } from "./store.ts";
 
-/** Files whose sources aren't offered: drafts, earlier versions, Decisions and other Mandates' Theses repeat what `thesis.md` and the notes have. */
-const repeatsThesis = (path: string) => isSignedOrDraft(path) && !isThesisPath(path);
+/** Files whose sources aren't offered: proposals, drafts, earlier versions, Decisions and other Mandates' Theses repeat what `thesis.md` and the notes have. */
+const repeatsThesis = (path: string) => isProposalPath(path) || (isSignedOrDraft(path) && !isThesisPath(path));
 
 // The cite picker (docs/ui/slice-2.md#6-the-cite-picker): what it offers, only
 // what's recorded, ranked by a figure; and what a pick writes, by the naming

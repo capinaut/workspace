@@ -375,7 +375,7 @@ test("a Dossier's header has its live Thesis, and its Thesis tab the whole of it
   const [draft] = await first(workspace.watchDossier("EXB"));
   assert.equal(draft!.value.thesis, undefined);
   const [none, signed, unsigned] = await tab;
-  assert.deepEqual(none!.value, { dossierId: "EXB" });
+  assert.deepEqual(none!.value, { dossierId: "EXB", proposals: [] });
   const document = signed!.value.document!;
   assert.deepEqual([document.path, document.title, document.thesis.mandate, document.thesis.problems], ["thesis.md", "Example Bank: Thesis", mandate, []]);
   assert.equal(document.citations.find((c) => c.id === "c6")?.markers?.length, 4);
@@ -396,17 +396,17 @@ test("a Thesis tab says what of the file couldn't be read, and that its Mandate 
   store.writeFile("EXB", "thesis.md", thesisText, { _tag: "Disk" });
   const problems = async () => (await first(workspace.watchThesis("EXB")))[0]!.value.document!.thesis.problems.map((p) => p.message);
   assert.deepEqual(await problems(), ["Its Mandate, mandates/banks-quality.md, isn’t in the research folder."]);
-  // Added since: the Host is told, as the store doesn't hold Mandates.
+  // Added since: the Host is told.
   mkdirSync(join(researchFolder, "mandates"), { recursive: true });
   writeFileSync(join(researchFolder, "mandates/banks-quality.md"), "---\nname: Banks quality\n---\n");
-  workspace.mandatesChanged();
+  workspace.refreshTheses();
   assert.deepEqual(await problems(), []);
   store.writeFile("EXB", "thesis.md", "Buy it.\n", { _tag: "Disk" });
   assert.match((await problems())[0]!, /^Its fields can’t be read.*The text below is the whole file/);
   // A folder by the Mandate's name, which can't be read as one.
   store.writeFile("EXB", "thesis.md", thesisText.replace("banks-quality.md", "folder.md"), { _tag: "Disk" });
   mkdirSync(join(researchFolder, "mandates/folder.md"));
-  workspace.mandatesChanged();
+  workspace.refreshTheses();
   assert.deepEqual(await problems(), ["Its Mandate, mandates/folder.md, isn’t in the research folder."]);
   await store.close();
 });
