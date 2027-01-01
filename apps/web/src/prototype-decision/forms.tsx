@@ -49,13 +49,13 @@ export function Beside() {
 // ==== C · Review desk: the same desk as a Thesis draft, one item at a time =====================
 
 interface Stop { readonly key: string; readonly group: string; readonly name: string; readonly flag?: boolean; readonly text?: string; readonly body: ReactNode }
-const seen = new Map<string, Set<string>>();
+const seen = new Map<string, ReadonlySet<string>>();
 export function DecisionDesk() {
   const { f, d, dossier, cur, r } = useForm(), { t } = useThesis();
   useEscape();
   const id = `${dossier}/${d.mandate}/${d.test ? d.test.of.below + d.test.of.stop : "hand"}`;
-  if (!seen.has(id)) seen.set(id, new Set());
-  const done = seen.get(id)!, [, again] = useState(0), [at, setAt] = useState("order");
+  const [marks, setMarks] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map(seen));
+  const done = marks.get(id) ?? new Set<string>(), [at, setAt] = useState("order");
   const big = "font-read text-[17px]";
   const stops: ReadonlyArray<Stop> = [
     { key: "order", group: "The Decision", name: sentence(f, cur), body: <div className="space-y-5"><ActsOn /><ActionPicker />{f.action && <><Levels />{buying(f.action) && <LevelBar />}<Maths /><AskAgent /></>}</div> },
@@ -69,7 +69,7 @@ export function DecisionDesk() {
   ];
   const index = Math.max(0, stops.findIndex((s) => s.key === at)), stop = stops[index]!;
   const isDone = (s: Stop) => done.has(s.key) || d.test?.questions.some((q) => q.id === s.key && q.status !== "open") === true;
-  const keep = () => { done.add(stop.key); again((n) => n + 1); const next = [...stops.slice(index + 1), ...stops.slice(0, index)].find((s) => !isDone(s)); if (next) setAt(next.key); };
+  const keep = () => { seen.set(id, new Set([...done, stop.key])); setMarks(new Map(seen)); const next = [...stops.slice(index + 1), ...stops.slice(0, index)].find((s) => !isDone(s)); if (next) setAt(next.key); };
   const move = (n: number) => setAt(stops[Math.min(stops.length - 1, Math.max(0, index + n))]!.key);
   useKey("j", () => move(1)); useKey("k", () => move(-1));
   useEffect(() => { const onKey = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !typing(e.target) && !(e.target instanceof HTMLButtonElement) && !document.querySelector('[role="dialog"]')) { e.preventDefault(); keep(); } }; window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); });

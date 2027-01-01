@@ -221,7 +221,7 @@ const Mark = ({ use }: { use: Use }) => <span className={use.state === "broken" 
 // ==== C · Review desk ===================================================================
 
 type Stop = { readonly key: string; readonly group: string; readonly name: string };
-const reviewed = new Map<string, Set<string>>();
+const reviewed = new Map<string, ReadonlySet<string>>();
 /** Drafts are always reviewed at the desk. A signed version opens as one page, or stays at the desk with ?view=desk. */
 export function VariantC() {
   const { readOnly } = useThesis();
@@ -247,9 +247,8 @@ function SignedPage() {
 function Desk() {
   const { t, readOnly, problems, edited, dossier, slot, askSign } = useThesis();
   const id = `${dossier}/${slot.mandate}`;
-  if (!reviewed.has(id)) reviewed.set(id, new Set());
-  const done = reviewed.get(id)!;
-  const [, again] = useState(0);
+  const [marks, setMarks] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map(reviewed));
+  const done = marks.get(id) ?? new Set<string>();
   const sections = t.prose ? t.prose.split(/\n(?=## )/) : [""];
   const stops: ReadonlyArray<Stop> = [
     ...t.questions.map((q, i) => ({ key: q.id, group: "The agent’s questions", name: q.question || `Question ${i + 1}` })),
@@ -260,7 +259,7 @@ function Desk() {
   const [at, setAt] = useState("verdict");
   const index = Math.max(0, stops.findIndex((s) => s.key === at)), stop = stops[index]!;
   const move = useCallback((d: number) => setAt(stops[Math.min(stops.length - 1, Math.max(0, index + d))]!.key), [stops, index]);
-  const keep = () => { done.add(stop.key); again((n) => n + 1); const next = [...stops.slice(index + 1), ...stops.slice(0, index)].find((s) => !isDone(s)); if (next) setAt(next.key); };
+  const keep = () => { reviewed.set(id, new Set([...done, stop.key])); setMarks(new Map(reviewed)); const next = [...stops.slice(index + 1), ...stops.slice(0, index)].find((s) => !isDone(s)); if (next) setAt(next.key); };
   useKey("j", () => move(1)); useKey("k", () => move(-1)); useKey("e", () => document.querySelector<HTMLElement>("[data-desk] textarea, [data-desk] select")?.focus(), !readOnly);
   useSignKey();
   const pane = useRef<HTMLDivElement>(null);
