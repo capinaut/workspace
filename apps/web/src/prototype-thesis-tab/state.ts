@@ -7,7 +7,7 @@ export interface Source {
   readonly kind: string; readonly title: string; readonly where: string; readonly detail: string;
   readonly state: CheckState; readonly marks: ReadonlyArray<CheckState>; readonly formula?: string; readonly result?: string;
 }
-export interface Item { readonly id: string; readonly text: string; readonly cites: ReadonlyArray<string>; readonly status?: string; readonly expected?: string; readonly suggested?: boolean }
+export interface Item { readonly id: string; readonly text: string; readonly cites: ReadonlyArray<string>; readonly status?: string; readonly expected?: string; readonly suggested?: boolean; readonly where?: string }
 export interface Question { readonly id: string; readonly question: string; readonly assumed: string; readonly changes: boolean; readonly answer: string; readonly status: "open" | "answered" | "skipped" }
 export interface Thesis {
   readonly dossier: string; readonly mandate: string; readonly mandateName: string; readonly verdict: string; readonly conviction: string;
@@ -15,6 +15,8 @@ export interface Thesis {
   readonly pillars: ReadonlyArray<Item>; readonly catalysts: ReadonlyArray<Item>; readonly kill: ReadonlyArray<Item>;
   readonly objection: { readonly text: string; readonly cites: ReadonlyArray<string> };
   readonly questions: ReadonlyArray<Question>; readonly prose: string; readonly sources: Readonly<Record<string, Source>>; readonly cutoff: string;
+  /** What its text is called where a citation says where it stands; a Decision reuses this shape (prototype-decision/). */
+  readonly proseName?: string;
 }
 export interface Signed { readonly version: number; readonly at: string; readonly thesis: Thesis; readonly problems: number; readonly blank?: boolean }
 export interface Proposal { readonly thesis: Thesis; readonly against?: number; readonly redraft?: boolean }
@@ -31,7 +33,7 @@ export interface Slot {
 }
 
 export const DATA = raw as unknown as { theses: Array<Thesis>; notes: Record<string, Array<string>>; mandates: Array<{ path: string; name: string }> };
-export const TODAY = "31 Dec 2026";
+export const TODAY = "1 Jan 2027";
 export const VERDICTS = ["strong-buy", "buy", "accumulate", "hold", "trim", "sell", "avoid"];
 export const real = (dossier: string, mandate: string) => DATA.theses.find((t) => t.dossier === dossier && t.mandate === mandate);
 
@@ -52,9 +54,8 @@ export const blankThesis = (dossier: string, mandate: string, mandateName: strin
 // ---- Store -------------------------------------------------------------------
 
 type State = { readonly slots: Readonly<Record<string, ReadonlyArray<Slot>>>; readonly current: Readonly<Record<string, number>> };
-const first = (t: Thesis): Slot => ({ mandate: t.mandate, mandateName: t.mandateName, proposal: { thesis: t }, signed: [] });
 const accepted = (l: ReadonlyArray<Item>) => l.map(({ suggested: _, ...i }) => i);
-const signedOf = (t: Thesis, version: number, at: string): Signed => ({ version, at, thesis: { ...t, pillars: accepted(t.pillars), kill: accepted(t.kill) }, problems: problemsOf(t).length });
+export const signedOf = (t: Thesis, version: number, at: string): Signed => ({ version, at, thesis: { ...t, pillars: accepted(t.pillars), kill: accepted(t.kill) }, problems: problemsOf(t).length });
 
 let state: State = { slots: {}, current: {} };
 const listeners = new Set<() => void>();
@@ -63,7 +64,8 @@ export const useStore = () => useSyncExternalStore((l) => (listeners.add(l), () 
 
 const initial = (dossier: string): ReadonlyArray<Slot> =>
   DATA.theses.filter((t) => t.dossier === dossier).map((t) =>
-    t.mandate.includes("growth") ? { mandate: t.mandate, mandateName: t.mandateName, signed: [signedOf(t, 1, "29 Dec 2026")] } : first(t));
+    // #125 starts from signed Theses; #124 started from the agent's proposals.
+    ({ mandate: t.mandate, mandateName: t.mandateName, signed: [signedOf(t, 1, "28 Dec 2026")] }));
 export const slotsOf = (s: State, dossier: string) => s.slots[dossier] ?? cache(dossier);
 const starts = new Map<string, ReadonlyArray<Slot>>();
 const cache = (dossier: string) => { if (!starts.has(dossier)) starts.set(dossier, initial(dossier)); return starts.get(dossier)!; };
@@ -133,7 +135,7 @@ export const usesOf = (t: Thesis): ReadonlyArray<Use> => {
   const out: Array<Use> = [];
   const field = (at: string, where: string, claim: string, cites: ReadonlyArray<string>) => { for (const label of cites) out.push({ label, at, where, claim, state: t.sources[label]?.state ?? "broken" }); };
   field("valuation", "Valuation", `Fair value ${t.valuation.low}–${t.valuation.high} ${t.valuation.currency}`, [...t.valuation.cites, ...(t.valuation.priceCite ? [t.valuation.priceCite] : [])]);
-  for (const p of t.pillars) field(p.id, `Pillar ${p.id}`, p.text, p.cites);
+  for (const p of t.pillars) field(p.id, p.where ?? `Pillar ${p.id}`, p.text, p.cites);
   for (const k of t.kill) field(k.id, `Kill criterion ${k.id}`, k.text, k.cites);
   for (const k of t.catalysts) field(k.id, `Catalyst ${k.id}`, k.text, k.cites);
   field("objection", "Strongest objection", t.objection.text, t.objection.cites);
@@ -141,7 +143,7 @@ export const usesOf = (t: Thesis): ReadonlyArray<Use> => {
   for (const m of t.prose.matchAll(/\[\^([^\]]+)\]/g)) {
     const label = m[1]!; const n = seen.get(label) ?? 0; seen.set(label, n + 1);
     const s = t.sources[label];
-    out.push({ label, at: `prose-${label}-${n}`, where: "Prose", claim: sentenceAt(t.prose, m.index), state: s?.marks[n] ?? s?.state ?? "broken" });
+    out.push({ label, at: `prose-${label}-${n}`, where: t.proseName ?? "Prose", claim: sentenceAt(t.prose, m.index), state: s?.marks[n] ?? s?.state ?? "broken" });
   }
   return out;
 };
@@ -176,7 +178,8 @@ export const addItem = (dossier: string, list: "pillars" | "catalysts" | "kill")
 export const removeItem = (dossier: string, list: "pillars" | "catalysts" | "kill", id: string) => edit(dossier, (t) => ({ ...t, [list]: t[list].filter((i) => i.id !== id) }));
 export const answer = (dossier: string, id: string, change: Partial<Question>) => edit(dossier, (t) => ({ ...t, questions: t.questions.map((q) => (q.id === id ? { ...q, ...change } : q)) }));
 /** Fixes one use of a source: to verified, or takes its mark out. */
-export const fixUse = (dossier: string, use: Use, how: "verified" | "remove") => edit(dossier, (t) => {
+export const fixUse = (dossier: string, use: Use, how: "verified" | "remove") => edit(dossier, (t) => fixedIn(t, use, how));
+export const fixedIn = (t: Thesis, use: Use, how: "verified" | "remove"): Thesis => {
   const nth = Number(use.at.split("-").at(-1));
   if (how === "verified") {
     const s = t.sources[use.label]!;
@@ -190,7 +193,7 @@ export const fixUse = (dossier: string, use: Use, how: "verified" | "remove") =>
   let n = -1;
   const s = t.sources[use.label]!;
   return { ...t, prose: t.prose.replace(/\[\^([^\]]+)\]/g, (m, label: string) => (label === use.label && ++n === nth ? "" : m)), sources: { ...t.sources, [use.label]: { ...s, marks: s.marks.filter((_, i) => i !== nth) } } };
-});
+};
 export const recheck = (dossier: string) => edit(dossier, (t) => ({ ...t, sources: Object.fromEntries(Object.entries(t.sources).map(([k, s]) => [k, s.state === "unreachable" ? { ...s, state: "verified", marks: s.marks.map(() => "verified") } : s])) as Thesis["sources"] }));
 
 export const sign = (dossier: string) => update(dossier, (slot) => {

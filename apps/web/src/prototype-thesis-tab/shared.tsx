@@ -8,8 +8,10 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Kbd } from "../components/Kbd.tsx";
 import { useKey } from "../keys.ts";
+import { useChoices } from "../prototype-decision/Layer.tsx";
+import { openForm, useDesk } from "../prototype-decision/state.ts";
 import {
-  answer, blocksSign, changesBetween, choose, currentIndex, DATA, discard, dismiss, edit, editedKeys, fixUse, isProblem, jump, nextVersion, numbersOf, problemsOf, problemWords, real,
+  answer as answerThesis, blocksSign, changesBetween, choose, currentIndex, DATA, discard, dismiss, edit, editedKeys, fixUse, isProblem, jump, nextVersion, numbersOf, problemsOf, problemWords, real,
   recheck, replaceWithPending, runAgent, SCENARIOS, shownOf, sign, slotsOf, startBlank, addMandate, suggestedOf, usesOf, useStore, VERDICTS, view,
   type CheckState, type Item, type Question, type Shown, type Slot, type Thesis, type Use,
 } from "./state.ts";
@@ -18,6 +20,8 @@ export interface Ctx {
   readonly dossier: string; readonly slot: Slot; readonly shown: Shown; readonly t: Thesis; readonly edited: ReadonlySet<string>; readonly readOnly: boolean;
   readonly numbers: ReadonlyMap<string, number>; readonly problems: ReadonlyArray<Use>;
   readonly open: Use | undefined; readonly setOpen: (use: Use | undefined) => void; readonly askSign: () => void; readonly askDraft: () => void; readonly askCompare: () => void;
+  /** Set where the text isn't the Thesis's own, as in a Decision (prototype-decision/). */
+  readonly fix?: (use: Use, how: "verified" | "remove") => void; readonly onAnswer?: (id: string, change: Partial<Question>) => void;
 }
 export const ThesisContext = createContext<Ctx>(undefined as unknown as Ctx);
 export const useThesis = () => useContext(ThesisContext);
@@ -82,7 +86,8 @@ function Picker({ cites, onPick, onClose }: { cites: ReadonlyArray<string>; onPi
 
 /** One citation: what it supports, where it's from, how its check went, and the ways to fix it. */
 export function SourceCard({ use, onClose }: { use: Use; onClose?: () => void }) {
-  const { t, dossier, readOnly } = useThesis();
+  const { t, dossier, readOnly, fix: fixHere } = useThesis();
+  const fix = fixHere ?? ((u: Use, how: "verified" | "remove") => fixUse(dossier, u, how));
   const s = t.sources[use.label];
   const [told, setTold] = useState("");
   useEffect(() => setTold(""), [use.label, use.at]);
@@ -107,13 +112,13 @@ export function SourceCard({ use, onClose }: { use: Use; onClose?: () => void })
       <div className="mt-3 flex flex-wrap gap-1.5">
         {isProblem(use.state) && !readOnly && (
           <>
-            {found && <button type="button" className={primary} onClick={() => fixUse(dossier, use, "verified")}>Use p. {found}</button>}
+            {found && <button type="button" className={primary} onClick={() => fix(use, "verified")}>Use p. {found}</button>}
             {use.state === "unreachable" && <button type="button" className={primary} onClick={() => recheck(dossier)}>Recheck</button>}
             {use.state === "broken" && <button type="button" className={btn} onClick={() => setTold("The real one opens the source picker, as in notes.")}>Cite another source</button>}
-            <button type="button" className={btn} onClick={() => fixUse(dossier, use, "remove")}>Remove this mark</button>
+            <button type="button" className={btn} onClick={() => fix(use, "remove")}>Remove this mark</button>
           </>
         )}
-        <button type="button" className={btn} onClick={() => setTold("The real one opens the document viewer beside the Thesis, as in notes.")}>{s.kind === "calc" ? "Open the calculation" : "Open the source"}</button>
+        <button type="button" className={btn} onClick={() => setTold("The real one opens the document viewer beside it, as in notes.")}>{s.kind === "calc" ? "Open the calculation" : "Open the source"}</button>
       </div>
       {told && <p className="mt-2 text-muted">{told}</p>}
     </div>
@@ -209,7 +214,8 @@ export function ProseEditor({ onDone }: { onDone: () => void }) {
 // ---- The agent's questions ------------------------------------------------------------------
 
 export function QuestionRow({ q, open = false }: { q: Question; open?: boolean }) {
-  const { dossier, readOnly } = useThesis();
+  const { dossier, readOnly, onAnswer } = useThesis();
+  const answer = (_: string, id: string, change: Partial<Question>) => (onAnswer ? onAnswer(id, change) : answerThesis(dossier, id, change));
   const done = q.status !== "open";
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(q.answer);
@@ -429,7 +435,7 @@ export function EmptyTab({ dossier, slot, onDraft }: { dossier: string; slot: Sl
 
 /** What this is, its versions, and what can be done with it as a whole. */
 export function MetaLine({ stacked = false }: { stacked?: boolean }) {
-  const { shown, slot, dossier, edited, askDraft } = useThesis();
+  const { shown, slot, dossier, edited, askDraft } = useThesis(), { show } = useChoices(), deciding = useDesk(dossier).open;
   const next = nextVersion(slot), v = shown.version;
   return (
     <div className={stacked ? "space-y-2" : "mb-4 flex flex-wrap items-center gap-x-3 gap-y-2"}>
@@ -438,10 +444,11 @@ export function MetaLine({ stacked = false }: { stacked?: boolean }) {
       <span className="flex items-center gap-1 text-muted">{slot.signed.length > 0 && (shown.mode !== "signed" || slot.signed.length > 1) && <>Versions: {slot.signed.map((s) => <button key={s.version} type="button" onClick={() => view(dossier, s.version)} className={`rounded px-1 hover:text-fg ${shown.version?.version === s.version ? "font-semibold text-fg" : "underline decoration-line"}`}>v{s.version}</button>)}</>}</span>
       {!stacked && <span className="flex-1" />}
       <span className="flex flex-wrap gap-1.5">
-        {shown.mode === "signed" && slot.viewing === undefined && <><button type="button" className={btn} onClick={() => edit(dossier, (t) => t)}>Edit as v{next}</button><button type="button" className={btn} disabled={slot.running !== undefined} onClick={askDraft}>Revise with the agent</button><button type="button" className={btn} disabled title="Its own prototype, #125">Log a Decision</button></>}
+        {shown.mode === "signed" && slot.viewing === undefined && <><button type="button" className={btn} onClick={() => edit(dossier, (t) => t)}>Edit as v{next}</button><button type="button" className={btn} disabled={slot.running !== undefined} onClick={askDraft}>Revise with the agent</button></>}
         {shown.mode === "draft" && <button type="button" className={btn} onClick={() => discard(dossier)}>Discard draft</button>}
         {shown.mode === "draft" && slot.draft?.from !== "blank" && <button type="button" className={btn} disabled={slot.running !== undefined} onClick={askDraft}>Ask the agent for a new draft</button>}
         {shown.mode === "proposal" && <button type="button" className={btn} onClick={() => dismiss(dossier)}>Dismiss</button>}
+        {(shown.mode !== "signed" || show === "tab") && !deciding && <button type="button" className={btn} onClick={() => openForm(dossier, slot.mandate)}>Log a Decision <Kbd>D</Kbd></button>}
       </span>
     </div>
   );

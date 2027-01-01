@@ -1,0 +1,593 @@
+{
+ "action": "buy",
+ "size": "1%",
+ "below": "11.00",
+ "stop": "8.50",
+ "price": "10.20",
+ "priceDate": "2026-12-23",
+ "rationale": "Buy 1% of the portfolio[^a1] in the ordinary share (XBUL: DUH) below EUR 11.00[^a2], with a stop at EUR 8.50[^a3]. This acts on Thesis v1, signed 2026-12-28: verdict buy, conviction low.\n\n- **Price.** The last close is EUR 10.20 on 2026-12-23[^s1], below the entry limit. The Thesis values the share at EUR 12.70 to 17.31 (estimated)[^t-c10][^t-c9].\n- **What it relies on.** Bank capital (p1), ROTCE above 13% without fair-value gains (p2) and contained credit costs (p4) carry the valuation. The deposit franchise (p3) and TBVPS growth (p5) support it.\n- **Size.** The Thesis has low conviction and x3 and x4 are on `watch`. A fill at the last close, stopped at EUR 8.50, costs 0.17% of the portfolio[^c10]. A fill at the limit costs 0.23%[^c11]. Both assume the stop fills at its level.",
+ "tests": [
+  {
+   "name": "Action vs. verdict",
+   "result": "Consistent",
+   "text": "Buy on a `buy` verdict. Conviction is low, and the Thesis calls it a close call against `hold`.",
+   "flag": false
+  },
+  {
+   "name": "Price vs. fair value",
+   "result": "Below the range",
+   "text": "At EUR 10.20[^s1], upside is 24.5% to the low end[^c1] and 69.7% to the high end[^c2] (estimated).",
+   "flag": false
+  },
+  {
+   "name": "Entry level vs. fair value",
+   "result": "Below the range, thin at the limit",
+   "text": "At EUR 11.00[^a2], upside to the low end is 15.4% (estimated)[^c3].",
+   "flag": true
+  },
+  {
+   "name": "Reward to risk, to the low end",
+   "result": "Flag",
+   "text": "1.47x at the last close[^c7], but 0.68x at the entry limit[^c8] (estimated). It is 1.0x at about EUR 10.60 (estimated)[^c9].",
+   "flag": true
+  },
+  {
+   "name": "Stop vs. valuation",
+   "result": "Below the stress value",
+   "text": "EUR 8.50[^a3] is 0.48x diluted TBVPS[^c12]. The low-end credit-stress value is EUR 10.07 (estimated)[^t-c20].",
+   "flag": false
+  },
+  {
+   "name": "Stop vs. recent trading",
+   "result": "Outside the recent range",
+   "text": "Closes ran from EUR 10.00[^s2] to EUR 11.40[^s3] between 2026-11-20 and 2026-12-23. I did not check a longer history.",
+   "flag": false
+  },
+  {
+   "name": "Open urgent Update Proposals",
+   "result": "None",
+   "text": "The only other file in `proposals/` is the accepted Thesis proposal.",
+   "flag": false
+  }
+ ],
+ "kill": [
+  {
+   "id": "x1",
+   "text": "Moldindconbank adjusted CET1 below 8.5%",
+   "status": "clear",
+   "evidence": "About 20.7% on a bound (estimated)[^t-c17]. CET1 itself is not disclosed."
+  },
+  {
+   "id": "x2",
+   "text": "TCE/TA below 6.0%",
+   "status": "clear",
+   "evidence": "DUH 15.99% at 30.09.2026[^cap-c3]; Moldindconbank 15.83% at 30.06.2026[^cap-c22]."
+  },
+  {
+   "id": "x3",
+   "text": "Liquid cover of uninsured deposits below 100%, or LCR below 100%",
+   "status": "watch",
+   "evidence": "1.34x on a proxy[^fun-c15]. Uninsured deposits and the bank's LCR are not disclosed."
+  },
+  {
+   "id": "x4",
+   "text": "ROTCE without fair-value gains below 13% for a full year",
+   "status": "watch",
+   "evidence": "13.8% TTM (estimated)[^t-c6]; 11.6% with a 1.0% loan cost of risk (estimated)[^t-c18]."
+  },
+  {
+   "id": "x5",
+   "text": "Allowances below 100% of Stage 3 with EPS growing, or CRE above 300% of capital",
+   "status": "clear",
+   "evidence": "Allowances 187% of Stage 3[^crd-c4]; CRE about 22.5% of equity (estimated)[^crd-c55]."
+  },
+  {
+   "id": "x6",
+   "text": "P/TBV above justified P/TBV",
+   "status": "clear",
+   "evidence": "0.58x diluted[^t-c3] against 0.72x at the low end (estimated)[^t-c8]."
+  },
+  {
+   "id": "x7",
+   "text": "NBM restricts the bank's dividend to DUH",
+   "status": "clear",
+   "evidence": "Profit distribution table, H1 2026[^cap-s8]."
+  }
+ ],
+ "argues": [
+  "**The entry limit is loose for this stop.** Above about EUR 10.60[^c9], the loss to the stop is larger than the gain to the low end of fair value. The Thesis says to lean on the low end.",
+  "**There is little cushion if credit costs normalise.** The low-end stress value is 1.2% below the last close[^c13] and 8.4% below the entry limit[^c14] (estimated).",
+  "**A board-linked holder is selling.** Donev Investments Holding sold 244,794 shares from 9 to 23 December 2026[^t-c25], about 90% of exchange volume[^t-c27]. The latest notice is for 23 December[^s4]. Its remaining holding is unknown.",
+  "**The stop may not fill at EUR 8.50.** Volume averaged 24,798 shares a day over those 11 sessions[^c15]. Without the Donev sales it was about 2,544[^c16], assuming all of them went through the exchange. The close fell 11.1% in one day on 2026-12-01[^c17].",
+  "**A price stop is not a Kill criterion.** Selling pressure alone could trigger it while p1 to p5 still hold. Equally, x1 to x4 could fail well above EUR 8.50.",
+  "**The main evidence is still to come.** The FY2026 reports (k2) are expected in April 2027. They will be the first full-year test of p2 and x4."
+ ],
+ "questions": [
+  {
+   "id": "q1",
+   "question": "Lower the entry limit to EUR 10.60 or below?",
+   "assumed": "No, it kept your EUR 11.00. Above 10.60, the loss to the stop is larger than the gain to the low end of fair value.",
+   "changes": true,
+   "answer": "",
+   "status": "open"
+  },
+  {
+   "id": "q2",
+   "question": "Does EUR 8.50 mean a sale, or a review of the Thesis?",
+   "assumed": "It’s recorded only as a stop. Selling pressure alone could reach it while every Pillar still holds.",
+   "changes": false,
+   "answer": "",
+   "status": "open"
+  },
+  {
+   "id": "q3",
+   "question": "What is 1% of your portfolio in EUR?",
+   "assumed": "Unknown, so it can’t say how many days of volume the purchase would take.",
+   "changes": false,
+   "answer": "",
+   "status": "open"
+  }
+ ],
+ "sources": {
+  "s1": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck",
+    "couldntCheck"
+   ],
+   "detail": "No document to read: the source is a dataset.",
+   "kind": "data",
+   "title": "DUH end-of-day close, XBUL",
+   "where": "ceewire · 2026-12-23"
+  },
+  "s2": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "No document to read: the source is a dataset.",
+   "kind": "data",
+   "title": "DUH end-of-day close, XBUL (lowest close in the window; same on 2026-12-22)",
+   "where": "ceewire · 2026-12-21"
+  },
+  "s3": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "No document to read: the source is a dataset.",
+   "kind": "data",
+   "title": "DUH end-of-day close, XBUL (highest close in the window)",
+   "where": "ceewire · 2026-12-04"
+  },
+  "s4": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "The cited document exists; no figure to match.",
+   "kind": "document",
+   "title": "Вътрешна информация по чл. 17, §1, във вр. с чл. 7 от Регламент №596/2014 на ЕП и на Съвета (download.php?id=713199)",
+   "where": "ceewire · filed 2026-12-23"
+  },
+  "cap-s8": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "The cited p. 10 exists; no figure to match.",
+   "kind": "document",
+   "title": "Moldindconbank — Raportul semestrial (MICB-msi-5099.pdf), F02.00 profit and profit distribution table",
+   "where": "ceewire · p. 10 · H1 2026"
+  },
+  "a1": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "",
+   "kind": "analyst",
+   "title": "Your own figure",
+   "where": "position size given in chat"
+  },
+  "a2": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "",
+   "kind": "analyst",
+   "title": "Your own figure",
+   "where": "entry level given in chat"
+  },
+  "a3": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "",
+   "kind": "analyst",
+   "title": "Your own figure",
+   "where": "stop level given in chat"
+  },
+  "c1": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i1: No document to read: the source is a dataset.",
+   "kind": "calc",
+   "title": "ESTIMATE: upside from last close to fair value low",
+   "where": "2026-12-28-decision-buy.md · c1",
+   "formula": "i5 / i1 - 1",
+   "result": "24.5 % (estimate)"
+  },
+  "c2": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i1: No document to read: the source is a dataset.",
+   "kind": "calc",
+   "title": "ESTIMATE: upside from last close to fair value high",
+   "where": "2026-12-28-decision-buy.md · c2",
+   "formula": "i6 / i1 - 1",
+   "result": "69.7 % (estimate)"
+  },
+  "c3": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: i5.",
+   "kind": "calc",
+   "title": "ESTIMATE: upside from entry limit to fair value low",
+   "where": "2026-12-28-decision-buy.md · c3",
+   "formula": "i5 / i2 - 1",
+   "result": "15.4 % (estimate)"
+  },
+  "c7": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i1: No document to read: the source is a dataset.",
+   "kind": "calc",
+   "title": "ESTIMATE: reward to risk at last close, to fair value low",
+   "where": "2026-12-28-decision-buy.md · c7",
+   "formula": "(i5 - i1) / (i1 - i3)",
+   "result": "1.47 x (estimate)"
+  },
+  "c8": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: i5.",
+   "kind": "calc",
+   "title": "ESTIMATE: reward to risk at entry limit, to fair value low",
+   "where": "2026-12-28-decision-buy.md · c8",
+   "formula": "(i5 - i2) / (i2 - i3)",
+   "result": "0.68 x (estimate)"
+  },
+  "c9": {
+   "state": "verified",
+   "marks": [
+    "verified",
+    "verified"
+   ],
+   "detail": "Every input checked: i5.",
+   "kind": "calc",
+   "title": "ESTIMATE: entry price at which reward to risk is 1.0x, to fair value low",
+   "where": "2026-12-28-decision-buy.md · c9",
+   "formula": "(i5 + i3) / 2",
+   "result": "10.60 EUR per share (estimate)"
+  },
+  "c10": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i1: No document to read: the source is a dataset.",
+   "kind": "calc",
+   "title": "Portfolio loss if filled at last close and stopped at the stop level",
+   "where": "2026-12-28-decision-buy.md · c10",
+   "formula": "i4 * (i1 - i3) / i1",
+   "result": "0.17 %"
+  },
+  "c11": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Rests only on stated assumptions; nothing to check.",
+   "kind": "calc",
+   "title": "Portfolio loss if filled at entry limit and stopped at the stop level",
+   "where": "2026-12-28-decision-buy.md · c11",
+   "formula": "i4 * (i2 - i3) / i2",
+   "result": "0.23 %"
+  },
+  "c12": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: i8.",
+   "kind": "calc",
+   "title": "P/TBV on diluted TBVPS at the stop",
+   "where": "2026-12-28-decision-buy.md · c12",
+   "formula": "i3 / i8",
+   "result": "0.48 x"
+  },
+  "c13": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i1: No document to read: the source is a dataset.",
+   "kind": "calc",
+   "title": "ESTIMATE: credit-stress value (k_e 18%) against last close",
+   "where": "2026-12-28-decision-buy.md · c13",
+   "formula": "i7 / i1 - 1",
+   "result": "-1.2 % (estimate)"
+  },
+  "c14": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: i7.",
+   "kind": "calc",
+   "title": "ESTIMATE: credit-stress value (k_e 18%) against entry limit",
+   "where": "2026-12-28-decision-buy.md · c14",
+   "formula": "i7 / i2 - 1",
+   "result": "-8.4 % (estimate)"
+  },
+  "c15": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i10: i41: No document to read: the source is a dataset.",
+   "kind": "calc",
+   "title": "Average daily exchange volume, 11 sessions 9 to 23 December 2026",
+   "where": "2026-12-28-decision-buy.md · c15",
+   "formula": "i9 / i10 / 11",
+   "result": "24,798 shares"
+  },
+  "c16": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i10: i41: No document to read: the source is a dataset.",
+   "kind": "calc",
+   "title": "Average daily volume without the Donev disposals, same 11 sessions (assumes all disposals were on exchange)",
+   "where": "2026-12-28-decision-buy.md · c16",
+   "formula": "(i9 / i10 - i9) / 11",
+   "result": "2,544 shares"
+  },
+  "c17": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i12: No document to read: the source is a dataset.",
+   "kind": "calc",
+   "title": "One-day price change, 2026-11-30 to 2026-12-01 close",
+   "where": "2026-12-28-decision-buy.md · c17",
+   "formula": "i12 / i11 - 1",
+   "result": "-11.1 %"
+  },
+  "t-c3": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i1: No document to read: the source is a dataset.",
+   "kind": "calc",
+   "title": "Current P/TBV on diluted TBVPS (DUHB converted)",
+   "where": "2026-12-28-thesis-proposal.md · c3",
+   "formula": "i1 / i4",
+   "result": "0.58 x"
+  },
+  "t-c6": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: c5, i6, i5.",
+   "kind": "calc",
+   "title": "ESTIMATE: normalised ROTCE = normalised TTM parent profit / average parent TCE (31.12.2025, 30.09.2026)",
+   "where": "2026-12-28-thesis-proposal.md · c6",
+   "formula": "c5 / avg(i6, i5)",
+   "result": "13.8 %"
+  },
+  "t-c8": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: c6.",
+   "kind": "calc",
+   "title": "ESTIMATE: justified P/TBV, normalised ROTCE, k_e 18%, g 3%",
+   "where": "2026-12-28-thesis-proposal.md · c8",
+   "formula": "(c6 - i9) / (i11 - i9)",
+   "result": "0.72 x (estimate)"
+  },
+  "t-c9": {
+   "state": "verified",
+   "marks": [
+    "verified",
+    "verified"
+   ],
+   "detail": "Every input checked: c7, i4.",
+   "kind": "calc",
+   "title": "ESTIMATE: fair value per share, high end (k_e 14%) on diluted TBVPS",
+   "where": "2026-12-28-thesis-proposal.md · c9",
+   "formula": "c7 * i4",
+   "result": "17.31 EUR per share (estimate)"
+  },
+  "t-c10": {
+   "state": "verified",
+   "marks": [
+    "verified",
+    "verified"
+   ],
+   "detail": "Every input checked: c8, i4.",
+   "kind": "calc",
+   "title": "ESTIMATE: fair value per share, low end (k_e 18%) on diluted TBVPS",
+   "where": "2026-12-28-thesis-proposal.md · c10",
+   "formula": "c8 * i4",
+   "result": "12.70 EUR per share (estimate)"
+  },
+  "t-c17": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i18: A web page: the Host doesn’t fetch the web to check it.",
+   "kind": "calc",
+   "title": "ESTIMATE: floor for MICB CET1 ratio = total own funds ratio less all non-deposit financial liabilities as if they were Tier 2 (30.06.2026 liabilities over 31.07.2026 implied RWA; no AT1 instruments in FINREP)",
+   "where": "2026-12-28-thesis-proposal.md · c17",
+   "formula": "i18 - (i20 - i21) / i19",
+   "result": "20.7 %"
+  },
+  "t-c18": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: c5, i16, i14, i12, i6, i5.",
+   "kind": "calc",
+   "title": "ESTIMATE: ROTCE with FVTPL gains removed and loan cost of risk at 1.0%",
+   "where": "2026-12-28-thesis-proposal.md · c18",
+   "formula": "(c5 - (i22 - i16) * i14 * i12 * (1 - i13)) / avg(i6, i5)",
+   "result": "11.6 % (estimate)"
+  },
+  "t-c20": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: c18, i4.",
+   "kind": "calc",
+   "title": "ESTIMATE: value per share, credit-stress case, k_e 18%, diluted TBVPS",
+   "where": "2026-12-28-thesis-proposal.md · c20",
+   "formula": "(c18 - i9) / (i11 - i9) * i4",
+   "result": "10.07 EUR per share (estimate)"
+  },
+  "t-c25": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: i30, i31, i32, i33, i34, i35, i36, i37, i38, i39, i40.",
+   "kind": "calc",
+   "title": "Donev Investments Holding disposals, 9 to 23 December 2026 (11 notices)",
+   "where": "2026-12-28-thesis-proposal.md · c25",
+   "formula": "i30 + i31 + i32 + i33 + i34 + i35 + i36 + i37 + i38 + i39 + i40",
+   "result": "244,794 shares"
+  },
+  "t-c27": {
+   "state": "couldntCheck",
+   "marks": [
+    "couldntCheck"
+   ],
+   "detail": "i41: No document to read: the source is a dataset.",
+   "kind": "calc",
+   "title": "Disposals (c25) over exchange volume on the same 11 days",
+   "where": "2026-12-28-thesis-proposal.md · c27",
+   "formula": "c25 / (i41 + i42 + i43 + i44 + i45 + i46 + i47 + i48 + i49 + i50 + i51)",
+   "result": "90 %"
+  },
+  "cap-c3": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: c1, c2.",
+   "kind": "calc",
+   "title": "DUH TCE/TA (parent shareholders), 30.09.2026",
+   "where": "2026-12-08-bank-capital-leverage-solvency.md · c3",
+   "formula": "c1 / c2",
+   "result": "15.99 %"
+  },
+  "cap-c22": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: i24, i25, i26.",
+   "kind": "calc",
+   "title": "MICB tangible equity / tangible assets (FINREP: total equity − intangibles over total assets − intangibles), 30.06.2026",
+   "where": "2026-12-08-bank-capital-leverage-solvency.md · c22",
+   "formula": "(i24 - i25) / (i26 - i25)",
+   "result": "15.83 %"
+  },
+  "crd-c4": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: i4, i1.",
+   "kind": "calc",
+   "title": "Reserve coverage ratio = total ACL / Stage 3 gross, 30.09.2026",
+   "where": "2026-12-08-bank-credit-asset-quality.md · c4",
+   "formula": "i4 / i1",
+   "result": "186.84 %"
+  },
+  "crd-c55": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: c54, i63, i67.",
+   "kind": "calc",
+   "title": "Estimated CRE proxy exposure / MICB total equity (capital proxy), 30.06.2026 = CRE share (c54) x MICB gross loans (MDL) / MICB total equity (MDL); estimate, sector shares from DUH consolidation applied to MICB MDL book",
+   "where": "2026-12-08-bank-credit-asset-quality.md · c55",
+   "formula": "c54 * i63 / i67",
+   "result": "22.52 %"
+  },
+  "fun-c15": {
+   "state": "verified",
+   "marks": [
+    "verified"
+   ],
+   "detail": "Every input checked: c12, i13.",
+   "kind": "calc",
+   "title": "Uninsured-deposit coverage, proxy A (uninsured = all legal-entity deposits): liquid assets / corporate deposits, 30.09.2026",
+   "where": "2026-12-08-bank-funding-liquidity.md · c15",
+   "formula": "c12 / i13",
+   "result": "1.34 x"
+  }
+ },
+ "closes": {
+  "2026-11-20": "11.00",
+  "2026-11-23": "11.15",
+  "2026-11-24": "10.95",
+  "2026-11-25": "10.60",
+  "2026-11-26": "10.95",
+  "2026-11-27": "10.90",
+  "2026-11-30": "11.30",
+  "2026-12-01": "10.05",
+  "2026-12-02": "10.20",
+  "2026-12-03": "10.65",
+  "2026-12-04": "11.40",
+  "2026-12-07": "11.35",
+  "2026-12-08": "11.00",
+  "2026-12-09": "10.50",
+  "2026-12-10": "10.50",
+  "2026-12-11": "10.50",
+  "2026-12-14": "10.50",
+  "2026-12-15": "10.50",
+  "2026-12-16": "10.50",
+  "2026-12-17": "10.50",
+  "2026-12-18": "10.40",
+  "2026-12-21": "10.00",
+  "2026-12-22": "10.00",
+  "2026-12-23": "10.20",
+  "2026-12-29": "10.05",
+  "2026-12-30": "10.20"
+ }
+}

@@ -2,6 +2,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Kbd } from "../components/Kbd.tsx";
 import { typing, useKey } from "../keys.ts";
+import { useChoices } from "../prototype-decision/Layer.tsx";
+import { BesideThesis, InThesis, LastDecision } from "../prototype-decision/list.tsx";
+import { useDesk } from "../prototype-decision/state.ts";
 import { useSearch } from "../router.ts";
 import {
   btn, cap, Chip, Cites, ConvictionSelect, EditedByYou, label, MetaLine, Notices, primary, Prose, ProseEditor, QuestionRow, RedraftButton, Select, SourceCard, StatusSelect, Suggested, Text, useThesis, ValueBar, VerdictSelect,
@@ -138,7 +141,7 @@ function ObjectionField({ className = "" }: { className?: string }) {
 
 // ==== B · Document ====================================================================
 
-function Article({ top, end }: { top?: ReactNode; end?: ReactNode }) {
+function Article({ top, end, call }: { top?: ReactNode; end?: ReactNode; call?: ReactNode }) {
   const { t, readOnly, edited, dossier } = useThesis();
   const [prose, setProse] = useState(false);
   const margin = (keys: ReadonlyArray<string>) => (keys.some((k) => edited.has(k)) ? "border-analyst" : readOnly ? "border-transparent" : "border-dotted border-line");
@@ -151,6 +154,7 @@ function Article({ top, end }: { top?: ReactNode; end?: ReactNode }) {
             <p className="text-[16px]">Fair value <Inline k="low" /> to <Inline k="high" /> {t.valuation.currency} a share. <span className="font-ui"><Cites at="valuation" cites={[...t.valuation.cites, t.valuation.priceCite]} /></span></p>
             {readOnly ? <p className="text-[15px] text-muted">{t.valuation.method}</p> : <Text value={t.valuation.method} onChange={(method) => edit(dossier, (y) => ({ ...y, valuation: { ...y.valuation, method } }))} placeholder="How you got there" className="rounded text-[15px] text-muted hover:bg-panel focus:bg-panel" />}
           </div>
+          {call}
           {(["pillars", "kill"] as const).map((l) => <Story key={l} list={l} margin={margin} />)}
           <section className="mt-9" data-at="objection"><h2 className="text-[21px] font-semibold">The strongest objection</h2><div className={`mt-2 -ml-5 border-l-2 pl-[18px] ${margin(["objection"])}`}><ObjectionField className="rounded italic hover:bg-panel focus:bg-panel" /></div></section>
           <Story list="catalysts" margin={margin} />
@@ -225,16 +229,18 @@ export function VariantC() {
   return readOnly && !desk ? <SignedPage /> : <Desk />;
 }
 function SignedPage() {
-  const { t, open, setOpen } = useThesis();
+  const { t, open, setOpen, dossier, slot } = useThesis(), { show } = useChoices(), deciding = useDesk(dossier).open;
   useEscCloses();
+  const at = { dossier, mandate: slot.mandate };
   return (
     <div className="flex h-full min-h-0">
       <div className="min-w-0 flex-1 overflow-auto pb-24">
-        <Article top={<MetaLine />} end={t.questions.length > 0 && (
+        <Article top={<MetaLine />} call={show === "page" ? <InThesis {...at} /> : show === "tab" ? <LastDecision {...at} /> : undefined} end={t.questions.length > 0 && (
           <section className="mt-10 border-t border-line pt-6 font-ui text-[13px] leading-normal"><h2 className={label}>What the agent asked, and your answers</h2><div className="mt-1 divide-y divide-line">{t.questions.map((q) => <QuestionRow key={q.id} q={q} />)}</div></section>
         )} />
       </div>
       {open && <aside className="w-[21rem] shrink-0 overflow-auto border-l border-line px-4 py-5 pb-20" aria-label="Citation"><SourceCard use={current(open, t)} onClose={() => setOpen(undefined)} /></aside>}
+      {show === "rail" && !open && !deciding && <BesideThesis {...at} />}
     </div>
   );
 }
@@ -297,7 +303,7 @@ function Desk() {
         {!readOnly && <div className="shrink-0 border-t border-line px-3 py-3 pb-4"><div className="mb-2 flex justify-between text-muted"><span>{count} of {stops.length} reviewed</span>{problems.length > 0 && <span className="text-broken">{problemWords(problems)}</span>}</div><div className="mb-2.5 h-1 rounded bg-panel-2"><div className="h-1 rounded bg-accent" style={{ width: `${(count / stops.length) * 100}%` }} /></div><button type="button" className={`${primary} w-full justify-center`} onClick={askSign}>Sign v{nextVersion(slot)}… <span className="opacity-60">⌘↵</span></button></div>}
       </nav>
       <div ref={pane} className="min-w-0 flex-1 overflow-auto px-8 pt-5 pb-24">
-        <MetaLine /><Notices />
+        <MetaLine /><Notices />{!readOnly && <div className="mb-4"><LastDecision dossier={dossier} mandate={slot.mandate} /></div>}
         <div data-desk className="max-w-3xl pt-2">
           <p className={label}>{stop.group}{/^[pxk]\d/.test(stop.key) && ` · ${stop.key}`}</p>
           <div className="mt-2 text-[17px]"><DeskItem at={stop.key} question={question !== undefined} section={stop.key.startsWith("s") ? sections[Number(stop.key.slice(1))]! : ""} onSection={(s) => { const i = Number(stop.key.slice(1)); edit(dossier, (x) => ({ ...x, prose: sections.map((y, n) => (n === i ? s : y)).join("\n") })); }} /></div>

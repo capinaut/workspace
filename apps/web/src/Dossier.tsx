@@ -11,6 +11,8 @@ import { ChangedSince } from "./Review.tsx";
 import { formatDay, harnessName } from "./format.ts";
 import { dossierPath, followLink, navigate, notePath } from "./router.ts";
 import { SessionList } from "./SessionList.tsx";
+import { useChoices } from "./prototype-decision/Layer.tsx";
+import { useDesk } from "./prototype-decision/state.ts";
 import { MandateBadges } from "./prototype-thesis-tab/shared.tsx";
 import { ThesisTab } from "./prototype-thesis-tab/ThesisTab.tsx";
 
@@ -41,9 +43,7 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "thesis" |
       <KeyFacts dossier={dossier} />
       <nav className="flex shrink-0 gap-4 border-b border-line px-6" aria-label="Dossier">
         {/* PROTOTYPE: the Thesis tab (prototype-thesis-tab/). */}
-        <Tab active={tab === "thesis"} onClick={() => navigate(dossierPath(dossier.id, "thesis"))}>
-          Thesis
-        </Tab>
+        <ThesisTabs dossierId={dossier.id} active={tab === "thesis"} />
         <Tab active={tab === "evidence"} onClick={() => navigate(dossierPath(dossier.id))}>
           Evidence
         </Tab>
@@ -71,6 +71,18 @@ export function Dossier({ dossierId, tab }: { dossierId: string; tab: "thesis" |
       </div>
       {running && <NewSession dossier={dossier} onClose={() => setRunning(false)} />}
     </div>
+  );
+}
+
+/** PROTOTYPE: the Thesis tab, and the Decisions tab when Decisions get their own (prototype-decision/). */
+function ThesisTabs({ dossierId, active }: { dossierId: string; active: boolean }) {
+  const { show, list, form } = useChoices(), count = useDesk(dossierId).decisions.length;
+  const to = (l: boolean) => navigate(`${dossierPath(dossierId, "thesis")}?form=${form}&show=${show}${l ? "&list=1" : ""}`);
+  return (
+    <>
+      <Tab active={active && !list} onClick={() => to(false)}>Thesis</Tab>
+      {active && show === "tab" && <Tab active={list} onClick={() => to(true)}>Decisions{count > 0 ? ` ${count}` : ""}</Tab>}
+    </>
   );
 }
 
