@@ -16,6 +16,18 @@ const GROUP: Record<CiteCandidate["group"], string> = { source: "Source", calc: 
 
 type Loaded = { readonly kind: "loading" } | { readonly kind: "failed"; readonly message: string } | { readonly kind: "loaded"; readonly found: CiteCandidates };
 
+type CitePickerProps = Parameters<typeof CitePicker>[0];
+/** The picker over what's being written; a click beside it closes it. */
+export function CiteOver(props: CitePickerProps) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/20 px-4 pt-[14vh]" onMouseDown={props.onClose}>
+      <div className="w-full max-w-xl shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
+        <CitePicker {...props} />
+      </div>
+    </div>
+  );
+}
+
 export function CitePicker(props: {
   readonly ask: CiteCandidatesPayload;
   readonly onPick: (pick: CitePick) => void;

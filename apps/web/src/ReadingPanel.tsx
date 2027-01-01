@@ -11,7 +11,7 @@ export function ReadingPanel({
   reading,
   controls,
   ...viewer
-}: { reading: Reading; controls: PanelControls } & Pick<ViewerProps, "citePassage" | "passage" | "notFixedHere">) {
+}: { reading: Reading; controls: PanelControls } & Pick<ViewerProps, "citePassage" | "passage" | "notFixedHere" | "onFixInDraft">) {
   const { file, order, target, asking, candidateSearch, sideQuestion, navigation } = reading;
   if (asking !== undefined) {
     return (
@@ -52,6 +52,7 @@ export function ReadingPanel({
       onNextFlagged={reading.following !== undefined ? reading.reviewNext : undefined}
       calcFiles={reading.calcFiles}
       newNote={reading.newNote}
+      ownKeys={reading.ownKeys}
       {...viewer}
     />
   );

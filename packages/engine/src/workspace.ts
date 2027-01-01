@@ -335,8 +335,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       marks,
       health: options.health,
       researchFolder: options.researchFolder,
-      create: (dossierId, path, text, stamp) => {
-        const author: NoteAuthor = { _tag: "Analyst", device: stamp.deviceId };
+      create: (dossierId, path, text, stamp, by) => {
+        const author: NoteAuthor = by ?? { _tag: "Analyst", device: stamp.deviceId };
         if (options.createFile) return options.createFile(dossierId, path, text, author, { requestId: stamp.requestId, again: true });
         store.writeFile(dossierId, path, text, author, now(), stamp.requestId ? { requestId: stamp.requestId } : {});
         return true;

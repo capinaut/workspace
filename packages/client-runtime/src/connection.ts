@@ -36,11 +36,17 @@ import {
   type NoteStatus,
   type NoteVersion,
   type PreviewFixPayload,
-  type NoteAtVersion,
+  type FileAtVersion,
   type NoteHistory,
   type NoteVersionNotFound,
   type NoteView,
+  type DismissProposalPayload,
+  type EditThesisDraftResult,
+  type MarkDeskItemPayload,
+  type StartThesisDraftPayload,
+  type ThesisDraftEditRefused,
   type ThesisDraftRefused,
+  type ThesisEdit,
   type ThesisView,
   type RequestId,
   type TextChange,
@@ -196,6 +202,19 @@ export interface HostConnection {
     readonly mandatePath: string;
     readonly instructions?: string;
   }) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | MandateNotFound | ThesisDraftRefused | HarnessNotReady | Disconnected>>;
+  /** Makes the analyst's draft of a Thesis from a proposal, or from blank; the one made from that proposal already is given back. */
+  readonly startThesisDraft: (
+    dossierId: string,
+    from: (typeof StartThesisDraftPayload.Type)["from"],
+  ) => Promise<Result<{ readonly path: string }, DossierNotFound | MandateNotFound | ThesisDraftEditRefused | Disconnected>>;
+  /** Changes one field of a draft; its prose is changed with `editNote`. */
+  readonly editThesisDraft: (input: {
+    readonly requestId?: RequestId; readonly dossierId: string; readonly path: string; readonly edit: ThesisEdit;
+  }) => Promise<Result<EditThesisDraftResult, DossierNotFound | ThesisDraftEditRefused | Disconnected>>;
+  /** Says an item of a proposal or a draft is right, or takes that back. */
+  readonly markDeskItem: (input: Omit<typeof MarkDeskItemPayload.Type, "requestId">) => Promise<Result<void, DossierNotFound | ThesisDraftEditRefused | Disconnected>>;
+  readonly discardThesisDraft: (dossierId: string, path: string) => Promise<Result<void, DossierNotFound | ThesisDraftEditRefused | Disconnected>>;
+  readonly dismissProposal: (input: Omit<typeof DismissProposalPayload.Type, "requestId">) => Promise<Result<void, DossierNotFound | ThesisDraftEditRefused | Disconnected>>;
   /** Makes an empty Mandate; its file is opened in the note editor. */
   readonly createMandate: (name: string) => Promise<Result<{ readonly path: string }, Disconnected>>;
   /** Copies the Harness Pack's example Mandates into the research folder. */
@@ -228,16 +247,16 @@ export interface HostConnection {
   readonly restoreNote: (dossierId: string, path: string) => Promise<Result<void, DossierNotFound | NoteNotFound | Disconnected>>;
   /** A note or calc file in a Dossier, by its path in the Dossier's folder. */
   readonly watchNote: (dossierId: string, path: string) => Watch<NoteView, DossierNotFound | NoteNotFound>;
-  /** A Dossier's signed Thesis, or the proposal at `path` while it waits; a view without one while there is none. */
+  /** A Dossier's signed Thesis, or the draft at `path`, or the proposal there while it waits (the draft made from it, once there is one); a view without one while there is none. */
   readonly watchThesis: (dossierId: string, path?: string) => Watch<ThesisView, DossierNotFound>;
   /** A note's or calc file's versions, newest first. */
   readonly watchNoteHistory: (dossierId: string, path: string) => Watch<NoteHistory, DossierNotFound | NoteNotFound>;
-  /** A note or calc file as it was at a version. */
+  /** A note, a calc file or a Thesis draft as it was at a version. */
   readonly watchNoteVersion: (
     dossierId: string,
     path: string,
     version: string,
-  ) => Watch<NoteAtVersion, DossierNotFound | NoteNotFound | NoteVersionNotFound>;
+  ) => Watch<FileAtVersion, DossierNotFound | NoteNotFound | NoteVersionNotFound>;
   /** Puts a version's text back as a new version. */
   readonly restoreVersion: (
     dossierId: string,
@@ -517,6 +536,11 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     startSession: (input) => command((client, payload) => client["session.start"](payload), { ...input }),
     askSideQuestion: (input) => command((client, payload) => client["session.askSideQuestion"](payload), { ...input }),
     draftThesis: (input) => command((client, payload) => client["session.draftThesis"](payload), { ...input }),
+    startThesisDraft: (dossierId, from) => command((client, payload) => client["thesisDraft.start"](payload), { dossierId, from }),
+    editThesisDraft: ({ requestId, ...edit }) => command((client, payload) => client["thesisDraft.edit"](payload), edit, requestId),
+    markDeskItem: (input) => command((client, payload) => client["thesisDraft.mark"](payload), { ...input }),
+    discardThesisDraft: (dossierId, path) => command((client, payload) => client["thesisDraft.discard"](payload), { dossierId, path }),
+    dismissProposal: (input) => command((client, payload) => client["proposal.dismiss"](payload), { ...input }),
     createMandate: (name) => command((client, payload) => client["mandate.create"](payload), { name }),
     addExampleMandates: () => command((client, payload) => client["mandate.addExamples"](payload), {}),
     answer: (sessionId, needId, answer) =>
@@ -543,7 +567,7 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
         client["note.history"]({ dossierId, path, resume }),
       ),
     watchNoteVersion: (dossierId, path, version) =>
-      watch<NoteAtVersion, DossierNotFound | NoteNotFound | NoteVersionNotFound>(`version/${dossierId}/${path}/${version}`, (client, resume) =>
+      watch<FileAtVersion, DossierNotFound | NoteNotFound | NoteVersionNotFound>(`version/${dossierId}/${path}/${version}`, (client, resume) =>
         client["note.atVersion"]({ dossierId, path, version, resume }),
       ),
     restoreVersion: (dossierId, path, version) =>

@@ -278,6 +278,7 @@ function Reading({ note, onEdit, onDoneEditing }: { note: NoteView; onEdit: (() 
           <Suspense fallback={<div className="px-6 py-5 text-muted">Opening the editor…</div>}>
             <NoteEditor
               note={note}
+              own={note}
               onDone={onDoneEditing}
               citeAtCursor={citeAtCursor}
               onOpenSource={openSource}
@@ -438,7 +439,7 @@ function PastVersion({
 }
 
 /** A past version's marks are plain numbers: its citations aren't checked, and don't open the viewer. */
-const pastComponents: Components = {
+export const pastComponents: Components = {
   a: ({ node: _node, href, children, ...props }) => {
     const record = props as Record<string, unknown>;
     if (record["data-footnote-ref"] !== undefined || record["dataFootnoteRef"] !== undefined) {
@@ -631,7 +632,7 @@ const textNode = (value: string) => ({ type: "text", value }) as unknown as Tree
  */
 const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
 
-const changeTints = (text: string, bodyStart: number, changes: ReadonlyArray<VersionChange>) => () => (tree: TreeNode) => {
+export const changeTints = (text: string, bodyStart: number, changes: ReadonlyArray<VersionChange>) => () => (tree: TreeNode) => {
   const shown = visibleChanges(text, bodyStart, changes);
   if (shown.length === 0) return;
   // A list item's passage keeps its list, so a paragraph taken out above the list goes before the list.

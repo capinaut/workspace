@@ -1,6 +1,6 @@
 import {
   type Desk, type DismissProposalPayload, DossierNotFound, type EditThesisDraftPayload, type EditThesisDraftResult, isDraftPath, isMandatePath, isProposalPath, MandateNotFound,
-  type MarkDeskItemPayload, type StartThesisDraftPayload, type TextChange, THESIS_PATH, ThesisDraftEditRefused,
+  type MarkDeskItemPayload, type NoteAuthor, type StartThesisDraftPayload, type TextChange, THESIS_PATH, ThesisDraftEditRefused,
 } from "@capinaut/contracts";
 import * as Effect from "effect/Effect";
 import type { CitationHealthService } from "./citation-health.ts";
@@ -21,8 +21,6 @@ type Input<P extends { readonly requestId: unknown }> = Omit<P, "requestId">;
 export interface ThesisDrafts {
   /** The desk of an open proposal or a draft. */
   readonly desk: (dossierId: string, path: string, text: string) => Desk;
-  /** The draft made from a proposal, by its path. */
-  readonly draftFrom: (dossierId: string, proposal: string) => string | undefined;
   readonly start: (input: Input<typeof StartThesisDraftPayload.Type>, stamp: Stamp) => Effect.Effect<{ readonly path: string }, DossierNotFound | MandateNotFound | ThesisDraftEditRefused>;
   readonly edit: (input: Input<typeof EditThesisDraftPayload.Type>, stamp: Stamp) => Effect.Effect<EditThesisDraftResult, DossierNotFound | ThesisDraftEditRefused>;
   readonly mark: (input: Input<typeof MarkDeskItemPayload.Type>, stamp: Stamp) => Effect.Effect<void, DossierNotFound | ThesisDraftEditRefused>;
@@ -35,8 +33,8 @@ export interface ThesisDraftsOptions {
   readonly marks: DeskMarks;
   readonly health: CitationHealthService | undefined;
   readonly researchFolder: string;
-  /** Makes a file as the analyst's, or a deleted one again; false when there's one by that name. */
-  readonly create: (dossierId: string, path: string, text: string, stamp: Stamp) => boolean;
+  /** Makes a file, or a deleted one again; false when there's one by that name. `by`: whose words are in it, when they aren't the analyst's. */
+  readonly create: (dossierId: string, path: string, text: string, stamp: Stamp, by?: NoteAuthor) => boolean;
   /** Changes the file as it is now, as the analyst's. */
   readonly change: (dossierId: string, path: string, changes: ReadonlyArray<TextChange>, stamp: Stamp) => void;
   readonly rewrite: (dossierId: string, path: string, text: string, stamp: Stamp) => void;
@@ -80,8 +78,6 @@ export const makeThesisDrafts = (options: ThesisDraftsOptions): ThesisDrafts => 
   };
 
   return {
-    draftFrom: (dossierId, proposal) => store.files(dossierId).find((path) => isDraftPath(path) && readThesis(store.fileText(dossierId, path) ?? "")?.fromProposal === proposal),
-
     desk: (dossierId, path, text) => {
       const fields = readThesis(text);
       const { right } = marks.of(dossierId, path);
@@ -115,7 +111,9 @@ export const makeThesisDrafts = (options: ThesisDraftsOptions): ThesisDrafts => 
         // Before the file is there, so it never shows without them.
         if (from._tag === "Proposal") options.health?.startFrom(dossierId, path, from.path);
         marks.set(dossierId, path, { right, highest: highestIds([text, ...signed.map((s) => s.text)]) });
-        return options.create(dossierId, path, text, stamp) ? { path } : yield* refuse("draftExists", path);
+        // The agent's words stay the agent's: only what the analyst changes from here is shown as theirs.
+        const by = from._tag === "Proposal" ? store.authorship(dossierId, from.path).find((r) => r.author._tag === "Agent")?.author : undefined;
+        return options.create(dossierId, path, text, stamp, by) ? { path } : yield* refuse("draftExists", path);
       }),
 
     edit: ({ dossierId, path, edit }, stamp) =>

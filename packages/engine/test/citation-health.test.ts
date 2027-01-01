@@ -60,6 +60,23 @@ test("a note's citations are checked when it arrives, and again when it or a cal
   await store.close();
 });
 
+test("until the recheck, a citation whose source changed has no result; the others keep theirs", async () => {
+  const { store } = await setUp();
+  const { reader } = counting();
+  const health = makeCitationHealth({ store, reader, dataDir: temp() });
+  store.writeFile("MICB", "calcs/debt.md", calcs("21,612"), agent);
+  store.writeFile("MICB", "notes/debt.md", note("99,999"), agent);
+  await health.idle();
+  assert.deepEqual(states(health), { s1: "broken", c1: "verified" });
+
+  store.writeFile("MICB", "notes/debt.md", note("99,999").replace("page=107", "page=108"), agent);
+  assert.deepEqual(states(health), { c1: "verified" });
+  await health.idle();
+  assert.deepEqual(Object.keys(states(health)).sort(), ["c1", "s1"]);
+  health.close();
+  await store.close();
+});
+
 test("results are kept across a restart; an unchanged note isn't checked again", async () => {
   const healthDir = temp();
   const { store, dataDir } = await setUp();

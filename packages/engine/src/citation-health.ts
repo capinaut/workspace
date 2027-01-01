@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ANALYST_NOTES, type CitationHealth, isDraftPath, isEditablePath, isProposalPath, isThesisPath, researchPathOf } from "@capinaut/contracts";
-import { checkNote, footnotes, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck, noProviders } from "./citation-check.ts";
+import { checkNote, footnoteBodies, footnotes, type CheckResult, type DocumentReader, type MarkerCheck, noProviders } from "./citation-check.ts";
 import type { Store } from "./store.ts";
 import { isOpenProposal } from "./thesis-proposal.ts";
 
@@ -9,7 +9,11 @@ import { isOpenProposal } from "./thesis-proposal.ts";
  * A footnote's result as kept: its check, or from checks before markers were
  * judged one by one, only the footnote's result.
  */
-export type FootnoteResult = CheckResult & { readonly markers?: ReadonlyArray<CheckResult & Partial<Pick<MarkerCheck, "key">>> };
+export type FootnoteResult = CheckResult & {
+  readonly markers?: ReadonlyArray<CheckResult & Partial<Pick<MarkerCheck, "key">>>;
+  /** The source block that was checked; none from before it was kept. */
+  readonly block?: string;
+};
 
 /**
  * A marker's result (`Marker.key`), when the check judged that marker: none for a
@@ -37,7 +41,7 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
 // a restart checks nothing that hasn't changed. Document text is never kept.
 
 export interface NoteHealth {
-  /** A check is running; `byId` holds the previous results meanwhile. */
+  /** A check is running; `byId` holds the previous results meanwhile, but not of a source that changed since. */
   readonly checking: boolean;
   readonly byId: ReadonlyMap<string, FootnoteResult>;
 }
@@ -143,16 +147,30 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.unreachable === true
         ? { ...result, detail: `${result.detail} Last check ${formatTime(before.checkedAt)}: ${before.state}.` }
         : result;
-    const byId: Record<string, FootnoteCheck> = {};
+    const byId: Record<string, FootnoteResult> = {};
+    const blocks = footnoteBodies(text);
     for (const [id, result] of results) {
       const before = previous[id];
       byId[id] = {
         ...withLast(result, before),
+        block: blocks.get(id),
         markers: result.markers.map((marker) => ({ ...withLast(marker, markerResult(before, marker.key)), key: marker.key })),
       };
     }
     saved.set(key, { version, byId });
     save();
+  };
+
+  // A Thesis's check can take minutes after a start: a citation just fixed mustn't look broken until it's done.
+  const current = new WeakMap<Saved, { readonly version: string | undefined; readonly byId: ReadonlyMap<string, FootnoteResult> }>();
+  const ofSameSources = (dossierId: string, path: string, entry: Saved): ReadonlyMap<string, FootnoteResult> => {
+    const version = store.fileVersion(dossierId, path);
+    const known = current.get(entry);
+    if (known !== undefined && known.version === version) return known.byId;
+    const blocks = footnoteBodies(store.fileText(dossierId, path) ?? "");
+    const byId = new Map(Object.entries(entry.byId).filter(([id, { block }]) => block === undefined || !blocks.has(id) || blocks.get(id) === block));
+    current.set(entry, { version, byId });
+    return byId;
   };
 
   const drain = async () => {
@@ -214,7 +232,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       const entry = saved.get(key);
       const checking = queued.has(key);
       if (entry === undefined && !checking) return undefined;
-      return { checking, byId: new Map(Object.entries(entry?.byId ?? {})) };
+      return { checking, byId: entry === undefined ? new Map() : ofSameSources(dossierId, path, entry) };
     },
     startFrom: (dossierId, path, from) => {
       const entry = saved.get(`${dossierId}/${from}`);

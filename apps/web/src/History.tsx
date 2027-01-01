@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { timeOfDay, versionLine, versionsByDay, versionTime } from "@capinaut/client-runtime";
-import type { HistoryVersion, NoteHistory, SourceChange } from "@capinaut/contracts";
+import { type HistoryFile, timeOfDay, versionLine, versionsByDay, versionTime } from "@capinaut/client-runtime";
+import { type HistoryVersion, isDraftPath, type NoteHistory, type SourceChange } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 
@@ -18,7 +18,7 @@ export const parseHistoryQuery = (search: string): { readonly open: boolean; rea
   return { open: params.has("history") || version !== undefined, version };
 };
 
-const fileKind = (path: string) => (path.startsWith("calcs/") ? "calc file" : "note") as "note" | "calc file";
+const fileKind = (path: string): HistoryFile => (path.startsWith("calcs/") ? "calc file" : isDraftPath(path) ? "draft" : "note");
 
 /** The writer's line beside a version: dotted for the agent, solid purple for you, dashed on disk. */
 function Stroke({ kind }: { kind: string }) {
@@ -78,7 +78,7 @@ export function HistoryPanel({
         </section>
       ))}
       <p className="mt-2 text-[11.5px] text-muted">
-        <Kbd>[</Kbd> <Kbd>]</Kbd> step older and newer. Click a margin mark to open the version that wrote it.
+        <Kbd>[</Kbd> <Kbd>]</Kbd> step older and newer.{!isDraftPath(path) && " Click a margin mark to open the version that wrote it."}
       </p>
     </div>
   );
@@ -147,7 +147,7 @@ export function VersionBar({
           result.error._tag === "Disconnected"
             ? "The Host isn’t connected."
             : result.error._tag === "NoteEditRefused" && result.error.reason === "removed"
-              ? "The note was deleted on disk. Restore the file first."
+              ? `The ${fileKind(path)} was deleted on disk. Restore the file first.`
               : "The Host couldn’t restore it.",
         );
     } catch {

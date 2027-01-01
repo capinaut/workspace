@@ -85,7 +85,7 @@ test("a draft is made from a proposal, which stays as it is and opens as the dra
   assert.equal(proposed.desk?.items.length, 9);
   assert.deepEqual(await start(), { path: DRAFT });
   assert.equal(onDisk(PROPOSAL), proposalText());
-  // Its whole text is the analyst's: no analyst markers in it.
+  // It's the analyst's file: no analyst markers in it.
   assert.equal(onDisk(DRAFT), proposalText().replace("thesis-proposal", "thesis-draft").replace("status: proposed\n", `status: draft\nfrom_proposal: "${PROPOSAL}"\n`).replace("written_by: agent\n", ""));
   const opened = await view(PROPOSAL);
   assert.deepEqual([opened.document?.path, opened.document?.thesis.fromProposal, opened.document?.thesis.problems], [DRAFT, PROPOSAL, []]);
@@ -120,8 +120,13 @@ test("an edit changes its field in the file, and the desk shows what's edited an
   await mark(DRAFT, "verdict");
   await mark(DRAFT, "question:q1", false);
   assert.deepEqual(await states(DRAFT), { verdict: "right", "pillar:p1": "edited" });
-  // One sitting of the analyst's, after the draft was made.
-  assert.deepEqual(store.fileVersions("EXB", DRAFT).map((v) => v.author), [{ _tag: "Analyst", device: "dev-1" }, { _tag: "Analyst", device: "dev-1" }]);
+  // One sitting of the analyst's, after the draft was made of the agent's words; which are theirs is known.
+  const analyst = { _tag: "Analyst", device: "dev-1" };
+  assert.deepEqual(store.fileVersions("EXB", DRAFT).map((v) => v.author), [{ _tag: "Agent", harness: "claude-code" }, analyst]);
+  const text = store.fileText("EXB", DRAFT)!;
+  const theirs = store.authorship("EXB", DRAFT).filter((r) => r.author._tag === "Analyst").map((r) => text.slice(r.from, r.to));
+  assert.match(theirs.join("|"), /stays above 14%/);
+  assert.ok(theirs.join("").length < 60, theirs.join("|"));
 });
 
 test("a removed item's id isn't used again, nor one the signed versions had", async (t) => {

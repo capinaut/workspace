@@ -33,16 +33,30 @@ export interface ReadFile extends Pick<NoteView, "dossierId" | "path" | "title" 
  * panel holds: a citation, candidate sources for a selection, or a Side question
  * about it. All of it lives in the URL, so Back works and a link opens it
  * elsewhere. `order` is the file's marks in reading order; `text` holds the
- * rendered text. `stepping` is off where the marks aren't shown.
+ * rendered text. `stepping` is off where the marks aren't shown, and `ownKeys`
+ * is on where J and K do something else. `address`: where it's read, when that
+ * isn't the file's own.
  */
 export const useReading = (
   file: ReadFile,
-  { order, text, stepping = true }: { readonly order: ReadonlyArray<MarkInText>; readonly text: RefObject<HTMLDivElement | null>; readonly stepping?: boolean },
+  {
+    order,
+    text,
+    stepping = true,
+    ownKeys = false,
+    address,
+  }: {
+    readonly order: ReadonlyArray<MarkInText>;
+    readonly text: RefObject<HTMLDivElement | null>;
+    readonly stepping?: boolean;
+    readonly ownKeys?: boolean;
+    readonly address?: string;
+  },
 ) => {
   const search = useSearch();
   const panel = useMemo(() => sidePanelOf(search, file.path), [search, file.path]);
   const target = panel?._tag === "Citation" ? panel.target : undefined;
-  const base = notePath(file.dossierId, file.path);
+  const base = address ?? notePath(file.dossierId, file.path);
   const open = useCallback((next: ViewerTarget) => navigate(base + viewerQuery(next, file.path)), [base, file.path]);
   const close = useCallback(() => navigate(base), [base]);
   // A dialog over the page (Run a Method, over the Thesis) has the keys while it's open.
@@ -75,8 +89,8 @@ export const useReading = (
   );
   const stepNext = useCallback(() => !overlayOpen() && step(1), [step]);
   const stepBack = useCallback(() => !overlayOpen() && step(-1), [step]);
-  useKey("j", stepNext, stepping);
-  useKey("k", stepBack, stepping);
+  useKey("j", stepNext, stepping && !ownKeys);
+  useKey("k", stepBack, stepping && !ownKeys);
   // Review flagged (⇧C): each press opens the next flagged marker.
   const following = useMemo(() => nextFlagged(order, currentMark), [order, currentMark]);
   const reviewNext = useCallback(() => {
@@ -127,7 +141,7 @@ export const useReading = (
   const marks = useMemo(() => ({ order, currentMark, fixedMarks, openMarker, openSource }), [order, currentMark, fixedMarks, openMarker, openSource]);
 
   return {
-    file, order, marks, base,
+    file, order, marks, base, ownKeys,
     panelOpen: panel !== undefined,
     target, asking, current, currentKey, currentMark, index,
     open, close, openSource, step, reviewNext, following, onBack,

@@ -11,9 +11,10 @@ import { scrollToSection } from "./selection-actions.ts";
  * How react-markdown draws a file's prose: its marks open their sources, a
  * "(section N)" scrolls to its heading, links open outside, and the footnote
  * definitions are left out (the margin lists them). `numbered`: the marks say
- * the Host's numbers, where fields before the prose have some of them.
+ * the Host's numbers, where fields before the prose have some of them. `from`:
+ * only the prose from there on is drawn, so its marks are counted from there.
  */
-export const useProse = ({ file, marks }: Reading, { numbered = false }: { readonly numbered?: boolean } = {}): Components => {
+export const useProse = ({ file, marks }: Reading, { numbered = false, from = 0 }: { readonly numbered?: boolean; readonly from?: number } = {}): Components => {
   const citations = useMemo(() => new Map(file.citations.map((c) => [c.id.toLowerCase(), c])), [file.citations]);
   return useMemo<Components>(
     () => ({
@@ -22,7 +23,8 @@ export const useProse = ({ file, marks }: Reading, { numbered = false }: { reado
         if (record["data-footnote-ref"] !== undefined || record["dataFootnoteRef"] !== undefined) {
           const id = decodeURIComponent((href ?? "").replace(/^#user-content-fn-/, "")).toLowerCase();
           const citation = citations.get(id);
-          const ordinal = referenceOrdinal(String(record["id"] ?? ""), id);
+          const before = from === 0 ? 0 : marks.order.filter((m) => m.citation === citation && m.ordinal >= 0 && m.at < from).length;
+          const ordinal = before + referenceOrdinal(String(record["id"] ?? ""), id);
           const mark = marks.order.find((m) => m.citation === citation && m.ordinal === ordinal);
           return <CitationMark marks={marks} citation={citation} mark={mark} label={numbered && citation ? String(citation.number) : String(children)} />;
         }
@@ -54,7 +56,7 @@ export const useProse = ({ file, marks }: Reading, { numbered = false }: { reado
       section: ({ node: _node, children, ...props }) =>
         (props as Record<string, unknown>)["data-footnotes"] !== undefined ? null : <section>{children}</section>,
     }),
-    [citations, marks, numbered],
+    [citations, marks, numbered, from],
   );
 };
 

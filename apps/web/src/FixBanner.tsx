@@ -24,7 +24,7 @@ import type { CitationFixPreview, CitationHealth, CiteCandidatesPayload, CitePic
 import { CitePicker } from "./CitePicker.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
-import { typing } from "./keys.ts";
+import { overlayOpen, typing } from "./keys.ts";
 
 // Fixing a flagged citation in the viewer's banner (docs/ui/slice-2.md#5-fix-a-flagged-citation,
 // variant A): the banner says what's wrong and offers Use this spot, and P picks another source
@@ -39,6 +39,8 @@ export interface CitationFixContext {
   readonly health: CitationHealth | undefined;
   /** Why none of the file's citations are fixed here. */
   readonly notFixedHere: string | undefined;
+  /** Makes a file it can be fixed in, which is then what's read here. */
+  readonly onFixInDraft?: (() => void) | undefined;
   /** Opens the next flagged citation in the note (Review flagged's next); undefined when no other is flagged. */
   readonly onNextFlagged: (() => void) | undefined;
   readonly onOpen: (target: ViewerTarget) => void;
@@ -51,6 +53,8 @@ export interface CitationFix {
   readonly offer: FixOffer;
   /** Said in place of a fix. */
   readonly notFixedHere: string | undefined;
+  /** Offered with it while the citation is flagged: ⏎ makes the draft it can be fixed in. */
+  readonly fixInDraft: (() => void) | undefined;
   /** A calc file's reach, read before ⏎ so it shows first. */
   readonly reach: { readonly file: string; readonly reach: FixReach } | undefined;
   /** Another flagged citation for ⏎ to go to once the fix is applied. */
@@ -168,12 +172,25 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [shown, send]);
 
+  const flaggedNow = health?.state === "toCheck" || health?.state === "broken";
+  const fixInDraft = notFixedHere !== undefined && flaggedNow && ownFootnote(target, notePath) ? context.onFixInDraft : undefined;
+  useEffect(() => {
+    if (fixInDraft === undefined) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || typing(event.target) || otherControl(event.target) || overlayOpen()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) fixInDraft();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [fixInDraft]);
+
   // Checked again after the fix: still flagged, the banner says what's wrong again.
   const checkedAt = health?.checkedAt;
-  const stillFlagged = health?.state === "toCheck" || health?.state === "broken";
   useEffect(() => {
-    if (checkedAt !== undefined) send({ _tag: "Checked", checkedAt, flagged: stillFlagged }, key);
-  }, [send, key, checkedAt, stillFlagged]);
+    if (checkedAt !== undefined) send({ _tag: "Checked", checkedAt, flagged: flaggedNow }, key);
+  }, [send, key, checkedAt, flaggedNow]);
 
   // A calc mark's fix changes its calc file: its reach shows before ⏎.
   const [reach, setReach] = useState<{ key: string; file: string; reach: FixReach } | undefined>(undefined);
@@ -204,7 +221,7 @@ export const useCitationFix = (context: CitationFixContext): CitationFix => {
         ? { file: reach.file, reach: reach.reach }
         : undefined;
   const ask = { dossierId, path: notePath, fixing: { citationId, ...(marker !== undefined ? { marker } : {}) } };
-  return { state, offer, notFixedHere, reach: shownReach, nextFlagged: context.onNextFlagged !== undefined, ask, send: (event) => void send(event) };
+  return { state, offer, notFixedHere, fixInDraft, reach: shownReach, nextFlagged: context.onNextFlagged !== undefined, ask, send: (event) => void send(event) };
 };
 
 const showingPick = (state: FixState) => (state.step === "previewing" || state.step === "confirm") && state.pick !== undefined;
@@ -226,6 +243,11 @@ export function Banner({ health, fix }: { health: CitationHealth | undefined; fi
         <p className="mt-1 text-muted">A fix never changes a number: correcting it is your own edit in the note.</p>
       )}
       {state.step === "idle" && reason && <p className="mt-1 text-muted">{reason}</p>}
+      {fix.fixInDraft !== undefined && (
+        <button type="button" className="viewer-button mt-2" data-primary onClick={fix.fixInDraft}>
+          Fix it in your draft <Kbd>⏎</Kbd>
+        </button>
+      )}
       {state.step === "idle" && state.problem !== undefined && <p className="mt-1 text-broken">{state.problem}</p>}
 
       {(state.step === "idle" || state.step === "previewing") && offer !== "none" && (
