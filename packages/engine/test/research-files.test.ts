@@ -50,7 +50,7 @@ test("notes and calcs the harness writes come in as changes, attributed and time
   write("MICB/notes/2026-12-08-capital.md", "# Capital\n");
   write("MICB/calcs/2026-12-08-capital.md", "# Calcs\n");
   // Other parts of the Dossier aren't evidence, and other files aren't notes.
-  write("MICB/thesis.md", "Buy.\n");
+  write("MICB/dossier.md", "Moldindconbank\n");
   write("MICB/notes/scratch.txt", "x");
   files.sync();
   assert.deepEqual(store.files("MICB"), ["calcs/2026-12-08-capital.md", "notes/2026-12-08-capital.md"]);
@@ -826,4 +826,38 @@ test("a session deleting an Analyst note gets it put back; a new file there is t
   assert.equal(env.text(), undefined);
   env.files.close();
   await env.store.close();
+});
+
+test("the signed Thesis comes in from the Dossier's folder, and a session's write to it keeps the analyst's text", async () => {
+  const { store, files, write, read, setAuthor, researchFolder } = await setUp({ writeDelayMs: 5 });
+  setAuthor({ _tag: "Disk" });
+  write("MICB/thesis.md", "---\nkind: thesis\nverdict: buy\n---\n\nThe case.\n");
+  files.sync();
+  assert.deepEqual(store.files("MICB"), ["thesis.md"]);
+  setAuthor(agent);
+  write("MICB/thesis.md", "---\nkind: thesis\nverdict: sell\n---\n\nThe case.\n", new Date("2026-12-08T11:00:00Z"));
+  files.sync("MICB");
+  // No marks of the Host's in it: it's the analyst's file.
+  assert.equal(read("MICB/thesis.md"), "---\nkind: thesis\nverdict: buy\n---\n\nThe case.\n");
+  rmSync(join(researchFolder, "dossiers", "MICB", "thesis.md"));
+  setAuthor({ _tag: "Disk" });
+  files.sync("MICB");
+  assert.deepEqual(store.files("MICB"), []);
+  await store.close();
+});
+
+test("a Thesis signed by hand is found while the Host watches the folder", async () => {
+  const { store, files, write, setAuthor } = await setUp();
+  setAuthor({ _tag: "Disk" });
+  files.sync();
+  const stop = files.watch({ debounceMs: 10 });
+  try {
+    write("MICB/events.md", "# Events\n");
+    write("MICB/thesis.md", "---\nkind: thesis\n---\n");
+    for (let i = 0; i < 100 && store.files("MICB").length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(store.files("MICB"), ["thesis.md"]);
+  } finally {
+    stop();
+  }
+  await store.close();
 });

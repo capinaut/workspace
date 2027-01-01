@@ -14,4 +14,5 @@ export * from "./note-text.ts";
 export * from "./calc-file.ts";
 export * from "./session.ts";
 export * from "./subscription.ts";
+export * from "./thesis.ts";
 export * from "./rpcs.ts";

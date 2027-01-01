@@ -70,6 +70,7 @@ import {
   WatchSessionPayload,
 } from "./session.ts";
 import { SubscribePayload } from "./subscription.ts";
+import { ThesisEvent, WatchThesisPayload } from "./thesis.ts";
 
 // Reads
 export const HostInfoRpc = Rpc.make("host.info", { success: HostInfo });
@@ -153,6 +154,14 @@ export const NoteRpc = Rpc.make("note.watch", {
   payload: WatchNotePayload,
   success: NoteEvent,
   error: Schema.Union([DossierNotFound, NoteNotFound]),
+  stream: true,
+});
+
+/** A Dossier's Thesis tab. */
+export const ThesisRpc = Rpc.make("thesis.watch", {
+  payload: WatchThesisPayload,
+  success: ThesisEvent,
+  error: DossierNotFound,
   stream: true,
 });
 
@@ -313,6 +322,7 @@ export class HostRpcs extends RpcGroup.make(
   AnalystNotesRpc,
   FieldNotesRpc,
   NoteRpc,
+  ThesisRpc,
   NoteHistoryRpc,
   NoteAtVersionRpc,
   CreateDossierRpc,

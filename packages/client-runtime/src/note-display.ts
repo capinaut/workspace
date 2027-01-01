@@ -296,6 +296,8 @@ export const citationsProblem = (error: CitationsError, couldnt: string): string
 export const PICK_NOT_RECORDED = "That source isn’t recorded any more, or can’t go there. Pick another.";
 /** The file a fix or a citation goes into was deleted on disk. */
 export const FILE_DELETED = "The file was deleted on disk. Restore it first.";
+/** A flagged citation of a signed Thesis: in the viewer, in place of the fix. */
+export const SIGNED_UNCHANGED = "A signed version doesn’t change: fix it in the next draft.";
 /** A passage over `QUOTE_LIMIT` characters: on the Cite this passage card, and when the Host refuses it. */
 export const TOO_LONG = `Too long to cite: ${QUOTE_LIMIT} characters at most. Select less.`;
 /** A citation can go only into a note the analyst edits: from the cite picker, and from the Cite this passage card. */
@@ -325,6 +327,8 @@ export const fixProblem = (error: FixError): string => {
           return "It doesn’t match its calc: a fix never changes a number, only your own edit does.";
         case "removed":
           return FILE_DELETED;
+        case "signed":
+          return SIGNED_UNCHANGED;
       }
   }
 };

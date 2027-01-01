@@ -281,6 +281,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "analystNote.list": ({ resume }) => workspace.watchAnalystNotes(resume),
             "fieldNote.list": ({ resume }) => workspace.watchFieldNotes(resume),
             "note.watch": ({ dossierId, path, resume }) => workspace.watchNote(dossierId, path, resume, device.id),
+            "thesis.watch": ({ dossierId, resume }) => workspace.watchThesis(dossierId, resume),
             "note.history": ({ dossierId, path, resume }) => workspace.watchHistory(dossierId, path, resume),
             "note.atVersion": ({ dossierId, path, version, resume }) => workspace.watchVersion(dossierId, path, version, resume),
             "dossier.create": ({ requestId, issuerId, listingId }) =>

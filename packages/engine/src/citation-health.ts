@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ANALYST_NOTES, type CitationHealth, isNotePath, researchPathOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, type CitationHealth, isNotePath, isThesisPath, researchPathOf } from "@capinaut/contracts";
 import { checkNote, footnotes, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck, noProviders } from "./citation-check.ts";
 import type { Store } from "./store.ts";
 
@@ -31,7 +31,7 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
 });
 
 // Citation health on the Host (docs/ui/notes-and-citations.md#citation-health):
-// every evidence note and Analyst note is checked when it arrives and again whenever it, or a
+// every evidence note, Analyst note and signed Thesis is checked when it arrives and again whenever it, or a
 // calc file in its Dossier (or one an Analyst note cites), changes. Results are kept on disk by version, so
 // a restart checks nothing that hasn't changed. Document text is never kept.
 
@@ -173,7 +173,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     let added = false;
     for (const dossierId of [...store.dossierIds(), ANALYST_NOTES]) {
       for (const path of store.files(dossierId)) {
-        if (!isNotePath(path)) continue;
+        if (!isNotePath(path) && !isThesisPath(path)) continue;
         const key = `${dossierId}/${path}`;
         const version = versionOf(dossierId, path);
         if (version === undefined || queued.get(key) === version) continue;

@@ -172,7 +172,8 @@ export const SideQuestionContext = Schema.Struct({
     dossierId: NoteHomeId,
     /** From that Dossier's folder (from the research folder for an Analyst note), as `note.watch` takes it. */
     path: Schema.String,
-    kind: Schema.Literals(["evidence", "analyst", "field"]),
+    /** `thesis` for the signed Thesis, whose selection can be in a field of its front matter. */
+    kind: Schema.Literals(["evidence", "analyst", "field", "thesis"]),
     title: Schema.String,
     /** The note's version when asked. */
     version: Schema.optional(NoteVersion),

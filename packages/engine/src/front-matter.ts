@@ -1,6 +1,6 @@
-import { lineBreakOf } from "@capinaut/contracts";
-// A small front matter reader. Methods, Playbooks and notes only need
-// top-level keys and simple block lists, so no YAML dependency.
+import { lineBreakOf, type TextRange } from "@capinaut/contracts";
+// A small front matter reader: Methods, Playbooks and notes only need top-level
+// keys and simple block lists. A Thesis nests, and is read as YAML (thesis-file.ts).
 
 export interface FrontMatter {
   readonly fields: Readonly<Record<string, string | ReadonlyArray<string>>>;
@@ -110,6 +110,14 @@ export const frontMatterEnd = (text: string): number => {
   const bom = text.startsWith("\uFEFF") ? 1 : 0;
   const block = /^---\r?\n(?:[\s\S]*?\r?\n)?---(?:\r?\n|$)/.exec(text.slice(bom));
   return block === null ? 0 : bom + block[0].length;
+};
+
+/** The lines between the `---` lines of the front matter: where they start and end, or undefined without one. */
+export const frontMatterRange = (text: string): TextRange | undefined => {
+  const end = frontMatterEnd(text);
+  if (end === 0) return undefined;
+  const from = text.indexOf("\n") + 1;
+  return { from, to: text.lastIndexOf("---", end) };
 };
 
 const escaped = (key: string) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

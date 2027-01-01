@@ -7,7 +7,7 @@ import { renderMarkers, stripMarkers } from "./analyst-markers.ts";
 import { backoff } from "./backoff.ts";
 import { fieldNoteFileOf, fieldNotePathOf, isFieldNoteFile, isPrivateFile, numbered } from "./field-notes.ts";
 import { watchFolder } from "./folder-watch.ts";
-import { noteHome } from "./note-home.ts";
+import { type NoteHome, noteHome } from "./note-home.ts";
 import { describeNote } from "./notes.ts";
 import type { Store } from "./store.ts";
 
@@ -139,6 +139,10 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       for (const file of readdirSync(dir)) {
         if (home.isNoteFile(file) && isNote(join(dir, file))) found.push(`${folder}/${file}`);
       }
+    }
+    for (const file of home.files) {
+      const full = join(directoryOf(dossierId), file);
+      if (statOf(full) !== undefined && isNote(full)) found.push(file);
     }
     return found.sort();
   };
@@ -603,6 +607,9 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     }
   };
 
+  /** Whether what's called `name` in a Dossier's folder is one of its files, or a folder of them. */
+  const holds = (home: NoteHome, name: string) => home.folders.includes(name) || home.files.includes(name);
+
   const watch = ({ debounceMs = 200 } = {}) => {
     const pending = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -623,7 +630,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
           for (const id of store.dossierIds()) pending.add(id);
           if (path === "") pending.add(ANALYST_NOTES);
         } else if (noteHome(ANALYST_NOTES).folders.includes(parts[0]!)) pending.add(ANALYST_NOTES);
-        else if (parts[0] !== "dossiers" || (parts.length > 2 && !noteHome(parts[1]!).folders.includes(parts[2]!))) return;
+        else if (parts[0] !== "dossiers" || (parts.length > 2 && !holds(noteHome(parts[1]!), parts[2]!))) return;
         else pending.add(parts[1]!);
         timer ??= setTimeout(flush, debounceMs);
       },

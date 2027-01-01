@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type CalcMismatch, calcRefOf, calcRows, codeAt, describeLocator, type FootnoteRef, type FoundSpot, locatorOf, placeOf, quoteOf, quotePlaces, researchPathOf, type TextRange, textPlaceOf } from "@capinaut/contracts";
 import { parseFields } from "@capinaut/gateway";
 import type { DocumentText } from "./data-providers.ts";
+import { readThesis } from "./thesis-file.ts";
 
 // Checking a note's citations against their Data Providers (docs/ui/
 // notes-and-citations.md#citation-health). Citation syntax v0 has no quoted
@@ -272,8 +273,50 @@ const valuesIn = (text: string): Array<string> =>
  * those in the row's cells that carry no mark of their own.
  *
  * Definition lines, and marks in code, aren't searched.
+ *
+ * In a Thesis, the labels in its fields' `cites` come first, in the order the page shows the fields
+ * (`fieldMarkersIn`).
  */
-export const markersIn = (text: string, id: string, calcFile?: CheckOptions["calcFile"]): Array<Marker> => {
+export const markersIn = (text: string, id: string, calcFile?: CheckOptions["calcFile"]): Array<Marker> => [
+  ...fieldMarkersIn(text, id, calcFile),
+  ...proseMarkersIn(text, id, calcFile),
+];
+
+/**
+ * The markers of a footnote in a Thesis's fields: each label `id` in a `cites` list, judged as a mark stacked
+ * with the list's others right after the field's text. Its key has the field's name too, so the same words in
+ * the prose are another marker.
+ */
+const fieldMarkersIn = (text: string, id: string, calcFile: CheckOptions["calcFile"] | undefined): Array<Marker> => {
+  const citing = readThesis(text)?.cited.filter((field) => field.cites.some((c) => c.label === id)) ?? [];
+  if (citing.length === 0) return [];
+  const bodies = footnoteBodies(text);
+  return citing.flatMap((field) => {
+    const marks = field.cites.map((c) => `[^${c.label}]`).join("");
+    const definitions = field.cites.flatMap((c) => (bodies.has(c.label) ? [`[^${c.label}]: ${bodies.get(c.label)}`] : []));
+    const labels = field.cites.filter((c) => c.label === id);
+    return proseMarkersIn([`${field.claim}${marks}`, "", ...definitions].join("\n"), id, calcFile).map((marker, i): Marker => ({
+      ...marker,
+      at: labels[i]!.at,
+      key: `${id}#${createHash("sha256").update(`${field.name}\n${marker.passage}`).digest("hex").slice(0, 16)}${i > 0 ? `.${i}` : ""}`,
+      // A valuation cites the rows its method rests on too (a multiple, a growth rate): only an amount is compared with the range.
+      values: field.amountIn !== undefined && !givesAmount(definitions, id, field.amountIn, calcFile) ? [] : marker.values,
+      stretch: field.range,
+    }));
+  });
+};
+
+/** Whether the calc row a footnote cites has a unit in `currency`; true when that can't be told. */
+const givesAmount = (definitions: ReadonlyArray<string>, id: string, currency: string, calcFile: CheckOptions["calcFile"] | undefined): boolean => {
+  const cited = citedBy(footnotes(definitions.join("\n")).get(id));
+  if (cited.kind !== "calc") return true;
+  const [path = "", row = ""] = cited.ref.split("#");
+  const file = calcFile?.(path);
+  const found = file === undefined ? undefined : calcRowsOf(file).get(row);
+  return found === undefined || rowValue(found).unit?.includes(currency) === true;
+};
+
+const proseMarkersIn = (text: string, id: string, calcFile?: CheckOptions["calcFile"]): Array<Marker> => {
   const found: Array<Marker> = [];
   const inCode = codeAt(text);
   const repeats = new Map<string, number>();

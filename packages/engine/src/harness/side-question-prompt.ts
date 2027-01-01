@@ -83,6 +83,8 @@ export const citedIn = (
   });
 };
 
+const KINDS: Record<SideQuestion["context"]["note"]["kind"], string> = { evidence: "evidence note", analyst: "Analyst note", field: "Field Note", thesis: "signed Thesis" };
+
 export const sideQuestionPrompt = (options: {
   readonly ask: SideQuestion;
   readonly company: SideQuestionCompany;
@@ -113,7 +115,7 @@ export const sideQuestionPrompt = (options: {
     "The selection it is about:",
     quote(ask.context.selection.text),
     "",
-    `From the ${note.kind === "evidence" ? "evidence note" : note.kind === "analyst" ? "Analyst note" : "Field Note"} "${note.title}" (${researchPathOf(note.dossierId, note.path)})` +
+    `From the ${KINDS[note.kind]} "${note.title}" (${researchPathOf(note.dossierId, note.path)})` +
       `${ask.context.heading ? `, under the heading "${ask.context.heading}"` : ""}, characters ${ask.context.selection.from}–${ask.context.selection.to}. The paragraph around it:`,
     quote(ask.context.paragraph),
     "",
