@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderMarkers } from "../src/analyst-markers.ts";
-import { applyChanges, inputMarkers, nextLabel, planFix, reachOf, relocate } from "../src/citation-fix.ts";
+import { applyTextChanges as applyChanges } from "@capinaut/contracts";
+import { inputMarkers, nextLabel, planFix, reachOf, relocate } from "../src/citation-fix.ts";
 
 // Source blocks shaped like DUH's (notes/ and calcs/2026-12-08-business-model.md).
 const DOC = "doc=f287b91f-fe6e-47f9-a341-549b2d490dc3";

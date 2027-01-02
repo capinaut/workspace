@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
-import { ANALYST_NOTES, isFieldNote, type NoteAuthor, placeOf } from "@capinaut/contracts";
-import { applyChanges, guardAnalystNote, guardSessionWrite, type Version } from "./analyst-guard.ts";
+import { applyTextChanges, ANALYST_NOTES, isFieldNote, type NoteAuthor, placeOf } from "@capinaut/contracts";
+import { guardAnalystNote, guardSessionWrite, type Version } from "./analyst-guard.ts";
 import { renderMarkers, stripMarkers } from "./analyst-markers.ts";
 import { backoff } from "./backoff.ts";
 import { fieldNoteFileOf, fieldNotePathOf, isFieldNoteFile, isPrivateFile, numbered } from "./field-notes.ts";
@@ -64,6 +64,8 @@ export interface CreateOptions {
   readonly place?: string;
   /** Kept with the change, so a retry finds what it made. */
   readonly requestId?: string | undefined;
+  /** A deleted file can have the name: this is its next version. */
+  readonly again?: boolean;
 }
 
 export interface ResearchFiles {
@@ -367,7 +369,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
       }
       const merged = store.editFile(dossierId, path, guard.onSeen ? seenAt : heads!, guard.changes, author, { at: mtime });
       // The disk holds `text`; when the store's version differs, the file is written over now.
-      const differs = applyChanges(guard.onSeen ? seen.text : now.text, guard.changes) !== text;
+      const differs = applyTextChanges(guard.onSeen ? seen.text : now.text, guard.changes) !== text;
       setDiskVersion(key, merged, differs ? textDigest : undefined);
       if (kept || analystsOwn) tellKept(dossierId, path, author, kept);
       if (allowSchedule && store.fileText(dossierId, path) !== text) {
@@ -718,8 +720,8 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     return text !== undefined && place(dossierId, path, text, author);
   };
 
-  const create: ResearchFiles["create"] = (dossierId, path, text, author, { place: file, requestId } = {}) => {
-    if (store.fileHeads(dossierId, path) !== undefined) return false;
+  const create: ResearchFiles["create"] = (dossierId, path, text, author, { place: file, requestId, again } = {}) => {
+    if (store.fileHeads(dossierId, path) !== undefined && !(again && store.fileText(dossierId, path) === undefined)) return false;
     if (file === undefined) return place(dossierId, path, text, author, requestId);
     const key = `${dossierId}/${path}`;
     // Someone's file in either place has the name, or another note had it.

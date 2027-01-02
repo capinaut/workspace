@@ -110,6 +110,11 @@ const read = (text: string): ThesisFields | undefined => {
     return textAt(node);
   };
   const wordAt = (map: YAMLMap | undefined, key: string) => fieldAt(map, key)?.text;
+  /** A draft's field nothing is written in yet, where it is, or where the fields around it start. */
+  const emptyAt = (map: YAMLMap, key: string): FieldText => {
+    const at = base + (nodeAt(map, key)?.range?.[0] ?? map.range?.[0] ?? 0);
+    return { text: "", from: at, to: at };
+  };
   /** A field's text in the prose's place: its citations go in `cites`, so a mark written in it isn't one. */
   const claimAt = (map: YAMLMap | undefined, key: string, name: string, field: string): FieldText | undefined => {
     const found = fieldAt(map, key);
@@ -179,6 +184,7 @@ const read = (text: string): ThesisFields | undefined => {
       const name = `${one} ${id}`.trim();
       const found = claimAt(map, textKey, name, key);
       keepOthers(map, known, name);
+      if (found === undefined && draft) return [{ map, id, name, text: emptyAt(map, textKey), cites: citesAt(map, "cites", name, key) }];
       if (found === undefined) {
         problem(`${name} has no text (${textKey}).`, key);
         return [];
@@ -198,6 +204,7 @@ const read = (text: string): ThesisFields | undefined => {
   const empty = (node: Node | undefined) => node === undefined || isNull(node) || (isScalar(node) && String(node.value).trim() === "");
   // What the format requires is asked of a signed Thesis and of a proposal; a draft is still being written.
   const proposal = kind === "thesis-proposal";
+  const draft = kind === "thesis-draft";
   const whole = signed || proposal;
   /** What the format requires inside a field, said when a whole Thesis doesn't have it. */
   const requires = (map: YAMLMap | undefined, what: string, field: string, ...names: ReadonlyArray<string>) => {
@@ -233,7 +240,7 @@ const read = (text: string): ThesisFields | undefined => {
     const [low, high, currency, per] = [fieldAt(map, "low"), fieldAt(map, "high"), wordAt(map, "currency"), wordAt(map, "per")];
     keepOthers(map, INSIDE.fairValue, "Fair value");
     requires(map, "The fair value", "valuation", "currency", "per");
-    if (low === undefined || high === undefined) problem(`The fair value has no ${low === undefined ? (high === undefined ? "low or high" : "low") : "high"} end.`, "valuation");
+    if (!draft && (low === undefined || high === undefined)) problem(`The fair value has no ${low === undefined ? (high === undefined ? "low or high" : "low") : "high"} end.`, "valuation");
     return { ...(low ? { low } : {}), ...(high ? { high } : {}), ...(currency ? { currency } : {}), ...(per ? { per } : {}) };
   };
   const priceOf = (): ThesisPrice | undefined => {
@@ -241,19 +248,19 @@ const read = (text: string): ThesisFields | undefined => {
     if (map === undefined) return undefined;
     keepOthers(map, INSIDE.price, "Price");
     const value = fieldAt(map, "value");
-    if (value === undefined) {
+    if (value === undefined && !draft) {
       problem("The price has no value.", "valuation");
       return undefined;
     }
     requires(map, "The price", "valuation", "currency", "date", "cite");
     const [currency, date] = [wordAt(map, "currency"), dayAt(map, "date", "The price’s date")];
-    return { value, ...(currency ? { currency } : {}), ...(date ? { date } : {}), cites: citesAt(map, "cite", "the price", "valuation") };
+    return { value: value ?? emptyAt(map, "value"), ...(currency ? { currency } : {}), ...(date ? { date } : {}), cites: citesAt(map, "cite", "the price", "valuation") };
   };
   const valuationOf = (): Valuation | undefined => {
     if (valuationMap === undefined) return undefined;
     const [method, fairValue, price] = [claimAt(valuationMap, "method", "The valuation’s method", "valuation"), fairValueOf(), priceOf()];
     keepOthers(valuationMap, INSIDE.valuation, "Valuation");
-    if (nodeAt(valuationMap, "fair_value") === undefined) problem("The valuation has no fair value. “fair_value: null” says there is none, with the reason in the prose.", "valuation");
+    if (!draft && nodeAt(valuationMap, "fair_value") === undefined) problem("The valuation has no fair value. “fair_value: null” says there is none, with the reason in the prose.", "valuation");
     if (whole && nodeAt(valuationMap, "price") === undefined) problem("The valuation has no price. “price: null” says there is none.", "valuation");
     requires(valuationMap, "The valuation", "valuation", "method", "cites");
     return { ...(method ? { method } : {}), ...(fairValue !== undefined ? { fairValue } : {}), ...(price ? { price } : {}), cites: citesAt(valuationMap, "cites", "the valuation", "valuation") };
@@ -272,7 +279,7 @@ const read = (text: string): ThesisFields | undefined => {
   const objectionMap = mapAt(top, "objection", "The strongest objection", "objection");
   const objectionText = claimAt(objectionMap, "text", "The strongest objection", "objection");
   keepOthers(objectionMap, INSIDE.objection, "Strongest objection");
-  if (objectionMap !== undefined && objectionText === undefined) problem("The strongest objection has no text.", "objection");
+  if (!draft && objectionMap !== undefined && objectionText === undefined) problem("The strongest objection has no text.", "objection");
   const objection = objectionText && { text: objectionText, cites: citesAt(objectionMap, "cites", "the strongest objection", "objection") };
 
   const questions = listAt("questions", "questions").flatMap(({ map, id }): Array<ThesisQuestion> => {
@@ -335,12 +342,14 @@ const read = (text: string): ThesisFields | undefined => {
     for (const { label } of cites) if (!defined.has(label)) problem(`${name} cites ${label}, which has no footnote in the file.`);
   }
   const mandatePath = wordAt(top, "mandate");
+  const fromProposal = wordAt(top, "from_proposal");
   const suggestedIn = (map: YAMLMap) => (wordAt(map, "suggested") === "true" ? { suggested: true } : {});
   return {
     ...(kind ? { kind } : {}),
     signed,
     ...(version !== undefined ? { version } : {}),
     ...(againstVersion !== undefined ? { againstVersion } : {}),
+    ...(fromProposal ? { fromProposal } : {}),
     ...(signedAt ? { signedAt } : {}),
     ...(countsMap ? { citationsAtSigning: { broken: count("broken"), toCheck: count("to_check"), unreachable: count("unreachable"), cannotCheck: count("cannot_check") } } : {}),
     ...(mandatePath ? { mandatePath } : {}),
@@ -376,11 +385,15 @@ const valuationField = ({ method, fairValue, price, cites }: Valuation): CitedFi
   };
 };
 
-let last: { readonly text: string; readonly fields: ThesisFields | undefined } | undefined;
+const KEPT = 8;
+const lately = new Map<string, ThesisFields | undefined>();
 
 /** The structured fields of a Thesis, a Thesis proposal or a draft; undefined for any other file. */
 export const readThesis = (text: string): ThesisFields | undefined => {
-  // Each of a file's footnotes asks for its marks in turn.
-  if (last?.text !== text) last = { text, fields: read(text) };
-  return last.fields;
+  // Each of a file's footnotes asks for its marks in turn, and the desk compares a draft with its proposal.
+  if (lately.has(text)) return lately.get(text);
+  const fields = read(text);
+  if (lately.size >= KEPT) lately.delete(lately.keys().next().value!);
+  lately.set(text, fields);
+  return fields;
 };

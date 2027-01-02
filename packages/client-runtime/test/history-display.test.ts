@@ -17,6 +17,13 @@ const line = (v: HistoryVersion, playbook?: string) => {
   return [l.who, l.what, l.device, l.kind];
 };
 
+test("a draft's first version is the analyst's doing, though the words are the agent's", () => {
+  const made = version({ author: { _tag: "Agent", harness: "claude-code" }, kind: "created" });
+  assert.deepEqual(versionLine(made, { file: "draft" }), { who: "You", what: "started this draft from the agent’s proposal", kind: "analyst" });
+  assert.equal(versionLine({ ...made, kind: "edited" }, { file: "draft" }).what, "started this draft from the agent’s proposal");
+  assert.equal(versionLine(version({ kind: "created" }), { file: "draft" }).what, "wrote this draft");
+});
+
 test("each version is one plain line: who, what, and the analyst's device", () => {
   assert.deepEqual(line(version({})), ["You", "edited 3 passages", "studio-mac", "analyst"]);
   assert.deepEqual(line(version({ author: { _tag: "Analyst", device: "unknown" }, passages: { changed: 1, added: 0, removed: 0 } })), [

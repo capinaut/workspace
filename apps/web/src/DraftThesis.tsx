@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useState } from "react";
 import { thesisDate } from "@capinaut/client-runtime";
-import { ANALYST_NOTES } from "@capinaut/contracts";
-import { CompanyField, Field, RunsOnFields, SessionDialog, useSessionOptions } from "./components/SessionDialog.tsx";
+import { ANALYST_NOTES, type SessionOptions } from "@capinaut/contracts";
+import { CompanyField, Field, type Loaded, RunsOnFields, SessionDialog, useSessionOptions } from "./components/SessionDialog.tsx";
 import { useConnection, useWatch } from "./connection.tsx";
 import { describeError, harnessLine } from "./format.ts";
 import { navigate, notePath, sessionPath } from "./router.ts";
@@ -43,9 +43,7 @@ function DraftThesis({ dossier, onClose }: { dossier: { readonly id: string; rea
   const [error, setError] = useState<string | undefined>();
 
   const options = loaded.kind === "loaded" ? loaded.options : undefined;
-  const mandates = options?.mandates ?? [];
-  // Picked for the analyst only when it's clear which: the signed Thesis's or the Dossier's first, or the only one.
-  const mandate = mandates.find((m) => m.path === picked) ?? mandates.find((m) => m.path === options?.mandate) ?? (mandates.length === 1 ? mandates[0] : undefined);
+  const mandate = mandateFor(options, picked);
   const here = sessions.filter((s) => s.dossierId === dossier.id && (s.status === "running" || s.status === "queued"));
   const deepDive = here.find((s) => s.kind._tag === "Method");
   const drafting = here.find((s) => s.kind._tag === "ThesisDraft" && s.kind.mandate.path === mandate?.path);
@@ -67,11 +65,6 @@ function DraftThesis({ dossier, onClose }: { dossier: { readonly id: string; rea
       setError(describeError(result.error));
     }
   };
-  const addExamples = async () => {
-    const result = await connection.addExampleMandates();
-    setError(result.ok ? undefined : describeError(result.error));
-    if (result.ok) reload();
-  };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
@@ -90,35 +83,7 @@ function DraftThesis({ dossier, onClose }: { dossier: { readonly id: string; rea
     >
       <CompanyField name={dossier.name} />
       <Field label="Mandate · what it’s judged against">
-        {loaded.kind === "loading" && <p className="text-muted">Reading your Mandates…</p>}
-        {loaded.kind === "failed" && <p className="text-broken">{loaded.message}</p>}
-        {options !== undefined && (
-          <div className="rounded border border-line bg-bg">
-            {mandates.length === 0 ? (
-              <div className="px-3 py-2.5">
-                <p>You have no Mandates yet. A Mandate says what kind of investor you are: your horizon, your hurdles and what rules a company out.</p>
-                <p className="mt-1 text-muted">The Harness Pack has examples to start from: {options.exampleMandates.join(", ")}.</p>
-                <button type="button" onClick={() => void addExamples()} className="mt-2 h-7 rounded border border-line bg-panel px-2.5 hover:bg-selected">
-                  Add the examples
-                </button>
-              </div>
-            ) : (
-              <ul className="max-h-40 overflow-auto py-1" role="radiogroup" aria-label="Mandate">
-                {mandates.map((m) => (
-                  <li key={m.path}>
-                    <label className={`flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-selected ${m === mandate ? "bg-selected" : ""}`}>
-                      <input type="radio" name="mandate" checked={m === mandate} onChange={() => setPicked(m.path)} />
-                      <span className="min-w-0 flex-1 truncate" title={m.path}>
-                        {m.name}
-                      </span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <NewMandate onMade={onClose} onProblem={setError} />
-          </div>
-        )}
+        <Mandates loaded={loaded} picked={mandate?.path} onPick={setPicked} onExamples={reload} onLeave={onClose} onProblem={setError} />
       </Field>
       <Field label="Evidence notes the agent reads">
         {options !== undefined && evidence.length === 0 && <p className="text-muted">{NO_EVIDENCE}</p>}
@@ -154,6 +119,148 @@ function DraftThesis({ dossier, onClose }: { dossier: { readonly id: string; rea
     </SessionDialog>
   );
 }
+
+/** The Mandates to pick one of, with the examples to start from and New Mandate…. */
+function Mandates({
+  loaded,
+  picked,
+  onPick,
+  onExamples,
+  onLeave,
+  onProblem,
+}: {
+  loaded: Loaded;
+  picked: string | undefined;
+  onPick: (path: string) => void;
+  /** The examples are in the research folder now. */
+  onExamples: () => void;
+  /** New Mandate… opens its file in place of the dialog. */
+  onLeave: () => void;
+  onProblem: (problem: string | undefined) => void;
+}) {
+  const connection = useConnection();
+  const options = loaded.kind === "loaded" ? loaded.options : undefined;
+  const mandates = options?.mandates ?? [];
+  const addExamples = async () => {
+    const result = await connection.addExampleMandates();
+    onProblem(result.ok ? undefined : describeError(result.error));
+    if (result.ok) onExamples();
+  };
+  return (
+    <>
+      {loaded.kind === "loading" && <p className="text-muted">Reading your Mandates…</p>}
+      {loaded.kind === "failed" && <p className="text-broken">{loaded.message}</p>}
+      {options !== undefined && (
+        <div className="rounded border border-line bg-bg">
+          {mandates.length === 0 ? (
+            <div className="px-3 py-2.5">
+              <p>You have no Mandates yet. A Mandate says what kind of investor you are: your horizon, your hurdles and what rules a company out.</p>
+              <p className="mt-1 text-muted">The Harness Pack has examples to start from: {options.exampleMandates.join(", ")}.</p>
+              <button type="button" onClick={() => void addExamples()} className="mt-2 h-7 rounded border border-line bg-panel px-2.5 hover:bg-selected">
+                Add the examples
+              </button>
+            </div>
+          ) : (
+            <ul className="max-h-40 overflow-auto py-1" role="radiogroup" aria-label="Mandate">
+              {mandates.map((m) => (
+                <li key={m.path}>
+                  <label className={`flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-selected ${m.path === picked ? "bg-selected" : ""}`}>
+                    <input type="radio" name="mandate" checked={m.path === picked} onChange={() => onPick(m.path)} />
+                    <span className="min-w-0 flex-1 truncate" title={m.path}>
+                      {m.name}
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+          <NewMandate onMade={onLeave} onProblem={onProblem} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Opens the Write from blank dialog. */
+export function WriteFromBlankButton({ dossier, quiet = false }: { dossier: { readonly id: string; readonly name: string }; quiet?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className={quiet ? "flex h-6 items-center rounded border border-line bg-bg px-2 hover:bg-selected" : "flex h-8 items-center rounded border border-line bg-panel px-3 hover:bg-selected"}
+      >
+        Write from blank
+      </button>
+      {open && <WriteFromBlank dossier={dossier} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+/** Write from blank (docs/ui/slice-3.md#3-go-through-the-draft-at-the-desk): the analyst's own draft, for the Mandate they pick. */
+function WriteFromBlank({ dossier, onClose }: { dossier: { readonly id: string; readonly name: string }; onClose: () => void }) {
+  const connection = useConnection();
+  const { loaded, reload } = useSessionOptions(dossier.id);
+  const [picked, setPicked] = useState<string | undefined>();
+  const [making, setMaking] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+  const [existing, setExisting] = useState<string | undefined>();
+  const options = loaded.kind === "loaded" ? loaded.options : undefined;
+  const mandate = mandateFor(options, picked);
+  const canStart = mandate !== undefined && !making;
+  const openDraft = (path: string) => {
+    navigate(notePath(dossier.id, path));
+    onClose();
+  };
+  const start = async () => {
+    if (!canStart) return;
+    setMaking(true);
+    setError(undefined);
+    setExisting(undefined);
+    const result = await connection.startThesisDraft(dossier.id, { _tag: "Blank", mandatePath: mandate.path });
+    setMaking(false);
+    if (result.ok) return openDraft(result.value.path);
+    setError(describeError(result.error));
+    if (result.error._tag === "ThesisDraftEditRefused") setExisting(result.error.draftPath);
+  };
+  return (
+    <SessionDialog
+      title="Write a Thesis from blank"
+      onClose={onClose}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+        event.preventDefault();
+        void start();
+      }}
+      footnote="It’s your own draft, one for each Mandate. Nothing goes to the agent, and nothing is signed without you."
+      onStart={() => void start()}
+      canStart={canStart}
+      button={making ? "Making it…" : "Write from blank"}
+    >
+      <CompanyField name={dossier.name} />
+      <Field label="Mandate · what it’s judged against">
+        <Mandates loaded={loaded} picked={mandate?.path} onPick={setPicked} onExamples={reload} onLeave={onClose} onProblem={setError} />
+      </Field>
+      {error !== undefined && (
+        <p className="text-broken">
+          {error}{" "}
+          {existing !== undefined && (
+            <button type="button" onClick={() => openDraft(existing)} className="underline hover:text-fg">
+              Open it
+            </button>
+          )}
+        </p>
+      )}
+    </SessionDialog>
+  );
+}
+
+/** Picked for the analyst only when it's clear which: the signed Thesis's or the Dossier's first, or the only one. */
+const mandateFor = (options: SessionOptions | undefined, picked: string | undefined) => {
+  const mandates = options?.mandates ?? [];
+  return mandates.find((m) => m.path === picked) ?? mandates.find((m) => m.path === options?.mandate) ?? (mandates.length === 1 ? mandates[0] : undefined);
+};
 
 /** New Mandate…: its name, then its file opens in the note editor. */
 function NewMandate({ onMade, onProblem }: { onMade: () => void; onProblem: (problem: string | undefined) => void }) {

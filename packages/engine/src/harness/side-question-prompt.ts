@@ -83,7 +83,7 @@ export const citedIn = (
   });
 };
 
-const KINDS: Record<SideQuestion["context"]["note"]["kind"], string> = { evidence: "evidence note", analyst: "Analyst note", field: "Field Note", thesis: "signed Thesis", proposal: "Thesis proposal" };
+const KINDS: Record<SideQuestion["context"]["note"]["kind"], string> = { evidence: "evidence note", analyst: "Analyst note", field: "Field Note", thesis: "signed Thesis", proposal: "Thesis proposal", draft: "analyst's draft of a Thesis" };
 
 export const sideQuestionPrompt = (options: {
   readonly ask: SideQuestion;

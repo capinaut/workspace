@@ -94,6 +94,20 @@ Decided in [The Thesis tab](https://github.com/capinaut/workspace/issues/124) (v
 7. **Problem citations are fixed as in a note:** **Use this spot** or **Pick another source** in the document viewer's banner ([Slice 2, step 5](slice-2.md#5-fix-a-flagged-citation)). `[^` in a field opens the cite picker.
 8. **Discard draft** asks first and leaves the proposal open. **Dismiss** closes a proposal, with an optional reason.
 
+Chosen while building [#135](https://github.com/capinaut/workspace/issues/135):
+
+- **The desk opens at the call,** or at the next open item after it. The start of the full case shows under the verdict.
+- **The proposal's address shows the draft once there is one,** so the page doesn't change under the analyst. The draft has an address of its own too (`/dossiers/<id>/drafts/<file>`).
+- **Opening a prose section to edit, and Fix it in your draft, make the draft.** Marking an item right doesn't. Marks made on the proposal carry into the draft.
+- **Only what the analyst changes is recorded as theirs.** The words taken from the proposal stay the agent's in the draft's history.
+- **A proposal for a Mandate that already has another draft can only be read or dismissed.** It links to that draft.
+- **A question can be marked right, not edited,** until [#136](https://github.com/capinaut/workspace/issues/136) lets the analyst answer it.
+- **A blank draft** starts with three empty sections: the case, main risks, and what would change the verdict.
+- **A discarded draft's versions stay in History.** Making one again for the same Mandate carries on from them. Restoring an older version brings back its fields too, not only its prose.
+- **Ids of earlier signed versions aren't used again either.**
+- **Editing pauses while the Host is away.** What was typed stays, and is saved once it's back.
+- **Citations not checked yet are counted,** as "Checking 3 citations…". One whose source was just fixed shows as being checked, not as broken, in notes too.
+
 ### 4. Answer the agent, and redraft
 
 Decided in [Sessions that aren't a Method](https://github.com/capinaut/workspace/issues/123).

@@ -1,0 +1,165 @@
+import {
+  type Desk, type DismissProposalPayload, DossierNotFound, type EditThesisDraftPayload, type EditThesisDraftResult, isDraftPath, isMandatePath, isProposalPath, MandateNotFound,
+  type MarkDeskItemPayload, type NoteAuthor, type StartThesisDraftPayload, type TextChange, THESIS_PATH, ThesisDraftEditRefused,
+} from "@capinaut/contracts";
+import * as Effect from "effect/Effect";
+import type { CitationHealthService } from "./citation-health.ts";
+import type { DeskMarks } from "./desk-marks.ts";
+import { mandateSlug } from "./mandates.ts";
+import type { Stamp, Store } from "./store.ts";
+import { mandateRef } from "./thesis.ts";
+import { blankDraft, deskItems, deskParts, deskPrint, draftOfProposal, listItemsOf } from "./thesis-desk.ts";
+import { confirmItems, editThesis, highestIds, nextItemId, setKeys } from "./thesis-edit.ts";
+import { readThesis } from "./thesis-file.ts";
+import { isOpenProposal } from "./thesis-proposal.ts";
+
+// The analyst's draft of a Thesis (docs/ui/slice-3.md#3-the-review-desk, FORMAT.md §3.7): made from a proposal or from
+// blank, changed a field at a time, and discarded; and what the desk shows of it. One for each Dossier and Mandate.
+
+type Input<P extends { readonly requestId: unknown }> = Omit<P, "requestId">;
+
+export interface ThesisDrafts {
+  /** The desk of an open proposal or a draft. */
+  readonly desk: (dossierId: string, path: string, text: string) => Desk;
+  readonly start: (input: Input<typeof StartThesisDraftPayload.Type>, stamp: Stamp) => Effect.Effect<{ readonly path: string }, DossierNotFound | MandateNotFound | ThesisDraftEditRefused>;
+  readonly edit: (input: Input<typeof EditThesisDraftPayload.Type>, stamp: Stamp) => Effect.Effect<EditThesisDraftResult, DossierNotFound | ThesisDraftEditRefused>;
+  readonly mark: (input: Input<typeof MarkDeskItemPayload.Type>, stamp: Stamp) => Effect.Effect<void, DossierNotFound | ThesisDraftEditRefused>;
+  readonly discard: (input: { readonly dossierId: string; readonly path: string }, stamp: Stamp) => Effect.Effect<void, DossierNotFound | ThesisDraftEditRefused>;
+  readonly dismiss: (input: Input<typeof DismissProposalPayload.Type>, stamp: Stamp) => Effect.Effect<void, DossierNotFound | ThesisDraftEditRefused>;
+}
+
+export interface ThesisDraftsOptions {
+  readonly store: Store;
+  readonly marks: DeskMarks;
+  readonly health: CitationHealthService | undefined;
+  readonly researchFolder: string;
+  /** Makes a file, or a deleted one again; false when there's one by that name. `by`: whose words are in it, when they aren't the analyst's. */
+  readonly create: (dossierId: string, path: string, text: string, stamp: Stamp, by?: NoteAuthor) => boolean;
+  /** Changes the file as it is now, as the analyst's. */
+  readonly change: (dossierId: string, path: string, changes: ReadonlyArray<TextChange>, stamp: Stamp) => void;
+  readonly rewrite: (dossierId: string, path: string, text: string, stamp: Stamp) => void;
+  readonly remove: (dossierId: string, path: string, stamp: Stamp) => void;
+}
+
+const draftPath = (mandatePath: string) => `drafts/thesis-${mandateSlug(mandatePath)}.md`;
+const refuse = (reason: ThesisDraftEditRefused["reason"], path?: string) => new ThesisDraftEditRefused({ reason, ...(path ? { draftPath: path } : {}) });
+
+export const makeThesisDrafts = (options: ThesisDraftsOptions): ThesisDrafts => {
+  const { store, marks } = options;
+
+  const dossierOf = (dossierId: string) => {
+    const record = store.dossier(dossierId);
+    return record === undefined ? Effect.fail(new DossierNotFound({ dossierId })) : Effect.succeed(record);
+  };
+  /** A proposal waiting for the analyst, or a draft, as it is now. */
+  const openAt = (dossierId: string, path: string, kinds: ReadonlyArray<"proposal" | "draft">) =>
+    Effect.gen(function* () {
+      yield* dossierOf(dossierId);
+      const text = store.fileText(dossierId, path);
+      const there = text !== undefined && ((kinds.includes("draft") && isDraftPath(path)) || (kinds.includes("proposal") && isProposalPath(path) && isOpenProposal(text)));
+      return there ? text : yield* refuse("notOpen");
+    });
+
+  /** The signed Thesis for a Mandate, and its earlier versions: their items' ids are taken. */
+  const signedFor = (dossierId: string, mandatePath: string) =>
+    store
+      .files(dossierId)
+      .filter((path) => /^(history\/)?thesis(-[^/]+)?\.md$/.test(path))
+      .flatMap((path) => {
+        const text = store.fileText(dossierId, path) ?? "";
+        const fields = readThesis(text);
+        return fields?.signed && fields.mandatePath === mandatePath ? [{ path, text, version: fields.version }] : [];
+      });
+
+  const draftOf = (dossierId: string, mandatePath: string | undefined) => {
+    const path = mandatePath === undefined ? undefined : draftPath(mandatePath);
+    const text = path === undefined ? undefined : store.fileText(dossierId, path);
+    return path === undefined || text === undefined ? undefined : { path, fromProposal: readThesis(text)?.fromProposal };
+  };
+
+  return {
+    desk: (dossierId, path, text) => {
+      const fields = readThesis(text);
+      const { right } = marks.of(dossierId, path);
+      if (isDraftPath(path)) {
+        const from = fields?.fromProposal;
+        const before = from === undefined ? null : (store.fileText(dossierId, from) ?? store.removedText(dossierId, from) ?? null);
+        return { items: deskItems(text, before, right) };
+      }
+      const draft = draftOf(dossierId, fields?.mandatePath);
+      return { items: deskItems(text, undefined, right), ...(draft !== undefined && draft.fromProposal !== path ? { otherDraft: draft.path } : {}) };
+    },
+
+    start: ({ dossierId, from }, stamp) =>
+      Effect.gen(function* () {
+        const { name } = yield* dossierOf(dossierId);
+        const proposal = from._tag === "Proposal" ? yield* openAt(dossierId, from.path, ["proposal"]) : undefined;
+        const mandatePath = from._tag === "Blank" ? from.mandatePath : readThesis(proposal!)?.mandatePath;
+        // The file's name comes from it: nothing but a file directly in `mandates/`.
+        if (mandatePath === undefined || !isMandatePath(mandatePath)) return yield* from._tag === "Blank" ? new MandateNotFound({ mandatePath: from.mandatePath }) : refuse("unreadable");
+        if (from._tag === "Blank" && !mandateRef(options.researchFolder, mandatePath).found) return yield* new MandateNotFound({ mandatePath });
+        const existing = draftOf(dossierId, mandatePath);
+        if (existing !== undefined) return from._tag === "Proposal" && existing.fromProposal === from.path ? { path: existing.path } : yield* refuse("draftExists", existing.path);
+        const path = draftPath(mandatePath);
+        const signed = signedFor(dossierId, mandatePath);
+        const { right } = from._tag === "Proposal" ? marks.of(dossierId, from.path) : { right: {} };
+        const text =
+          from._tag === "Proposal"
+            ? draftOfProposal(proposal!, from.path, Object.keys(right))
+            : blankDraft({ dossierId, name, mandatePath, againstVersion: signed.find((s) => s.path === THESIS_PATH)?.version });
+        if (readThesis(text)?.kind !== "thesis-draft") return yield* refuse("unreadable");
+        // Before the file is there, so it never shows without them.
+        if (from._tag === "Proposal") options.health?.startFrom(dossierId, path, from.path);
+        marks.set(dossierId, path, { right, highest: highestIds([text, ...signed.map((s) => s.text)]) });
+        // The agent's words stay the agent's: only what the analyst changes from here is shown as theirs.
+        const by = from._tag === "Proposal" ? store.authorship(dossierId, from.path).find((r) => r.author._tag === "Agent")?.author : undefined;
+        return options.create(dossierId, path, text, stamp, by) ? { path } : yield* refuse("draftExists", path);
+      }),
+
+    edit: ({ dossierId, path, edit }, stamp) =>
+      Effect.gen(function* () {
+        const text = yield* openAt(dossierId, path, ["draft"]);
+        // A retry of an edit already made: made again, it could undo another since, or add a second item.
+        if (stamp.requestId && store.madeFor(dossierId, path, [], stamp.requestId) !== undefined) return {};
+        const record = marks.of(dossierId, path);
+        const highest = highestIds([text], record.highest);
+        const id = edit._tag === "AddItem" ? nextItemId(edit.list, highest) : undefined;
+        const made = editThesis(text, edit, id);
+        if (!made.ok) return yield* refuse(made.reason);
+        if (edit._tag === "AddItem" || edit._tag === "RemoveItem") marks.set(dossierId, path, { ...record, highest: highestIds([text], id === undefined ? highest : { ...highest, [edit.list]: highest[edit.list] + 1 }) });
+        if (made.changes.length > 0) options.change(dossierId, path, made.changes, stamp);
+        return id === undefined ? {} : { id };
+      }),
+
+    mark: ({ dossierId, path, key, right }, stamp) =>
+      Effect.gen(function* () {
+        const text = yield* openAt(dossierId, path, ["proposal", "draft"]);
+        const part = deskParts(text).find((p) => p.key === key);
+        if (part === undefined) return yield* refuse("notFound");
+        const record = marks.of(dossierId, path);
+        const { [key]: _, ...others } = record.right;
+        marks.set(dossierId, path, { ...record, right: right ? { ...others, [key]: deskPrint(part) } : others });
+        // In a proposal the flag stays as the agent wrote it, and goes when the draft is made.
+        const changes = right && isDraftPath(path) ? confirmItems(text, listItemsOf([key])) : [];
+        if (changes.length > 0) options.change(dossierId, path, changes, stamp);
+      }),
+
+    discard: ({ dossierId, path }, stamp) =>
+      Effect.gen(function* () {
+        yield* dossierOf(dossierId);
+        if (!isDraftPath(path)) return yield* refuse("notOpen");
+        if (store.fileText(dossierId, path) !== undefined) options.remove(dossierId, path, stamp);
+        marks.set(dossierId, path, undefined);
+      }),
+
+    dismiss: ({ dossierId, path, reason }, stamp) =>
+      Effect.gen(function* () {
+        const text = yield* openAt(dossierId, path, ["proposal"]);
+        const why = reason?.replace(/\s+/g, " ").trim();
+        const dismissed = setKeys(text, { status: "dismissed", ...(why ? { dismiss_reason: why } : {}) });
+        if (isOpenProposal(dismissed)) return yield* refuse("unreadable");
+        options.rewrite(dossierId, path, dismissed, stamp);
+        marks.set(dossierId, path, undefined);
+      }),
+  };
+};

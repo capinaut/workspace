@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
+import { commandPayload } from "./command.ts";
+import { isNotePath } from "./field-notes.ts";
 import { MandateRef } from "./mandate.ts";
-import { NoteView, TextRange } from "./note.ts";
+import { NoteAtVersion, NoteView, TextRange } from "./note.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
 
 /**
@@ -15,6 +17,11 @@ export const THESIS_PATH = "thesis.md";
 export const isThesisPath = (path: string): boolean => path === THESIS_PATH;
 /** A file in the Dossier's `proposals/`, as the agent wrote it: a Thesis proposal opens as the signed Thesis does. */
 export const isProposalPath = (path: string): boolean => /^proposals\/[^/\\]+\.md$/.test(path);
+
+/** The analyst's draft of a Thesis, one for each Mandate: theirs to change until it's signed. */
+export const isDraftPath = (path: string): boolean => /^drafts\/thesis-[^/\\]+\.md$/.test(path);
+/** A file whose text the analyst edits: a note, or a Thesis draft. */
+export const isEditablePath = (path: string): boolean => isNotePath(path) || isDraftPath(path);
 
 /** From the strongest yes to the strongest no. */
 export const Verdict = Schema.Literals(["strong-buy", "buy", "accumulate", "hold", "trim", "sell", "avoid"]);
@@ -123,8 +130,10 @@ export const Thesis = Schema.Struct({
   version: Schema.optional(Schema.Number),
   signedAt: Schema.optional(Schema.String),
   citationsAtSigning: Schema.optional(CitationsAtSigning),
-  /** On a proposal: the signed version it would replace. */
+  /** On a proposal or a draft: the signed version it would replace. */
   againstVersion: Schema.optional(Schema.Number),
+  /** On a draft: the proposal it was made from, by its path. */
+  fromProposal: Schema.optional(Schema.String),
   mandate: Schema.optional(MandateRef),
   verdict: Schema.optional(Verdict),
   conviction: Schema.optional(Conviction),
@@ -143,10 +152,38 @@ export type Thesis = typeof Thesis.Type;
 const { status: _status, review: _review, playbook: _playbook, method: _method, companies: _companies, fieldNote: _fieldNote, ...fileFields } = NoteView.fields;
 
 /**
+ * What the analyst goes through at the review desk (docs/ui/slice-3.md#3), one at a time. `key` names it while the
+ * desk is open: `pillar:p1`, `section:main risks`.
+ */
+export const DeskItem = Schema.Struct({
+  key: Schema.String,
+  kind: Schema.Literals(["question", "verdict", "valuation", "objection", "pillar", "killCriterion", "catalyst", "section"]),
+  /** A question's, Pillar's, Kill criterion's or Catalyst's. */
+  id: Schema.optional(Schema.String),
+  /** A section's heading; none for text before the first. */
+  title: Schema.optional(Schema.String),
+  /** Where a section is in the file, its heading with it and the file's footnotes not. */
+  range: Schema.optional(TextRange),
+  /** Nothing is written in it yet. */
+  empty: Schema.Boolean,
+  /** The analyst changed it from the proposal (in a draft from blank: wrote it), or said it's right as it is. */
+  state: Schema.optional(Schema.Literals(["right", "edited"])),
+});
+export type DeskItem = typeof DeskItem.Type;
+
+/** Of a proposal waiting for the analyst, and of their draft. */
+export const Desk = Schema.Struct({
+  items: Schema.Array(DeskItem),
+  /** On a proposal: the analyst's draft for the same Mandate, when it wasn't made from this one. There's one for each Mandate, so this is only read. */
+  otherDraft: Schema.optional(Schema.String),
+});
+export type Desk = typeof Desk.Type;
+
+/**
  * The Thesis's file, read as a note's is, with its fields. Its citations are the fields' as well as the prose's:
  * they're numbered in the order the page shows them, and a field's marker is at its label in `cites`.
  */
-export const ThesisDocument = Schema.Struct({ ...fileFields, thesis: Thesis });
+export const ThesisDocument = Schema.Struct({ ...fileFields, thesis: Thesis, desk: Schema.optional(Desk) });
 export type ThesisDocument = typeof ThesisDocument.Type;
 
 /** A Thesis proposal waiting for the analyst, as the Thesis tab offers it. */
@@ -158,18 +195,33 @@ export const ThesisProposalSummary = Schema.Struct({
 });
 export type ThesisProposalSummary = typeof ThesisProposalSummary.Type;
 
+/** The analyst's draft, as the Thesis tab offers it. */
+export const ThesisDraftSummary = Schema.Struct({
+  path: Schema.String,
+  mandate: Schema.optional(MandateRef),
+  verdict: Schema.optional(Verdict),
+  fromProposal: Schema.optional(Schema.String),
+  updatedAt: Schema.String,
+});
+export type ThesisDraftSummary = typeof ThesisDraftSummary.Type;
+
 /** A Dossier's Thesis tab. */
 export const ThesisView = Schema.Struct({
   dossierId: Schema.String,
-  /** The signed Thesis, or the proposal asked for. None while there isn't one, or the proposal isn't waiting (any more). */
+  /**
+   * The signed Thesis, or the draft or proposal asked for; for a proposal the analyst has a draft from, that
+   * draft. None while there isn't one, or the proposal isn't waiting (any more).
+   */
   document: Schema.optional(ThesisDocument),
   /** The proposals waiting, newest first. One whose session hasn't finished it, or couldn't, isn't among them. */
   proposals: Schema.Array(ThesisProposalSummary),
+  /** The analyst's drafts, the last changed first. */
+  drafts: Schema.Array(ThesisDraftSummary),
 });
 export type ThesisView = typeof ThesisView.Type;
 
 export const ThesisEvent = subscriptionEvent(ThesisView);
-/** `path`: a proposal to show in place of the signed Thesis. */
+/** `path`: a proposal or a draft to show in place of the signed Thesis. */
 export const WatchThesisPayload = Schema.Struct({ dossierId: Schema.String, path: Schema.optional(Schema.String), resume: Schema.optional(Resume) });
 
 /** The live Thesis as the Dossier's header and key facts show it. */
@@ -183,3 +235,71 @@ export const LiveThesisSummary = Schema.Struct({
   signedAt: Schema.optional(Schema.String),
 });
 export type LiveThesisSummary = typeof LiveThesisSummary.Type;
+
+/** `NoteAtVersion`, with the fields of a Thesis draft, as they were then. */
+export const FileAtVersion = Schema.Struct({ ...NoteAtVersion.fields, thesis: Schema.optional(Thesis) });
+export type FileAtVersion = typeof FileAtVersion.Type;
+export const FileAtVersionEvent = subscriptionEvent(FileAtVersion);
+
+// ---- The analyst's draft ---------------------------------------------------------
+
+/** The lists an item can be added to and removed from. */
+export const ThesisItems = Schema.Literals(["pillars", "killCriteria", "catalysts"]);
+export type ThesisItems = typeof ThesisItems.Type;
+
+const FIELD = Schema.String.check(Schema.isMaxLength(4000));
+/**
+ * One change to a draft's structured fields. It names the field, not a place in the text, and it's made on the draft
+ * as it is: two changes to different fields both stay. An empty text empties the field. The prose is changed with
+ * `note.edit`.
+ */
+export const ThesisEdit = Schema.Union([
+  Schema.TaggedStruct("SetField", {
+    /** `low`, `high`, `currency` and `per` are the fair value's. */
+    field: Schema.Literals(["verdict", "conviction", "method", "low", "high", "currency", "per", "price", "priceCurrency", "priceDate", "objection"]),
+    value: FIELD,
+  }),
+  /** Says the Thesis has no fair value, or that it will have one. */
+  Schema.TaggedStruct("SetNoFairValue", { none: Schema.Boolean }),
+  /** `status` is a Kill criterion's, `expected` a Catalyst's. */
+  Schema.TaggedStruct("SetItem", { list: ThesisItems, id: Schema.String, field: Schema.Literals(["text", "status", "expected"]), value: FIELD }),
+  /** What a field cites, by footnote label. The price takes one. */
+  Schema.TaggedStruct("SetCites", {
+    of: Schema.Union([Schema.Literals(["valuation", "price", "objection"]), Schema.Struct({ list: ThesisItems, id: Schema.String })]),
+    labels: Schema.Array(Schema.String),
+  }),
+  /** An empty one, with an id no other has had. */
+  Schema.TaggedStruct("AddItem", { list: ThesisItems }),
+  Schema.TaggedStruct("RemoveItem", { list: ThesisItems, id: Schema.String }),
+]);
+export type ThesisEdit = typeof ThesisEdit.Type;
+
+/** Makes the analyst's draft: from a proposal, as it's written, or from blank for a Mandate. The one made from that proposal already is opened. */
+export const StartThesisDraftPayload = commandPayload({
+  dossierId: Schema.String,
+  from: Schema.Union([Schema.TaggedStruct("Proposal", { path: Schema.String }), Schema.TaggedStruct("Blank", { mandatePath: Schema.String })]),
+});
+export const StartThesisDraftResult = Schema.Struct({ path: Schema.String });
+
+export const EditThesisDraftPayload = commandPayload({ dossierId: Schema.String, path: Schema.String, edit: ThesisEdit });
+/** `id`: the added item's. */
+export const EditThesisDraftResult = Schema.Struct({ id: Schema.optional(Schema.String) });
+export type EditThesisDraftResult = typeof EditThesisDraftResult.Type;
+
+/** Says an item of a proposal or a draft is right as the analyst sees it, or takes that back. It holds until the item changes. */
+export const MarkDeskItemPayload = commandPayload({ dossierId: Schema.String, path: Schema.String, key: Schema.String, right: Schema.Boolean });
+/** Deletes the draft; the proposal it came from stays open. */
+export const DiscardThesisDraftPayload = commandPayload({ dossierId: Schema.String, path: Schema.String });
+export const DismissProposalPayload = commandPayload({ dossierId: Schema.String, path: Schema.String, reason: Schema.optional(FIELD) });
+
+/**
+ * - `draftExists`: the Mandate has a draft (`draftPath`) that wasn't made from this.
+ * - `notOpen`: the proposal was accepted, dismissed or deleted, or the draft discarded.
+ * - `unreadable`: the front matter isn't YAML the Host can change; it's fixed in a text editor first.
+ * - `notFound`: there's no such item (any more).
+ * - `badValue`: the field doesn't take this value.
+ */
+export class ThesisDraftEditRefused extends Schema.TaggedError<ThesisDraftEditRefused>()("ThesisDraftEditRefused", {
+  reason: Schema.Literals(["draftExists", "notOpen", "unreadable", "notFound", "badValue"]),
+  draftPath: Schema.optional(Schema.String),
+}) {}

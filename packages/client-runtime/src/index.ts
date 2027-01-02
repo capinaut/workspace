@@ -60,12 +60,17 @@ export {
 } from "./note-editing.ts";
 export {
   dayLabel, passageChange, plainWords, removalsBetween, timeOfDay, versionLine, versionsByDay, versionTime, visibleChanges,
-  type PassageChange, type VersionLine,
+  type HistoryFile, type PassageChange, type VersionLine,
 } from "./history-display.ts";
 export {
   convictionWord, expectedWords, fairValueUnit, fieldSaysAt, oneField, signedWith, thesisDate, thesisMarks, thesisPassages, valueBar, verdictWord,
   type FieldPassage, type ValueBar,
 } from "./thesis-display.ts";
+export {
+  DESK_GROUPS, deskChecking,
+  deskItemAt, deskItemKey, deskItemMarks, deskItemName, deskProblems, deskProgress, deskSourceLabel, draftProblem, isProblem, nextOpenItem, onlySection, restsOn, withEdits,
+} from "./desk-display.ts";
+export { editKey, makeDraftEdits, type DraftEditResult, type DraftEdits, type DraftEditsState } from "./draft-edits.ts";
 export { draftState, type DraftState } from "./thesis-drafts.ts";
 export { headingText, NUMBERED, REFERENCE, sectionAnchor } from "./section-links.ts";
 export {

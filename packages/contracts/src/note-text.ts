@@ -92,3 +92,14 @@ export const footnoteDefinitions = (text: string): Array<FootnoteDefinition> => 
   }
   return out;
 };
+
+/** Applies non-overlapping changes, in the order they're in the text. */
+export const applyTextChanges = (text: string, changes: ReadonlyArray<{ readonly from: number; readonly to: number; readonly insert: string }>): string => {
+  let out = "";
+  let at = 0;
+  for (const c of changes) {
+    out += text.slice(at, c.from) + c.insert;
+    at = c.to;
+  }
+  return out + text.slice(at);
+};

@@ -33,6 +33,7 @@ import { type DataProviders, gatewayDataProviders } from "./data-providers.ts";
 import { type Device, openDeviceAuth } from "./device-auth.ts";
 import { PRIVATE_FIELD_NOTES_GLOB } from "./field-notes.ts";
 import { type ClaudeEffort, makeClaudeCode } from "./harness/claude-code.ts";
+import { makeDeskMarks } from "./desk-marks.ts";
 import { makeNoteNotices } from "./note-notices.ts";
 import type { Harness } from "./harness/harness.ts";
 import { makeResearchFiles } from "./research-files.ts";
@@ -198,7 +199,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   // Every evidence note's citations are checked through the gateway, again whenever it changes.
   // One reader for both, so the viewer opens a page the check just read without another call.
   const reader = dataProviders === undefined ? undefined : providerReader(dataProviders);
-  const health = makeCitationHealth({ store, reader, dataDir: options.dataDir });
+  const health = makeCitationHealth({ store, reader, dataDir: options.dataDir, settleMs: 1000 });
   const citations = makeCitationViewer({ store, reader, health });
   const candidates = makeCandidateSources({ store, providers: dataProviders, reader });
   const picker = makeCitePicker({ store, reader, health, researchFolder: options.researchFolder, analyst: options.analystName });
@@ -232,6 +233,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       },
       proposalOffered: sessions.offers,
       notices,
+      marks: makeDeskMarks(join(options.dataDir, "desk-marks.json")),
     });
     refreshTheses = workspace.refreshTheses;
     evidenceNotes = workspace.evidenceNotes;
@@ -353,6 +355,11 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "session.askSideQuestion": ({ requestId, dossierId, question, context }) =>
               once(requestId, sessions.askSideQuestion({ dossierId, question, context }, stamp(requestId))),
             "session.draftThesis": ({ requestId, ...input }) => once(requestId, sessions.draftThesis(input, stamp(requestId))),
+            "thesisDraft.start": ({ requestId, ...input }) => once(requestId, workspace.drafts.start(input, stamp(requestId))),
+            "thesisDraft.edit": ({ requestId, ...input }) => once(requestId, workspace.drafts.edit(input, stamp(requestId))),
+            "thesisDraft.mark": ({ requestId, ...input }) => once(requestId, workspace.drafts.mark(input, stamp(requestId))),
+            "thesisDraft.discard": ({ requestId, ...input }) => once(requestId, workspace.drafts.discard(input, stamp(requestId))),
+            "proposal.dismiss": ({ requestId, ...input }) => once(requestId, workspace.drafts.dismiss(input, stamp(requestId))),
             "session.answer": ({ requestId, sessionId, needId, answer }) =>
               once(requestId, sessions.answer(sessionId, needId, answer, stamp(requestId))),
             "session.message": ({ requestId, sessionId, text }) =>

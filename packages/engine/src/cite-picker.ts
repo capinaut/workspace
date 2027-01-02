@@ -239,7 +239,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     const calcFiles = files.filter(isCalcFile).sort();
 
     // Each recorded provider source once (its quote aside), a note's first; verified where any copy of it is.
-    type Source = { path: string; citationId: string; fields: Map<string, string>; verified: boolean };
+    type Source = { path: string; citationId: string; fields: ReadonlyMap<string, string>; verified: boolean };
     const sources = new Map<string, Source>();
     // By path from the research folder: a Dossier's own notes name a calc file from the Dossier's.
     const calcVerified = new Set<string>();
@@ -263,7 +263,7 @@ export const makeCitePicker = (options: CitePickerOptions): CitePicker => {
     }
 
     type Ranked = CiteCandidate & { readonly elsewhere: boolean };
-    const checkable = (fields: Map<string, string>) => fields.get("provider") !== "web" && fields.has("doc") && !isDataset(fields);
+    const checkable = (fields: ReadonlyMap<string, string>) => fields.get("provider") !== "web" && fields.has("doc") && !isDataset(fields);
     const ranked: Array<Ranked> = await Promise.all(
       [...sources.values()].map(async (s) => {
         const results = figures.length === 0 || !checkable(s.fields) ? [] : await Promise.all(figures.map((f) => checker.checkSource(s.fields, [f])));

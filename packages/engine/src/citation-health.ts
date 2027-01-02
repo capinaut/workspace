@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ANALYST_NOTES, type CitationHealth, isNotePath, isProposalPath, isThesisPath, researchPathOf } from "@capinaut/contracts";
-import { checkNote, footnotes, type CheckResult, type DocumentReader, type FootnoteCheck, type MarkerCheck, noProviders } from "./citation-check.ts";
+import { ANALYST_NOTES, type CitationHealth, isDraftPath, isEditablePath, isProposalPath, isThesisPath, researchPathOf } from "@capinaut/contracts";
+import { checkNote, footnoteBodies, footnotes, type CheckResult, type DocumentReader, type MarkerCheck, noProviders } from "./citation-check.ts";
 import type { Store } from "./store.ts";
 import { isOpenProposal } from "./thesis-proposal.ts";
 
@@ -9,7 +9,11 @@ import { isOpenProposal } from "./thesis-proposal.ts";
  * A footnote's result as kept: its check, or from checks before markers were
  * judged one by one, only the footnote's result.
  */
-export type FootnoteResult = CheckResult & { readonly markers?: ReadonlyArray<CheckResult & Partial<Pick<MarkerCheck, "key">>> };
+export type FootnoteResult = CheckResult & {
+  readonly markers?: ReadonlyArray<CheckResult & Partial<Pick<MarkerCheck, "key">>>;
+  /** The source block that was checked; none from before it was kept. */
+  readonly block?: string;
+};
 
 /**
  * A marker's result (`Marker.key`), when the check judged that marker: none for a
@@ -32,18 +36,20 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
 });
 
 // Citation health on the Host (docs/ui/notes-and-citations.md#citation-health):
-// every evidence note, Analyst note and signed Thesis is checked when it arrives and again whenever it, or a
+// every evidence note, Analyst note, signed Thesis, open proposal and draft is checked when it arrives and again whenever it, or a
 // calc file in its Dossier (or one an Analyst note cites), changes. Results are kept on disk by version, so
 // a restart checks nothing that hasn't changed. Document text is never kept.
 
 export interface NoteHealth {
-  /** A check is running; `byId` holds the previous results meanwhile. */
+  /** A check is running; `byId` holds the previous results meanwhile, but not of a source that changed since. */
   readonly checking: boolean;
   readonly byId: ReadonlyMap<string, FootnoteResult>;
 }
 
 export interface CitationHealthService {
   readonly results: (dossierId: string, path: string) => NoteHealth | undefined;
+  /** A file about to be made as a copy of another starts with its results, until its own check is done. */
+  readonly startFrom: (dossierId: string, path: string, from: string) => void;
   readonly subscribe: (listener: () => void) => () => void;
   /** Resolves once nothing is waiting to be checked. */
   readonly idle: () => Promise<void>;
@@ -59,6 +65,8 @@ export interface CitationHealthOptions {
   readonly now?: () => Date;
   /** How often notes a provider couldn't be reached for are checked again. Default 15 minutes. */
   readonly retryMs?: number;
+  /** How long a file checked before must go unchanged before it's checked again, so typing in it doesn't keep the Host busy. Default 0. */
+  readonly settleMs?: number;
 }
 
 /** Bumped when the checks change, so saved results from older checks are redone. */
@@ -75,6 +83,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
   const { store } = options;
   const now = options.now ?? (() => new Date());
   const reader = options.reader ?? noProviders;
+  const settleMs = options.settleMs ?? 0;
   const file = join(options.dataDir, "citation-health.json");
 
   const saved = new Map<string, Saved>(
@@ -121,10 +130,12 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     return [`checks@${CHECKS_VERSION}`, noteVersion, ...calcs].join("|");
   };
 
-  const queue: Array<{ key: string; dossierId: string; path: string; version: string }> = [];
+  const queue: Array<{ key: string; dossierId: string; path: string; version: string; due: number }> = [];
   const queued = new Map<string, string>();
   let running: Promise<void> | undefined;
   let closed = false;
+  /** Ends the wait for a file to rest. */
+  let stopWaiting = () => {};
 
   const check = async (dossierId: string, path: string, version: string) => {
     const key = `${dossierId}/${path}`;
@@ -141,11 +152,13 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.unreachable === true
         ? { ...result, detail: `${result.detail} Last check ${formatTime(before.checkedAt)}: ${before.state}.` }
         : result;
-    const byId: Record<string, FootnoteCheck> = {};
+    const byId: Record<string, FootnoteResult> = {};
+    const blocks = footnoteBodies(text);
     for (const [id, result] of results) {
       const before = previous[id];
       byId[id] = {
         ...withLast(result, before),
+        block: blocks.get(id),
         markers: result.markers.map((marker) => ({ ...withLast(marker, markerResult(before, marker.key)), key: marker.key })),
       };
     }
@@ -153,9 +166,35 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     save();
   };
 
+  // A Thesis's check can take minutes after a start: a citation just fixed mustn't look broken until it's done.
+  const current = new WeakMap<Saved, { readonly version: string | undefined; readonly byId: ReadonlyMap<string, FootnoteResult> }>();
+  const ofSameSources = (dossierId: string, path: string, entry: Saved): ReadonlyMap<string, FootnoteResult> => {
+    const version = store.fileVersion(dossierId, path);
+    const known = current.get(entry);
+    if (known !== undefined && known.version === version) return known.byId;
+    const blocks = footnoteBodies(store.fileText(dossierId, path) ?? "");
+    const byId = new Map(Object.entries(entry.byId).filter(([id, { block }]) => block === undefined || !blocks.has(id) || blocks.get(id) === block));
+    current.set(entry, { version, byId });
+    return byId;
+  };
+
   const drain = async () => {
+    // Not in the change that asked for it: that one is answered first.
+    await new Promise((resolve) => setImmediate(resolve));
     while (queue.length > 0 && !closed) {
-      const next = queue.shift()!;
+      const ready = queue.findIndex((q) => q.due <= Date.now());
+      if (ready < 0) {
+        const wait = Math.min(...queue.map((q) => q.due)) - Date.now();
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Math.max(1, wait));
+          stopWaiting = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        continue;
+      }
+      const next = queue.splice(ready, 1)[0]!;
       queued.delete(next.key);
       // Skip work a newer version has made stale.
       if (versionOf(next.dossierId, next.path) !== next.version) continue;
@@ -174,7 +213,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     let added = false;
     for (const dossierId of [...store.dossierIds(), ANALYST_NOTES]) {
       for (const path of store.files(dossierId)) {
-        if (!isNotePath(path) && !isThesisPath(path) && !isProposalPath(path)) continue;
+        if (!isEditablePath(path) && !isThesisPath(path) && !isProposalPath(path)) continue;
         const key = `${dossierId}/${path}`;
         const version = versionOf(dossierId, path);
         if (version === undefined || queued.get(key) === version) continue;
@@ -184,10 +223,10 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
         retry.delete(key);
         const stale = queue.findIndex((q) => q.key === key);
         if (stale >= 0) queue.splice(stale, 1);
-        // The Theses and proposals go first: a Dossier opens on its own, and the notes of every Dossier can take minutes.
-        const isFirst = (p: string) => isThesisPath(p) || isProposalPath(p);
+        // The Theses, drafts and proposals go first: a Dossier opens on its own, and the notes of every Dossier can take minutes.
+        const isFirst = (p: string) => isThesisPath(p) || isProposalPath(p) || isDraftPath(p);
         const before = isFirst(path) ? queue.findIndex((q) => !isFirst(q.path)) : -1;
-        queue.splice(before < 0 ? queue.length : before, 0, { key, dossierId, path, version });
+        queue.splice(before < 0 ? queue.length : before, 0, { key, dossierId, path, version, due: saved.has(key) ? Date.now() + settleMs : 0 });
         queued.set(key, version);
         added = true;
       }
@@ -212,7 +251,12 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       const entry = saved.get(key);
       const checking = queued.has(key);
       if (entry === undefined && !checking) return undefined;
-      return { checking, byId: new Map(Object.entries(entry?.byId ?? {})) };
+      return { checking, byId: entry === undefined ? new Map() : ofSameSources(dossierId, path, entry) };
+    },
+    startFrom: (dossierId, path, from) => {
+      const entry = saved.get(`${dossierId}/${from}`);
+      // Of no version: the new file is checked all the same.
+      if (entry !== undefined) saved.set(`${dossierId}/${path}`, { version: "", byId: entry.byId });
     },
     subscribe: (listener) => {
       listeners.add(listener);
@@ -223,6 +267,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     },
     close: () => {
       closed = true;
+      stopWaiting();
       clearInterval(retryTimer);
       unsubscribe();
     },

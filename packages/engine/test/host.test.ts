@@ -1117,7 +1117,7 @@ test("a folder with no Mandate gets the examples or a new one, and a draft's pro
   const proposal = keep(connection.watchThesis(dossierId, at));
   const library = keep(connection.watchAnalystNotes());
   await until(() => signed().state.value !== undefined && proposal().state.value !== undefined && library().state.value !== undefined, "the Thesis tab");
-  assert.deepEqual(signed().state.value, { dossierId, proposals: [] });
+  assert.deepEqual(signed().state.value, { dossierId, proposals: [], drafts: [] });
 
   const options = async () => {
     const read = await connection.sessionOptions(dossierId);

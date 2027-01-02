@@ -1,5 +1,5 @@
 import type { HarnessState, SessionStatus } from "@capinaut/contracts";
-import { NOT_CONNECTED, NOTE_GONE } from "@capinaut/client-runtime";
+import { draftProblem, NOT_CONNECTED, NOTE_GONE } from "@capinaut/client-runtime";
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const dayTimeFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
@@ -64,6 +64,8 @@ export const describeError = (error: { readonly _tag: string }): string => {
       return `There’s no Mandate at ${e["mandatePath"]} any more.`;
     case "ThesisDraftRefused":
       return e["reason"] === "running" ? "The agent is already drafting a Thesis for this Mandate." : "There are no evidence notes to draft from. Run a Method first.";
+    case "ThesisDraftEditRefused":
+      return draftProblem(e as { _tag: string; reason?: string });
     case "DossierNotFound":
       return `No Dossier “${e["dossierId"]}” on this Host.`;
     case "SessionNotFound":

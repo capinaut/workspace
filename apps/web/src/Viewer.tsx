@@ -61,6 +61,10 @@ export interface ViewerProps {
   readonly citePassage: { readonly cite: (passage: CitedPassage) => Promise<string | undefined>; readonly markerGoes: string } | undefined;
   /** Why the banner offers no fix for a citation of this file: a signed version doesn't change. Undefined where it's fixed here. */
   readonly notFixedHere?: string | undefined;
+  /** Makes a file these citations can be fixed in (the analyst's draft of a proposal); the banner offers it with `notFixedHere`. */
+  readonly onFixInDraft?: (() => void) | undefined;
+  /** J and K do something else here than step through the citations. */
+  readonly ownKeys?: boolean;
   /** Cite this passage's New Analyst note: starts one with the passage and opens it (undefined), or says why it couldn't. */
   readonly newNote: (passage: CitedPassage) => Promise<string | undefined>;
 }
@@ -124,6 +128,7 @@ export function Viewer(props: ViewerProps) {
     target,
     health: citation?.health,
     notFixedHere: props.notFixedHere,
+    onFixInDraft: props.onFixInDraft,
     onNextFlagged: props.onNextFlagged,
     onOpen: props.onOpen,
     // What was read before the fix is stale; the note's health changing reads the opened one again.
@@ -177,13 +182,13 @@ export function Viewer(props: ViewerProps) {
           lead={
             props.position !== undefined && (
               <span className="flex shrink-0 items-center gap-1 text-muted">
-                <button type="button" className="viewer-icon" onClick={() => props.onStep(-1)} title="Previous citation (K)" aria-label="Previous citation">
+                <button type="button" className="viewer-icon" onClick={() => props.onStep(-1)} title={props.ownKeys ? "Previous citation" : "Previous citation (K)"} aria-label="Previous citation">
                   ‹
                 </button>
                 <span className="tabular-nums">
                   {props.position.index + 1} of {props.position.total}
                 </span>
-                <button type="button" className="viewer-icon" onClick={() => props.onStep(1)} title="Next citation (J)" aria-label="Next citation">
+                <button type="button" className="viewer-icon" onClick={() => props.onStep(1)} title={props.ownKeys ? "Next citation" : "Next citation (J)"} aria-label="Next citation">
                   ›
                 </button>
               </span>

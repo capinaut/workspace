@@ -18,7 +18,7 @@ const storedWidth = () => {
 /**
  * A text with its side panel: beside it, with a divider to drag, or as the
  * page when the text would get too narrow. `panel` is drawn while it's open;
- * else `aside` takes its place.
+ * else `aside` takes its place. `fits`: the panel gives way to the text, as long as both have room.
  */
 export function SplitView({
   file,
@@ -26,6 +26,7 @@ export function SplitView({
   onBack,
   onClose,
   aside,
+  fits = false,
   children,
 }: {
   file: PanelControls["file"];
@@ -33,6 +34,7 @@ export function SplitView({
   onBack: (() => void) | undefined;
   onClose: () => void;
   aside?: ReactNode;
+  fits?: boolean;
   children: ReactNode;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -48,7 +50,7 @@ export function SplitView({
   const [viewerWidth, setViewerWidth] = useState(() => storedWidth() ?? Math.round(window.innerWidth * 0.42));
   const [pageChosen, setPageChosen] = useState(false);
   const tooNarrow = width > 0 && width < MIN_NOTE + MIN_VIEWER;
-  const mode: "beside" | "page" = pageChosen || tooNarrow || (width > 0 && width - viewerWidth < MIN_NOTE) ? "page" : "beside";
+  const mode: "beside" | "page" = pageChosen || tooNarrow || (!fits && width > 0 && width - viewerWidth < MIN_NOTE) ? "page" : "beside";
   const shownWidth = Math.max(MIN_VIEWER, Math.min(viewerWidth, width - MIN_NOTE));
   const remember = (value: number) => {
     setViewerWidth(value);

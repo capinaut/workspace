@@ -15,6 +15,9 @@ export interface VersionLine {
   readonly kind: Exclude<MarkKind, "mixed">;
 }
 
+/** What the file is, in words. */
+export type HistoryFile = "note" | "calc file" | "draft";
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const total = (p: PassageCounts) => p.changed + p.added + p.removed;
 
@@ -54,8 +57,8 @@ export const versionLine = (
     readonly playbook?: string | undefined;
     readonly devices?: Readonly<Record<string, string>>;
     readonly locale?: string;
-    /** What the file is, in words: a note (the default) or a calc file. */
-    readonly file?: "note" | "calc file";
+    /** What the file is, in words: a note (the default), a calc file or a Thesis draft. */
+    readonly file?: HistoryFile;
   } = {},
 ): VersionLine => {
   const { author, passages } = version;
@@ -84,6 +87,8 @@ export const versionLine = (
       return { who: "You", what, ...(device ? { device } : {}), kind: "analyst" };
     }
     case "Agent": {
+      // No session writes a draft: the analyst's first change made it, of the agent's words (again, after a discard).
+      if (file === "draft") return { who: "You", what: "started this draft from the agent’s proposal", kind: "analyst" };
       const name = version.sessionName ?? harnessNames[author.harness] ?? author.harness;
       const who = context.playbook ? `${name} · ${context.playbook}` : name;
       return { who, what: version.kind === "created" ? `wrote this ${file}` : passagesDone(passages, "changed", file), kind: "agent" };

@@ -8,17 +8,24 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import {
-  addCitationProblem, type BodyBuffer, citeOpenerBefore, draftCitations, editorCursorAt, sentenceBefore, makeBodyBuffer, makeNoteSync, marginMark, markerProblem, type NoteSaveState,
+  addCitationProblem, type BodyBuffer, bodyStartOf, editorRanges, type TextRange, citeOpenerBefore, draftCitations, editorCursorAt, sentenceBefore, makeBodyBuffer, makeNoteSync, marginMark, markerProblem, type NoteSaveState,
   type NoteSync, writingCursorAt,
 } from "@capinaut/client-runtime";
 import { ANALYST_NOTES, type AuthorshipRange, type Citation, type CitedPassage, type CitePick, type NoteView, type TextChange } from "@capinaut/contracts";
 import { OwnNoteMeta } from "./AnalystNotes.tsx";
-import { CitePicker } from "./CitePicker.tsx";
+import { CiteOver } from "./CitePicker.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 import { isMac } from "./keys.ts";
+import { lastWritten, onlyPart } from "./editor-part.ts";
 import { markTitle } from "./mark-title.ts";
 import { KeptNotice, RemovedBanner, useSessionWorking } from "./NoteBanners.tsx";
+
+/** What the editor needs of its file: a note, or a Thesis draft. */
+export type EditedFile = Pick<
+  NoteView,
+  "dossierId" | "path" | "text" | "version" | "revision" | "removed" | "removedBy" | "authorship" | "devices" | "citations" | "analystTextKept"
+>;
 
 /**
  * CodeMirror 6 live-preview editor over the note's body (front matter stays hidden and read-only).
@@ -27,6 +34,8 @@ import { KeptNotice, RemovedBanner, useSessionWorking } from "./NoteBanners.tsx"
  * `cursorFrom` is set while the viewer is open beside the editor as it opens: the cursor starts where
  * Into this note would put the marker from that mark (its offset in the note), not at the top.
  * `"end"` puts it where the writing goes on (an Analyst note). `onHistory` closes the editor on its History.
+ * With `section` only that part of the file shows and is written in (its range as the editor opens); the rest of it
+ * stays as it is, and keeps up with changes made elsewhere.
  */
 export function NoteEditor({
   note,
@@ -35,20 +44,25 @@ export function NoteEditor({
   onOpenSource,
   cursorFrom,
   onHistory,
+  section,
+  own,
 }: {
-  note: NoteView;
+  note: EditedFile;
   onDone: () => void;
   citeAtCursor?: MutableRefObject<((passage: CitedPassage) => Promise<string | undefined>) | undefined>;
   onOpenSource?: (citationId: string) => void;
   cursorFrom?: { readonly mark: number | undefined } | "end";
   onHistory?: () => void;
+  section?: { readonly title: string; readonly range: TextRange };
+  /** The same file, where it's a note: what an Analyst note or a Field Note adds shows here too. */
+  own?: NoteView;
 }) {
   const connection = useConnection();
   const connected = useSyncExternalStore(connection.subscribe, connection.getSnapshot).status === "connected";
   // Editing waits while the Host is away or the note was deleted on disk; it's never locked for a session.
   const open = connected && !note.removed;
   // No session writes in a Field Note.
-  const sessionWorking = useSessionWorking(note.dossierId) && note.fieldNote === undefined;
+  const sessionWorking = useSessionWorking(note.dossierId) && own?.fieldNote === undefined;
   const parent = useRef<HTMLDivElement>(null);
   const editor = useRef<{ view: EditorView; sync: NoteSync; buf: BodyBuffer } | undefined>(undefined);
   const [saveState, setSaveState] = useState<NoteSaveState>({ _tag: "Saved" });
@@ -61,6 +75,8 @@ export function NoteEditor({
   openSource.current = onOpenSource;
   const startFrom = useRef(cursorFrom);
   startFrom.current = cursorFrom;
+  const part = useRef(section);
+  part.current = section;
   const cite = useCite(() => editor.current?.view, (pick) => connection.addCitation({ dossierId: note.dossierId, path: note.path, pick }));
 
   useEffect(() => {
@@ -70,16 +86,23 @@ export function NoteEditor({
     const buf = makeBodyBuffer(note.text);
     const doc = buf.editorBody();
     const from = startFrom.current;
+    const start = bodyStartOf(note.text);
+    const shown = part.current && editorRanges(note.text.slice(start), [{ from: part.current.range.from - start, to: part.current.range.to - start }])[0];
     const view = new EditorView({
       parent: parent.current,
       state: EditorState.create({
         doc,
-        ...(from !== undefined ? { selection: EditorSelection.cursor(Math.min(doc.length, from === "end" ? writingCursorAt(note.text) : editorCursorAt(note.text, from.mark))) } : {}),
+        ...(shown !== undefined
+          ? { selection: EditorSelection.cursor(lastWritten(doc, shown)) }
+          : from !== undefined ? { selection: EditorSelection.cursor(Math.min(doc.length, from === "end" ? writingCursorAt(note.text) : editorCursorAt(note.text, from.mark))) }
+          : {}),
         extensions: [
           writing({ open, citations: note.citations, keys: [{ key: "Escape", run: () => (done.current(), true) }] }),
+          shown === undefined ? [] : onlyPart(shown, (tr) => tr.annotation(remoteEdit) === true),
           authorshipField.init(() => buf.authorship(note.authorship)),
           devicesField.init(() => note.devices),
-          authorshipGutter,
+          // A draft is the analyst's file, the agent's words in it too: the desk says which items they edited.
+          shown === undefined ? authorshipGutter : [],
           // A click on a citation mark opens its source beside the note; the cursor still goes there.
           EditorView.domEventHandlers({
             click: (event) => {
@@ -167,7 +190,7 @@ export function NoteEditor({
             {saveState._tag === "Refused" ? (
               <span className="flex items-center gap-2 text-broken">
                 Not saved: the Host refused the edit ({saveState.reason})
-                <button type="button" onClick={() => setOpened((n) => n + 1)} className="underline hover:text-fg">Reload the note</button>
+                <button type="button" onClick={() => setOpened((n) => n + 1)} className="underline hover:text-fg">{section ? "Reload it" : "Reload the note"}</button>
               </span>
             ) : note.removed ? <span className="text-broken">Editing paused</span>
               : !connected ? <span className="text-to-check">Editing paused until the Host is back</span>
@@ -182,15 +205,18 @@ export function NoteEditor({
         <RemovedBanner note={note} />
         <KeptNotice note={note} />
         {/* What an Analyst note or a Field Note adds is here too, as it opens in the editor. */}
-        <OwnNoteMeta note={note} saving={saveState._tag === "Saving"} {...(onHistory ? { onHistory } : {})} />
-        <p className="mb-4 pl-[30px] text-[12.5px] text-muted">
+        {own && <OwnNoteMeta note={own} saving={saveState._tag === "Saving"} {...(onHistory ? { onHistory } : {})} />}
+        {section && <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted">The full case · {section.title}</p>}
+        <p className={`mb-4 text-[12.5px] text-muted ${section ? "" : "pl-[30px]"}`}>
           {sessionWorking
             ? "A session is working in this Dossier · its changes land here as it writes, and yours are kept."
-            : "Editing · your changes are marked as yours, and the citations are checked again."}
+            : section
+              ? "Editing your draft · the citations are checked again as you write."
+              : "Editing · your changes are marked as yours, and the citations are checked again."}
         </p>
         <div ref={parent} className="note-editor" />
       </article>
-      <CiteOver cite={cite} dossierId={note.dossierId} path={note.path} />
+      {cite.shown && <CiteOver ask={{ dossierId: note.dossierId, path: note.path, before: cite.shown.before }} onPick={cite.pick} onClose={cite.close} problem={cite.shown.problem} busy={cite.shown.busy === true} />}
     </div>
   );
 }
@@ -248,7 +274,7 @@ export function DraftEditor({ dossierId, locked, focus, onText }: { dossierId: s
       <div className="min-h-40 flex-1 cursor-text overflow-auto px-5 py-3" onClick={() => editor.current?.focus()}>
         <div ref={parent} className="note-editor" />
       </div>
-      <CiteOver cite={cite} dossierId={from} />
+      {cite.shown && <CiteOver ask={{ dossierId: from, before: cite.shown.before }} onPick={cite.pick} onClose={cite.close} problem={cite.shown.problem} busy={cite.shown.busy === true} />}
     </>
   );
 }
@@ -330,24 +356,6 @@ const useCite = (
     },
   };
 };
-
-/** The picker, over the editor. */
-function CiteOver({ cite, dossierId, path }: { cite: Cite; dossierId: string; path?: string }) {
-  if (cite.shown === undefined) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/20 px-4 pt-[14vh]" onMouseDown={cite.close}>
-      <div className="w-full max-w-xl shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
-        <CitePicker
-          ask={{ dossierId, ...(path !== undefined ? { path } : {}), before: cite.shown.before }}
-          onPick={cite.pick}
-          onClose={cite.close}
-          problem={cite.shown.problem}
-          busy={cite.shown.busy === true}
-        />
-      </div>
-    </div>
-  );
-}
 
 /** The toolbar's buttons; they do nothing while there's no `view` to write in. */
 function Tools({ view, onCite }: { view: () => EditorView | undefined; onCite: (view: EditorView) => void }) {
