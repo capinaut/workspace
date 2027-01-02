@@ -63,7 +63,16 @@ export const describeError = (error: { readonly _tag: string }): string => {
     case "MandateNotFound":
       return `There’s no Mandate at ${e["mandatePath"]} any more.`;
     case "ThesisDraftRefused":
-      return e["reason"] === "running" ? "The agent is already drafting a Thesis for this Mandate." : "There are no evidence notes to draft from. Run a Method first.";
+      switch (e["reason"]) {
+        case "running":
+          return "The agent is already drafting a Thesis for this Mandate.";
+        case "noSession":
+          return "This draft isn’t from a session on this Host. Ask the agent for a new draft instead.";
+        case "noAnswers":
+          return "The agent’s last draft has all your answers already.";
+        default:
+          return "There are no evidence notes to draft from. Run a Method first.";
+      }
     case "ThesisDraftEditRefused":
       return draftProblem(e as { _tag: string; reason?: string });
     case "DossierNotFound":

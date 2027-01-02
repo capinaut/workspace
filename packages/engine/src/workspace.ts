@@ -122,7 +122,7 @@ export interface Workspace {
   /** A Dossier's Thesis tab: its signed Thesis, or that it has none, the analyst's drafts and the proposals waiting. `path`: one of those to show in its place. */
   readonly watchThesis: (dossierId: string, path?: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<ThesisView>, DossierNotFound>;
   /** The analyst's drafts of a Thesis, and going through one, or a proposal, at the review desk. */
-  readonly drafts: Pick<ThesisDrafts, "start" | "edit" | "mark" | "discard" | "dismiss">;
+  readonly drafts: Pick<ThesisDrafts, "start" | "replace" | "arrived" | "edit" | "mark" | "discard" | "dismiss">;
   /** A Mandate's file changed, or a session's proposal can be shown now or no longer: the Theses are looked at again. */
   readonly refreshTheses: () => void;
   /** What a Thesis is drafted from: the latest evidence note of each Playbook, newest first. */
@@ -290,7 +290,9 @@ export interface WorkspaceOptions {
   /** What a Harness session is called in a note's history: its Method. */
   readonly sessionName?: (sessionId: string) => string | undefined;
   /** Whether an open proposal can be shown yet (`Sessions.offers`); without it, all are. */
-  readonly proposalOffered?: (dossierId: string, path: string, text: string) => boolean;
+  readonly proposalOffered?: (dossierId: string, path: string) => boolean;
+  /** The session that wrote a proposal (`Sessions.draftedBy`). */
+  readonly draftedBy?: (dossierId: string, path: string) => { readonly sessionId: string; readonly proposalPath: string } | undefined;
 }
 
 /** A sitting of the analyst's ends after this long without an edit. */
@@ -350,11 +352,16 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         options.onNoteEdited?.(dossierId, path);
         clearNotice(dossierId, path, heads);
       },
-      rewrite: (dossierId, path, text, stamp) => {
-        store.writeFileAt(dossierId, path, store.fileHeads(dossierId, path)!, text, { _tag: "Analyst", device: stamp.deviceId }, now(), stamp.requestId ? { requestId: stamp.requestId } : {});
+      rewrite: (dossierId, path, text, by, stamp) => {
+        store.writeFileAt(dossierId, path, store.fileHeads(dossierId, path)!, text, by, now(), stamp?.requestId ? { requestId: stamp.requestId } : {});
+        // The analyst's next edit is a version of its own.
+        for (const key of sittings.keys()) if (key.startsWith(`${dossierId}/${path}/`)) sittings.delete(key);
         options.onNoteEdited?.(dossierId, path);
       },
-      remove: (dossierId, path, stamp) => deleteOwn(dossierId, path, stamp),
+      remove: (dossierId, path, by) => remove(dossierId, path, by),
+      offered: (dossierId, path) => options.proposalOffered?.(dossierId, path) !== false,
+      draftedBy: (dossierId, path) => options.draftedBy?.(dossierId, path),
+      today: () => now().toISOString().slice(0, 10),
     });
     const prices = new Map<string, { readonly price: Price | null; readonly at: number }>();
     const fetching = new Set<string>();
@@ -403,9 +410,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     };
 
     /** Deletes one of the analyst's own notes; nothing when it's deleted already. */
-    const deleteOwn = (dossierId: string, path: string, stamp: Stamp) => {
+    const deleteOwn = (dossierId: string, path: string, stamp: Stamp) => remove(dossierId, path, { _tag: "Analyst", device: stamp.deviceId });
+    const remove = (dossierId: string, path: string, author: NoteAuthor) => {
       if (store.fileText(dossierId, path) === undefined) return;
-      const author: NoteAuthor = { _tag: "Analyst", device: stamp.deviceId };
       if (options.removeFile) options.removeFile(dossierId, path, author);
       else store.removeFile(dossierId, path, author, now());
     };
@@ -696,7 +703,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         .files(dossierId)
         .flatMap((path) => {
           const text = isProposalPath(path) ? store.fileText(dossierId, path) : undefined;
-          if (text === undefined || !isOpenProposal(text) || options.proposalOffered?.(dossierId, path, text) === false) return [];
+          if (text === undefined || !isOpenProposal(text) || options.proposalOffered?.(dossierId, path) === false) return [];
           const thesis = thesisOf(text, "thesis-proposal");
           const writtenAt = describe(dossierId, path)?.summary.updatedAt ?? "";
           return [{ path, ...(thesis?.mandate ? { mandate: thesis.mandate } : {}), ...(thesis?.verdict ? { verdict: thesis.verdict } : {}), writtenAt }];

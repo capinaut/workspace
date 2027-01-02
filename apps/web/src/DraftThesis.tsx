@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useState } from "react";
 import { thesisDate } from "@capinaut/client-runtime";
-import { ANALYST_NOTES, type SessionOptions } from "@capinaut/contracts";
+import { ANALYST_NOTES, type SessionOptions, type ThesisDraftSummary } from "@capinaut/contracts";
 import { CompanyField, Field, type Loaded, RunsOnFields, SessionDialog, useSessionOptions } from "./components/SessionDialog.tsx";
 import { useConnection, useWatch } from "./connection.tsx";
 import { describeError, harnessLine } from "./format.ts";
@@ -28,16 +28,49 @@ export function DraftThesisButton({ dossier, hasEvidence }: { dossier: { readonl
   );
 }
 
+/** At the desk: asks for another proposal, from the evidence or building on the analyst's draft. */
+export function NewDraftButton({ dossier, mandatePath, drafts, drafting }: {
+  dossier: { readonly id: string; readonly name: string };
+  mandatePath: string | undefined;
+  drafts: ReadonlyArray<ThesisDraftSummary>;
+  /** The agent is at it already. */
+  drafting: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        disabled={drafting}
+        title={drafting ? "The agent is already drafting a Thesis for this Mandate." : undefined}
+        className="flex h-6 items-center rounded border border-line bg-bg px-2 hover:bg-selected disabled:opacity-60"
+      >
+        Ask the agent for a new draft
+      </button>
+      {open && <DraftThesis dossier={dossier} mandatePath={mandatePath} drafts={drafts} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 /**
  * The Draft a Thesis dialog (docs/ui/slice-3.md#2-draft-a-thesis-with-the-agent):
  * the Mandate to draft against, the evidence notes the agent reads, and what
  * the analyst asks of this draft.
  */
-function DraftThesis({ dossier, onClose }: { dossier: { readonly id: string; readonly name: string }; onClose: () => void }) {
+function DraftThesis({ dossier, mandatePath, drafts = [], onClose }: {
+  dossier: { readonly id: string; readonly name: string };
+  /** The Mandate picked at first. */
+  mandatePath?: string | undefined;
+  /** The analyst's drafts: for the Mandate of one, they pick whether the agent reads it. */
+  drafts?: ReadonlyArray<ThesisDraftSummary>;
+  onClose: () => void;
+}) {
   const connection = useConnection();
   const { loaded, reload } = useSessionOptions(dossier.id);
   const sessions = useWatch((c) => c.watchSessions(), "sessions").state.value?.sessions ?? [];
-  const [picked, setPicked] = useState<string | undefined>();
+  const [picked, setPicked] = useState<string | undefined>(mandatePath);
+  const [builds, setBuilds] = useState(false);
   const [instructions, setInstructions] = useState("");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -48,6 +81,7 @@ function DraftThesis({ dossier, onClose }: { dossier: { readonly id: string; rea
   const deepDive = here.find((s) => s.kind._tag === "Method");
   const drafting = here.find((s) => s.kind._tag === "ThesisDraft" && s.kind.mandate.path === mandate?.path);
   const evidence = options?.evidence ?? [];
+  const own = drafts.find((d) => d.mandate !== undefined && d.mandate.path === mandate?.path);
   const ready = options !== undefined && harnessLine(options.harness, options.hostName).ready;
   const canStart = mandate !== undefined && ready && evidence.length > 0 && drafting === undefined && !starting;
 
@@ -56,7 +90,7 @@ function DraftThesis({ dossier, onClose }: { dossier: { readonly id: string; rea
     setStarting(true);
     setError(undefined);
     const asked = instructions.trim();
-    const result = await connection.draftThesis({ dossierId: dossier.id, mandatePath: mandate.path, ...(asked === "" ? {} : { instructions: asked }) });
+    const result = await connection.draftThesis({ dossierId: dossier.id, mandatePath: mandate.path, ...(asked === "" ? {} : { instructions: asked }), ...(own !== undefined && builds ? { buildOnDraft: true } : {}) });
     setStarting(false);
     if (result.ok) {
       navigate(sessionPath(result.value.sessionId));
@@ -76,7 +110,11 @@ function DraftThesis({ dossier, onClose }: { dossier: { readonly id: string; rea
       title="Draft a Thesis"
       onClose={onClose}
       onKeyDown={onKeyDown}
-      footnote="It ends in a proposal, with its questions in it. It writes only proposals and calcs; you sign."
+      footnote={
+        own === undefined
+          ? "It ends in a proposal, with its questions in it. It writes only proposals and calcs; you sign."
+          : "It ends in a proposal. Once you’ve edited your draft, that comes beside it, for you to compare; if you’ve only answered questions, it takes its place. Your answers stay."
+      }
       onStart={() => void start()}
       canStart={canStart}
       button={starting ? "Starting…" : "Draft a Thesis"}
@@ -85,6 +123,20 @@ function DraftThesis({ dossier, onClose }: { dossier: { readonly id: string; rea
       <Field label="Mandate · what it’s judged against">
         <Mandates loaded={loaded} picked={mandate?.path} onPick={setPicked} onExamples={reload} onLeave={onClose} onProblem={setError} />
       </Field>
+      {own !== undefined && (
+        <Field label="You have a draft for this Mandate">
+          <div className="rounded border border-line bg-bg py-1" role="radiogroup" aria-label="What the agent starts from">
+            {STARTS.map(({ on, name, says }) => (
+              <label key={name} className={`flex cursor-pointer items-baseline gap-2.5 px-3 py-1.5 hover:bg-selected ${on === builds ? "bg-selected" : ""}`}>
+                <input type="radio" name="starts-from" checked={on === builds} onChange={() => setBuilds(on)} />
+                <span>
+                  {name} <span className="text-muted">· {says}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </Field>
+      )}
       <Field label="Evidence notes the agent reads">
         {options !== undefined && evidence.length === 0 && <p className="text-muted">{NO_EVIDENCE}</p>}
         {evidence.length > 0 && (
@@ -119,6 +171,11 @@ function DraftThesis({ dossier, onClose }: { dossier: { readonly id: string; rea
     </SessionDialog>
   );
 }
+
+const STARTS = [
+  { on: false, name: "Start from the evidence", says: "a fresh view: the agent doesn’t see your draft" },
+  { on: true, name: "Build on my draft", says: "the agent reads your draft and its answers, and works on from there" },
+] as const;
 
 /** The Mandates to pick one of, with the examples to start from and New Mandate…. */
 function Mandates({

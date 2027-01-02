@@ -295,7 +295,8 @@ function Bar({ valuation }: { valuation: Valuation }) {
   );
 }
 
-export function Question({ question, ...shared }: FieldsProps & { question: ThesisQuestion }) {
+/** `answering`: its answer is being written under it. */
+export function Question({ question, answering = false, ...shared }: FieldsProps & { question: ThesisQuestion; answering?: boolean }) {
   return (
     <div className="py-2.5">
       <p className="font-medium">
@@ -307,15 +308,17 @@ export function Question({ question, ...shared }: FieldsProps & { question: Thes
           The agent assumed: <Field field={question.assumed} {...shared} />
         </p>
       )}
-      <p className="mt-1">
-        {question.answer ? (
-          <span className="block border-l-2 border-analyst pl-2">
-            <Field field={question.answer} {...shared} />
-          </span>
-        ) : (
-          <span className="text-muted">{question.status === "skipped" ? "Skipped" : "Not answered"}</span>
-        )}
-      </p>
+      {!answering && (
+        <p className="mt-1">
+          {question.answer ? (
+            <span className="block border-l-2 border-analyst pl-2">
+              <Field field={question.answer} {...shared} />
+            </span>
+          ) : (
+            <span className="text-muted">{question.status === "skipped" ? "Skipped" : "Not answered"}</span>
+          )}
+        </p>
+      )}
     </div>
   );
 }

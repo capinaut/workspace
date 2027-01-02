@@ -26,3 +26,15 @@ test("the Thesis tab tells of each Mandate's latest draft, unless it ended in a 
   assert.deepEqual(told(), [["running", "drafting"], ["growth", "unusable"], ["deep", "ended"]]);
   assert.deepEqual(told("2026-12-27"), [["running", "drafting"], ["growth", "unusable"]]);
 });
+
+test("a session asked for a new version is told of with its Mandate, over a newer one that's done; the ready proposal isn't", () => {
+  const redraft = (more: object = {}) => ({ proposal: ready, redraft: { asked: "answers" as const, at: "2026-12-30T10:00", ...more } });
+  const told = (sessions: ReadonlyArray<SessionSummary>, since?: string) => draftState(sessions, "DUH", since).map((d) => [d.session.id, d.state, d.redraft, d.problems]);
+  const newer = session("newer", "2026-12-31", { proposal: ready });
+  assert.deepEqual(told([newer, session("old", "2026-12-20", { status: "running", ...redraft() })]), [["old", "drafting", "answers", []]]);
+  assert.deepEqual(told([session("old", "2026-12-20", { status: "limit", ...redraft() })]), [["old", "ended", "answers", []]]);
+  const failed = [session("old", "2026-12-20", redraft({ problems: ["No verdict."] }))];
+  assert.deepEqual(told(failed, "2026-12-30T09:00"), [["old", "unusable", "answers", ["No verdict."]]]);
+  assert.deepEqual(told(failed, "2026-12-30T11:00"), []);
+  assert.deepEqual(told([session("old", "2026-12-20", { proposal: ready, redraftedAt: "2026-12-30" })]), []);
+});

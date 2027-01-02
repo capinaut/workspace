@@ -55,6 +55,9 @@ export const editKey = (edit: ThesisEdit): string => {
       return `add/${edit.list}`;
     case "RemoveItem":
       return `remove/${edit.list}/${edit.id}`;
+    case "SetAnswer":
+    case "SkipQuestion":
+      return `question/${edit.id}`;
   }
 };
 

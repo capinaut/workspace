@@ -9,6 +9,7 @@ import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { makeResearchFiles, type ResearchFiles } from "../src/research-files.ts";
 import { makeSessions, type Sessions } from "../src/sessions.ts";
 import { openStore, type Store } from "../src/store.ts";
+import { draftOfProposal } from "../src/thesis-desk.ts";
 import { proposalText } from "./thesis-fixture.ts";
 import { tempDir } from "../../gateway/test/temp-dir.ts";
 
@@ -46,7 +47,7 @@ interface Fixture {
 }
 
 const setUp = async (
-  options: { script?: unknown[]; nextScript?: unknown[]; evidence?: ReadonlyArray<DraftEvidence>; resumeScript?: unknown[]; cap?: number; signedOut?: boolean; gatewayConfig?: object; relativePaths?: boolean } = {},
+  options: { script?: unknown[]; nextScript?: unknown[]; evidence?: ReadonlyArray<DraftEvidence>; resumeScript?: unknown[]; onProposal?: Parameters<typeof makeSessions>[0]["onProposal"]; cap?: number; signedOut?: boolean; gatewayConfig?: object; relativePaths?: boolean } = {},
 ): Promise<Fixture> => {
   const dataDir = temp("host");
   const researchFolder = temp("research");
@@ -81,6 +82,7 @@ const setUp = async (
     researchFolder,
     store,
     attribute: (dossierId, path, mtime) => current?.authorOf(dossierId, path, mtime) ?? { _tag: "Disk" },
+    mayWrite: (sessionId, path) => current?.mayWrite(sessionId, path) ?? true,
     // Long enough that only the before-tool flush writes edits in these tests.
     writeDelayMs: 60_000,
   });
@@ -107,6 +109,7 @@ const setUp = async (
       idleEndMs: 50,
       onFilesWritten: (dossierId) => [dossierId, ANALYST_NOTES].forEach((id) => files.sync(id)),
       beforeTool: (dossierId) => files.flush(dossierId),
+      ...(options.onProposal ? { onProposal: options.onProposal } : {}),
       ...(options.evidence ? { evidence: () => options.evidence! } : {}),
       ...(options.cap !== undefined ? { cap: options.cap } : {}),
     }).then((s) => (current = s));
@@ -1148,7 +1151,7 @@ test("a Thesis draft is told its Mandate, evidence and the analyst's instruction
   for (const part of ["mandates/value.md", "dossiers/MICB/notes/2026-12-08-capital.md", "Doubt the loan growth.", PROPOSAL, 'issuer: { ceewire: "iss_1" }', "suggested: true", "questions: []"]) assert.ok(prompt.includes(part), part);
   assert.ok(!prompt.includes("against_version"));
   const text = readFileSync(join(researchFolder, "dossiers/MICB", PROPOSAL), "utf8");
-  assert.equal(sessions.offers("MICB", PROPOSAL, text), true);
+  assert.equal(sessions.offers("MICB", PROPOSAL), true);
   // The next one that day has a file of its own.
   const next = await statusIs(sessions, await draft(sessions), "finished");
   assert.equal(next.kind._tag === "ThesisDraft" && next.kind.proposalPath, PROPOSAL.replace(".md", "-2.md"));
@@ -1171,13 +1174,13 @@ test("a proposal still not whole after that, or never written, is never offered,
   assert.match(done.proposal!.problems[0]!, /^Its fields can’t be read/);
   assert.equal(notices(done).filter((n) => n.includes("asked the agent to fix it")).length, 1);
   assert.match(notices(done).at(-1)!, /^Finished, but the proposal can’t be used/);
-  assert.equal(sessions.offers("MICB", PROPOSAL, "Buy it."), false);
+  assert.equal(sessions.offers("MICB", PROPOSAL), false);
   const none = await draftSetUp({ script: [{ text: "I can't." }] });
   t.after(() => none.sessions.close());
   assert.deepEqual((await statusIs(none.sessions, await draft(none.sessions), "finished")).proposal, { state: "unusable", problems: ["The agent wrote no proposal."] });
 });
 
-test("a stopped draft's file is never offered; a follow-up that changes a ready one hides it until it's checked again", async (t) => {
+test("a stopped draft's file is never offered", async (t) => {
   const stopped = await draftSetUp({ script: [writes(whole), { wait: "interrupt" }] });
   t.after(() => stopped.sessions.close());
   const id = await draft(stopped.sessions);
@@ -1187,18 +1190,122 @@ test("a stopped draft's file is never offered; a follow-up that changes a ready 
   assert.match(JSON.stringify(again), new RegExp(`"ThesisDraftRefused".*"running".*${id}|${id}.*"running"`));
   await Effect.runPromise(stopped.sessions.stop(id, analyst));
   await waitFor(() => stopped.sessions.list().slots.used === 0, "the stop");
-  assert.deepEqual([view(stopped.sessions, id).proposal, stopped.sessions.offers("MICB", PROPOSAL, whole)], [undefined, false]);
+  assert.deepEqual([view(stopped.sessions, id).proposal, stopped.sessions.offers("MICB", PROPOSAL)], [undefined, false]);
+});
 
-  const changed = whole.replace("conviction: low", "conviction: high");
-  const ready = await draftSetUp({ script: [writes(whole)], resumeScript: [writes(changed), { sleep: 400 }] });
-  t.after(() => ready.sessions.close());
-  const second = await draft(ready.sessions);
-  await statusIs(ready.sessions, second, "finished");
-  await Effect.runPromise(ready.sessions.message(second, "Be bolder.", analyst));
-  await waitFor(() => view(ready.sessions, second).transcript.filter((e) => e._tag === "Tool" && e.status === "ok").length === 2, "the second write");
-  assert.deepEqual([view(ready.sessions, second).status, ready.sessions.offers("MICB", PROPOSAL, whole), ready.sessions.offers("MICB", PROPOSAL, changed)], ["running", true, false]);
-  await statusIs(ready.sessions, second, "finished");
-  assert.equal(ready.sessions.offers("MICB", PROPOSAL, changed), true);
+const NEXT = PROPOSAL.replace(".md", "-2.md");
+const bolder = whole.replace("conviction: low", "conviction: high");
+const texts = (v: SessionView) => v.transcript.flatMap((e) => (e._tag === "Text" ? [e.text] : []));
+const redone = (sessions: Sessions, id: string) => waitFor(() => view(sessions, id).status === "finished" && view(sessions, id).redraftedAt !== undefined && view(sessions, id), "the redraft");
+
+test("a message that changes a ready proposal gets a new one in a file of its own; the ready one can't be changed", async (t) => {
+  const { sessions, researchFolder } = await draftSetUp({
+    script: [writes(whole)],
+    resumeScript: [{ echoPrompt: true }, writes("Worse."), { tool: "Bash", input: { command: `echo x > dossiers/MICB/${PROPOSAL}` }, run: true }, writes(bolder, `dossiers/MICB/${NEXT}`), { sleep: 300 }],
+  });
+  t.after(() => sessions.close());
+  const id = await draft(sessions);
+  assert.equal((await statusIs(sessions, id, "finished")).redraft, undefined);
+  await Effect.runPromise(sessions.message(id, "Be bolder.", analyst));
+  await waitFor(() => view(sessions, id).transcript.filter((e) => e._tag === "Tool" && e.status === "ok").length === 2, "the new version");
+  const running = view(sessions, id);
+  assert.deepEqual([running.status, running.redraft?.asked, sessions.offers("MICB", PROPOSAL), sessions.offers("MICB", NEXT), sessions.mayWrite(id, PROPOSAL), sessions.mayWrite(id, NEXT)], ["running", "message", true, false, false, true]);
+  const done = await redone(sessions, id);
+  assert.match(texts(done).find((x) => x.startsWith("Be bolder."))!, new RegExp(`From the Host: the analyst has your proposal, dossiers/MICB/${PROPOSAL}.*to dossiers/MICB/${NEXT}`));
+  assert.deepEqual(done.transcript.flatMap((e) => (e._tag === "Tool" ? [e.status] : [])), ["ok", "denied", "denied", "ok"]);
+  assert.equal(readFileSync(join(researchFolder, "dossiers/MICB", PROPOSAL), "utf8"), whole);
+  assert.deepEqual([done.kind._tag === "ThesisDraft" && done.kind.proposalPath, done.redraft, done.proposal], [NEXT, undefined, { state: "ready", problems: [] }]);
+  // Both are the analyst's now.
+  assert.deepEqual([PROPOSAL, NEXT].map((path) => [sessions.offers("MICB", path), sessions.mayWrite(id, path), sessions.draftedBy("MICB", path)]), [PROPOSAL, NEXT].map(() => [true, false, { sessionId: id, proposalPath: NEXT }]));
+});
+
+test("a question to a session whose proposal is ready makes no new one", async (t) => {
+  const { sessions } = await draftSetUp({ script: [writes(whole)] });
+  t.after(() => sessions.close());
+  const id = await draft(sessions);
+  await statusIs(sessions, id, "finished");
+  await Effect.runPromise(sessions.message(id, "Why low conviction?", analyst));
+  const done = await waitFor(() => view(sessions, id).status === "finished" && notices(view(sessions, id)).length === 2 && view(sessions, id), "the answer");
+  assert.deepEqual([done.redraft, done.redraftedAt, done.proposal?.state, done.kind._tag === "ThesisDraft" && done.kind.proposalPath, notices(done)], [undefined, undefined, "ready", PROPOSAL, ["Finished.", "Finished."]]);
+});
+
+/** The analyst's draft from the proposal, with its question answered. */
+const DRAFT = "drafts/thesis-value.md";
+const answeredDraft = draftOfProposal(whole, PROPOSAL, []).replace("    status: open\n", '    status: answered\n    answer: "No: I want 15%"\n    answered_at: "2027-01-02"\n');
+
+test("a redraft carries on the draft's session with the analyst's answers, and arrives with them", async (t) => {
+  const arrived: Array<Parameters<NonNullable<Parameters<typeof makeSessions>[0]["onProposal"]>>[0]> = [];
+  const { sessions, store } = await draftSetUp({ script: [writes(whole)], resumeScript: [{ echoPrompt: true }, writes(bolder, `dossiers/MICB/${NEXT}`)], onProposal: (input) => (arrived.push(input), input.previous ?? input.path) });
+  t.after(() => sessions.close());
+  const redraft = async () => JSON.stringify(await Effect.runPromiseExit(sessions.redraftThesis({ dossierId: "MICB", path: DRAFT }, analyst)));
+  assert.match(await redraft(), /noSession/);
+  const id = await draft(sessions);
+  await statusIs(sessions, id, "finished");
+  store.writeFile("MICB", DRAFT, draftOfProposal(whole, PROPOSAL, []), { _tag: "Disk" });
+  assert.match(await redraft(), /noAnswers/);
+  store.writeFile("MICB", DRAFT, answeredDraft, { _tag: "Disk" });
+  const asked = await Effect.runPromise(sessions.redraftThesis({ dossierId: "MICB", path: DRAFT }, analyst));
+  assert.equal(asked.sessionId, id);
+  assert.equal(view(sessions, id).redraft?.asked, "answers");
+  assert.match(await redraft(), /"running"/);
+  const done = await redone(sessions, id);
+  const prompt = texts(done).find((x) => x.includes("The analyst has answered"))!;
+  for (const part of ["- Is 13.8% enough?", "You assumed: Yes", "The analyst's answer (2027-01-02): No: I want 15%", `dossiers/MICB/${PROPOSAL}`, `dossiers/MICB/${NEXT}`, `dossiers/MICB/${NEXT.replace("proposals/", "calcs/")}`]) assert.ok(prompt.includes(part), part);
+  assert.ok(done.transcript.some((e) => e._tag === "Analyst" && e.text === "Redraft with my answers\n\nIs 13.8% enough?\n→ No: I want 15%"));
+  assert.deepEqual(arrived.map((a) => [a.path, a.previous, a.answers?.map((x) => x.answer)]), [[PROPOSAL, undefined, undefined], [NEXT, PROPOSAL, ["No: I want 15%"]]]);
+  // It took the old one's place, as the Host said.
+  assert.deepEqual([done.kind._tag === "ThesisDraft" && done.kind.proposalPath, sessions.draftedBy("MICB", PROPOSAL)?.proposalPath, sessions.draftedBy("MICB", NEXT)], [PROPOSAL, PROPOSAL, undefined]);
+});
+
+test("a redraft that fails or stops leaves the proposal, says why, and goes on in the same file", async (t) => {
+  const failed = await draftSetUp({ script: [writes(whole)], resumeScript: [writes("Buy it.", `dossiers/MICB/${NEXT}`)] });
+  t.after(() => failed.sessions.close());
+  const ask = (sessions: Sessions) => Effect.runPromise(sessions.redraftThesis({ dossierId: "MICB", path: DRAFT }, analyst));
+  const first = await draft(failed.sessions);
+  await statusIs(failed.sessions, first, "finished");
+  failed.store.writeFile("MICB", DRAFT, answeredDraft, { _tag: "Disk" });
+  await ask(failed.sessions);
+  const done = await waitFor(() => view(failed.sessions, first).redraft?.problems !== undefined && view(failed.sessions, first), "the failure");
+  assert.match(done.redraft!.problems![0]!, /^Its fields can’t be read/);
+  assert.match(notices(done).at(-1)!, /^Finished, but the new proposal can’t be used/);
+  assert.deepEqual([done.status, done.proposal?.state, done.kind._tag === "ThesisDraft" && done.kind.proposalPath, failed.sessions.offers("MICB", PROPOSAL), failed.sessions.offers("MICB", NEXT)], ["finished", "ready", PROPOSAL, true, false]);
+
+  const stopped = await draftSetUp({ script: [writes(whole)], resumeScript: [{ echoPrompt: true }, { wait: "interrupt" }] });
+  t.after(() => stopped.sessions.close());
+  const second = await draft(stopped.sessions);
+  await statusIs(stopped.sessions, second, "finished");
+  stopped.store.writeFile("MICB", DRAFT, answeredDraft, { _tag: "Disk" });
+  const waits = (n: number) => waitFor(() => texts(view(stopped.sessions, second)).filter((x) => x === "Working on it…").length === n, "the redraft to wait");
+  await ask(stopped.sessions);
+  await waits(1);
+  await Effect.runPromise(stopped.sessions.stop(second, analyst));
+  await waitFor(() => stopped.sessions.list().slots.used === 0, "the stop");
+  assert.deepEqual([view(stopped.sessions, second).status, view(stopped.sessions, second).redraft?.asked, stopped.sessions.offers("MICB", PROPOSAL)], ["stopped", "answers", true]);
+  await Effect.runPromise(stopped.sessions.resume(second, "now", analyst));
+  await waits(2);
+  assert.match(texts(view(stopped.sessions, second)).findLast((x) => x.startsWith("Continue"))!, new RegExp(`goes in dossiers/MICB/${NEXT}\\. This is a new version of dossiers/MICB/${PROPOSAL}`));
+});
+
+test("a draft that builds on the analyst's reads it; any other can't", async (t) => {
+  const read = { tool: "Read", input: { file_path: `dossiers/MICB/${DRAFT}` } };
+  const { sessions, researchFolder, files } = await draftSetUp({ script: [{ echoPrompt: true }, read, { tool: "Bash", input: { command: `cat dossiers/MICB/${DRAFT}` } }, writes(whole)] });
+  t.after(() => sessions.close());
+  mkdirSync(join(researchFolder, "dossiers/MICB/drafts"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers/MICB", DRAFT), answeredDraft);
+  files.sync();
+  const run = async (buildOnDraft: boolean) => {
+    const { sessionId } = await Effect.runPromise(sessions.draftThesis({ dossierId: "MICB", mandatePath: "mandates/value.md", buildOnDraft }, analyst));
+    return waitFor(() => view(sessions, sessionId).transcript.filter((e) => e._tag === "Tool" && e.status !== "running").length === 3 && view(sessions, sessionId), "its calls").then(async (v) => {
+      await Effect.runPromise(sessions.stop(sessionId, analyst));
+      await waitFor(() => sessions.list().slots.used === 0, "the end");
+      return v;
+    });
+  };
+  const statuses = (v: SessionView) => v.transcript.flatMap((e) => (e._tag === "Tool" ? [e.status] : []));
+  const fresh = await run(false);
+  assert.deepEqual([fresh.kind._tag === "ThesisDraft" && fresh.kind.readsDraft, statuses(fresh).slice(0, 2), texts(fresh)[0]!.includes("Form your own view")], [false, ["denied", "denied"], true]);
+  const built = await run(true);
+  assert.deepEqual([built.kind._tag === "ThesisDraft" && built.kind.readsDraft, statuses(built).slice(0, 2), texts(built)[0]!.includes(`read dossiers/MICB/${DRAFT} closely`)], [true, ["ok", "ok"], true]);
 });
 
 test("a proposal the analyst has accepted stays so when its session is asked something", async (t) => {

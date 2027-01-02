@@ -201,7 +201,12 @@ export interface HostConnection {
     readonly dossierId: string;
     readonly mandatePath: string;
     readonly instructions?: string;
+    readonly buildOnDraft?: boolean;
   }) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | MandateNotFound | ThesisDraftRefused | HarnessNotReady | Disconnected>>;
+  /** Asks the session a draft came from for a new proposal, with the analyst's answers in the draft (`path`). */
+  readonly redraftThesis: (dossierId: string, path: string) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | ThesisDraftRefused | HarnessNotReady | Disconnected>>;
+  /** Puts a proposal (`path`) in the place of the draft for its Mandate; the analyst's answers stay. */
+  readonly replaceThesisDraft: (dossierId: string, path: string) => Promise<Result<{ readonly path: string }, DossierNotFound | ThesisDraftEditRefused | Disconnected>>;
   /** Makes the analyst's draft of a Thesis from a proposal, or from blank; the one made from that proposal already is given back. */
   readonly startThesisDraft: (
     dossierId: string,
@@ -536,6 +541,8 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     startSession: (input) => command((client, payload) => client["session.start"](payload), { ...input }),
     askSideQuestion: (input) => command((client, payload) => client["session.askSideQuestion"](payload), { ...input }),
     draftThesis: (input) => command((client, payload) => client["session.draftThesis"](payload), { ...input }),
+    redraftThesis: (dossierId, path) => command((client, payload) => client["session.redraftThesis"](payload), { dossierId, path }),
+    replaceThesisDraft: (dossierId, path) => command((client, payload) => client["thesisDraft.replace"](payload), { dossierId, path }),
     startThesisDraft: (dossierId, from) => command((client, payload) => client["thesisDraft.start"](payload), { dossierId, from }),
     editThesisDraft: ({ requestId, ...edit }) => command((client, payload) => client["thesisDraft.edit"](payload), edit, requestId),
     markDeskItem: (input) => command((client, payload) => client["thesisDraft.mark"](payload), { ...input }),

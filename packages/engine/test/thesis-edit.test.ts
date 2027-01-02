@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyTextChanges, type ThesisEdit } from "@capinaut/contracts";
-import { confirmItems, editThesis, highestIds, nextItemId, setKeys } from "../src/thesis-edit.ts";
+import { confirmItems, editThesis, highestIds, nextItemId, setKeys, withAnswers } from "../src/thesis-edit.ts";
 import { readThesis } from "../src/thesis-file.ts";
-import { blankDraft, deskItems, deskParts, deskPrint, draftOfProposal, proseSections } from "../src/thesis-desk.ts";
+import { answersIn, blankDraft, deskItems, deskParts, deskPrint, draftOfProposal, isEdited, proseSections } from "../src/thesis-desk.ts";
 import { proposalText } from "./thesis-fixture.ts";
 
 const draft = draftOfProposal(proposalText(), "proposals/p.md", []);
 const edited = (text: string, edit: ThesisEdit, id?: string) => {
-  const made = editThesis(text, edit, id);
+  const made = editThesis(text, edit, { ...(id === undefined ? {} : { newId: id }), today: "2027-01-02" });
   assert.ok(made.ok, made.ok ? "" : made.reason);
   return applyTextChanges(text, made.changes);
 };
@@ -153,4 +153,37 @@ test("the desk says what the analyst changed from the proposal, and what they sa
   const blank = blankDraft({ dossierId: "EXB", name: "Example Bank", mandatePath: "mandates/m.md" });
   assert.deepEqual(state(blank, null), {});
   assert.deepEqual(state(edited(blank, { _tag: "SetField", field: "verdict", value: "buy" }), null), { verdict: "edited" });
+});
+
+test("a question is answered, skipped and opened again in its own lines", () => {
+  const answered = edited(draft, { _tag: "SetAnswer", id: "q1", answer: "No:\nI want 15%" });
+  assert.deepEqual(differs(draft, answered), [["    status: open"], ["    status: answered", '    answer: "No: I want 15%"', '    answered_at: "2027-01-02"']]);
+  const [question] = readThesis(answered)!.questions;
+  assert.deepEqual([question?.status, question?.answer?.text, question?.answeredAt], ["answered", "No: I want 15%", "2027-01-02"]);
+  assert.equal(edited(answered, { _tag: "SetAnswer", id: "q1", answer: " " }), draft);
+  const skipped = edited(answered, { _tag: "SkipQuestion", id: "q1", skip: true });
+  assert.equal(skipped, draft.replace("status: open", "status: skipped"));
+  assert.equal(edited(skipped, { _tag: "SkipQuestion", id: "q1", skip: false }), draft);
+  assert.equal(editThesis(draft, { _tag: "SetAnswer", id: "q9", answer: "x" }).ok, false);
+});
+
+test("answers aren't edits; anything else of the analyst's is, a footnote too", () => {
+  const proposal = proposalText();
+  assert.equal(isEdited(draft, proposal), false);
+  assert.equal(isEdited(draftOfProposal(proposal, "proposals/p.md", ["pillar:p1"]), proposal), false);
+  assert.equal(isEdited(edited(draft, { _tag: "SetAnswer", id: "q1", answer: "No" }), proposal), false);
+  assert.equal(isEdited(edited(draft, { _tag: "SetField", field: "verdict", value: "hold" }), proposal), true);
+  assert.equal(isEdited(draft.replace("page=4", "page=5"), proposal), true);
+  assert.equal(isEdited(draft.replace("Revenue was", "Sales were"), proposal), true);
+  assert.equal(isEdited(draft, undefined), true);
+});
+
+test("answers go into another text by their question, which is added when it isn't asked there", () => {
+  const answers = answersIn(edited(draft, { _tag: "SetAnswer", id: "q1", answer: "No" }));
+  assert.equal(answersIn(draft).length, 0);
+  const renumbered = draft.replace("id: q1", "id: q4");
+  assert.deepEqual(readThesis(withAnswers(renumbered, answers))?.questions.map((q) => [q.id, q.status, q.answer?.text]), [["q4", "answered", "No"]]);
+  const asksNothing = draft.replace(/^questions:\n(?: .*\n)+/m, "questions: []\n");
+  const added = readThesis(withAnswers(asksNothing, answers))!;
+  assert.deepEqual([added.problems, added.questions.map((q) => [q.id, q.question.text, q.assumed?.text, q.changesVerdict, q.status, q.answer?.text, q.answeredAt])], [[], [["q1", "Is 13.8% enough?", "Yes", true, "answered", "No", "2027-01-02"]]]);
 });

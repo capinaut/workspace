@@ -756,3 +756,22 @@ test("a Method's plain shell writes to signed files and drafts are refused; its 
   for (const command of ["echo x > dossiers/MICB/notes/a.md", "cp dossiers/MICB/thesis.md dossiers/MICB/.scratch/", "echo x > dossiers/MICB/proposals/a.md", "echo x > dossiers/MICB/dossier.md", "touch dossiers/MICB/notes/thesis-x.md"])
     assert.equal(kind(command), "allow", command);
 });
+
+test("a proposal the analyst has is kept from its session, and the analyst's drafts from one that isn't to build on them", () => {
+  const { researchFolder } = withPrivateNote();
+  for (const folder of ["notes", "proposals", "drafts"]) mkdirSync(join(researchFolder, "dossiers/MICB", folder), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers/MICB/drafts/thesis-value.md"), "Mine.\n");
+  writeFileSync(join(researchFolder, "dossiers/MICB/proposals/a.md"), "The agent's.\n");
+  const decision = (noDrafts: boolean, tool: string, input: Record<string, unknown>) => decidePermission({ tool, input }, { ...where, researchFolder, kind: "ThesisDraft", keep: ["proposals/a.md"], noDrafts });
+  const bash = (command: string, noDrafts = true) => decision(noDrafts, "Bash", { command }).kind;
+  const kept = decision(true, "Edit", { file_path: "dossiers/MICB/proposals/a.md" });
+  assert.match(kept.kind === "deny" ? kept.message : "", /The analyst has proposals\/a\.md already/);
+  for (const command of ["echo x > dossiers/MICB/proposals/a.md", "rm dossiers/MICB/proposals/a.md", "sed -i s/a/b/ dossiers/MICB/proposals/a.md"]) assert.equal(bash(command), "deny", command);
+  for (const command of ["cp dossiers/MICB/proposals/a.md dossiers/MICB/proposals/a-2.md", "cat dossiers/MICB/proposals/a.md", "ls dossiers/MICB"]) assert.equal(bash(command), "allow", command);
+  assert.equal(decision(true, "Write", { file_path: "dossiers/MICB/proposals/a-2.md" }).kind, "allow");
+  const draft = { file_path: "dossiers/MICB/drafts/thesis-value.md" };
+  assert.deepEqual([decision(true, "Read", draft).kind, decision(false, "Read", draft).kind], ["deny", "allow"]);
+  assert.deepEqual([bash("cat dossiers/MICB/drafts/*.md"), bash("cat dossiers/MICB/drafts/*.md", false)], ["deny", "allow"]);
+  assert.equal(decision(true, "Grep", { pattern: "x", path: "dossiers/MICB/drafts" }).kind, "deny");
+  assert.equal(decision(true, "Grep", { pattern: "x", path: "dossiers/MICB/notes" }).kind, "allow");
+});

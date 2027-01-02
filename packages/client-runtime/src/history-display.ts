@@ -87,8 +87,13 @@ export const versionLine = (
       return { who: "You", what, ...(device ? { device } : {}), kind: "analyst" };
     }
     case "Agent": {
-      // No session writes a draft: the analyst's first change made it, of the agent's words (again, after a discard).
-      if (file === "draft") return { who: "You", what: "started this draft from the agent’s proposal", kind: "analyst" };
+      // No session writes a draft: the analyst's first change made it, of the agent's words. Later ones of the agent's are a
+      // redraft they asked for, the proposal they put in its place, or a new start after a discard.
+      if (file === "draft") {
+        return version.kind === "created"
+          ? { who: "You", what: "started this draft from the agent’s proposal", kind: "analyst" }
+          : { who: "This draft", what: "was made again from the agent’s proposal", kind: "agent" };
+      }
       const name = version.sessionName ?? harnessNames[author.harness] ?? author.harness;
       const who = context.playbook ? `${name} · ${context.playbook}` : name;
       return { who, what: version.kind === "created" ? `wrote this ${file}` : passagesDone(passages, "changed", file), kind: "agent" };

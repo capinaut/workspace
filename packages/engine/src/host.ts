@@ -122,6 +122,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const notices = makeNoteNotices(join(options.dataDir, "note-notices.json"));
   let refreshTheses = () => {};
   let evidenceNotes: Workspace["evidenceNotes"] = () => [];
+  let drafts: Workspace["drafts"] | undefined;
   const researchFiles = makeResearchFiles({
     onMandatesChanged: () => refreshTheses(),
     researchFolder: options.researchFolder,
@@ -189,6 +190,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     // Its shell can reach the Analyst notes too: they're put right before its next tool call.
     onFilesWritten: (dossierId) => [dossierId, ANALYST_NOTES].forEach((id) => researchFiles.sync(id)),
     evidence: (dossierId) => evidenceNotes(dossierId),
+    onProposal: (input) => drafts?.arrived(input) ?? input.path,
     onDraftChanged: () => refreshTheses(),
     // Sessions read Analyst notes too: both are written first.
     beforeTool: (dossierId) => [dossierId, ANALYST_NOTES].every((id) => researchFiles.flush(id)),
@@ -232,11 +234,13 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
         return session && sessionName(session.kind);
       },
       proposalOffered: sessions.offers,
+      draftedBy: sessions.draftedBy,
       notices,
       marks: makeDeskMarks(join(options.dataDir, "desk-marks.json")),
     });
     refreshTheses = workspace.refreshTheses;
     evidenceNotes = workspace.evidenceNotes;
+    drafts = workspace.drafts;
     let port = 0;
 
     // A page on another site can point its own hostname at 127.0.0.1 (DNS
@@ -355,7 +359,9 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "session.askSideQuestion": ({ requestId, dossierId, question, context }) =>
               once(requestId, sessions.askSideQuestion({ dossierId, question, context }, stamp(requestId))),
             "session.draftThesis": ({ requestId, ...input }) => once(requestId, sessions.draftThesis(input, stamp(requestId))),
+            "session.redraftThesis": ({ requestId, ...input }) => once(requestId, sessions.redraftThesis(input, stamp(requestId))),
             "thesisDraft.start": ({ requestId, ...input }) => once(requestId, workspace.drafts.start(input, stamp(requestId))),
+            "thesisDraft.replace": ({ requestId, ...input }) => once(requestId, workspace.drafts.replace(input, stamp(requestId))),
             "thesisDraft.edit": ({ requestId, ...input }) => once(requestId, workspace.drafts.edit(input, stamp(requestId))),
             "thesisDraft.mark": ({ requestId, ...input }) => once(requestId, workspace.drafts.mark(input, stamp(requestId))),
             "thesisDraft.discard": ({ requestId, ...input }) => once(requestId, workspace.drafts.discard(input, stamp(requestId))),

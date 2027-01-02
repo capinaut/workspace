@@ -166,8 +166,11 @@ export const DeskItem = Schema.Struct({
   range: Schema.optional(TextRange),
   /** Nothing is written in it yet. */
   empty: Schema.Boolean,
-  /** The analyst changed it from the proposal (in a draft from blank: wrote it), or said it's right as it is. */
-  state: Schema.optional(Schema.Literals(["right", "edited"])),
+  /**
+   * The analyst changed it from the proposal (in a draft from blank: wrote it), or said it's right as it is. A
+   * question is answered or skipped, before this draft too.
+   */
+  state: Schema.optional(Schema.Literals(["right", "edited", "answered", "skipped"])),
 });
 export type DeskItem = typeof DeskItem.Type;
 
@@ -176,6 +179,11 @@ export const Desk = Schema.Struct({
   items: Schema.Array(DeskItem),
   /** On a proposal: the analyst's draft for the same Mandate, when it wasn't made from this one. There's one for each Mandate, so this is only read. */
   otherDraft: Schema.optional(Schema.String),
+  /**
+   * On a draft: the session that can draft again with the analyst's answers, and how many of them its last proposal
+   * doesn't have. `edited`: the analyst changed more than answers, so a redraft comes beside the draft.
+   */
+  redraft: Schema.optional(Schema.Struct({ sessionId: Schema.String, answers: Schema.Number, edited: Schema.Boolean })),
 });
 export type Desk = typeof Desk.Type;
 
@@ -271,6 +279,10 @@ export const ThesisEdit = Schema.Union([
   /** An empty one, with an id no other has had. */
   Schema.TaggedStruct("AddItem", { list: ThesisItems }),
   Schema.TaggedStruct("RemoveItem", { list: ThesisItems, id: Schema.String }),
+  /** Answers one of the agent's questions, today; with no text it's open again. */
+  Schema.TaggedStruct("SetAnswer", { id: Schema.String, answer: FIELD }),
+  /** Skips a question, which leaves what the agent assumed, or takes that back. */
+  Schema.TaggedStruct("SkipQuestion", { id: Schema.String, skip: Schema.Boolean }),
 ]);
 export type ThesisEdit = typeof ThesisEdit.Type;
 
@@ -286,7 +298,13 @@ export const EditThesisDraftPayload = commandPayload({ dossierId: Schema.String,
 export const EditThesisDraftResult = Schema.Struct({ id: Schema.optional(Schema.String) });
 export type EditThesisDraftResult = typeof EditThesisDraftResult.Type;
 
-/** Says an item of a proposal or a draft is right as the analyst sees it, or takes that back. It holds until the item changes. */
+/**
+ * Puts a proposal in the place of the analyst's draft for its Mandate. Their answers stay, their other changes are in
+ * the draft's history, and the proposal the draft was made from is dismissed.
+ */
+export const ReplaceThesisDraftPayload = commandPayload({ dossierId: Schema.String, path: Schema.String });
+
+/** Says an item of a proposal or a draft, but not a question, is right as the analyst sees it, or takes that back. It holds until the item changes. */
 export const MarkDeskItemPayload = commandPayload({ dossierId: Schema.String, path: Schema.String, key: Schema.String, right: Schema.Boolean });
 /** Deletes the draft; the proposal it came from stays open. */
 export const DiscardThesisDraftPayload = commandPayload({ dossierId: Schema.String, path: Schema.String });

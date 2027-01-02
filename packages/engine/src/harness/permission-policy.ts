@@ -4,7 +4,7 @@ import { ANALYST_NOTES, placeOf, type SessionKind } from "@capinaut/contracts";
 import { DATA_PROVIDER_TOOLS } from "@capinaut/gateway";
 import { FIELD_NOTE_FOLDERS, inFieldNotes } from "../field-notes.ts";
 import { isAnalystOnly, mayWrite } from "../session-kinds.ts";
-import { type HiddenFiles, hostFiles, inside, keptByGlobs, privateFieldNotes, real, wildcard } from "./hidden-files.ts";
+import { draftFiles, type HiddenFiles, hostFiles, inside, keptByGlobs, privateFieldNotes, real, wildcard } from "./hidden-files.ts";
 import { type Reach, readsIn } from "./shell-reads.ts";
 import { writesIn } from "./shell-writes.ts";
 
@@ -37,6 +37,10 @@ export interface PolicyContext {
   readonly dataDir?: string | undefined;
   /** What the session is for: says what it may write. A Side question only reads, through the Data Provider tools and the file tools that read. */
   readonly kind: SessionKind["_tag"];
+  /** Proposals it wrote that the analyst has, from the Dossier's folder: a new version goes in a file of its own. */
+  readonly keep?: ReadonlyArray<string>;
+  /** It drafts from the evidence: it doesn't look at the analyst's draft. */
+  readonly noDrafts?: boolean;
 }
 
 export type PermissionDecision =
@@ -59,12 +63,12 @@ const pathOf = (input: Record<string, unknown>) => {
 };
 
 /** Whether a shell command would write in the analyst's own notes, a Dossier's Field Notes, or what this session may not write in its own Dossier. */
-const writesRefused = (command: string, { researchFolder, dossierId, kind, cwd }: PolicyContext): boolean => {
+const writesRefused = (command: string, { researchFolder, dossierId, kind, cwd, keep = [] }: PolicyContext): boolean => {
   const roots = [...new Set([researchFolder, real(researchFolder)])];
   const dossiers = existsSync(join(researchFolder, "dossiers")) ? readdirSync(join(researchFolder, "dossiers")) : [];
   const fieldNotes = dossiers.map((id) => `dossiers/${id}/${FIELD_NOTE_FOLDERS[0]}`).filter((folder) => existsSync(join(researchFolder, folder)));
   const own = existsSync(join(researchFolder, "dossiers", dossierId)) ? readdirSync(join(researchFolder, "dossiers", dossierId)) : [];
-  const refused = own.filter((name) => !mayWrite(kind, name)).map((name) => `dossiers/${dossierId}/${name}`);
+  const refused = [...own.filter((name) => !mayWrite(kind, name)), ...keep].map((name) => `dossiers/${dossierId}/${name}`);
   const notes = [...new Set(["notes", "mandates", ...fieldNotes, ...refused].flatMap((folder) => [...roots.map((root) => join(root, folder)), real(join(researchFolder, folder))]))];
   const within = (folder: string, path: string) => inside(folder, path) !== undefined;
   // Also where there's no folder of them yet.
@@ -72,7 +76,7 @@ const writesRefused = (command: string, { researchFolder, dossierId, kind, cwd }
     roots.some((root) => {
       const rel = inside(root, path) ?? "";
       const at = placeOf(rel);
-      return inFieldNotes(rel) || (at.dossierId !== ANALYST_NOTES && at.dossierId === dossierId && !mayWrite(kind, at.path));
+      return inFieldNotes(rel) || (at.dossierId !== ANALYST_NOTES && at.dossierId === dossierId && (!mayWrite(kind, at.path) || keep.includes(at.path)));
     });
   return writesIn(
     {
@@ -118,7 +122,7 @@ const reachOf = (hidden: HiddenFiles, tool: string, input: Record<string, unknow
 };
 
 /** Refuses a call that would read what a session never does: private Field Notes, and the Host's own files. */
-const readRefused = (tool: string, input: Record<string, unknown>, { researchFolder, dossierId, dataDir, cwd }: PolicyContext): string | undefined => {
+const readRefused = (tool: string, input: Record<string, unknown>, { researchFolder, dossierId, dataDir, cwd, noDrafts }: PolicyContext): string | undefined => {
   const from = cwd ?? researchFolder;
   const hidden = privateFieldNotes(researchFolder);
   const notes = reachOf(hidden, tool, input, from, hidden.files.length > 0);
@@ -140,6 +144,8 @@ const readRefused = (tool: string, input: Record<string, unknown>, { researchFol
   const host = dataDir === undefined ? undefined : reachOf(hostFiles(dataDir, researchFolder), tool, input, from);
   // A list of their names says nothing.
   if (host?.by === "name" || (host?.by === "search" && !host.lists)) return "The Host's own files aren't for sessions. Name the folders you need instead.";
+  const drafts = noDrafts ? reachOf(draftFiles(researchFolder, dossierId), tool, input, from) : undefined;
+  if (drafts?.by === "name" || (drafts?.by === "search" && !drafts.lists)) return `The analyst asked for a view formed from the evidence, so this session doesn't read ${own}/drafts/. Name the folders you need instead, such as ${own}/notes and ${own}/calcs.`;
   return undefined;
 };
 
@@ -169,6 +175,8 @@ const decideReadOnly = (tool: string, input: Record<string, unknown>, context: P
 
 /** What a session that ends in a proposal is told when it writes elsewhere. */
 const writesOnly = (dossier: string) => `It writes only ${dossier}proposals/, ${dossier}calcs/ and, for scratch files, ${dossier}.scratch/.`;
+
+const NEW_VERSION = "Write the new version to the file you were given for it.";
 
 /** A session that ends in a proposal doesn't wait for the analyst (docs/ui/sessions.md). */
 const FINISH_FIRST =
@@ -211,6 +219,7 @@ export const decidePermission = (
       if (isAnalystOnly(inDossier)) {
         return { kind: "deny", message: `Only the analyst writes ${inDossier}. Write a proposal in proposals/ instead.` };
       }
+      if (context.keep?.includes(inDossier)) return { kind: "deny", message: `The analyst has ${inDossier} already, so it stays as it is. ${NEW_VERSION}` };
       if (!mayWrite(context.kind, inDossier)) return { kind: "deny", message: `This session may not write ${inDossier}. ${writesOnly(prefix)}` };
     }
     return allow;
@@ -223,7 +232,7 @@ export const decidePermission = (
       message:
         context.kind === "Method"
           ? "Only the analyst writes notes/ and mandates/ at the top of the research folder, and a Dossier's field-notes/, thesis files, drafts/, history/ and decisions/. Read them with Read or Grep; write in this Dossier's notes/, calcs/ or proposals/ instead."
-          : `This session may not write there. ${writesOnly(`dossiers/${context.dossierId}/`)} Read the rest with Read or Grep.`,
+          : `This session may not write there. ${writesOnly(`dossiers/${context.dossierId}/`)} ${context.keep?.length ? `It doesn't change a proposal the analyst has. ${NEW_VERSION} ` : ""}Read the rest with Read or Grep.`,
     };
   }
 

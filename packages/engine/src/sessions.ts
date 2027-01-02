@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import {
   ANALYST_NOTES,
+  isDraftPath,
   isFieldNote,
   type Answer,
   DossierNotFound,
@@ -46,13 +47,15 @@ import { inFieldNotes, isPrivateFile } from "./field-notes.ts";
 import { liveThesis } from "./thesis.ts";
 import { citedIn, sideQuestionPrompt, sideQuestionResumePrompt } from "./harness/side-question-prompt.ts";
 import { decidePermission, shellCommandOf } from "./harness/permission-policy.ts";
-import { fixProposalPrompt, proposalResumePrompt, thesisDraftPrompt } from "./harness/proposal-prompt.ts";
+import { fixProposalPrompt, proposalResumePrompt, redraftNote, redraftPrompt, thesisDraftPrompt } from "./harness/proposal-prompt.ts";
 import { exampleMandates, listMandates, mandateSlug, primaryMandate } from "./mandates.ts";
 import { listMethods, readMethod } from "./methods.ts";
 import { mayWrite, withKind } from "./session-kinds.ts";
 import type { Stamp, Store } from "./store.ts";
+import { answersIn, answersMissing } from "./thesis-desk.ts";
+import type { Answered } from "./thesis-edit.ts";
 import { readThesis } from "./thesis-file.ts";
-import { isSettledProposal, proposalProblems } from "./thesis-proposal.ts";
+import { proposalProblems } from "./thesis-proposal.ts";
 import { makeSubscriptionHub, type SubscriptionHub } from "./subscription-hub.ts";
 
 // Harness sessions on this Host (docs/ui/sessions.md): one session runs one
@@ -87,6 +90,11 @@ export interface SessionsOptions {
   readonly beforeTool?: (dossierId: string) => boolean;
   /** The evidence notes a Thesis is drafted from: the latest of each Playbook, newest first. */
   readonly evidence?: (dossierId: string) => ReadonlyArray<DraftEvidence>;
+  /**
+   * Called when a new proposal passed the Host's check, before it's offered: puts it where it belongs and says where
+   * that is (`ThesisDrafts.arrived`). `previous`: this session's one before. Without, it stays where it was written.
+   */
+  readonly onProposal?: (input: { readonly dossierId: string; readonly path: string; readonly previous?: string | undefined; readonly answers?: ReadonlyArray<Answered>; readonly by: NoteAuthor }) => string;
   /** Called when a Thesis draft's proposal may be offered now, or no longer. */
   readonly onDraftChanged?: (dossierId: string) => void;
   readonly now?: () => Date;
@@ -155,9 +163,14 @@ export interface Sessions {
   ) => Effect.Effect<{ readonly sessionId: string }, DossierNotFound | NoteNotFound | SideQuestionRefused | HarnessNotReady>;
   /** Starts a session that drafts a Thesis against a Mandate and ends in a proposal. */
   readonly draftThesis: (
-    input: { readonly dossierId: string; readonly mandatePath: string; readonly instructions?: string | undefined },
+    input: { readonly dossierId: string; readonly mandatePath: string; readonly instructions?: string | undefined; readonly buildOnDraft?: boolean | undefined },
     stamp: Stamp,
   ) => Effect.Effect<{ readonly sessionId: string }, DossierNotFound | MandateNotFound | ThesisDraftRefused | HarnessNotReady>;
+  /** Asks the session a draft's proposal came from for a new one, with the analyst's answers in the draft. */
+  readonly redraftThesis: (
+    input: { readonly dossierId: string; readonly path: string },
+    stamp: Stamp,
+  ) => Effect.Effect<{ readonly sessionId: string }, DossierNotFound | ThesisDraftRefused | HarnessNotReady>;
   readonly resume: (
     sessionId: string,
     when: "now" | "reset",
@@ -172,13 +185,15 @@ export interface Sessions {
    * `text` (as on disk, with markers) when known; none for any other change.
    */
   readonly authorOf: (dossierId: string, path: string, at: Date, text?: string) => NoteAuthor | undefined;
-  /** Whether a session's kind lets it write a file of its Dossier's; true for one that isn't known. */
+  /** Whether a session may write a file of its Dossier's: by its kind, and not a proposal of its the analyst has. True for one that isn't known. */
   readonly mayWrite: (sessionId: string, path: string) => boolean;
   /**
-   * Whether a proposal's file, with this text, can be shown: not while a session is still writing it, nor one that
-   * failed the Host's check or whose session was stopped first. True for a file no session here wrote.
+   * Whether a proposal's file can be shown: not while a session is still writing it, nor one that failed the Host's
+   * check or whose session was stopped first. True for a file no session here wrote.
    */
-  readonly offers: (dossierId: string, path: string, text: string) => boolean;
+  readonly offers: (dossierId: string, path: string) => boolean;
+  /** The session a proposal the analyst has is from (the last to write it, when a new one took its place), and its last proposal. */
+  readonly draftedBy: (dossierId: string, path: string) => { readonly sessionId: string; readonly proposalPath: string } | undefined;
   /** Adds a notice to a session's transcript. */
   readonly notice: (sessionId: string, text: string) => void;
   /** Ends every run (the sessions show as stopped next time) and saves. */
@@ -197,7 +212,7 @@ interface SessionRecord {
   readonly dossierId: string;
   readonly dossierName: string;
   readonly ticker?: string;
-  readonly kind: SessionKind;
+  kind: SessionKind;
   readonly harness: HarnessId;
   readonly createdAt: string;
   status: SessionStatus;
@@ -210,7 +225,15 @@ interface SessionRecord {
   transcript: TranscriptEntry[];
   usage: { inputTokens: number; outputTokens: number; costUsd?: number };
   /** A Thesis draft's last finished check: of the text with this digest, and what was wrong with it. */
-  proposal?: { state: "ready" | "unusable"; digest?: string; problems: ReadonlyArray<string> };
+  proposal?: { state: "ready" | "unusable"; digest?: string; problems: ReadonlyArray<string>; at?: string };
+  /** Proposals of its the analyst has besides the one its kind names. */
+  earlier?: string[];
+  /**
+   * It was asked something more with its proposal ready (`SessionSummary.redraft`): a new one goes in a file of its own
+   * (`path`), and the one the analyst has isn't touched. `answers`: what it was given.
+   */
+  redraft?: { readonly path: string; readonly asked: "answers" | "message"; readonly at: string; readonly answers?: ReadonlyArray<Answered>; readonly problems?: ReadonlyArray<string> };
+  redraftedAt?: string;
 }
 
 interface Live {
@@ -376,6 +399,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       ...(record.ticker ? { ticker: record.ticker } : {}),
       kind: record.kind,
       ...(record.proposal ? { proposal: { state: record.proposal.state, problems: record.proposal.problems } } : {}),
+      ...(record.redraft ? { redraft: { asked: record.redraft.asked, at: record.redraft.at, ...(record.redraft.problems ? { problems: record.redraft.problems } : {}) } } : {}),
+      ...(record.redraftedAt ? { redraftedAt: record.redraftedAt } : {}),
       harness: record.harness,
       hostName: options.hostName,
       status: record.status,
@@ -435,7 +460,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     if (hub !== undefined) Effect.runSync(hub.update(() => sessionView(record)));
     Effect.runSync(listHub.update(listView));
     if (record.kind._tag !== "ThesisDraft") return;
-    const offered = `${record.status} ${record.proposal?.state ?? ""} ${record.proposal?.digest ?? ""}`;
+    const offered = `${record.status} ${record.proposal?.state ?? ""} ${record.proposal?.digest ?? ""} ${record.kind.proposalPath} ${record.redraft?.path ?? ""}`;
     if (drafts.get(id) === offered) return;
     drafts.set(id, offered);
     options.onDraftChanged?.(record.dossierId);
@@ -570,27 +595,65 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
       state.flushingFor = undefined;
     }
   };
-  /** A Thesis draft's proposal as it's on disk, and what's wrong with it; undefined for another kind, and for one the analyst has dealt with. */
-  const checkProposal = (record: SessionRecord): { readonly digest?: string; readonly problems: ReadonlyArray<string> } | undefined => {
+  const redrafting = (record: SessionRecord) => (record.redraft?.problems === undefined ? record.redraft : undefined);
+  /** The proposals of a session's that the analyst has. */
+  const keptOf = (record: SessionRecord): ReadonlyArray<string> => [
+    ...(record.earlier ?? []),
+    ...(record.kind._tag === "ThesisDraft" && record.proposal?.state === "ready" ? [record.kind.proposalPath] : []),
+  ];
+  /** What a Thesis draft's session wrote, as it's on disk, and what's wrong with it; undefined for another kind, and when a message asked for no new proposal. */
+  const checkProposal = (record: SessionRecord): { readonly path: string; readonly digest?: string; readonly problems: ReadonlyArray<string> } | undefined => {
     if (record.kind._tag !== "ThesisDraft") return undefined;
+    const redraft = redrafting(record);
+    const path = redraft?.path ?? record.kind.proposalPath;
     let text: string | undefined;
     try {
-      text = stripMarkers(readFileSync(join(researchFolder, "dossiers", record.dossierId, record.kind.proposalPath), "utf8"));
+      text = stripMarkers(readFileSync(join(researchFolder, "dossiers", record.dossierId, path), "utf8"));
     } catch {
       // None was written.
     }
-    // A session asked something later leaves the outcome as the analyst set it.
-    if (record.proposal?.state === "ready" && text !== undefined && isSettledProposal(text)) return undefined;
-    return { ...(text === undefined ? {} : { digest: digestOf(text) }), problems: proposalProblems(text, record.kind.mandate.path) };
+    if (text === undefined && (redraft?.asked === "message" || (redraft === undefined && record.proposal?.state === "ready"))) return undefined;
+    return { path, ...(text === undefined ? {} : { digest: digestOf(text) }), problems: proposalProblems(text, record.kind.mandate.path) };
+  };
+  /** Takes up what a Thesis draft's session wrote, once it's done; says what's wrong with it. */
+  const takeProposal = (record: SessionRecord): ReadonlyArray<string> => {
+    const checked = checkProposal(record);
+    const redraft = redrafting(record);
+    const { kind } = record;
+    if (checked === undefined || kind._tag !== "ThesisDraft") {
+      if (redraft !== undefined) delete record.redraft;
+      return [];
+    }
+    const { path, problems, digest } = checked;
+    if (problems.length > 0) {
+      if (redraft === undefined) record.proposal = { state: "unusable", ...(digest ? { digest } : {}), problems };
+      else record.redraft = { ...redraft, problems, at: at() };
+      return problems;
+    }
+    const previous = redraft === undefined ? undefined : kind.proposalPath;
+    const now = options.onProposal?.({
+      dossierId: record.dossierId, path, previous, ...(redraft?.answers ? { answers: redraft.answers } : {}), by: { _tag: "Agent", harness: record.harness, sessionId: record.id },
+    }) ?? path;
+    const earlier = [...new Set([...(record.earlier ?? []), ...(previous === undefined ? [] : [previous])])].filter((p) => p !== now);
+    if (earlier.length > 0) record.earlier = earlier;
+    else delete record.earlier;
+    record.kind = { ...kind, proposalPath: now };
+    record.proposal = { state: "ready", ...(digest ? { digest } : {}), problems, at: at() };
+    if (redraft !== undefined) {
+      delete record.redraft;
+      record.redraftedAt = at();
+    }
+    return [];
   };
   /** Whether a finished Thesis draft is sent back, once, to put its proposal right. */
   const askToFix = (record: SessionRecord, state: Live): boolean => {
-    const problems = state.askedToFix ? [] : (checkProposal(record)?.problems ?? []);
-    if (problems.length === 0 || record.kind._tag !== "ThesisDraft") return false;
+    const checked = state.askedToFix ? undefined : checkProposal(record);
+    if (checked === undefined || checked.problems.length === 0) return false;
+    const { path, problems } = checked;
     state.askedToFix = true;
     state.pendingTurns += 1;
     add(record, { _tag: "Notice", at: at(), text: `The Host checked the proposal and asked the agent to fix it:\n${problems.map((p) => `- ${p}`).join("\n")}` });
-    state.run.send(fixProposalPrompt(`dossiers/${record.dossierId}/${record.kind.proposalPath}`, problems));
+    state.run.send(fixProposalPrompt(`dossiers/${record.dossierId}/${path}`, problems));
     changed(record.id);
     return true;
   };
@@ -613,10 +676,36 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     dossierId: record.dossierId,
     dataProviderServer: DATA_PROVIDER_SERVER,
     kind: record.kind._tag,
+    keep: keptOf(record),
+    noDrafts: record.kind._tag === "ThesisDraft" && !record.kind.readsDraft,
   });
-  /** What a session is sent when it starts again with nothing from the analyst. */
-  const continuePrompt = ({ kind, dossierId }: SessionRecord) =>
-    kind._tag === "SideQuestion" ? sideQuestionResumePrompt : kind._tag === "Method" ? resumePrompt(dossierId) : proposalResumePrompt(kind, dossierId);
+  const redraftPaths = ({ kind, dossierId }: SessionRecord, path: string) => ({ from: `dossiers/${dossierId}/${"proposalPath" in kind ? kind.proposalPath : ""}`, to: `dossiers/${dossierId}/${path}` });
+  /** What a session is sent when it starts again with nothing from the analyst: what it wasn't sent yet, or to go on. */
+  const continuePrompt = (record: SessionRecord) => {
+    const { kind, dossierId, nextPrompt } = record;
+    if (nextPrompt !== undefined) return nextPrompt;
+    if (kind._tag === "SideQuestion") return sideQuestionResumePrompt;
+    if (kind._tag === "Method") return resumePrompt(dossierId);
+    const redraft = redrafting(record);
+    if (redraft?.asked === "message") return `Continue where you stopped.\n\n${redraftNote(redraftPaths(record, redraft.path))}`;
+    return proposalResumePrompt(kind, dossierId, redraft?.path);
+  };
+  /**
+   * From here, a new proposal of a session whose proposal is ready goes in a file of its own: the one a redraft that
+   * stopped or came to nothing was writing, if any.
+   */
+  const startRedraft = (record: SessionRecord, asked: "answers" | "message", answers?: ReadonlyArray<Answered>) => {
+    if (record.kind._tag !== "ThesisDraft" || record.proposal?.state !== "ready") return undefined;
+    const before = redrafting(record);
+    const given = answers ?? before?.answers;
+    record.redraft = { path: record.redraft?.path ?? newProposalPath(record.dossierId, record.kind.mandate), asked: before?.asked === "answers" ? "answers" : asked, at: at(), ...(given ? { answers: given } : {}) };
+    return redraftPaths(record, record.redraft.path);
+  };
+  /** A message as a session that isn't running is sent it. */
+  const messagePrompt = (record: SessionRecord, text: string) => {
+    const paths = startRedraft(record, "message");
+    return [...(record.nextPrompt === undefined ? [] : [record.nextPrompt]), text, ...(paths === undefined ? [] : [redraftNote(paths)])].join("\n\n");
+  };
 
   const onEvent = (record: SessionRecord, state: Live, event: HarnessEvent) => {
     // Any sign of life postpones closing the input.
@@ -788,10 +877,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         if (record.status === "running" && !closing) {
           if (event.code === 0) {
             record.status = "finished";
-            const checked = checkProposal(record);
-            if (checked !== undefined) record.proposal = { state: checked.problems.length === 0 ? "ready" : "unusable", ...checked };
-            const problems = checked?.problems ?? [];
-            add(record, { _tag: "Notice", at: at(), text: problems.length === 0 ? "Finished." : `Finished, but the proposal can’t be used:\n${problems.map((p) => `- ${p}`).join("\n")}` });
+            const problems = takeProposal(record);
+            add(record, { _tag: "Notice", at: at(), text: problems.length === 0 ? "Finished." : `Finished, but the ${record.redraft ? "new " : ""}proposal can’t be used:\n${problems.map((p) => `- ${p}`).join("\n")}` });
           } else {
             record.status = "failed";
             const lastLines = event.stderr.split("\n").slice(-3).join("\n").trim();
@@ -801,7 +888,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         }
         scanFor(record);
         if (state.later.length > 0 && !closing) {
-          record.nextPrompt = state.later.join("\n\n");
+          record.nextPrompt = messagePrompt(record, state.later.join("\n\n"));
           record.status = "queued";
         }
         changed(record.id);
@@ -839,7 +926,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
     const queued = [...records.values()].filter((r) => r.status === "queued").sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     for (const record of queued) {
       if (live.size >= cap) break;
-      launch(record, record.nextPrompt ?? continuePrompt(record));
+      launch(record, continuePrompt(record));
     }
   };
 
@@ -909,13 +996,20 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
   const newProposalPath = (dossierId: string, mandate: MandateRef) => {
     const taken = new Set([
       ...store.files(dossierId, { removed: true }),
-      ...[...records.values()].flatMap((r) => (r.dossierId === dossierId && "proposalPath" in r.kind ? [r.kind.proposalPath] : [])),
+      ...[...records.values()].flatMap((r) => (r.dossierId === dossierId && "proposalPath" in r.kind ? [r.kind.proposalPath, ...(r.redraft ? [r.redraft.path] : [])] : [])),
     ]);
     for (let n = 1; ; n++) {
       const path = `proposals/${at().slice(0, 10)}-thesis-proposal-${mandateSlug(mandate.path)}${n === 1 ? "" : `-${n}`}.md`;
       if (!taken.has(path) && !existsSync(join(researchFolder, "dossiers", dossierId, path))) return path;
     }
   };
+
+  /** The session drafting for a company and Mandate now, or waiting to. */
+  const drafting = (dossierId: string, mandatePath: string) =>
+    [...records.values()].find((r) => r.dossierId === dossierId && r.kind._tag === "ThesisDraft" && r.kind.mandate.path === mandatePath && (r.status === "running" || r.status === "queued"));
+  /** The session that last wrote a proposal the analyst has. */
+  const writerOf = (dossierId: string, path: string) =>
+    [...records.values()].filter((r) => r.dossierId === dossierId && r.proposal?.state === "ready" && keptOf(r).includes(path)).sort((a, b) => (b.proposal?.at ?? b.createdAt).localeCompare(a.proposal?.at ?? a.createdAt))[0];
 
   const conflict = (record: SessionRecord, message: string) =>
     Effect.fail(new SessionStateConflict({ sessionId: record.id, status: record.status, message }));
@@ -1008,7 +1102,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         return { sessionId: record.id };
       }),
 
-    draftThesis: ({ dossierId, mandatePath, instructions }, stamp) =>
+    draftThesis: ({ dossierId, mandatePath, instructions, buildOnDraft }, stamp) =>
       Effect.gen(function* () {
         const dossier = store.dossier(dossierId);
         if (dossier === undefined) return yield* Effect.fail(new DossierNotFound({ dossierId }));
@@ -1018,37 +1112,55 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         if (evidence.length === 0) return yield* Effect.fail(new ThesisDraftRefused({ reason: "noEvidence" }));
         yield* requireReady;
         // One at a time for a company and Mandate: two would answer the same question.
-        const other = [...records.values()].find(
-          (r) => r.dossierId === dossierId && r.kind._tag === "ThesisDraft" && r.kind.mandate.path === mandatePath && (r.status === "running" || r.status === "queued"),
-        );
+        const other = drafting(dossierId, mandatePath);
         if (other !== undefined) return yield* Effect.fail(new ThesisDraftRefused({ reason: "running", sessionId: other.id }));
         const listing = dossier.listings.find((l) => l.listingId === dossier.primaryListingId) ?? dossier.listings[0];
         const signed = signedThesis(dossierId, mandate);
         const proposalPath = newProposalPath(dossierId, mandate);
         const asked = instructions?.trim() || undefined;
+        const draft = buildOnDraft ? store.files(dossierId).find((path) => isDraftPath(path) && readThesis(store.fileText(dossierId, path) ?? "")?.mandatePath === mandatePath) : undefined;
         const record: SessionRecord = {
           id: newSessionId(),
           dossierId: dossier.id,
           dossierName: dossier.name,
           ...(listing?.ticker ? { ticker: listing.ticker } : {}),
-          kind: { _tag: "ThesisDraft", mandate, ...(signed?.version === undefined ? {} : { against: signed.version }), readsDraft: false, proposalPath },
+          kind: { _tag: "ThesisDraft", mandate, ...(signed?.version === undefined ? {} : { against: signed.version }), readsDraft: draft !== undefined, proposalPath },
           harness: harness.id,
           createdAt: at(),
           status: "queued",
           transcript: [],
           usage: { inputTokens: 0, outputTokens: 0 },
         };
-        add(record, { _tag: "Analyst", at: at(), text: `Draft a Thesis for ${mandate.name}${asked === undefined ? "" : `\n\n${asked}`}`, deviceId: stamp.deviceId });
+        add(record, { _tag: "Analyst", at: at(), text: `Draft a Thesis for ${mandate.name}${draft === undefined ? "" : ", building on my draft"}${asked === undefined ? "" : `\n\n${asked}`}`, deviceId: stamp.deviceId });
         records.set(record.id, record);
         enqueue(
           record,
           thesisDraftPrompt({
             company: { dossierId: dossier.id, name: dossier.name, issuerIds: dossier.issuerIds, ticker: listing?.ticker, mic: listing?.mic },
-            mandate, evidence, signed, instructions: asked, proposalPath,
+            mandate, evidence, signed, draft, instructions: asked, proposalPath,
             cutoff: at().slice(0, 10),
             dataProviderServer: mcpConfigPath === undefined ? undefined : DATA_PROVIDER_SERVER,
           }),
         );
+        return { sessionId: record.id };
+      }),
+
+    redraftThesis: ({ dossierId, path }, stamp) =>
+      Effect.gen(function* () {
+        if (store.dossier(dossierId) === undefined) return yield* Effect.fail(new DossierNotFound({ dossierId }));
+        const text = store.fileText(dossierId, path) ?? "";
+        const from = readThesis(text)?.fromProposal;
+        const record = from === undefined ? undefined : writerOf(dossierId, from);
+        if (record?.kind._tag !== "ThesisDraft") return yield* Effect.fail(new ThesisDraftRefused({ reason: "noSession" }));
+        const other = drafting(dossierId, record.kind.mandate.path);
+        if (other !== undefined) return yield* Effect.fail(new ThesisDraftRefused({ reason: "running", sessionId: other.id }));
+        const fresh = answersMissing(text, store.fileText(dossierId, record.kind.proposalPath) ?? store.removedText(dossierId, record.kind.proposalPath) ?? "");
+        if (fresh.length === 0) return yield* Effect.fail(new ThesisDraftRefused({ reason: "noAnswers" }));
+        yield* requireReady;
+        const answers = answersIn(text);
+        const paths = startRedraft(record, "answers", answers)!;
+        add(record, { _tag: "Analyst", at: at(), text: `Redraft with my answers\n\n${fresh.map((a) => `${a.question}\n→ ${a.answer}`).join("\n\n")}`, deviceId: stamp.deviceId });
+        enqueue(record, redraftPrompt({ ...paths, calcs: paths.to.replace("/proposals/", "/calcs/"), answers, today: at().slice(0, 10) }));
         return { sessionId: record.id };
       }),
 
@@ -1104,7 +1216,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           state.later.push(text);
           changed(sessionId);
         } else {
-          enqueue(record, text);
+          enqueue(record, messagePrompt(record, text));
         }
       }),
 
@@ -1154,8 +1266,8 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         yield* requireReady;
         add(record, { _tag: "Analyst", at: at(), text: "Resumed", deviceId: stamp.deviceId });
         queuePaused = false;
-        // Stopped while it was queued: it has been sent nothing yet.
-        enqueue(record, record.harnessSessionId === undefined && record.nextPrompt !== undefined ? record.nextPrompt : continuePrompt(record));
+        startRedraft(record, "message");
+        enqueue(record, continuePrompt(record));
         pump();
       }),
 
@@ -1216,14 +1328,17 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
 
     mayWrite: (sessionId, path) => {
       const record = records.get(sessionId);
-      return record === undefined || mayWrite(record.kind._tag, path);
+      return record === undefined || (mayWrite(record.kind._tag, path) && !keptOf(record).includes(path));
     },
 
-    offers: (dossierId, path, text) => {
-      const record = [...records.values()].find((r) => r.dossierId === dossierId && r.kind._tag === "ThesisDraft" && r.kind.proposalPath === path);
-      if (record === undefined) return true;
-      if (record.proposal?.state !== "ready") return false;
-      return record.status === "finished" || record.proposal.digest === digestOf(text);
+    offers: (dossierId, path) => {
+      if (writerOf(dossierId, path) !== undefined) return true;
+      return ![...records.values()].some((r) => r.dossierId === dossierId && r.kind._tag === "ThesisDraft" && (r.kind.proposalPath === path || r.redraft?.path === path));
+    },
+
+    draftedBy: (dossierId, path) => {
+      const record = writerOf(dossierId, path);
+      return record?.kind._tag === "ThesisDraft" ? { sessionId: record.id, proposalPath: record.kind.proposalPath } : undefined;
     },
 
     notice: (sessionId, text) => {

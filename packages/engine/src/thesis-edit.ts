@@ -1,4 +1,4 @@
-import { applyTextChanges, lineBreakOf, type TextChange, type ThesisEdit, type ThesisItems } from "@capinaut/contracts";
+import { applyTextChanges, lineBreakOf, type TextChange, type ThesisEdit, type ThesisItems, type ThesisQuestion } from "@capinaut/contracts";
 import { isMap, isScalar, isSeq, type Node, type Pair, parseDocument, type YAMLMap, type YAMLSeq } from "yaml";
 import { frontMatterRange } from "./front-matter.ts";
 
@@ -11,7 +11,7 @@ export type EditProblem = "unreadable" | "notFound" | "badValue";
 export type Edited<A> = ({ readonly ok: true } & A) | { readonly ok: false; readonly reason: EditProblem };
 const refused = (reason: EditProblem) => ({ ok: false as const, reason });
 
-type Yaml = string | null | ReadonlyArray<Yaml> | { readonly [key: string]: Yaml };
+type Yaml = string | boolean | null | ReadonlyArray<Yaml> | { readonly [key: string]: Yaml };
 
 /** The top level in the format's order (FORMAT.md §3.1): a key that isn't there yet goes after the ones before it. */
 const ORDER = [
@@ -30,7 +30,7 @@ const NOT_TEXT = new Set(["null", "true", "false", "yes", "no", "on", "off", "y"
 /** A double-quoted YAML text is written as JSON writes it. */
 const scalar = (text: string) => (/^[A-Za-z][A-Za-z0-9_-]*$/.test(text) && !NOT_TEXT.has(text.toLowerCase()) ? text : JSON.stringify(text));
 const written = (value: Yaml): string => {
-  if (value === null) return "null";
+  if (value === null || typeof value === "boolean") return String(value);
   if (typeof value === "string") return scalar(value);
   if (Array.isArray(value)) return `[${value.map(written).join(", ")}]`;
   return `{ ${Object.entries(value).map(([key, v]) => `${key}: ${written(v as Yaml)}`).join(", ")} }`;
@@ -120,20 +120,27 @@ const setIn = (file: Open, map: YAMLMap, path: ReadonlyArray<string>, value: Yam
   return addPair(file, map, key, written(wrapped), before);
 };
 
-const itemsOf = (map: YAMLMap, list: ThesisItems): YAMLSeq | undefined => {
-  const node = pairAt(map, LISTS[list].key)?.value;
+const seqAt = (map: YAMLMap, key: string): YAMLSeq | undefined => {
+  const node = pairAt(map, key)?.value;
   return isSeq(node) ? node : undefined;
 };
+const itemsOf = (map: YAMLMap, list: ThesisItems) => seqAt(map, LISTS[list].key);
 const idOf = (item: unknown): string | undefined => {
   const id = isMap(item) ? pairAt(item, "id")?.value : undefined;
   return isScalar(id) ? oneLine(String(id.value)) : undefined;
 };
 const itemAt = (map: YAMLMap, list: ThesisItems, id: string): YAMLMap | undefined => itemsOf(map, list)?.items.find((item) => idOf(item) === id) as YAMLMap | undefined;
 
+const questionAt = (map: YAMLMap, id: string): YAMLMap | undefined => seqAt(map, "questions")?.items.find((item) => idOf(item) === id) as YAMLMap | undefined;
+
 const addItem = (file: Open, list: ThesisItems, id: string): TextChange => {
   const { key, text } = LISTS[list];
-  const item = written({ id, [text]: "", ...(list === "killCriteria" ? { status: "clear" } : list === "catalysts" ? { expected: "" } : {}), cites: [] });
-  const items = itemsOf(file.map, list);
+  return append(file, key, { id, [text]: "", ...(list === "killCriteria" ? { status: "clear" } : list === "catalysts" ? { expected: "" } : {}), cites: [] });
+};
+/** Adds an item at the end of the list under a top-level key. */
+const append = (file: Open, key: string, value: Yaml): TextChange => {
+  const item = written(value);
+  const items = seqAt(file.map, key);
   const last = items?.items.at(-1);
   if (items === undefined || last === undefined) {
     const started = `${file.eol}  - ${item}`;
@@ -185,7 +192,14 @@ const CONVICTIONS = new Set(["low", "medium", "high"]);
 const KILL_STATUSES = new Set(["clear", "watch", "triggered"]);
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
-const changesOf = (file: Open, edit: ThesisEdit, newId: string): ReadonlyArray<TextChange> | EditProblem => {
+/** Sets or takes out an item's keys, in its text. */
+const setAll = (file: Open, item: YAMLMap, keys: Readonly<Record<string, string | undefined>>): ReadonlyArray<TextChange> =>
+  Object.entries(keys).flatMap(([key, value]) => {
+    const pair = pairAt(item, key);
+    return value !== undefined ? [setIn(file, item, [key], value)] : pair === undefined ? [] : [removePair(file, item, pair)];
+  });
+
+const changesOf = (file: Open, edit: ThesisEdit, { newId, today }: Given): ReadonlyArray<TextChange> | EditProblem => {
   switch (edit._tag) {
     case "SetField": {
       const value = oneLine(edit.value);
@@ -219,20 +233,40 @@ const changesOf = (file: Open, edit: ThesisEdit, newId: string): ReadonlyArray<T
       const item = itemAt(file.map, edit.list, edit.id);
       return item === undefined ? "notFound" : [removeItem(file, edit.list, item)];
     }
+    case "SetAnswer": {
+      const item = questionAt(file.map, edit.id);
+      if (item === undefined) return "notFound";
+      const answer = oneLine(edit.answer) || undefined;
+      return setAll(file, item, { status: answer === undefined ? "open" : "answered", answer, answered_at: answer === undefined ? undefined : today });
+    }
+    case "SkipQuestion": {
+      const item = questionAt(file.map, edit.id);
+      return item === undefined ? "notFound" : setAll(file, item, { status: edit.skip ? "skipped" : "open", answer: undefined, answered_at: undefined });
+    }
   }
 };
 
+const inOrder = (text: string, changes: ReadonlyArray<TextChange>) =>
+  changes.filter((c) => text.slice(c.from, c.to) !== c.insert).sort((a, b) => a.from - b.from || a.to - b.to);
+
 /** The changes as the file takes them; refused when the front matter couldn't be read after them. */
 const checked = (text: string, changes: ReadonlyArray<TextChange>): Edited<{ readonly changes: ReadonlyArray<TextChange> }> => {
-  const made = [...changes].filter((c) => text.slice(c.from, c.to) !== c.insert).sort((a, b) => a.from - b.from || a.to - b.to);
+  const made = inOrder(text, changes);
   return made.length > 0 && open(applyTextChanges(text, made)) === undefined ? refused("unreadable") : { ok: true, changes: made };
 };
 
-/** What an edit changes in a draft's text. `newId`: the id an added item takes (`nextItemId`). */
-export const editThesis = (text: string, edit: ThesisEdit, newId = ""): Edited<{ readonly changes: ReadonlyArray<TextChange> }> => {
+interface Given {
+  /** The id an added item takes (`nextItemId`). */
+  readonly newId: string;
+  /** The day a question is answered. */
+  readonly today: string;
+}
+
+/** What an edit changes in a draft's text. */
+export const editThesis = (text: string, edit: ThesisEdit, { newId = "", today = "" }: Partial<Given> = {}): Edited<{ readonly changes: ReadonlyArray<TextChange> }> => {
   const file = open(text);
   if (file === undefined) return refused("unreadable");
-  const changes = changesOf(file, edit, newId);
+  const changes = changesOf(file, edit, { newId, today });
   return typeof changes === "string" ? refused(changes) : checked(text, changes);
 };
 
@@ -245,6 +279,33 @@ export const confirmItems = (text: string, items: ReadonlyArray<{ readonly list:
     return item === undefined ? [] : unsuggest(file, item);
   }));
   return result.ok ? result.changes : [];
+};
+
+/** A question as the analyst left it. */
+export type Answered = Pick<ThesisQuestion, "id" | "changesVerdict" | "status" | "answeredAt"> & { readonly question: string; readonly assumed?: string | undefined; readonly answer?: string | undefined };
+
+/** The analyst's answers in another text with the same questions; one it doesn't ask is added, with an id it hasn't used. */
+export const withAnswers = (text: string, answered: ReadonlyArray<Answered>): string => {
+  let now = text;
+  for (const { question, assumed, changesVerdict, answer, status = "answered", answeredAt } of answered) {
+    const file = open(now);
+    if (file === undefined) return text;
+    const questions = seqAt(file.map, "questions")?.items ?? [];
+    const textOf = (item: unknown) => {
+      const node = isMap(item) ? pairAt(item, "question")?.value : undefined;
+      return isScalar(node) ? oneLine(String(node.value)) : undefined;
+    };
+    const same = questions.find((item) => textOf(item) === question) as YAMLMap | undefined;
+    const said = { status, answer, answered_at: answeredAt };
+    if (same !== undefined) {
+      now = applyTextChanges(now, inOrder(now, setAll(file, same, said)));
+      continue;
+    }
+    const highest = Math.max(0, ...questions.map((item) => Number(/^q(\d{1,9})$/.exec(idOf(item) ?? "")?.[1] ?? 0)));
+    const added = { id: `q${highest + 1}`, question, assumed, changes_verdict: changesVerdict, ...said };
+    now = applyTextChanges(now, [append(file, "questions", Object.fromEntries(Object.entries(added).filter((e): e is [string, string | boolean] => e[1] !== undefined)))]);
+  }
+  return now;
 };
 
 /** Sets top-level keys, or with undefined takes them out. */

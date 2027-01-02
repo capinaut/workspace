@@ -54,6 +54,7 @@ import {
   AnswerPayload,
   AskSideQuestionPayload,
   DraftThesisPayload,
+  RedraftThesisPayload,
   HarnessNotReady,
   MessagePayload,
   MandateNotFound,
@@ -80,6 +81,7 @@ import {
   EditThesisDraftResult,
   FileAtVersionEvent,
   MarkDeskItemPayload,
+  ReplaceThesisDraftPayload,
   StartThesisDraftPayload,
   StartThesisDraftResult,
   ThesisDraftEditRefused,
@@ -308,6 +310,12 @@ export const DraftThesisRpc = Rpc.make("session.draftThesis", {
   error: Schema.Union([DossierNotFound, MandateNotFound, ThesisDraftRefused, HarnessNotReady]),
 });
 
+export const RedraftThesisRpc = Rpc.make("session.redraftThesis", {
+  payload: RedraftThesisPayload,
+  success: Schema.Struct({ sessionId: SessionId }),
+  error: Schema.Union([DossierNotFound, ThesisDraftRefused, HarnessNotReady]),
+});
+
 export const StartThesisDraftRpc = Rpc.make("thesisDraft.start", {
   payload: StartThesisDraftPayload,
   success: StartThesisDraftResult,
@@ -316,6 +324,11 @@ export const StartThesisDraftRpc = Rpc.make("thesisDraft.start", {
 export const EditThesisDraftRpc = Rpc.make("thesisDraft.edit", {
   payload: EditThesisDraftPayload,
   success: EditThesisDraftResult,
+  error: Schema.Union([DossierNotFound, ThesisDraftEditRefused]),
+});
+export const ReplaceThesisDraftRpc = Rpc.make("thesisDraft.replace", {
+  payload: ReplaceThesisDraftPayload,
+  success: StartThesisDraftResult,
   error: Schema.Union([DossierNotFound, ThesisDraftEditRefused]),
 });
 export const MarkDeskItemRpc = Rpc.make("thesisDraft.mark", {
@@ -396,7 +409,9 @@ export class HostRpcs extends RpcGroup.make(
   StartSessionRpc,
   AskSideQuestionRpc,
   DraftThesisRpc,
+  RedraftThesisRpc,
   StartThesisDraftRpc,
+  ReplaceThesisDraftRpc,
   EditThesisDraftRpc,
   MarkDeskItemRpc,
   DiscardThesisDraftRpc,

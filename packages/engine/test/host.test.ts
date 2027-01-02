@@ -5,7 +5,7 @@ import * as Http from "node:http";
 import * as Net from "node:net";
 import { dirname, join } from "node:path";
 import { connectToHost, newRequestId, signIn, tokenFromHash, type HostConnection } from "@capinaut/client-runtime";
-import { ANALYST_NOTES, type SessionKind, sessionName, sessionProtocols } from "@capinaut/contracts";
+import { ANALYST_NOTES, type SessionKind, sessionName, sessionProtocols, type ThesisEdit } from "@capinaut/contracts";
 import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { startHost, type HostOptions, type RunningHost } from "../src/host.ts";
 import { openStore } from "../src/store.ts";
@@ -1161,6 +1161,75 @@ test("a folder with no Mandate gets the examples or a new one, and a draft's pro
   // Dealt with, it's no longer offered.
   writeFileSync(join(researchFolder, path), content.replace("status: proposed", "status: dismissed"));
   await until(() => signed().state.value!.proposals.length === 0 && proposal().state.value!.document === undefined, "the proposal to go");
+});
+
+test("a redraft of an unedited draft replaces its proposal, one of an edited draft waits beside it, and the answers survive both", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const day = new Date().toISOString().slice(0, 10);
+  const [first, second, third] = ["", "-2", "-3"].map((n) => `proposals/${day}-thesis-proposal-non-banks-growth-v1${n}.md`) as [string, string, string];
+  const content = proposalText("mandates/non-banks-growth-v1.md");
+  const written = (path: string, text: string) => [{ tool: "Write", input: { file_path: `dossiers/EXB/${path}`, content: text }, writeFile: { path: `dossiers/EXB/${path}`, content: text } }];
+  // What the agent writes, run by run.
+  const runs = [written(first, content), written(second, content.replace("verdict: buy", "verdict: hold")), written(third, content.replace("verdict: buy", "verdict: sell"))];
+  const harness = {
+    ...fakeClaude(),
+    start: (run: Parameters<ReturnType<typeof fakeClaude>["start"]>[0]) => {
+      const script = JSON.stringify(runs.shift());
+      return makeClaudeCode({ command: [process.execPath, FAKE_CLAUDE], env: { ...process.env, FAKE_CLAUDE_SCRIPT: script, FAKE_CLAUDE_RESUME_SCRIPT: script } }).start(run);
+    },
+  };
+  const host = await start({ researchFolder, harness });
+  const { connection } = await signedIn(host);
+  assert.ok((await connection.createDossier({ issuerId: "ceewire:iss-1" })).ok);
+  assert.ok((await connection.addExampleMandates()).ok);
+  mkdirSync(join(researchFolder, "dossiers/EXB/notes"), { recursive: true });
+  writeFileSync(join(researchFolder, "dossiers/EXB/notes/2026-12-08-moat.md"), "---\nkind: note\nplaybook: Moat\nresearch_cutoff: 2026-12-08\n---\n# Moat\n");
+  const dossier = keep(connection.watchDossier("EXB"));
+  await until(() => dossier().state.value?.evidence.length === 1, "the evidence note");
+  const tab = keep(connection.watchThesis("EXB"));
+  const sessions = keep(connection.watchSessions());
+  const session = () => sessions().state.value?.sessions[0];
+  const started = await connection.draftThesis({ dossierId: "EXB", mandatePath: "mandates/non-banks-growth-v1.md" });
+  assert.ok(started.ok, JSON.stringify(started));
+  await until(() => tab().state.value?.proposals.length === 1, "the proposal", 10_000);
+
+  const made = await connection.startThesisDraft("EXB", { _tag: "Proposal", path: first });
+  assert.ok(made.ok);
+  const draft = made.value.path;
+  const desk = keep(connection.watchThesis("EXB", draft));
+  const thesis = () => desk().state.value?.document?.thesis;
+  const edit = async (change: ThesisEdit) => assert.ok((await connection.editThesisDraft({ dossierId: "EXB", path: draft, edit: change })).ok);
+  const answer = () => thesis()?.questions.map((q) => [q.status, q.answer?.text]);
+  await edit({ _tag: "SetAnswer", id: "q1", answer: "No: I want 15%" });
+  await until(() => desk().state.value?.document?.desk?.redraft?.answers === 1, "an answer to redraft with");
+  const redraft = async () => {
+    const before = session()?.redraftedAt;
+    const asked = await connection.redraftThesis("EXB", draft);
+    assert.ok(asked.ok, JSON.stringify(asked));
+    assert.equal(asked.value.sessionId, started.value.sessionId);
+    await until(() => session()?.status === "finished" && session()?.redraftedAt !== undefined && session()?.redraftedAt !== before, "the redraft", 10_000);
+  };
+  await redraft();
+  await until(() => thesis()?.verdict === "hold", "the draft made from it");
+  assert.deepEqual([answer(), thesis()?.fromProposal, tab().state.value!.proposals.map((p) => p.path)], [[["answered", "No: I want 15%"]], first, [first]]);
+  await until(() => /verdict: hold[\s\S]*answer: "No: I want 15%"/.test(readFileSync(join(researchFolder, "dossiers/EXB", first), "utf8")), "the proposal on disk");
+  await until(() => !existsSync(join(researchFolder, "dossiers/EXB", second)), "the file it came in to go");
+  await until(() => desk().state.value?.document?.desk?.redraft?.answers === 0, "no answer left to redraft with");
+
+  await edit({ _tag: "SetField", field: "conviction", value: "high" });
+  await edit({ _tag: "SetAnswer", id: "q1", answer: "No: I want 16%" });
+  const onDisk = () => readFileSync(join(researchFolder, "dossiers/EXB", draft), "utf8");
+  await until(() => onDisk().includes("16%"), "the draft on disk");
+  const mine = onDisk();
+  await redraft();
+  await until(() => tab().state.value!.proposals.length === 2, "the second proposal beside the first");
+  assert.equal(onDisk(), mine);
+  assert.deepEqual([thesis()?.verdict, thesis()?.conviction, answer()], ["hold", "high", [["answered", "No: I want 16%"]]]);
+  assert.equal((session()?.kind as { proposalPath?: string }).proposalPath, third);
+  const replaced = await connection.replaceThesisDraft("EXB", third);
+  assert.ok(replaced.ok);
+  await until(() => thesis()?.verdict === "sell", "the draft replaced");
+  assert.deepEqual([answer(), thesis()?.conviction, thesis()?.fromProposal, tab().state.value!.proposals.map((p) => p.path)], [[["answered", "No: I want 16%"]], "low", third, [third]]);
 });
 
 test("a Dossier made for a company whose folder already has notes opens with them", async () => {
