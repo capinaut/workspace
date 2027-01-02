@@ -82,6 +82,10 @@ import {
   FileAtVersionEvent,
   MarkDeskItemPayload,
   ReplaceThesisDraftPayload,
+  RestoreSignedThesisPayload,
+  SignThesisPayload,
+  SignThesisRefused,
+  SignThesisResult,
   StartThesisDraftPayload,
   StartThesisDraftResult,
   ThesisDraftEditRefused,
@@ -336,6 +340,17 @@ export const MarkDeskItemRpc = Rpc.make("thesisDraft.mark", {
   success: Schema.Void,
   error: Schema.Union([DossierNotFound, ThesisDraftEditRefused]),
 });
+/** Signs a Thesis: all of what that writes, or nothing. */
+export const SignThesisRpc = Rpc.make("thesis.sign", {
+  payload: SignThesisPayload,
+  success: SignThesisResult,
+  error: Schema.Union([DossierNotFound, SignThesisRefused]),
+});
+export const RestoreSignedThesisRpc = Rpc.make("thesis.restoreSigned", {
+  payload: RestoreSignedThesisPayload,
+  success: Schema.Void,
+  error: Schema.Union([DossierNotFound, SignThesisRefused]),
+});
 export const DiscardThesisDraftRpc = Rpc.make("thesisDraft.discard", {
   payload: DiscardThesisDraftPayload,
   success: Schema.Void,
@@ -415,6 +430,8 @@ export class HostRpcs extends RpcGroup.make(
   EditThesisDraftRpc,
   MarkDeskItemRpc,
   DiscardThesisDraftRpc,
+  SignThesisRpc,
+  RestoreSignedThesisRpc,
   DismissProposalRpc,
   AnswerRpc,
   MessageRpc,

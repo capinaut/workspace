@@ -43,6 +43,9 @@ import {
   type DismissProposalPayload,
   type EditThesisDraftResult,
   type MarkDeskItemPayload,
+  type SignThesisPayload,
+  type SignThesisRefused,
+  type SignThesisResult,
   type StartThesisDraftPayload,
   type ThesisDraftEditRefused,
   type ThesisDraftRefused,
@@ -219,6 +222,10 @@ export interface HostConnection {
   /** Says an item of a proposal or a draft is right, or takes that back. */
   readonly markDeskItem: (input: Omit<typeof MarkDeskItemPayload.Type, "requestId">) => Promise<Result<void, DossierNotFound | ThesisDraftEditRefused | Disconnected>>;
   readonly discardThesisDraft: (dossierId: string, path: string) => Promise<Result<void, DossierNotFound | ThesisDraftEditRefused | Disconnected>>;
+  /** Signs a draft, a proposal or a signed Thesis changed since, as the analyst saw it (`SignCheck.seen`). */
+  readonly signThesis: (input: Omit<typeof SignThesisPayload.Type, "requestId">) => Promise<Result<SignThesisResult, DossierNotFound | SignThesisRefused | Disconnected>>;
+  /** Puts a signed Thesis changed outside Sign back as it was signed. */
+  readonly restoreSignedThesis: (dossierId: string, path: string) => Promise<Result<void, DossierNotFound | SignThesisRefused | Disconnected>>;
   readonly dismissProposal: (input: Omit<typeof DismissProposalPayload.Type, "requestId">) => Promise<Result<void, DossierNotFound | ThesisDraftEditRefused | Disconnected>>;
   /** Makes an empty Mandate; its file is opened in the note editor. */
   readonly createMandate: (name: string) => Promise<Result<{ readonly path: string }, Disconnected>>;
@@ -567,6 +574,8 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       watch<NoteView, DossierNotFound | NoteNotFound>(`note/${dossierId}/${path}`, (client, resume) =>
         client["note.watch"]({ dossierId, path, resume }),
       ),
+    signThesis: (input) => command((client, payload) => client["thesis.sign"](payload), { ...input }),
+    restoreSignedThesis: (dossierId, path) => command((client, payload) => client["thesis.restoreSigned"](payload), { dossierId, path }),
     watchThesis: (dossierId, path) =>
       watch<ThesisView, DossierNotFound>(`thesis/${dossierId}/${path ?? ""}`, (client, resume) => client["thesis.watch"]({ dossierId, ...(path === undefined ? {} : { path }), resume })),
     watchNoteHistory: (dossierId, path) =>

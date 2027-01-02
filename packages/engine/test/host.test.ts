@@ -1232,6 +1232,43 @@ test("a redraft of an unedited draft replaces its proposal, one of an edited dra
   assert.deepEqual([answer(), thesis()?.conviction, thesis()?.fromProposal, tab().state.value!.proposals.map((p) => p.path)], [[["answered", "No: I want 16%"]], "low", third, [third]]);
 });
 
+test("a Thesis is signed over the connection with the problems it was shown, and a change from outside is offered back", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const host = await start({ researchFolder });
+  const { connection } = await signedIn(host);
+  const created = await connection.createDossier({ issuerId: "ceewire:iss-1" });
+  assert.ok(created.ok);
+  const { dossierId } = created.value;
+  assert.ok((await connection.addExampleMandates()).ok);
+  const folder = join(researchFolder, "dossiers", dossierId);
+  const path = "proposals/2027-01-01-thesis-proposal-non-banks-growth-v1.md";
+  mkdirSync(join(folder, "proposals"), { recursive: true });
+  writeFileSync(join(folder, path), proposalText("mandates/non-banks-growth-v1.md").replace("against_version: 1\n", ""));
+  const proposal = keep(connection.watchThesis(dossierId, path));
+  const signed = keep(connection.watchThesis(dossierId));
+  const check = () => proposal().state.value?.document?.sign;
+  await until(() => check()?.checking === false, "what Sign would do", 10_000);
+  const { seen, problems, missing, version } = check()!;
+  assert.deepEqual([version, missing, problems.length > 0], [1, [], true]);
+  const sign = (withProblems: number) => connection.signThesis({ dossierId, path, seen, withProblems, signer: "Niki" });
+  const unconfirmed = await sign(0);
+  assert.equal(!unconfirmed.ok && unconfirmed.error._tag === "SignThesisRefused" && unconfirmed.error.reason, "unconfirmed");
+  assert.deepEqual([existsSync(join(folder, "thesis.md")), (await connection.restoreSignedThesis(dossierId, "thesis.md")).ok], [false, false]);
+
+  assert.deepEqual(await sign(problems.length), { ok: true, value: { path: "thesis.md", version: 1 } });
+  await until(() => signed().state.value?.document?.thesis.signed === true, "the signed Thesis");
+  const text = readFileSync(join(folder, "thesis.md"), "utf8");
+  assert.match(text, /\nsigned_by: "?Niki"?\n/);
+  assert.match(readFileSync(join(folder, path), "utf8"), /\nstatus: accepted/);
+
+  writeFileSync(join(folder, "thesis.md"), text.replace("verdict: buy", "verdict: sell"));
+  await until(() => signed().state.value!.document!.changedSinceSigning?.version === 1, "the change to be noticed");
+  assert.equal(signed().state.value!.document!.sign?.version, 2);
+  assert.ok((await connection.restoreSignedThesis(dossierId, "thesis.md")).ok);
+  await until(() => signed().state.value!.document!.changedSinceSigning === undefined, "v1 again");
+  assert.equal(readFileSync(join(folder, "thesis.md"), "utf8"), text);
+});
+
 test("a Dossier made for a company whose folder already has notes opens with them", async () => {
   const researchFolder = temp("capinaut-research-");
   mkdirSync(join(researchFolder, "dossiers/EXB/notes"), { recursive: true });

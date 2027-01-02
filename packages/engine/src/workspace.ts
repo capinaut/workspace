@@ -70,6 +70,7 @@ import {
   type SubscriptionEvent,
   type TextChange,
   type LiveThesisSummary,
+  SignThesisRefused,
   type Thesis,
   THESIS_PATH,
   type ThesisDocument,
@@ -96,6 +97,7 @@ import { readThesis } from "./thesis-file.ts";
 import { makeThesisDrafts, type ThesisDrafts } from "./thesis-drafts.ts";
 import { withoutConfirmed } from "./thesis-desk.ts";
 import { isOpenProposal } from "./thesis-proposal.ts";
+import { makeThesisSigning, type ThesisSigning, type ThesisSigningOptions } from "./thesis-signing.ts";
 import { type DeskMarks, makeDeskMarks } from "./desk-marks.ts";
 import { countPassages, type FileVersion } from "./file-versions.ts";
 import { fieldChange, readFrontMatter, stringField } from "./front-matter.ts";
@@ -123,6 +125,8 @@ export interface Workspace {
   readonly watchThesis: (dossierId: string, path?: string, resume?: Resume) => Stream.Stream<SubscriptionEvent<ThesisView>, DossierNotFound>;
   /** The analyst's drafts of a Thesis, and going through one, or a proposal, at the review desk. */
   readonly drafts: Pick<ThesisDrafts, "start" | "replace" | "arrived" | "edit" | "mark" | "discard" | "dismiss">;
+  /** Signs a Thesis, and puts one changed outside Sign back; refused when the Host can't (`WorkspaceOptions.signing`). */
+  readonly signing: Pick<ThesisSigning, "sign" | "restore">;
   /** A Mandate's file changed, or a session's proposal can be shown now or no longer: the Theses are looked at again. */
   readonly refreshTheses: () => void;
   /** What a Thesis is drafted from: the latest evidence note of each Playbook, newest first. */
@@ -281,6 +285,8 @@ export interface WorkspaceOptions {
   readonly moveFile?: (dossierId: string, path: string, isPrivate: boolean, author: NoteAuthor, requestId?: string) => boolean;
   /** Deletes a file, as `author`'s change. */
   readonly removeFile?: (dossierId: string, path: string, author: NoteAuthor) => void;
+  /** What signing a Thesis writes with; without it, nothing can be signed. */
+  readonly signing?: Pick<ThesisSigningOptions, "files" | "signatures" | "suggestedSigner">;
   /** What notes say about session writes that kept the analyst's text. */
   readonly notices?: NoteNotices;
   /** What was marked right at the review desk; without one, it's kept in memory. */
@@ -362,6 +368,22 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       offered: (dossierId, path) => options.proposalOffered?.(dossierId, path) !== false,
       draftedBy: (dossierId, path) => options.draftedBy?.(dossierId, path),
       today: () => now().toISOString().slice(0, 10),
+    });
+    const signing = options.signing === undefined ? undefined : makeThesisSigning({
+      ...options.signing,
+      store,
+      marks,
+      health: options.health,
+      researchFolder: options.researchFolder,
+      checked: (dossierId, path) => {
+        const entry = describe(dossierId, path);
+        const results = options.health?.results(dossierId, path)?.byId;
+        return options.health === undefined ? [] : (entry?.description.citations ?? []).filter((c) => COUNTED.has(c.kind)).flatMap(({ id }) =>
+          (entry!.markers.get(id) ?? []).map(({ at, key }) => ({ citationId: id, at, result: markerResult(results?.get(id), key) })),
+        );
+      },
+      problemsOf: (text) => thesisOf(text)?.problems.map((p) => p.message) ?? [],
+      now,
     });
     const prices = new Map<string, { readonly price: Price | null; readonly at: number }>();
     const fetching = new Set<string>();
@@ -679,9 +701,15 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       if (view === undefined) return undefined;
       const { status: _status, review: _review, playbook: _playbook, method: _method, companies: _companies, fieldNote: _fieldNote, ...file } = view;
       const thesis = thesisOf(file.text, kindAt(path)) ?? noFields(file.text.slice(0, file.bodyStart).trim());
-      if (isThesisPath(path)) return { ...file, thesis };
+      if (isThesisPath(path)) {
+        const changed = file.removed ? undefined : signing?.changedSince(record.id, path);
+        const sign = changed && signing?.check(record.id, path);
+        return { ...file, thesis, ...(changed ? { changedSinceSigning: { version: changed.version } } : {}), ...(sign ? { sign } : {}) };
+      }
       const desk = drafts.desk(record.id, path, file.text);
-      return { ...file, thesis: withoutConfirmed(thesis, desk.items), desk };
+      // One beside another draft is only read.
+      const sign = desk.otherDraft === undefined ? signing?.check(record.id, path) : undefined;
+      return { ...file, thesis: withoutConfirmed(thesis, desk.items), desk, ...(sign ? { sign } : {}) };
     };
     /** The analyst's drafts, the last changed first. */
     const draftsOf = (dossierId: string): Array<ThesisDraftSummary> =>
@@ -718,9 +746,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       return { dossierId: record.id, ...(document ? { document } : {}), proposals, drafts: made };
     };
 
-    /** The live Thesis for the Dossier's header: signed, and there. */
+    /** The live Thesis for the Dossier's header: signed, and there. As it was signed: a change outside Sign isn't the analyst's call. */
     const liveThesisOf = (dossierId: string): LiveThesisSummary | undefined => {
-      const text = store.fileText(dossierId, THESIS_PATH);
+      const text = signing?.changedSince(dossierId, THESIS_PATH)?.text ?? store.fileText(dossierId, THESIS_PATH);
       const thesis = text === undefined ? undefined : thesisOf(text);
       if (thesis?.signed !== true) return undefined;
       const { mandate, verdict, conviction, valuation, version, signedAt } = thesis;
@@ -1139,6 +1167,11 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       },
 
       drafts,
+
+      signing: signing ?? {
+        sign: () => Effect.fail(new SignThesisRefused({ reason: "notWritten" })),
+        restore: () => Effect.fail(new SignThesisRefused({ reason: "notWritten" })),
+      },
 
       refreshTheses,
 

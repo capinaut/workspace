@@ -187,11 +187,68 @@ export const Desk = Schema.Struct({
 });
 export type Desk = typeof Desk.Type;
 
+/** A citation the analyst has to confirm to sign with it: one marker, in a field or the prose. */
+export const SignProblem = Schema.Struct({
+  citationId: Schema.String,
+  /** Its `MarkerHealth.at`. */
+  at: Schema.Number,
+  /** `unreachable`: the provider didn't answer, so it isn't known. */
+  state: Schema.Literals(["broken", "toCheck", "unreachable"]),
+  detail: Schema.optional(Schema.String),
+});
+export type SignProblem = typeof SignProblem.Type;
+
+/** What the analyst is told before signing, which doesn't stop them. */
+export const SignWarning = Schema.Union([
+  Schema.TaggedStruct("NoObjection", {}),
+  /** `version` was signed after the draft began, from `against` when it says. */
+  Schema.TaggedStruct("SignedSince", { version: Schema.Number, against: Schema.optional(Schema.Number) }),
+  /** The signed file was changed outside Sign, and what's being signed doesn't have that change. */
+  Schema.TaggedStruct("SignedFileChanged", { version: Schema.Number }),
+  /** There's a `thesis.md` that isn't signed: it's replaced, and kept in the file's history only. */
+  Schema.TaggedStruct("UnsignedFileReplaced", {}),
+  /** The prose states `says`; the field has `field`. */
+  Schema.TaggedStruct("ProseVerdict", { says: Verdict, field: Verdict }),
+  Schema.TaggedStruct("ProseConviction", { says: Conviction, field: Schema.optional(Conviction) }),
+  /** What the format asks of a signed Thesis that this one won't have, in plain words. */
+  Schema.TaggedStruct("Lacks", { message: Schema.String }),
+]);
+export type SignWarning = typeof SignWarning.Type;
+
+/** What Sign would do with a draft, a proposal, or a signed file changed since (docs/ui/slice-3.md#5-sign). */
+export const SignCheck = Schema.Struct({
+  /** The version it becomes. */
+  version: Schema.Number,
+  /** What keeps it from being signed, in plain words; `key` is the desk's item it's in (`DeskItem.key`). */
+  missing: Schema.Array(Schema.Struct({ message: Schema.String, key: Schema.optional(Schema.String) })),
+  /** `thesis.md` is another Mandate's, and there can't be a second signed Thesis yet. */
+  otherMandate: Schema.optional(MandateRef),
+  problems: Schema.Array(SignProblem),
+  /** Citations are being checked, so there may be more problems: it can't be signed until they are. */
+  checking: Schema.Boolean,
+  /** Citations with no passage to compare: a dataset, a web page. */
+  cannotCheck: Schema.Number,
+  warnings: Schema.Array(SignWarning),
+  /** Who signs: `analyst` in `capinaut.yaml`. Until that's `set`, the name to suggest. */
+  signer: Schema.Struct({ name: Schema.String, set: Schema.Boolean }),
+  /** What the analyst has seen: signing names it, and is refused once it's something else. */
+  seen: Schema.String,
+});
+export type SignCheck = typeof SignCheck.Type;
+
 /**
  * The Thesis's file, read as a note's is, with its fields. Its citations are the fields' as well as the prose's:
  * they're numbered in the order the page shows them, and a field's marker is at its label in `cites`.
  */
-export const ThesisDocument = Schema.Struct({ ...fileFields, thesis: Thesis, desk: Schema.optional(Desk) });
+export const ThesisDocument = Schema.Struct({
+  ...fileFields,
+  thesis: Thesis,
+  desk: Schema.optional(Desk),
+  /** On a draft or a proposal the analyst can sign, and on a signed Thesis changed since. */
+  sign: Schema.optional(SignCheck),
+  /** On a signed Thesis: the version that was signed, when its file says something else now. */
+  changedSinceSigning: Schema.optional(Schema.Struct({ version: Schema.Number })),
+});
 export type ThesisDocument = typeof ThesisDocument.Type;
 
 /** A Thesis proposal waiting for the analyst, as the Thesis tab offers it. */
@@ -320,4 +377,38 @@ export const DismissProposalPayload = commandPayload({ dossierId: Schema.String,
 export class ThesisDraftEditRefused extends Schema.TaggedError<ThesisDraftEditRefused>()("ThesisDraftEditRefused", {
   reason: Schema.Literals(["draftExists", "notOpen", "unreadable", "notFound", "badValue"]),
   draftPath: Schema.optional(Schema.String),
+}) {}
+
+// ---- Sign ------------------------------------------------------------------------
+
+/**
+ * Signs a draft, a proposal as it is, or a signed Thesis changed since, as the next version. `seen` is `SignCheck.seen`.
+ * `withProblems`: how many problem citations the analyst confirmed. `signer`: their name, the first time.
+ */
+export const SignThesisPayload = commandPayload({
+  dossierId: Schema.String,
+  path: Schema.String,
+  seen: Schema.String,
+  withProblems: Schema.Number,
+  signer: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+});
+/** `path`: the signed file's. */
+export const SignThesisResult = Schema.Struct({ path: Schema.String, version: Schema.Number });
+export type SignThesisResult = typeof SignThesisResult.Type;
+
+/** Puts a signed Thesis changed outside Sign back as it was signed. */
+export const RestoreSignedThesisPayload = commandPayload({ dossierId: Schema.String, path: Schema.String });
+
+/**
+ * - `notOpen`: there's nothing to sign at this path (any more), or nothing to put back.
+ * - `changed`: the draft, its problem citations or the signed version isn't what the analyst saw.
+ * - `checking`: its citations are being checked.
+ * - `incomplete`: something required is missing (`SignCheck.missing`).
+ * - `unconfirmed`: it has problem citations the analyst didn't confirm.
+ * - `otherMandate`: `thesis.md` is another Mandate's.
+ * - `noSigner`: nobody has said who signs.
+ * - `notWritten`: a file couldn't be written, so nothing was changed.
+ */
+export class SignThesisRefused extends Schema.TaggedError<SignThesisRefused>()("SignThesisRefused", {
+  reason: Schema.Literals(["notOpen", "changed", "checking", "incomplete", "unconfirmed", "otherMandate", "noSigner", "notWritten"]),
 }) {}

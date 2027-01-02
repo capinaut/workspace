@@ -51,6 +51,7 @@ import { BesideDraft, DismissAsk, RedraftAsk } from "./Redraft.tsx";
 import { sectionLinks, sourceOffsets } from "./rehype.ts";
 import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { SelectionMenu } from "./SelectionMenu.tsx";
+import { SignButton, SignDialog, useSignKey } from "./Sign.tsx";
 import { SplitView } from "./SplitView.tsx";
 import { Field, KILL_STATUS, LABEL, Problems, ProposalLine, Question, SMALL, Suggested, ThesisBody, ValuationFields } from "./ThesisParts.tsx";
 
@@ -169,6 +170,7 @@ export function Desk({
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [redrafting, setRedrafting] = useState(false);
+  const [signing, setSigning] = useState(false);
   const found = deskItemAt(items, at);
   const item = found?.item;
   const index = found?.index ?? 0;
@@ -348,6 +350,16 @@ export function Desk({
   const says =
     currentMark === undefined ? undefined : currentMark.at >= bodyStart ? passageOf(text.slice(bodyStart), currentMark.citation.id, currentMark.ordinal) : fieldSaysAt(thesis, currentMark.at);
 
+  // ---- Sign ---------------------------------------------------------------------------------
+  const check = past === undefined ? document.sign : undefined;
+  const openSign = useCallback(() => {
+    doneEditing();
+    setSigning(true);
+  }, [doneEditing]);
+  const closeSign = useCallback(() => setSigning(false), []);
+  useSignKey(openSign, canEdit && check !== undefined);
+  const saving = waiting.size === 0 ? undefined : [...waiting.values()].some((w) => w.problem === undefined) ? "saving" as const : "refused" as const;
+
   const closeRedraft = useCallback(() => setRedrafting(false), []);
   const redraft = !drafting && document.desk?.redraft !== undefined && document.desk.redraft.answers > 0 ? document.desk.redraft : undefined;
   const progress = deskProgress({ items });
@@ -358,6 +370,22 @@ export function Desk({
   return (
     <div className="@container flex h-full">
       {reading.calcWatchers}
+      {signing && check && (
+        <SignDialog
+          document={document}
+          order={order}
+          unsaved={saving}
+          onFix={(mark) => {
+            closeSign();
+            reading.marks.openMarker(mark);
+          }}
+          onShow={(key) => {
+            closeSign();
+            go(key);
+          }}
+          onClose={closeSign}
+        />
+      )}
       <nav className="hidden w-72 shrink-0 flex-col border-r border-line @3xl:flex" aria-label="What to review">
         <div ref={list} className="min-h-0 flex-1 overflow-auto px-2 pb-3">
           {DESK_GROUPS.map(({ name, kinds, list: to, add: label }) => {
@@ -394,6 +422,7 @@ export function Desk({
             <div className="h-1 overflow-hidden rounded bg-panel-2" aria-hidden>
               <div className="h-1 rounded bg-accent" style={{ width: `${(progress.reviewed / Math.max(1, progress.total)) * 100}%` }} />
             </div>
+            {check && <SignButton version={check.version} disabled={!canEdit} onOpen={openSign} className="mt-3 h-8 w-full" />}
           </div>
         )}
       </nav>
@@ -448,11 +477,12 @@ export function Desk({
                   drafts={drafts}
                   drafting={drafting}
                   onRedraft={redraft === undefined || redrafting ? undefined : () => setRedrafting(true)}
-                  saving={waiting.size === 0 ? undefined : [...waiting.values()].some((w) => w.problem === undefined) ? "saving" : "refused"}
+                  saving={saving}
                   connected={connected}
                   historyOpen={historyOpen}
                   onHistory={toggleHistory}
                   before={edits.flush}
+                  sign={check && <SignButton version={check.version} disabled={!canEdit} onOpen={openSign} className="h-6 @3xl:hidden" />}
                 />
                 {redrafting && redraft !== undefined && <RedraftAsk dossierId={dossierId} path={path} redraft={redraft} before={edits.flush} onClose={closeRedraft} />}
                 {arrived.map((p) => (
@@ -758,6 +788,7 @@ function Status({
   historyOpen,
   onHistory,
   before,
+  sign,
 }: {
   document: ThesisDocument;
   dossier: { readonly id: string; readonly name: string };
@@ -774,6 +805,8 @@ function Status({
   onHistory: () => void;
   /** Sends what's waiting first. */
   before: () => Promise<void>;
+  /** Where the list, which has it, isn't shown. */
+  sign: ReactNode;
 }) {
   const connection = useConnection();
   const { dossierId, path, thesis } = document;
@@ -816,6 +849,7 @@ function Status({
           {draft ? "Discard draft…" : "Dismiss…"}
         </button>
       )}
+      {sign}
     </span>
   );
   return (

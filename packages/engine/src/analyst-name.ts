@@ -28,9 +28,15 @@ export const machineNames: NameSources = {
   account: quietly(() => userInfo().username),
 };
 
+const namesOf = (sources: NameSources) => [sources.gitName(), sources.account()].map((name) => name?.trim() ?? "").filter((name) => name !== "");
+const aPerson = (name: string) => !SYSTEM_ACCOUNTS.has(name.toLowerCase());
+
 export const analystNameOf = (setting: string | undefined, sources: NameSources = machineNames): string => {
   const given = setting?.trim();
   if (given) return given;
-  const names = [sources.gitName(), sources.account()].map((name) => name?.trim() ?? "").filter((name) => name !== "");
-  return names.find((name) => !SYSTEM_ACCOUNTS.has(name.toLowerCase())) ?? names[0] ?? "analyst";
+  const names = namesOf(sources);
+  return names.find(aPerson) ?? names[0] ?? "analyst";
 };
+
+/** The name to suggest when the analyst is asked who signs: empty when the machine only knows a system account's. */
+export const suggestedNameOf = (setting: string | undefined, sources: NameSources = machineNames): string => setting?.trim() || (namesOf(sources).find(aPerson) ?? "");

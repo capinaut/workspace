@@ -151,6 +151,21 @@ Decided in [Thesis files on disk](https://github.com/capinaut/workspace/issues/1
    Then the draft is removed. The Host records which version of each cited file the Thesis rests on.
 7. **A signed file changes only through Sign.** A session's write is undone and noted on the session. Any other change on disk, such as the analyst's own in a text editor, shows as changed since signing, with **Sign as v2** and **Restore v1**.
 
+Chosen while building [#137](https://github.com/capinaut/workspace/issues/137):
+
+- **A proposal can be signed as it is,** without making a draft of it first.
+- **Incomplete also covers** a Pillar, Kill criterion or Catalyst with nothing written, and a fair value with only one end. The dialog lists what's missing, with a link to the item to fill in.
+- **Sign waits for the citation checks.** While any are running, the button says "Checking citations…". After a Host starts, the first check of a long Thesis can take a minute or two; after an edit, a second or two.
+- **`⌘↵` in the dialog signs only when there are no problem citations.**
+- **What the format asks for beyond that is a warning,** listed with the others under "Look at this first".
+- **The prose's own verdict is read only where it's stated as one:** in bold at the start of a paragraph, or after "Verdict:". Anything less certain gives no warning.
+- **Who signs is asked once** and kept as `analyst:` in `capinaut.yaml`. The Host suggests a name when it has a person's.
+- **Until there are several Mandates** ([#139](https://github.com/capinaut/workspace/issues/139)), the signed file is always `thesis.md`. A Thesis for another Mandate than the signed one's is refused.
+- **A `thesis.md` the Host didn't sign:** one that says it's signed counts as the version before, and goes to `history/`. One that doesn't is replaced, after a warning.
+- **The signed text and the versions of the cited files** are kept in the Host's data folder. That's how a change from outside is noticed, and what Restore puts back.
+- **After a change from outside,** the header keeps the signed verdict and fair value, and the page below says "not signed". Restoring puts back the exact file.
+- **A Host stopped while signing** finishes it at the next start, or undoes it if it can't.
+
 ### 6. Revise it
 
 Decided in [Thesis files on disk](https://github.com/capinaut/workspace/issues/122) and [The Thesis tab](https://github.com/capinaut/workspace/issues/124).
@@ -239,7 +254,6 @@ The operations of slices 1 and 2 stay.
 
 ### Left to choose while building
 
-- **How the Host tells** that the prose states a different verdict or conviction. A wrong warning is worse than a missed one.
 - **Where the Host gets the Harness Pack's example Mandates.**
 - **The Thesis tab's addresses.**
 - **The covered company for the done check,** if not DUH.

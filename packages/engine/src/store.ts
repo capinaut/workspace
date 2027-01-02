@@ -182,6 +182,8 @@ export interface Store {
   readonly removedText: (dossierId: string, path: string) => string | undefined;
   /** Called after any change to any document. */
   readonly subscribe: (listener: () => void) => () => void;
+  /** Resolves once every change so far is on disk. */
+  readonly flush: () => Promise<void>;
   readonly close: () => Promise<void>;
 }
 
@@ -675,6 +677,7 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    flush: () => repo.flush(),
     close: async () => {
       // The authorship replays are WASM documents of their own.
       for (const { replay } of authorshipCache.values()) Automerge.free(replay.replayed);
