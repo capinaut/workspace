@@ -364,8 +364,9 @@ test("a Dossier's header has its live Thesis, and its Thesis tab the whole of it
   const mandate = { path: "mandates/banks-quality.md", name: "Banks, quality" };
 
   const [dossier] = await first(workspace.watchDossier("EXB"));
-  const live = dossier!.value.thesis!;
-  assert.deepEqual([live.mandate, live.verdict, live.conviction, live.version, live.signedAt], [mandate, "buy", "low", 2, "2026-12-28T16:00:00Z"]);
+  const [thesis] = dossier!.value.theses;
+  const live = thesis!.live!;
+  assert.deepEqual([thesis!.mandate, live.verdict, live.conviction, live.version, live.signedAt], [mandate, "buy", "low", 2, "2026-12-28T16:00:00Z"]);
   assert.deepEqual([live.fairValue?.low?.text, live.fairValue?.high?.text], ["12.70", "17.31"]);
   // It's no evidence note.
   assert.deepEqual(dossier!.value.evidence, []);
@@ -373,9 +374,9 @@ test("a Dossier's header has its live Thesis, and its Thesis tab the whole of it
   // A draft left in its place isn't live, and the tab says so; nor is one deleted, whose last text stays.
   store.writeFile("EXB", "thesis.md", thesisText.replace("status: signed", "status: draft"), { _tag: "Disk" });
   const [draft] = await first(workspace.watchDossier("EXB"));
-  assert.equal(draft!.value.thesis, undefined);
+  assert.equal(draft!.value.theses[0]?.live, undefined);
   const [none, signed, unsigned] = await tab;
-  assert.deepEqual(none!.value, { dossierId: "EXB", proposals: [], drafts: [], versions: [] });
+  assert.deepEqual(none!.value, { dossierId: "EXB", file: "thesis.md", proposals: [], drafts: [], versions: [] });
   const document = signed!.value.document!;
   assert.deepEqual([document.path, document.title, document.thesis.mandate, document.thesis.problems], ["thesis.md", "Example Bank: Thesis", mandate, []]);
   assert.equal(document.citations.find((c) => c.id === "c6")?.markers?.length, 4);
@@ -384,7 +385,7 @@ test("a Dossier's header has its live Thesis, and its Thesis tab the whole of it
   store.writeFile("EXB", "thesis.md", thesisText, { _tag: "Disk" });
   store.removeFile("EXB", "thesis.md", { _tag: "Disk" });
   const [gone] = await first(workspace.watchDossier("EXB"));
-  assert.equal(gone!.value.thesis, undefined);
+  assert.equal(gone!.value.theses[0]?.live, undefined);
   const [removed] = await first(workspace.watchThesis("EXB"));
   assert.equal(removed!.value.document?.removed, true);
   await store.close();

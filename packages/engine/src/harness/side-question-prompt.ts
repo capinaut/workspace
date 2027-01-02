@@ -32,7 +32,7 @@ const companyLines = ({ dossier, thesis }: SideQuestionCompany): Array<string> =
     ...(thesis === undefined
       ? ["- It has no live Thesis (none signed)."]
       : [
-          "- Its live Thesis (thesis.md, signed), structured fields:",
+          `- Its live Thesis (${thesis.path}, signed), structured fields:`,
           thesis.fields,
           ...(thesis.mandate !== undefined
             ? [`- The Mandate it is judged against: "${thesis.mandate.name}" (${thesis.mandate.path}):`, thesis.mandate.text]

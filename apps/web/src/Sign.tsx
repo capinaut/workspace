@@ -5,7 +5,7 @@ import { Kbd } from "./components/Kbd.tsx";
 import { Field, SessionDialog } from "./components/SessionDialog.tsx";
 import { useConnection } from "./connection.tsx";
 import { isMac, overlayOpen } from "./keys.ts";
-import { dossierPath, navigate } from "./router.ts";
+import { navigate, notePath } from "./router.ts";
 
 // Sign (docs/ui/slice-3.md#5-sign): the dialog, its key, and what a signed Thesis changed since says.
 
@@ -87,7 +87,7 @@ export function SignDialog({
     setBusy(false);
     if (!done.ok) return setProblem(signRefusal(done.error));
     onClose();
-    navigate(dossierPath(dossierId, "thesis"), { replace: true });
+    navigate(notePath(dossierId, done.value.path), { replace: true });
   };
   const alert = problem ?? (!connected ? "The Host isn’t connected." : unsaved === "refused" ? "Something you typed wasn’t saved. Close this to see it." : undefined);
   return (
@@ -123,8 +123,8 @@ export function SignDialog({
         {check.signer.set && <Line name="Signed by">{check.signer.name}</Line>}
       </dl>
       {check.otherMandate !== undefined && (
-        <Box tone="to-check" title="It can’t be signed here yet">
-          The signed Thesis of this Dossier is for {check.otherMandate.name}. Signing one for another Mandate beside it isn’t built yet.
+        <Box tone="to-check" title="Its file is taken">
+          It would be signed as {check.file}, which is a Thesis for {check.otherMandate.name}. Rename that file, or its Mandate’s, first.
         </Box>
       )}
       {check.missing.length > 0 && (
@@ -168,7 +168,7 @@ export function SignDialog({
         <Box tone="to-check" title="Look at this first">
           <ul className="mt-1 space-y-0.5">
             {check.warnings.map((warning, i) => (
-              <li key={i}>{signWarning(warning)}</li>
+              <li key={i}>{signWarning(warning, check.file)}</li>
             ))}
           </ul>
         </Box>

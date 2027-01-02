@@ -24,6 +24,9 @@ import {
   isDraftPath,
   isProposalPath,
   isSignedVersionPath,
+  isThesisPath,
+  type MandateThesis,
+  signedVersionOf,
   type SessionSummary,
   type SignedThesisSummary,
   type Thesis,
@@ -46,7 +49,7 @@ import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { useReading } from "./reading.ts";
 import { ReadingPanel } from "./ReadingPanel.tsx";
 import { comparesAt, compareSignedPath } from "./Redraft.tsx";
-import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
+import { navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { sectionLinks, sourceOffsets } from "./rehype.ts";
 import { SelectionMenu } from "./SelectionMenu.tsx";
 import { ChangedBanner, SignDialog, useSignKey } from "./Sign.tsx";
@@ -55,14 +58,15 @@ import { PastThesis, useThesisHistory } from "./ThesisHistory.tsx";
 import { OtherFields, Problems, ProposalLine, SMALL, ThesisBody } from "./ThesisParts.tsx";
 
 /**
- * A Dossier's Thesis tab (docs/ui/slice-3.md#1-read-a-signed-thesis): the
+ * A Dossier's Thesis tab (docs/ui/slice-3.md#1-read-a-signed-thesis), for one of its Mandates (`of`): the
  * signed Thesis as one page, its structured fields and then its prose, read
  * as a note is: a mark opens its source beside it. `proposal`: one of the
  * agent's waiting or one of the analyst's drafts, by its path, which opens at
  * the review desk in its place, or an earlier signed version, which reads the same; with no signed Thesis, one shows by itself.
  */
-export function ThesisTab({ dossier, proposal, onRun }: { dossier: DossierView; proposal: string | undefined; onRun: () => void }) {
-  const signed = useWatch((c) => c.watchThesis(dossier.id), `thesis/${dossier.id}`).state.value;
+export function ThesisTab({ dossier, of, proposal, onRun }: { dossier: DossierView; of: MandateThesis | undefined; proposal: string | undefined; onRun: () => void }) {
+  const file = of?.file ?? THESIS_PATH;
+  const signed = useWatch((c) => c.watchThesis(dossier.id, file), `thesis/${dossier.id}/${file}`).state.value;
   const shown = proposal ?? (signed !== undefined && signed.document === undefined ? firstOpen(signed) : undefined);
   const opened = useWatchIf(shown !== undefined, (c) => c.watchThesis(dossier.id, shown), `thesis/${dossier.id}/${shown}`).state.value;
   const sessions = useWatch((c) => c.watchSessions(), "sessions").state.value?.sessions ?? [];
@@ -74,12 +78,14 @@ export function ThesisTab({ dossier, proposal, onRun }: { dossier: DossierView; 
   const redrafts = document?.desk?.redraft?.sessionId;
   const session = sessions.find((s) => (redrafts === undefined ? s.dossierId === dossier.id && s.kind._tag === "ThesisDraft" && s.kind.proposalPath === proposedAs : s.id === redrafts));
   const earlier = proposal !== undefined && isSignedVersionPath(proposal);
-  const drafts = draftState(sessions, dossier.id, document?.updatedAt);
+  // The other Mandates' are at their badges.
+  const drafts = draftState(sessions, dossier.id, document?.updatedAt).filter((d) => of?.mandate === undefined || d.session.kind.mandate.path === of.mandate.path);
   const mandate = document?.thesis.mandate?.path;
   // For the draft on the page: what the agent proposes instead of it.
   const arrived = document !== undefined && isDraftPath(document.path) ? signed.proposals.filter((p) => p.mandate?.path === mandate && p.path !== document.thesis.fromProposal) : [];
   const lines = (
     <TabLines
+      home={notePath(dossier.id, file)}
       dossierId={dossier.id}
       drafts={drafts}
       // A proposal the analyst has a draft from is under that draft.
@@ -96,14 +102,15 @@ export function ThesisTab({ dossier, proposal, onRun }: { dossier: DossierView; 
   const shared = { session, signedVersion, lines };
   if (document !== undefined) {
     // At one address throughout: the draft the first change makes takes the proposal's place under the analyst's hands.
-    const address = proposal === undefined ? dossierPath(dossier.id, "thesis") : notePath(dossier.id, proposal);
-    if (comparing === "signed" && live !== undefined && signedVersion !== undefined && document.path !== THESIS_PATH) return <CompareSigned key={document.path} signed={live} other={document} />;
+    const address = notePath(dossier.id, proposal ?? file);
+    if (comparing === "signed" && live !== undefined && signedVersion !== undefined && !isThesisPath(document.path)) return <CompareSigned key={document.path} signed={live} other={document} />;
     if (comparing === "draft" && document.desk?.otherDraft !== undefined) return <Compare key={document.path} proposal={document} draftPath={document.desk.otherDraft} />;
     return document.desk !== undefined && document.desk.items.length > 0 ? (
       <Desk
         key={shown}
         document={document}
         address={address}
+        file={file}
         dossier={dossier}
         arrived={arrived}
         drafts={signed.drafts}
@@ -116,7 +123,7 @@ export function ThesisTab({ dossier, proposal, onRun }: { dossier: DossierView; 
         document={document}
         {...shared}
         versions={signed.versions}
-        revising={live !== undefined && document.path === THESIS_PATH ? <ReviseActions document={document} dossier={dossier} drafts={signed.drafts} drafting={drafting} /> : undefined}
+        revising={live !== undefined && isThesisPath(document.path) ? <ReviseActions document={document} dossier={dossier} drafts={signed.drafts} drafting={drafting} /> : undefined}
       />
     );
   }
@@ -136,15 +143,15 @@ export function ThesisTab({ dossier, proposal, onRun }: { dossier: DossierView; 
   return (
     <div className="max-w-xl px-6 py-6">
       {lines}
-      <h2 className="text-[14px] font-semibold">No signed Thesis yet</h2>
+      <h2 className="text-[14px] font-semibold">No signed Thesis yet{of?.mandate && ` for ${of.mandate.name}`}</h2>
       <p className="mt-1.5 mb-4 text-muted">
-        The agent can draft one from your evidence notes, against one of your Mandates. It ends in a proposal you read here; nothing is signed without you.
+        The agent can draft one from your evidence notes, against {of?.mandate ? "this Mandate" : "one of your Mandates"}. It ends in a proposal you read here; nothing is signed without you.
       </p>
       <div className="flex flex-wrap items-start gap-3">
         <div>
-          <DraftThesisButton dossier={dossier} hasEvidence={hasEvidence} />
+          <DraftThesisButton dossier={dossier} mandatePath={of?.mandate?.path} hasEvidence={hasEvidence} />
         </div>
-        <WriteFromBlankButton dossier={dossier} />
+        <WriteFromBlankButton dossier={dossier} mandatePath={of?.mandate?.path} />
       </div>
       {!hasEvidence && (
         <button type="button" onClick={onRun} className="mt-3 h-7 rounded border border-line bg-panel px-2.5 hover:bg-selected">
@@ -161,12 +168,15 @@ const firstOpen = ({ drafts: [draft], proposals }: ThesisView): string | undefin
 
 /** What's going on beside what the tab shows: the agent's drafts under way or come to nothing, proposals waiting, and the analyst's other drafts. */
 function TabLines({
+  home,
   dossierId,
   drafts,
   waiting,
   yours,
   signed,
 }: {
+  /** The signed Thesis's address. */
+  home: string;
   dossierId: string;
   drafts: ReadonlyArray<DraftState>;
   waiting: ReadonlyArray<ThesisProposalSummary>;
@@ -199,7 +209,7 @@ function TabLines({
       ))}
       {signed && (
         <p>
-          <Link to={dossierPath(dossierId, "thesis")}>Back to the signed Thesis</Link>
+          <Link to={home}>Back to the signed Thesis</Link>
         </p>
       )}
     </div>
@@ -262,15 +272,16 @@ function ThesisPage({ document, session, signedVersion, lines, versions, revisin
   revising: ReactNode;
 }) {
   const { thesis, text, bodyStart, dossierId, earlier } = document;
-  const signedPage = earlier !== undefined || document.path === THESIS_PATH;
-  const home = dossierPath(dossierId, "thesis");
+  const signedPage = earlier !== undefined || isThesisPath(document.path);
+  const signedFile = signedFileOf(document);
+  const home = notePath(dossierId, signedFile);
   const proposal = isProposalPath(document.path);
   const passages = useMemo(() => thesisPassages(thesis), [thesis]);
   const file = useMemo(() => ({ ...document, passages }), [document, passages]);
   const order = useMemo(() => thesisMarks(document), [document]);
   const page = useRef<HTMLDivElement>(null);
   const history = useThesisHistory({
-    dossierId, path: THESIS_PATH, home, address: notePath(dossierId, document.path), enabled: signedPage, at: earlier && `signed-v${earlier.version}`,
+    dossierId, path: signedFile, home, address: notePath(dossierId, document.path), enabled: signedPage, at: earlier && `signed-v${earlier.version}`,
   });
   const { past } = history;
   const reading = useReading(file, { order, text: page, stepping: past === undefined });
@@ -402,7 +413,7 @@ function ReviseActions({ document, dossier, drafts, drafting }: { document: Thes
     if (!connected || busy) return;
     setBusy(true);
     setProblem(undefined);
-    const made = await connection.startThesisDraft(dossierId, { _tag: "Signed" });
+    const made = await connection.startThesisDraft(dossierId, { _tag: "Signed", path: document.path });
     setBusy(false);
     if (made.ok) navigate(notePath(dossierId, made.value.path));
     else setProblem(draftProblem(made.error));
@@ -423,6 +434,9 @@ function ReviseActions({ document, dossier, drafts, drafting }: { document: Thes
   );
 }
 
+/** The signed file a signed version's page is of: an earlier one's, too. */
+const signedFileOf = ({ path }: ThesisDocument) => signedVersionOf(path)?.thesisPath ?? path;
+
 const versionSays = ({ verdict, conviction, signedAt }: SignedThesisSummary) =>
   [verdict && [verdictWord(verdict), conviction && convictionWord(conviction)].filter(Boolean).join(", "), signedAt && `signed ${thesisDate(signedAt)}`].filter(Boolean).join(" · ");
 
@@ -440,8 +454,9 @@ function Versions({ dossierId, versions, shown }: { dossierId: string; versions:
 }
 
 /** Over an earlier version: which one it is, what took its place, and the way back. */
-function EarlierBar({ document: { dossierId, path, earlier }, versions, compares }: { document: ThesisDocument; versions: ReadonlyArray<SignedThesisSummary>; compares: boolean }) {
-  const live = versions.find((v) => v.path === THESIS_PATH);
+function EarlierBar({ document, versions, compares }: { document: ThesisDocument; versions: ReadonlyArray<SignedThesisSummary>; compares: boolean }) {
+  const { dossierId, path, earlier } = document;
+  const live = versions.find((v) => isThesisPath(v.path));
   const after = [...versions].reverse().find((v) => v.version > (earlier?.version ?? 0));
   return (
     <div className="sticky top-0 z-10 -mx-3 mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-line bg-panel px-3 py-2 text-[12.5px] shadow-sm">
@@ -453,7 +468,7 @@ function EarlierBar({ document: { dossierId, path, earlier }, versions, compares
           Compare with v{live.version}
         </button>
       )}
-      <button type="button" onClick={() => navigate(dossierPath(dossierId, "thesis"))} className={BUTTON}>
+      <button type="button" onClick={() => navigate(notePath(dossierId, signedFileOf(document)))} className={BUTTON}>
         {live ? `Back to v${live.version}` : "Back to the Thesis"} <Kbd>Esc</Kbd>
       </button>
     </div>

@@ -7,6 +7,7 @@ import { useConnection } from "./connection.tsx";
 import { describeError } from "./format.ts";
 import { followLink, sessionPath } from "./router.ts";
 import { MessageBox, NeedCard, StatusPill, Transcript } from "./Session.tsx";
+import { pickedThesis } from "./picked-thesis.ts";
 
 /**
  * Ask a side question in the side panel (docs/ui/notes-and-citations.md#ask-a-side-question):
@@ -113,7 +114,8 @@ function Ask({ dossierId, context, onAsked }: { dossierId: string; context: Side
     const asked = question.trim();
     if (asked === "" || sending) return;
     setSending(true);
-    const result = await connection.askSideQuestion({ dossierId, question: asked, context });
+    const thesis = pickedThesis(dossierId);
+    const result = await connection.askSideQuestion({ dossierId, question: asked, context, ...(thesis ? { thesis } : {}) });
     setSending(false);
     if (result.ok) onAsked(result.value.sessionId);
     else setProblem(describeError(result.error));

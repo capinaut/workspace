@@ -109,7 +109,7 @@ test("a Thesis signed by hand is the version before, and one that isn't signed i
 });
 
 test("it's refused when it isn't what the analyst saw, when they didn't confirm, and when it's incomplete", async (t) => {
-  const { start, edit, check, sign, refused, there, stamp, workspace, run, store } = await signing(t, { [PROPOSAL]: proposed, "proposals/other.md": other });
+  const { start, edit, check, sign, refused, there, stamp, workspace, run, store, writes, onDisk } = await signing(t, { [PROPOSAL]: proposed, "proposals/other.md": other });
   await start();
   const { seen } = await check(DRAFT);
   assert.equal(await refused(DRAFT, { withProblems: 0 }), "unconfirmed");
@@ -133,8 +133,10 @@ test("it's refused when it isn't what the analyst saw, when they didn't confirm,
   assert.deepEqual(await run(workspace.signing.sign(input, again)), await run(workspace.signing.sign(input, again)));
   assert.equal(await refused(DRAFT), "notOpen");
   assert.doesNotMatch(store.fileText("EXB", THESIS_PATH)!, /objection/);
-  // There's one signed Thesis, for now.
-  assert.deepEqual((await check("proposals/other.md")).otherMandate, { path: "mandates/banks-quality.md", name: "banks-quality" });
+  // Another Mandate's is signed beside it, unless a file by its name is a Thesis for a third.
+  assert.deepEqual([(await check("proposals/other.md")).file, (await check("proposals/other.md")).otherMandate], ["thesis-growth.md", undefined]);
+  writes("thesis-growth.md", onDisk(THESIS_PATH).replace("mandates/banks-quality.md", "mandates/income.md"));
+  assert.deepEqual((await check("proposals/other.md")).otherMandate, { path: "mandates/income.md", name: "income" });
   assert.equal(await refused("proposals/other.md"), "otherMandate");
 });
 

@@ -13,7 +13,7 @@ import { DRAFT, PROPOSAL, setUp } from "./thesis-workspace.ts";
 // The next version of a signed Thesis (docs/ui/slice-3.md#6-revise-it): its draft, the versions before it with what they
 // cite, and the History of them all.
 
-const V1 = signedVersionPath(1);
+const V1 = signedVersionPath(THESIS_PATH, 1);
 const first = proposalText().replace("against_version: 1\n", "");
 
 const revising = async (t: TestContext, files: Record<string, string> = { [PROPOSAL]: first }) => {
@@ -28,7 +28,7 @@ const revising = async (t: TestContext, files: Record<string, string> = { [PROPO
       const check = (await document(path === THESIS_PATH ? undefined : path))!.sign!;
       return run(workspace.signing.sign({ dossierId: "EXB", path, seen: check.seen, withProblems: check.problems.length, signer: "Niki" }, stamp()));
     },
-    revise: () => run(made.workspace.drafts.start({ dossierId: "EXB", from: { _tag: "Signed" } }, stamp())),
+    revise: () => run(made.workspace.drafts.start({ dossierId: "EXB", from: { _tag: "Signed", path: THESIS_PATH } }, stamp())),
     history: (path: string): Promise<NoteHistory> => one(workspace.watchHistory("EXB", path)),
     versionAt: (path: string, id: string) => one(workspace.watchVersion("EXB", path, id)),
     writes: (path: string, text: string) => {
@@ -40,12 +40,12 @@ const revising = async (t: TestContext, files: Record<string, string> = { [PROPO
 
 test("Edit as v2 makes a draft that says what v1 says, and v1 stays live until v2 is signed", async (t) => {
   const { start, sign, revise, edit, document, view, onDisk, workspace, run, stamp, reason } = await revising(t);
-  assert.equal(await reason(workspace.drafts.start({ dossierId: "EXB", from: { _tag: "Signed" } }, stamp())), "notOpen");
+  assert.equal(await reason(workspace.drafts.start({ dossierId: "EXB", from: { _tag: "Signed", path: THESIS_PATH } }, stamp())), "notOpen");
   await start();
   await sign(DRAFT);
   const v1 = onDisk(THESIS_PATH);
-  const live = async () => (await run(workspace.watchDossier("EXB").pipe(Stream.take(1), Stream.runCollect)))[0]!.value.thesis;
-  assert.deepEqual([(await live())?.version, (await live())?.waiting], [1, undefined]);
+  const live = async () => (await run(workspace.watchDossier("EXB").pipe(Stream.take(1), Stream.runCollect)))[0]!.value.theses[0];
+  assert.deepEqual([(await live())?.live?.version, (await live())?.draft], [1, undefined]);
 
   assert.deepEqual(await revise(), { path: DRAFT });
   assert.deepEqual(await revise(), { path: DRAFT });
@@ -54,17 +54,17 @@ test("Edit as v2 makes a draft that says what v1 says, and v1 stays live until v
   const desk = async () => (await document(DRAFT))!.desk!;
   const states = new Set((await desk()).items.filter((i) => i.kind !== "question" && !i.empty).map((i) => i.state));
   assert.deepEqual([[...states], (await desk()).revises], [["signed"], { version: 1, changed: 0 }]);
-  assert.equal((await live())?.waiting, "draft");
+  assert.equal((await live())?.draft, DRAFT);
 
   await edit({ _tag: "SetField", field: "verdict", value: "hold" });
   await edit({ _tag: "RemoveItem", list: "pillars", id: "p2" });
   const after = await desk();
   assert.deepEqual([after.items.find((i) => i.kind === "verdict")?.state, after.revises], ["edited", { version: 1, changed: 2 }]);
   // v1 is what's signed meanwhile.
-  assert.deepEqual([(await live())?.verdict, (await document())?.thesis.version, onDisk(THESIS_PATH)], ["buy", 1, v1]);
+  assert.deepEqual([(await live())?.live?.verdict, (await document())?.thesis.version, onDisk(THESIS_PATH)], ["buy", 1, v1]);
 
   assert.deepEqual(await sign(DRAFT), { path: THESIS_PATH, version: 2 });
-  assert.deepEqual([(await live())?.verdict, (await live())?.version, (await live())?.waiting], ["hold", 2, undefined]);
+  assert.deepEqual([(await live())?.live?.verdict, (await live())?.live?.version, (await live())?.draft], ["hold", 2, undefined]);
   assert.deepEqual((await view()).versions.map((v) => [v.version, v.path, v.verdict]), [[2, THESIS_PATH, "hold"], [1, V1, "buy"]]);
 });
 
@@ -105,10 +105,10 @@ test("an earlier version opens as it was signed, with what it cites as it was th
 test("a version signed by hand is read from its file, and what it cites as it is now", async (t) => {
   const { sign, document, view } = await revising(t, { [PROPOSAL]: proposalText().replace("against_version: 1", "against_version: 2"), [THESIS_PATH]: thesisText });
   await sign(PROPOSAL);
-  const two = signedVersionPath(2);
+  const two = signedVersionPath(THESIS_PATH, 2);
   assert.deepEqual([(await document(two))?.earlier, (await document(two))?.text], [{ version: 2, kept: false }, thesisText]);
   assert.deepEqual((await view()).versions.map((v) => v.version), [3, 2]);
-  assert.equal(await document(signedVersionPath(1)), undefined);
+  assert.equal(await document(signedVersionPath(THESIS_PATH, 1)), undefined);
 });
 
 test("History has each signed version, with the draft's edits between them", async (t) => {

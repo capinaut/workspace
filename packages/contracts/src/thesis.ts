@@ -12,17 +12,26 @@ import { Resume, subscriptionEvent } from "./subscription.ts";
  * said (`problems`), never left out.
  */
 
-/** The signed Thesis's file, from the Dossier's folder. */
+/** The primary Mandate's signed Thesis, from the Dossier's folder. */
 export const THESIS_PATH = "thesis.md";
-export const isThesisPath = (path: string): boolean => path === THESIS_PATH;
+/** Another Mandate's, by the Mandate's file name without `.md`. */
+export const mandateThesisPath = (slug: string): string => `thesis-${slug}.md`;
+/** A signed Thesis's file, whichever Mandate it's for. */
+export const isThesisPath = (path: string): boolean => /^thesis(-[^/\\]+)?\.md$/.test(path);
 /** A file in the Dossier's `proposals/`, as the agent wrote it: a Thesis proposal opens as the signed Thesis does. */
 export const isProposalPath = (path: string): boolean => /^proposals\/[^/\\]+\.md$/.test(path);
 
 /** The analyst's draft of a Thesis, one for each Mandate: theirs to change until it's signed. */
 export const isDraftPath = (path: string): boolean => /^drafts\/thesis-[^/\\]+\.md$/.test(path);
-/** An earlier signed version's file, unchanged since the next was signed. */
-export const signedVersionPath = (version: number): string => `history/thesis-v${version}.md`;
-export const isSignedVersionPath = (path: string): boolean => /^history\/thesis-v\d+\.md$/.test(path);
+const SIGNED_VERSION = /^history\/(thesis(?:-[^/\\]+)?)-v(\d+)\.md$/;
+/** An earlier signed version's file, unchanged since the next was signed: `history/thesis-v1.md` of `thesis.md`. */
+export const signedVersionPath = (thesisPath: string, version: number): string => `history/${thesisPath.replace(/\.md$/, "")}-v${version}.md`;
+/** The signed file an earlier version's file is of, and which version. */
+export const signedVersionOf = (path: string): { readonly thesisPath: string; readonly version: number } | undefined => {
+  const found = SIGNED_VERSION.exec(path);
+  return found === null ? undefined : { thesisPath: `${found[1]}.md`, version: Number(found[2]) };
+};
+export const isSignedVersionPath = (path: string): boolean => SIGNED_VERSION.test(path);
 /** A file whose text the analyst edits: a note, or a Thesis draft. */
 export const isEditablePath = (path: string): boolean => isNotePath(path) || isDraftPath(path);
 
@@ -211,7 +220,7 @@ export const SignWarning = Schema.Union([
   Schema.TaggedStruct("SignedSince", { version: Schema.Number, against: Schema.optional(Schema.Number) }),
   /** The signed file was changed outside Sign, and what's being signed doesn't have that change. */
   Schema.TaggedStruct("SignedFileChanged", { version: Schema.Number }),
-  /** There's a `thesis.md` that isn't signed: it's replaced, and kept in the file's history only. */
+  /** There's a file where it's signed that isn't signed: it's replaced, and kept in the file's history only. */
   Schema.TaggedStruct("UnsignedFileReplaced", {}),
   /** The prose states `says`; the field has `field`. */
   Schema.TaggedStruct("ProseVerdict", { says: Verdict, field: Verdict }),
@@ -223,11 +232,12 @@ export type SignWarning = typeof SignWarning.Type;
 
 /** What Sign would do with a draft, a proposal, or a signed file changed since (docs/ui/slice-3.md#5-sign). */
 export const SignCheck = Schema.Struct({
-  /** The version it becomes. */
+  /** The file it's signed as, and the version it becomes. */
+  file: Schema.String,
   version: Schema.Number,
   /** What keeps it from being signed, in plain words; `key` is the desk's item it's in (`DeskItem.key`). */
   missing: Schema.Array(Schema.Struct({ message: Schema.String, key: Schema.optional(Schema.String) })),
-  /** `thesis.md` is another Mandate's, and there can't be a second signed Thesis yet. */
+  /** The file it would be signed as is another Mandate's, named like this one's by hand. */
   otherMandate: Schema.optional(MandateRef),
   problems: Schema.Array(SignProblem),
   /** Citations are being checked, so there may be more problems: it can't be signed until they are. */
@@ -286,7 +296,7 @@ export type ThesisDraftSummary = typeof ThesisDraftSummary.Type;
 /** A signed version, as the Thesis tab lists it. */
 export const SignedThesisSummary = Schema.Struct({
   version: Schema.Number,
-  /** What opens it: `thesis.md` for the live one. */
+  /** What opens it: the signed file for the live one. */
   path: Schema.String,
   signedAt: Schema.optional(Schema.String),
   verdict: Schema.optional(Verdict),
@@ -294,40 +304,54 @@ export const SignedThesisSummary = Schema.Struct({
 });
 export type SignedThesisSummary = typeof SignedThesisSummary.Type;
 
-/** A Dossier's Thesis tab. */
+/** A Dossier's Thesis tab, for one Mandate. */
 export const ThesisView = Schema.Struct({
   dossierId: Schema.String,
+  /** The file the Mandate's Thesis is signed as, there or not yet. */
+  file: Schema.String,
   /**
    * The signed Thesis, or the draft, proposal or earlier version asked for; for a proposal the analyst has a draft from, that
    * draft. None while there isn't one, or the proposal isn't waiting (any more).
    */
   document: Schema.optional(ThesisDocument),
-  /** The proposals waiting, newest first. One whose session hasn't finished it, or couldn't, isn't among them. */
+  /** The Mandate's proposals waiting, newest first. One whose session hasn't finished it, or couldn't, isn't among them. */
   proposals: Schema.Array(ThesisProposalSummary),
-  /** The analyst's drafts, the last changed first. */
+  /** The analyst's draft for the Mandate. */
   drafts: Schema.Array(ThesisDraftSummary),
-  /** Every signed version, newest first. */
+  /** Each of the Mandate's signed versions, newest first. */
   versions: Schema.Array(SignedThesisSummary),
 });
 export type ThesisView = typeof ThesisView.Type;
 
 export const ThesisEvent = subscriptionEvent(ThesisView);
-/** `path`: a proposal, a draft or an earlier signed version to show in place of the signed Thesis. */
+/** `path`: a Mandate's signed file, there or not yet, or a proposal, a draft or an earlier signed version to show in its place. Without it, the Dossier's first Mandate. */
 export const WatchThesisPayload = Schema.Struct({ dossierId: Schema.String, path: Schema.optional(Schema.String), resume: Schema.optional(Resume) });
 
-/** The live Thesis as the Dossier's header and key facts show it. */
+/** A live Thesis as the Dossier's header and key facts show it. */
 export const LiveThesisSummary = Schema.Struct({
-  mandate: Schema.optional(MandateRef),
   verdict: Schema.optional(Verdict),
   conviction: Schema.optional(Conviction),
   /** As `Valuation.fairValue`. */
   fairValue: Schema.optional(Schema.NullOr(FairValue)),
   version: Schema.optional(Schema.Number),
   signedAt: Schema.optional(Schema.String),
-  /** What's waiting to become the next version. */
-  waiting: Schema.optional(Schema.Literals(["draft", "proposal"])),
 });
 export type LiveThesisSummary = typeof LiveThesisSummary.Type;
+
+/** One of a Dossier's Mandates, and the Thesis for it. */
+export const MandateThesis = Schema.Struct({
+  /** The file it's signed as, there or not yet (`ThesisView.file`). */
+  file: Schema.String,
+  /** None for a `thesis.md` that doesn't say which Mandate it's for. */
+  mandate: Schema.optional(MandateRef),
+  /** Signed, and there. */
+  live: Schema.optional(LiveThesisSummary),
+  /** The analyst's draft of it, or of its next version. */
+  draft: Schema.optional(Schema.String),
+  /** The agent's proposals waiting, newest first. */
+  proposals: Schema.Array(Schema.String),
+});
+export type MandateThesis = typeof MandateThesis.Type;
 
 /** `NoteAtVersion`, with the fields of a Thesis or a draft of one, as they were then. */
 export const FileAtVersion = Schema.Struct({ ...NoteAtVersion.fields, thesis: Schema.optional(Thesis) });
@@ -371,10 +395,10 @@ export const ThesisEdit = Schema.Union([
 ]);
 export type ThesisEdit = typeof ThesisEdit.Type;
 
-/** Makes the analyst's draft: from a proposal, as it's written, from the signed Thesis, to revise it, or from blank for a Mandate. The one made from the same already is opened. */
+/** Makes the analyst's draft: from a proposal, as it's written, from a signed Thesis, to revise it, or from blank for a Mandate. The one made from the same already is opened. */
 export const StartThesisDraftPayload = commandPayload({
   dossierId: Schema.String,
-  from: Schema.Union([Schema.TaggedStruct("Proposal", { path: Schema.String }), Schema.TaggedStruct("Signed", {}), Schema.TaggedStruct("Blank", { mandatePath: Schema.String })]),
+  from: Schema.Union([Schema.TaggedStruct("Proposal", { path: Schema.String }), Schema.TaggedStruct("Signed", { path: Schema.String }), Schema.TaggedStruct("Blank", { mandatePath: Schema.String })]),
 });
 export const StartThesisDraftResult = Schema.Struct({ path: Schema.String });
 
@@ -433,7 +457,7 @@ export const RestoreSignedThesisPayload = commandPayload({ dossierId: Schema.Str
  * - `checking`: its citations are being checked.
  * - `incomplete`: something required is missing (`SignCheck.missing`).
  * - `unconfirmed`: it has problem citations the analyst didn't confirm.
- * - `otherMandate`: `thesis.md` is another Mandate's.
+ * - `otherMandate`: the file it would be signed as is another Mandate's (`SignCheck.otherMandate`).
  * - `noSigner`: nobody has said who signs.
  * - `notWritten`: a file couldn't be written, so nothing was changed.
  */

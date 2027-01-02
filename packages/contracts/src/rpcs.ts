@@ -29,7 +29,7 @@ import {
   FieldNotesEvent,
   SetPrivatePayload,
 } from "./field-notes.ts";
-import { AddExampleMandatesPayload, CreateMandatePayload, CreateMandateResult } from "./mandate.ts";
+import { AddDossierMandatePayload, AddDossierMandateRefused, AddExampleMandatesPayload, CreateMandatePayload, CreateMandateResult } from "./mandate.ts";
 import { HostInfo, HostStatusEvent } from "./host.ts";
 import { CitationFixPreview, CitationFixRefused, FixCitationPayload, FixCitationResult, PreviewFixPayload } from "./citation-fix.ts";
 import { CandidateSources, NoCompanyToSearch, PassageView, ReadPassagePayload, SearchDocumentsPayload } from "./candidate-source.ts";
@@ -240,6 +240,11 @@ export const CreateAnalystNoteRpc = Rpc.make("analystNote.create", {
   error: Schema.Union([DossierNotFound, AddCitationRefused]),
 });
 export const CreateMandateRpc = Rpc.make("mandate.create", { payload: CreateMandatePayload, success: CreateMandateResult });
+export const AddDossierMandateRpc = Rpc.make("dossier.addMandate", {
+  payload: AddDossierMandatePayload,
+  success: Schema.Void,
+  error: Schema.Union([DossierNotFound, MandateNotFound, AddDossierMandateRefused]),
+});
 export const AddExampleMandatesRpc = Rpc.make("mandate.addExamples", { payload: AddExampleMandatesPayload, success: Schema.Void });
 export const SetNoteCompaniesRpc = Rpc.make("analystNote.setCompanies", {
   payload: SetNoteCompaniesPayload,
@@ -410,6 +415,7 @@ export class HostRpcs extends RpcGroup.make(
   SetReviewRpc,
   CreateMandateRpc,
   AddExampleMandatesRpc,
+  AddDossierMandateRpc,
   CreateAnalystNoteRpc,
   SetNoteCompaniesRpc,
   DeleteAnalystNoteRpc,

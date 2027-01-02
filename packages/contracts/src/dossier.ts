@@ -4,7 +4,7 @@ import { ANALYST_NOTES, AnalystNoteSummary } from "./analyst-notes.ts";
 import { FieldNoteSummary } from "./field-notes.ts";
 import { EvidenceGroup } from "./note.ts";
 import { Resume, subscriptionEvent } from "./subscription.ts";
-import { LiveThesisSummary } from "./thesis.ts";
+import { MandateThesis } from "./thesis.ts";
 
 /**
  * A Dossier's id is its folder name in the research folder: the primary
@@ -77,8 +77,8 @@ export const DossierView = Schema.Struct({
   /** The latest close, when the provider returns one. */
   price: Schema.NullOr(Price),
   citations: CitationCounts,
-  /** Its live Thesis: signed, and there. */
-  thesis: Schema.optional(LiveThesisSummary),
+  /** Its Mandates, the primary one first, with the Thesis for each. */
+  theses: Schema.Array(MandateThesis),
   /** The latest evidence note per Playbook, newest first. */
   evidence: Schema.Array(EvidenceGroup),
   /** The Analyst notes that name this company, newest first. */

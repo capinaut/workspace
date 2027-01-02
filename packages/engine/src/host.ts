@@ -123,6 +123,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   let sessionsRef: Sessions | undefined;
   const notices = makeNoteNotices(join(options.dataDir, "note-notices.json"));
   let refreshTheses = () => {};
+  let listMandate = (_dossierId: string, _mandatePath: string) => {};
   let evidenceNotes: Workspace["evidenceNotes"] = () => [];
   let drafts: Workspace["drafts"] | undefined;
   const researchFiles = makeResearchFiles({
@@ -194,6 +195,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     evidence: (dossierId) => evidenceNotes(dossierId),
     onProposal: (input) => drafts?.arrived(input) ?? input.path,
     onDraftChanged: () => refreshTheses(),
+    onMandateDrafted: (dossierId, mandatePath) => listMandate(dossierId, mandatePath),
     // Sessions read Analyst notes too: both are written first.
     beforeTool: (dossierId) => [dossierId, ANALYST_NOTES].every((id) => researchFiles.flush(id)),
   });
@@ -248,6 +250,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       marks: makeDeskMarks(join(options.dataDir, "desk-marks.json")),
     });
     refreshTheses = workspace.refreshTheses;
+    // A Mandate that can't be written there is drafted for all the same.
+    listMandate = (dossierId, mandatePath) => Effect.runFork(Effect.ignore(workspace.addDossierMandate({ dossierId, mandatePath })));
     evidenceNotes = workspace.evidenceNotes;
     drafts = workspace.drafts;
     let port = 0;
@@ -352,6 +356,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               once(requestId, workspace.setNoteCompanies({ path, base, companies }, stamp(requestId))),
             "analystNote.delete": ({ requestId, path }) => once(requestId, workspace.deleteAnalystNote({ path }, stamp(requestId))),
             "mandate.create": ({ requestId, name }) => once(requestId, workspace.createMandate({ name }, stamp(requestId))),
+            "dossier.addMandate": ({ requestId, ...input }) => once(requestId, workspace.addDossierMandate(input)),
             "mandate.addExamples": ({ requestId }) => once(requestId, workspace.addExampleMandates(stamp(requestId))),
             "fieldNote.capture": ({ requestId, ...input }) => once(requestId, workspace.captureFieldNote(input, stamp(requestId))),
             "fieldNote.setPrivate": ({ requestId, ...input }) => once(requestId, workspace.setPrivate(input, stamp(requestId))),
@@ -364,8 +369,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "session.watch": ({ sessionId, resume }) => sessions.watch(sessionId, resume),
             "session.start": ({ requestId, dossierId, methodPath, harness }) =>
               once(requestId, sessions.start({ dossierId, methodPath, harness }, stamp(requestId))),
-            "session.askSideQuestion": ({ requestId, dossierId, question, context }) =>
-              once(requestId, sessions.askSideQuestion({ dossierId, question, context }, stamp(requestId))),
+            "session.askSideQuestion": ({ requestId, ...input }) =>
+              once(requestId, sessions.askSideQuestion(input, stamp(requestId))),
             "session.draftThesis": ({ requestId, ...input }) => once(requestId, sessions.draftThesis(input, stamp(requestId))),
             "session.redraftThesis": ({ requestId, ...input }) => once(requestId, sessions.redraftThesis(input, stamp(requestId))),
             "thesisDraft.start": ({ requestId, ...input }) => once(requestId, workspace.drafts.start(input, stamp(requestId))),

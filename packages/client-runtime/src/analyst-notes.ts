@@ -39,7 +39,7 @@ export const removedHeading = (note: Pick<NoteView, "path" | "removedBy">): stri
 
 /** Whose change it was goes by when it was made, so it can have been the analyst's own, and is told so. */
 const undoneHeading = (path: string, savedAs: string | undefined): string => {
-  const file = isThesisPath(path) ? "thesis.md" : "This note";
+  const file = isThesisPath(path) ? path : "This note";
   return savedAs === undefined
     ? `${file} was deleted while a session that may not change it was running, so it was put back.`
     : `${file} was changed while a session that may not change it was running, so it was put back as it was. What was written is in ${savedAs}. If the change was yours, save it again once the session has finished.`;

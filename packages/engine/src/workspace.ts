@@ -58,6 +58,10 @@ import {
   isNotePath,
   isProposalPath,
   isSignedVersionPath,
+  type MandateThesis,
+  signedVersionOf,
+  AddDossierMandateRefused,
+  MandateNotFound,
   isThesisPath,
   latestFirst,
   lineBreakOf,
@@ -92,6 +96,7 @@ import type { CitationViewer, FilesAt } from "./citation-view.ts";
 import { addDefinition, type CitePicker, labelFor, makeCitePicker, ownCalcsOf } from "./cite-picker.ts";
 import type { NoteNotices } from "./note-notices.ts";
 import { aboutFieldNote, fieldNoteFileOf, isPrivateFile, keepsWords, newFieldNotePath, newFieldNoteText, numbered } from "./field-notes.ts";
+import { makeMandateTheses } from "./mandate-theses.ts";
 import { exampleMandates, newMandatePath, newMandateText } from "./mandates.ts";
 import { mandateRef } from "./thesis.ts";
 import { readThesis } from "./thesis-file.ts";
@@ -135,6 +140,8 @@ export interface Workspace {
   readonly evidenceNotes: (dossierId: string) => ReadonlyArray<DraftEvidence>;
   /** Makes an empty Mandate, in a file named after it. */
   readonly createMandate: (input: { readonly name: string }, stamp: Stamp) => Effect.Effect<{ readonly path: string }>;
+  /** Writes a Mandate in the Dossier's `dossier.md`, when it isn't there. */
+  readonly addDossierMandate: (input: { readonly dossierId: string; readonly mandatePath: string }) => Effect.Effect<void, DossierNotFound | MandateNotFound | AddDossierMandateRefused>;
   /** Copies the Harness Pack's example Mandates in; one that's there stays as it is. */
   readonly addExampleMandates: (stamp: Stamp) => Effect.Effect<void>;
   /** `deviceId`: who is watching; when a device's last watch of a note ends, it has left the note, which ends its sitting. */
@@ -341,9 +348,12 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
       options.picker ?? makeCitePicker({ store, reader: undefined, health: options.health, researchFolder: options.researchFolder, now });
     const fixer = options.fixer ?? makeCitationFixer({ store, reader: undefined, health: options.health, now, picker });
     const marks = options.marks ?? makeDeskMarks();
-    const versions = makeThesisVersions({ store, signatures: options.signing?.signatures });
+    const signatures = options.signing?.signatures;
+    const versions = makeThesisVersions({ store, signatures });
+    const mandateTheses = makeMandateTheses({ store, signatures, researchFolder: options.researchFolder });
     const drafts = makeThesisDrafts({
       versions,
+      theses: mandateTheses,
       store,
       marks,
       health: options.health,
@@ -377,6 +387,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const signing = options.signing === undefined ? undefined : makeThesisSigning({
       ...options.signing,
       store,
+      theses: mandateTheses,
       marks,
       health: options.health,
       researchFolder: options.researchFolder,
@@ -761,15 +772,29 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           return [{ path, ...(thesis?.mandate ? { mandate: thesis.mandate } : {}), ...(thesis?.verdict ? { verdict: thesis.verdict } : {}), writtenAt }];
         })
         .sort((a, b) => b.writtenAt.localeCompare(a.writtenAt) || b.path.localeCompare(a.path));
-    /** The signed Thesis, or what's at `path`: a draft, or a proposal while it waits. One the analyst has a draft from opens as that draft. */
+    /** The signed file of the Mandate a Thesis tab is for: what's at `path` is its Thesis, or that isn't there. */
+    const thesisFileAt = (dossierId: string, path: string | undefined): string => {
+      const there = mandateTheses.of(dossierId);
+      const named = path === undefined ? undefined : (signedVersionOf(path)?.thesisPath ?? (isThesisPath(path) ? path : undefined));
+      if (path !== undefined && named === undefined) return mandateTheses.fileFor(dossierId, readThesis(textOf(dossierId, path) ?? "")?.mandatePath);
+      return there.find((t) => t.path === named)?.path ?? there[0]?.path ?? THESIS_PATH;
+    };
+    /** What's for a Mandate, of drafts or proposals; what names none is with the Dossier's first. */
+    const forFile = <A extends { readonly mandate?: { readonly path: string } | undefined }>(dossierId: string, file: string, all: ReadonlyArray<A>): ReadonlyArray<A> => {
+      const there = mandateTheses.of(dossierId);
+      const at = there.findIndex((t) => t.path === file);
+      return all.filter((x) => (x.mandate === undefined ? at <= 0 : x.mandate.path === there[at]?.mandatePath));
+    };
+    /** A Mandate's signed Thesis, or what's at `path`: a draft, or a proposal while it waits. One the analyst has a draft from opens as that draft. */
     const thesisView = (record: DossierRecord, path?: string): ThesisView => {
       const proposals = proposalsOf(record.id);
       const made = draftsOf(record.id);
-      const signed = versions.of(record.id);
-      const shown = path === undefined || isSignedVersionPath(path) ? THESIS_PATH : (made.find((d) => d.path === path || d.fromProposal === path)?.path ?? proposals.find((p) => p.path === path)?.path);
+      const file = thesisFileAt(record.id, path);
+      const signed = versions.of(record.id, file);
+      const shown = path === undefined || isThesisPath(path) ? file : (made.find((d) => d.path === path || d.fromProposal === path)?.path ?? proposals.find((p) => p.path === path)?.path);
       const document = path !== undefined && isSignedVersionPath(path) ? earlierDocument(record, path) : shown === undefined ? undefined : thesisDocument(record, shown);
       return {
-        dossierId: record.id, ...(document ? { document } : {}), proposals, drafts: made,
+        dossierId: record.id, file, ...(document ? { document } : {}), proposals: forFile(record.id, file, proposals), drafts: forFile(record.id, file, made),
         versions: signed.map(({ version, path, text, signedAt }) => {
           const { verdict, conviction } = readThesis(text)!;
           return { version, path, ...(signedAt ? { signedAt } : {}), ...(verdict ? { verdict } : {}), ...(conviction ? { conviction } : {}) };
@@ -781,18 +806,29 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const filesAsSigned = (signed: SignedVersion): FilesAt => (dossierId, path) =>
       path === signed.path ? { text: signed.text } : (versions.fileAsSigned(signed, dossierId, path) ?? { text: store.fileText(dossierId, path) });
 
-    /** The live Thesis for the Dossier's header: signed, and there. As it was signed: a change outside Sign isn't the analyst's call. */
-    const liveThesisOf = (dossierId: string): LiveThesisSummary | undefined => {
-      const text = signing?.changedSince(dossierId, THESIS_PATH)?.text ?? store.fileText(dossierId, THESIS_PATH);
+    /** A live Thesis for the Dossier's header: signed, and there. As it was signed: a change outside Sign isn't the analyst's call. */
+    const liveThesisOf = (dossierId: string, file: string): LiveThesisSummary | undefined => {
+      const text = signing?.changedSince(dossierId, file)?.text ?? store.fileText(dossierId, file);
       const thesis = text === undefined ? undefined : thesisOf(text);
       if (thesis?.signed !== true) return undefined;
-      const { mandate, verdict, conviction, valuation, version, signedAt } = thesis;
-      const next = (list: ReadonlyArray<{ readonly mandate?: { readonly path: string } | undefined }>) => list.some((x) => x.mandate?.path === mandate?.path);
-      const waiting = next(draftsOf(dossierId)) ? "draft" : next(proposalsOf(dossierId)) ? "proposal" : undefined;
+      const { verdict, conviction, valuation, version, signedAt } = thesis;
       return {
-        ...(mandate ? { mandate } : {}), ...(verdict ? { verdict } : {}), ...(conviction ? { conviction } : {}),
-        ...(valuation?.fairValue !== undefined ? { fairValue: valuation.fairValue } : {}), ...(version !== undefined ? { version } : {}), ...(signedAt ? { signedAt } : {}), ...(waiting ? { waiting } : {}),
+        ...(verdict ? { verdict } : {}), ...(conviction ? { conviction } : {}), ...(valuation?.fairValue !== undefined ? { fairValue: valuation.fairValue } : {}),
+        ...(version !== undefined ? { version } : {}), ...(signedAt ? { signedAt } : {}),
       };
+    };
+    /** The Dossier's Mandates, each with its Thesis and what's waiting to be its next version. */
+    const thesesOf = (dossierId: string): Array<MandateThesis> => {
+      const [drafts, proposals] = [draftsOf(dossierId), proposalsOf(dossierId)];
+      return mandateTheses.of(dossierId).map(({ mandatePath, path: file }) => {
+        const live = liveThesisOf(dossierId, file);
+        const draft = forFile(dossierId, file, drafts)[0]?.path;
+        const named = mandatePath === undefined ? undefined : mandateRef(options.researchFolder, mandatePath);
+        return {
+          file, ...(named ? { mandate: { path: named.path, name: named.name } } : {}), ...(live ? { live } : {}), ...(draft ? { draft } : {}),
+          proposals: forFile(dossierId, file, proposals).map((p) => p.path),
+        };
+      });
     };
 
     const labelsOf = (authors: Iterable<NoteAuthor>) => {
@@ -860,14 +896,16 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     };
 
     /** The files a Thesis's history is made of: its signed file and the draft for its Mandate, whichever is asked for; undefined for another file. */
-    const thesisFiles = (dossierId: string, path: string): { readonly draft: string | undefined; readonly signed: ReadonlyArray<SignedVersion> } | undefined => {
+    const thesisFiles = (dossierId: string, path: string): { readonly file: string; readonly draft: string | undefined; readonly signed: ReadonlyArray<SignedVersion> } | undefined => {
       if (!isThesisPath(path) && !isDraftPath(path)) return undefined;
-      const all = versions.of(dossierId);
-      const mandatePath = isDraftPath(path) ? readThesis(textOf(dossierId, path) ?? "")?.mandatePath : all[0]?.mandatePath;
-      return { draft: isDraftPath(path) ? path : mandatePath === undefined ? undefined : draftPath(mandatePath), signed: all.filter((v) => v.mandatePath === mandatePath) };
+      const drafted = isDraftPath(path) ? readThesis(textOf(dossierId, path) ?? "")?.mandatePath : undefined;
+      const file = isDraftPath(path) ? mandateTheses.fileFor(dossierId, drafted) : path;
+      const all = versions.of(dossierId, file);
+      const mandatePath = isDraftPath(path) ? drafted : all[0]?.mandatePath;
+      return { file, draft: isDraftPath(path) ? path : mandatePath === undefined ? undefined : draftPath(mandatePath), signed: all.filter((v) => v.mandatePath === mandatePath) };
     };
     /** A Thesis's history: each signed version, with its draft's sittings between them and what was changed outside Sign. */
-    const thesisHistory = (dossierId: string, path: string, { draft, signed }: NonNullable<ReturnType<typeof thesisFiles>>): NoteHistory => {
+    const thesisHistory = (dossierId: string, path: string, { file: signedFile, draft, signed }: NonNullable<ReturnType<typeof thesisFiles>>): NoteHistory => {
       const oldestFirst = [...signed].reverse();
       const since = (version: FileVersion, { signedAt }: SignedVersion) => signedAt !== undefined && Date.parse(version.at) >= Math.floor(Date.parse(signedAt) / 1000) * 1000;
       /** `rank`: where a line goes among those of the same second, after the versions signed before it. */
@@ -877,9 +915,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         // What signing did to the file is its milestone's.
         const bySigning = new Map<FileVersion, number>();
         for (const [i, version] of oldestFirst.entries()) {
-          if (version.signature === undefined || (file !== THESIS_PATH && version.signature.from !== file)) continue;
+          if (version.signature === undefined || (file !== signedFile && version.signature.from !== file)) continue;
           const made = all.find((v, at) =>
-            !bySigning.has(v) && since(v, version) && (file === THESIS_PATH ? store.versionDiff(dossierId, file, v.id)?.text === version.text : lines[at]?.kind === "deleted"));
+            !bySigning.has(v) && since(v, version) && (file === signedFile ? store.versionDiff(dossierId, file, v.id)?.text === version.text : lines[at]?.kind === "deleted"));
           if (made !== undefined) bySigning.set(made, i);
         }
         let rank = 0;
@@ -891,10 +929,10 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           if (line === undefined) return [];
           const own = file === path ? line : { ...line, path: file };
           // Kept lines make this quick: only what these say more of is worked out again.
-          const says = file === THESIS_PATH ? line.author._tag === "Analyst" : line.kind === "created" || line.kind === "putBack";
+          const says = file === signedFile ? line.author._tag === "Analyst" : line.kind === "created" || line.kind === "putBack";
           const diff = says ? store.versionDiff(dossierId, file, v.id) : undefined;
           if (diff === undefined) return ranked(own);
-          if (file === THESIS_PATH) {
+          if (file === signedFile) {
             const back = signed.find((s) => s.text === diff.text);
             return ranked(back === undefined ? own : { ...own, kind: "restored", signed: { version: back.version, path: back.path } });
           }
@@ -910,9 +948,9 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
           kind: "signed", passages: { changed: 0, added: 0, removed: 0 }, signed: { version, path: at },
         } }]);
       const ofDraft = draft === undefined ? [] : linesOf(draft);
-      const ofSigned = linesOf(THESIS_PATH);
-      const live = signed.find((v) => v.path === THESIS_PATH);
-      const now = isDraftPath(path) ? ofDraft.at(-1)?.line.id : live !== undefined && live.text === store.fileText(dossierId, THESIS_PATH) ? `signed-v${live.version}` : ofSigned.at(-1)?.line.id;
+      const ofSigned = linesOf(signedFile);
+      const live = signed.find((v) => v.path === signedFile);
+      const now = isDraftPath(path) ? ofDraft.at(-1)?.line.id : live !== undefined && live.text === store.fileText(dossierId, signedFile) ? `signed-v${live.version}` : ofSigned.at(-1)?.line.id;
       const second = ({ line }: { readonly line: HistoryVersion }) => Math.floor(Date.parse(line.at) / 1000);
       const inOrder = [...ofDraft, ...milestones, ...ofSigned].sort((a, b) => second(a) - second(b) || a.rank - b.rank).map(({ line }) => line);
       return {
@@ -922,8 +960,8 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     };
     /** The file a version in a history is of: a Thesis's has those of two. */
     const fileOfVersion = (dossierId: string, path: string, versionId: string): string => {
-      const { draft } = thesisFiles(dossierId, path) ?? {};
-      return [path, THESIS_PATH, ...(draft === undefined ? [] : [draft])].find((p) => (p === path || draft !== undefined) && store.fileVersions(dossierId, p).some((v) => v.id === versionId)) ?? path;
+      const { file, draft } = thesisFiles(dossierId, path) ?? {};
+      return [path, ...(file === undefined ? [] : [file]), ...(draft === undefined ? [] : [draft])].find((p) => store.fileVersions(dossierId, p).some((v) => v.id === versionId)) ?? path;
     };
 
     /** The footnotes whose source block the version added, took out or changed. */
@@ -972,7 +1010,6 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
     const dossierView = (record: DossierRecord): DossierView => {
       const listing = primaryListing(record);
       const evidence = evidenceOf(record.id);
-      const thesis = liveThesisOf(record.id);
       // The Dossier's counts cover each Playbook's latest note.
       const citations = { verified: 0, toCheck: 0, broken: 0 };
       for (const group of evidence) {
@@ -989,7 +1026,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
         pinned: store.pinned().includes(record.id),
         price: prices.get(record.id)?.price ?? null,
         citations,
-        ...(thesis ? { thesis } : {}),
+        theses: thesesOf(record.id),
         evidence,
         yourNotes: analystNotesWhere(false).filter((note) => note.companies.some((c) => c.dossierId === record.id)),
         fieldNotes: fieldNotesWhere(record, false).sort(latestFirst),
@@ -1298,6 +1335,14 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
             if (taken.has(path) || !createOwn(path, newMandateText(name), author)) continue;
             return { path };
           }
+        }),
+
+      addDossierMandate: ({ dossierId, mandatePath }) =>
+        Effect.gen(function* () {
+          if (store.dossier(dossierId) === undefined) return yield* new DossierNotFound({ dossierId });
+          if (!mandateRef(options.researchFolder, mandatePath).found) return yield* new MandateNotFound({ mandatePath });
+          if (!mandateTheses.add(dossierId, mandatePath)) return yield* new AddDossierMandateRefused({ dossierId });
+          refreshTheses();
         }),
 
       addExampleMandates: (stamp) =>
@@ -1650,7 +1695,7 @@ export const makeWorkspace = (options: WorkspaceOptions): Effect.Effect<Workspac
               // Restore is offered while the note is there: a deletion changes the file too.
               () => {
                 const files = thesisFiles(dossierId, path);
-                return files === undefined ? store.fileVersion(dossierId, path) : [files.draft ?? "", THESIS_PATH].map((p) => store.fileVersion(dossierId, p)).concat(files.signed.map((v) => v.path + v.version)).join("|");
+                return files === undefined ? store.fileVersion(dossierId, path) : [files.draft ?? "", files.file].map((p) => store.fileVersion(dossierId, p)).concat(files.signed.map((v) => v.path + v.version)).join("|");
               },
               () => historyView(dossierId, path), new NoteNotFound({ dossierId, path }), resume,
             ),

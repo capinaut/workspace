@@ -15,4 +15,8 @@ export type MandateRef = typeof MandateRef.Type;
 export const CreateMandatePayload = commandPayload({ name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120)) });
 /** Copies the Harness Pack's example Mandates into `mandates/`; one already there by its file name stays. */
 export const AddExampleMandatesPayload = commandPayload({});
+/** Writes a Mandate at the end of the Dossier's `mandates`, in `dossier.md`; one that's there already stays where it is. */
+export const AddDossierMandatePayload = commandPayload({ dossierId: Schema.String, mandatePath: Schema.String });
+/** `dossier.md` couldn't be written, or its front matter isn't YAML the Host can change. */
+export class AddDossierMandateRefused extends Schema.TaggedError<AddDossierMandateRefused>()("AddDossierMandateRefused", { dossierId: Schema.String }) {}
 export const CreateMandateResult = Schema.Struct({ path: Schema.String });

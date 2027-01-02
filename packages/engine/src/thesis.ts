@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMandatePath, type MandateRef } from "@capinaut/contracts";
+import { isMandatePath, type MandateRef, THESIS_PATH } from "@capinaut/contracts";
 import { frontMatterEnd, readFrontMatter, stringField } from "./front-matter.ts";
 import { mandateName } from "./mandates.ts";
 
@@ -15,6 +15,8 @@ import { mandateName } from "./mandates.ts";
 const MANDATE_CHARS = 6_000;
 
 export interface LiveThesis {
+  /** Its file, from the Dossier's folder. */
+  readonly path: string;
   /** Its structured fields as written: the front matter, without the prose. */
   readonly fields: string;
   /** The Mandate it is judged against, when the research folder has it. */
@@ -53,15 +55,16 @@ export const mandateRef = (researchFolder: string, path: string): MandateRef & {
   return { path, name: mandateName(path, text ?? ""), found: text !== undefined };
 };
 
-/** The Dossier's live Thesis (`thesis.md`, signed), with its Mandate resolved; undefined when it has none. */
-export const liveThesis = (researchFolder: string, dossierId: string): LiveThesis | undefined => {
-  const text = read(join(researchFolder, "dossiers", dossierId, "thesis.md"));
+/** A Dossier's live Thesis, signed as `path`, with its Mandate resolved; undefined when it isn't there or isn't signed. */
+export const liveThesis = (researchFolder: string, dossierId: string, path: string = THESIS_PATH): LiveThesis | undefined => {
+  const text = read(join(researchFolder, "dossiers", dossierId, path));
   if (text === undefined) return undefined;
   const fm = readFrontMatter(text);
   if (stringField(fm, "status") !== "signed") return undefined;
   const named = stringField(fm, "mandate");
   const mandate = named === undefined ? undefined : mandateOf(researchFolder, named);
   return {
+    path,
     fields: text.slice(0, frontMatterEnd(text)).trim(),
     ...(mandate !== undefined ? { mandate } : named !== undefined ? { mandateNamed: named } : {}),
   };

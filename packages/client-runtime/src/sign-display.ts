@@ -68,7 +68,8 @@ export const signAccepts = (thesis: Thesis, check: SignCheck): ReadonlyArray<str
   ];
 };
 
-export const signWarning = (warning: SignWarning): string => {
+/** `file`: what it's signed as (`SignCheck.file`). */
+export const signWarning = (warning: SignWarning, file: string): string => {
   switch (warning._tag) {
     case "NoObjection":
       return "The strongest objection is empty.";
@@ -77,9 +78,9 @@ export const signWarning = (warning: SignWarning): string => {
         ? `v${warning.version} is signed already, and this wasn’t written against it.`
         : `v${warning.version} was signed since this was started, which was written against v${warning.against}.`;
     case "SignedFileChanged":
-      return `thesis.md was changed after v${warning.version} was signed. This replaces it, without that change.`;
+      return `${file} was changed after v${warning.version} was signed. This replaces it, without that change.`;
     case "UnsignedFileReplaced":
-      return "There’s a thesis.md that isn’t signed. This replaces it; what it says stays only in its history.";
+      return `There’s a ${file} that isn’t signed. This replaces it; what it says stays only in its history.`;
     case "ProseVerdict":
       return `The full case says ${verdictWord(warning.says)}, and the verdict is ${verdictWord(warning.field)}.`;
     case "ProseConviction":
@@ -103,7 +104,7 @@ export const signRefusal = (error: { readonly _tag: string; readonly reason?: st
     case "incomplete":
       return "It isn’t complete yet.";
     case "otherMandate":
-      return "The signed Thesis here is for another Mandate.";
+      return "The file it would be signed as is another Mandate’s Thesis.";
     case "noSigner":
       return "Say who signs first.";
     case "notWritten":

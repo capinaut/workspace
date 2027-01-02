@@ -65,6 +65,7 @@ import {
   type HarnessId,
   type HarnessNotReady,
   type MandateNotFound,
+  type AddDossierMandateRefused,
   type MethodNotFound,
   type SessionListView,
   type SessionNotFound,
@@ -199,7 +200,7 @@ export interface HostConnection {
   }) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | MethodNotFound | HarnessNotReady | Disconnected>>;
   /** Starts a read-only Side question on the Host's default harness. */
   readonly askSideQuestion: (
-    input: SideQuestion & { readonly dossierId: string },
+    input: SideQuestion & { readonly dossierId: string; readonly thesis?: string },
   ) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | NoteNotFound | SideQuestionRefused | HarnessNotReady | Disconnected>>;
   /** Starts a session on the Host's default harness that drafts a Thesis and ends in a proposal. */
   readonly draftThesis: (input: {
@@ -231,6 +232,8 @@ export interface HostConnection {
   readonly dismissProposal: (input: Omit<typeof DismissProposalPayload.Type, "requestId">) => Promise<Result<void, DossierNotFound | ThesisDraftEditRefused | Disconnected>>;
   /** Makes an empty Mandate; its file is opened in the note editor. */
   readonly createMandate: (name: string) => Promise<Result<{ readonly path: string }, Disconnected>>;
+  /** Writes a Mandate in the Dossier's `mandates`. */
+  readonly addDossierMandate: (dossierId: string, mandatePath: string) => Promise<Result<void, DossierNotFound | MandateNotFound | AddDossierMandateRefused | Disconnected>>;
   /** Copies the Harness Pack's example Mandates into the research folder. */
   readonly addExampleMandates: () => Promise<Result<void, Disconnected>>;
   readonly answer: (
@@ -558,6 +561,7 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
     discardThesisDraft: (dossierId, path) => command((client, payload) => client["thesisDraft.discard"](payload), { dossierId, path }),
     dismissProposal: (input) => command((client, payload) => client["proposal.dismiss"](payload), { ...input }),
     createMandate: (name) => command((client, payload) => client["mandate.create"](payload), { name }),
+    addDossierMandate: (dossierId, mandatePath) => command((client, payload) => client["dossier.addMandate"](payload), { dossierId, mandatePath }),
     addExampleMandates: () => command((client, payload) => client["mandate.addExamples"](payload), {}),
     answer: (sessionId, needId, answer) =>
       command((client, payload) => client["session.answer"](payload), { sessionId, needId, answer }),

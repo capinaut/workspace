@@ -15,8 +15,8 @@
 - **Header:**
   - the company name, ticker, exchange and sector;
   - Coverage status;
-  - a verdict badge per Mandate;
-  - the **Mandate switcher** (`M`), shown only when the company has two or more Mandates;
+  - a verdict badge per Mandate, and a way to add one;
+  - with two or more Mandates the badges are the **Mandate switcher**: a click picks one, and `M` goes to the next;
   - pending proposals.
 - **Key-facts strip:** price, Thesis verdict, fair value range, signed date and citation counts (`65 ✓ 1 ? 1 ✗`). Market cap, a valuation multiple and the Position join in slice 5.
 - **Tabs: Thesis · Evidence · Timeline · Model · Sessions.** The default tab is Thesis when a live Thesis exists, else Evidence.

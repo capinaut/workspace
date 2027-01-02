@@ -390,6 +390,8 @@ export const AskSideQuestionPayload = commandPayload({
   dossierId: DossierId,
   question: Schema.String.check(Schema.isMinLength(1)),
   context: SideQuestionContext,
+  /** The signed file of the Mandate the analyst has picked (`MandateThesis.file`): what the session starts with. */
+  thesis: Schema.optional(Schema.String),
 });
 
 export const AnswerPayload = commandPayload({ sessionId: SessionId, needId: Schema.String, answer: Answer });

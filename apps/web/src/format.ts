@@ -60,6 +60,8 @@ export const describeError = (error: { readonly _tag: string }): string => {
       return harnessLine(e["state"], "this Host").text;
     case "MethodNotFound":
       return `There’s no Method at ${e["methodPath"]}.`;
+    case "AddDossierMandateRefused":
+      return "The Dossier’s dossier.md can’t be changed: look at what it starts with, in a text editor.";
     case "MandateNotFound":
       return `There’s no Mandate at ${e["mandatePath"]} any more.`;
     case "ThesisDraftRefused":

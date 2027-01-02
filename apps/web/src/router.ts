@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { ANALYST_NOTES, isMandatePath, isThesisPath, placeOf } from "@capinaut/contracts";
+import { ANALYST_NOTES, isMandatePath, isThesisPath, mandateThesisPath, THESIS_PATH, placeOf } from "@capinaut/contracts";
 import { sideQuestionQuery } from "@capinaut/client-runtime";
 
 /**
@@ -12,6 +12,7 @@ import { sideQuestionQuery } from "@capinaut/client-runtime";
  *                              (`?compare`: beside the analyst's draft, `?compare=signed`: with the signed version)
  *   /dossiers/<id>/drafts/<f>  the same with the analyst's draft
  *   /dossiers/<id>/history/<f> the same with an earlier signed version, to read
+ *   /dossiers/<id>/thesis/<m>  the same, on the Thesis for another Mandate than the primary one: `thesis-<m>.md`
  *   /dossiers/<id>/evidence    a Dossier, on Evidence
  *   /dossiers/<id>/sessions    a Dossier, on Sessions
  *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer (`&sel=120-348`
@@ -29,7 +30,7 @@ export type DossierTab = "thesis" | "evidence" | "sessions";
 export type Route =
   | { readonly name: "sessions" }
   /** `tab` is undefined at the Dossier's own address: it opens on its default one. */
-  | { readonly name: "dossier"; readonly dossierId: string; readonly tab: DossierTab | undefined; /** The proposal, draft or earlier signed version its Thesis tab shows, by its path in the Dossier's folder. */ readonly proposal?: string }
+  | { readonly name: "dossier"; readonly dossierId: string; readonly tab: DossierTab | undefined; /** What its Thesis tab shows, by its path in the Dossier's folder: a Mandate's signed Thesis, there or not yet, a proposal, a draft or an earlier signed version. */ readonly thesis?: string }
   /** `path` is the note's path in the Dossier's folder, e.g. `notes/2026-12-08-valuation.md`; an Analyst note's or a Mandate's `dossierId` is `ANALYST_NOTES`. */
   | { readonly name: "note"; readonly dossierId: string; readonly path: string }
   | { readonly name: "library" }
@@ -45,11 +46,13 @@ export const parseRoute = (pathname: string): Route => {
     return { name: "note", dossierId: decodeURIComponent(note[1]!), path: `${note[2]}/${decodeURIComponent(note[3]!)}` };
   }
   const proposal = /^\/dossiers\/([^/]+)\/(proposals|drafts|history)\/([^/]+)$/.exec(pathname);
-  if (proposal) return { name: "dossier", dossierId: decodeURIComponent(proposal[1]!), tab: "thesis", proposal: `${proposal[2]}/${decodeURIComponent(proposal[3]!)}` };
+  if (proposal) return { name: "dossier", dossierId: decodeURIComponent(proposal[1]!), tab: "thesis", thesis: `${proposal[2]}/${decodeURIComponent(proposal[3]!)}` };
+  const mandate = /^\/dossiers\/([^/]+)\/thesis(?:\/([^/]+))?\/?$/.exec(pathname);
+  if (mandate) return { name: "dossier", dossierId: decodeURIComponent(mandate[1]!), tab: "thesis", thesis: mandate[2] === undefined ? THESIS_PATH : mandateThesisPath(decodeURIComponent(mandate[2])) };
   const own = /^\/(notes|mandates)\/([^/]+)$/.exec(pathname);
   if (own) return { name: "note", dossierId: ANALYST_NOTES, path: `${own[1]}/${decodeURIComponent(own[2]!)}` };
   if (/^\/library\/?$/.test(pathname)) return { name: "library" };
-  const match = /^\/dossiers\/([^/]+)(?:\/(thesis|evidence|sessions))?\/?$/.exec(pathname);
+  const match = /^\/dossiers\/([^/]+)(?:\/(evidence|sessions))?\/?$/.exec(pathname);
   if (match) return { name: "dossier", dossierId: decodeURIComponent(match[1]!), tab: match[2] as DossierTab | undefined };
   return { name: "sessions" };
 };
@@ -65,7 +68,7 @@ export const notePath = (dossierId: string, path: string): string => {
     if (isMandatePath(path)) return `/mandates/${encodeURIComponent(path.replace(/^mandates\//, ""))}`;
     return place.dossierId === ANALYST_NOTES ? `/notes/${encodeURIComponent(path.replace(/^notes\//, ""))}` : notePath(place.dossierId, place.path);
   }
-  if (isThesisPath(path)) return dossierPath(dossierId, "thesis");
+  if (isThesisPath(path)) return dossierPath(dossierId, "thesis") + (path === THESIS_PATH ? "" : `/${encodeURIComponent(path.replace(/^thesis-|\.md$/g, ""))}`);
   const [folder, ...rest] = path.split("/");
   return `/dossiers/${encodeURIComponent(dossierId)}/${folder}/${encodeURIComponent(rest.join("/"))}`;
 };
