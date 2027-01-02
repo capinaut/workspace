@@ -295,13 +295,11 @@ test("an opened marker is found by its key after ⇧R or a session's write above
   const open = async () => as(await viewer.read("MICB", "notes/two.md", "s1", { marker: flagged }), "Document");
   assert.equal((await open()).citation.health?.state, "toCheck");
 
-  // ⇧R: the status line grows; the recheck it starts hasn't run.
-  close();
+  // ⇧R: the status line grows; the recheck it starts hasn't run. It reads nothing, as no source changed.
   store.writeFile("MICB", "notes/two.md", text("reviewed"), agent);
-  await rechecking();
+  assert.equal(health.results("MICB", "notes/two.md")?.checking, true);
   const afterReview = await open();
   assert.deepEqual([afterReview.citation.health?.state, afterReview.found?.page], ["toCheck", 152]);
-  release();
   await health.idle();
 
   // A session writes a paragraph above the open marker.

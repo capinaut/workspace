@@ -38,7 +38,8 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
 // Citation health on the Host (docs/ui/notes-and-citations.md#citation-health):
 // every evidence note, Analyst note, signed Thesis, open proposal and draft is checked when it arrives and again whenever it, or a
 // calc file in its Dossier (or one an Analyst note cites), changes. Results are kept on disk by version, so
-// a restart checks nothing that hasn't changed. Document text is never kept.
+// a restart checks nothing that hasn't changed, and by source, so an edit reads only the documents of the
+// citations it changed. Document text is never kept.
 
 export interface NoteHealth {
   /** A check is running or waiting to; `byId` holds the previous results meanwhile, but not of a source that changed since. */
@@ -75,6 +76,8 @@ const CHECKS_VERSION = "9";
 interface Saved {
   readonly version: string;
   readonly byId: Record<string, FootnoteResult>;
+  /** What each source the check used was found to be, its calcs' sources too (`KeptChecks`); none from before they were kept. */
+  readonly sources?: Record<string, CheckResult>;
 }
 
 const formatTime = (iso: string) => iso.slice(0, 16).replace("T", " ");
@@ -143,12 +146,18 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     const key = `${dossierId}/${path}`;
     const text = store.fileText(dossierId, path);
     if (text === undefined) return;
+    const earlier = saved.get(key)?.sources;
+    const sources: Record<string, CheckResult> = {};
     const results = await checkNote(text, {
       reader,
       calcFile: (calcPath) => store.fileText(dossierId, calcPath),
       now,
+      kept: {
+        get: (source) => earlier?.[`${CHECKS_VERSION}:${source}`],
+        set: (source, result) => void (sources[`${CHECKS_VERSION}:${source}`] = result),
+      },
     });
-    // A provider that can't be reached says what the last check found.
+    // A provider that can't be reached says what the last check of the same source found.
     const previous = saved.get(key)?.byId ?? {};
     const withLast = (result: CheckResult, before: CheckResult | undefined): CheckResult =>
       result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.unreachable === true
@@ -157,14 +166,15 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     const byId: Record<string, FootnoteResult> = {};
     const blocks = footnoteBodies(text);
     for (const [id, result] of results) {
-      const before = previous[id];
+      const last = previous[id];
+      const before = last?.block === undefined || last.block === blocks.get(id) ? last : undefined;
       byId[id] = {
         ...withLast(result, before),
         block: blocks.get(id),
         markers: result.markers.map((marker) => ({ ...withLast(marker, markerResult(before, marker.key)), key: marker.key })),
       };
     }
-    saved.set(key, { version, byId });
+    saved.set(key, { version, byId, sources });
     save();
   };
 
@@ -261,7 +271,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     startFrom: (dossierId, path, from) => {
       const entry = saved.get(`${dossierId}/${from}`);
       // Of no version: the new file is checked all the same.
-      if (entry !== undefined) saved.set(`${dossierId}/${path}`, { version: "", byId: entry.byId });
+      if (entry !== undefined) saved.set(`${dossierId}/${path}`, { ...entry, version: "" });
     },
     subscribe: (listener) => {
       listeners.add(listener);
