@@ -46,7 +46,7 @@ export function Shell({ snapshot }: { snapshot: ConnectionSnapshot }) {
           {snapshot.status === "disconnected" && <DisconnectedBanner snapshot={snapshot} />}
           <main className="min-h-0 flex-1 overflow-auto">
             {route.name === "dossier" ? (
-              <Dossier key={route.dossierId} dossierId={route.dossierId} tab={route.tab} proposal={route.proposal} />
+              <Dossier key={route.dossierId} dossierId={route.dossierId} tab={route.tab} path={route.thesis} />
             ) : route.name === "note" ? (
               <NoteScreen key={`${route.dossierId}/${route.path}`} dossierId={route.dossierId} path={route.path} />
             ) : route.name === "session" ? (

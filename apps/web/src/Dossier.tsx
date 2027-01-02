@@ -1,31 +1,50 @@
-import { useCallback, useState } from "react";
-import { convictionWord, fairValueUnit, thesisDate, verdictWord } from "@capinaut/client-runtime";
-import type { DossierView, EvidenceGroup, FairValue, LiveThesisSummary, NoteSummary } from "@capinaut/contracts";
+import { useCallback, useEffect, useState } from "react";
+import { convictionWord, draftState, fairValueUnit, nextThesis, thesisBadge, thesisDate, thesisInView, verdictWord } from "@capinaut/client-runtime";
+import { type DossierView, type EvidenceGroup, type FairValue, isThesisPath, type LiveThesisSummary, type MandateThesis, type NoteSummary, THESIS_PATH } from "@capinaut/contracts";
 import { health } from "@capinaut/tokens";
 import { YourNotes } from "./AnalystNotes.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { NeedsALook } from "./components/NeedsALook.tsx";
 import { useConnection, useWatch } from "./connection.tsx";
-import { useKey } from "./keys.ts";
+import { AddMandate } from "./DraftThesis.tsx";
+import { overlayOpen, useKey } from "./keys.ts";
 import { NewSession } from "./NewSession.tsx";
 import { ChangedSince } from "./Review.tsx";
 import { formatDay, harnessName } from "./format.ts";
 import { dossierPath, followLink, navigate, notePath, type DossierTab } from "./router.ts";
+import { pickThesis, usePickedThesis } from "./picked-thesis.ts";
 import { SessionList } from "./SessionList.tsx";
 import { ThesisTab } from "./ThesisTab.tsx";
 
 /**
  * A Dossier: the header, the key-facts strip, and the Thesis, Evidence and
- * Sessions tabs. Timeline and Model arrive with their slices.
+ * Sessions tabs. Timeline and Model arrive with their slices. `path`: what the
+ * Thesis tab shows, which says whose Thesis it is; the other tabs keep the
+ * Mandate picked last.
  */
-export function Dossier({ dossierId, tab: chosen, proposal }: { dossierId: string; tab: DossierTab | undefined; proposal: string | undefined }) {
+export function Dossier({ dossierId, tab: chosen, path }: { dossierId: string; tab: DossierTab | undefined; path: string | undefined }) {
   const { state, error } = useWatch((c) => c.watchDossier(dossierId), dossierId);
   const dossier = state.value;
   // At the Dossier's own address, the tab it opened on stays: a Thesis signed or deleted meanwhile doesn't swap what's being read.
   const [openedOn, setOpenedOn] = useState<DossierTab | undefined>(undefined);
   if (chosen !== undefined && openedOn !== undefined) setOpenedOn(undefined);
-  if (chosen === undefined && openedOn === undefined && dossier !== undefined) setOpenedOn(dossier.thesis !== undefined ? "thesis" : "evidence");
+  if (chosen === undefined && openedOn === undefined && dossier !== undefined) setOpenedOn(dossier.theses.some((t) => t.live !== undefined) ? "thesis" : "evidence");
   const tab = chosen ?? openedOn;
+  const picked = usePickedThesis(dossierId);
+  const theses = dossier?.theses ?? [];
+  const inView = thesisInView(theses, path, picked);
+  useEffect(() => {
+    if (inView !== undefined) pickThesis(dossierId, inView.file);
+  }, [dossierId, inView?.file]);
+  const next = nextThesis(theses, inView?.file);
+  const pick = useCallback(
+    (file: string) => {
+      pickThesis(dossierId, file);
+      if (tab === "thesis") navigate(notePath(dossierId, file));
+    },
+    [dossierId, tab],
+  );
+  useKey("m", () => !overlayOpen() && next && pick(next.file), next !== undefined);
   const [running, setRunning] = useState(false);
   const openRun = useCallback(() => setRunning(true), []);
   useKey("r", openRun, dossier !== undefined && !running);
@@ -42,10 +61,10 @@ export function Dossier({ dossierId, tab: chosen, proposal }: { dossierId: strin
 
   return (
     <div className="flex h-full flex-col">
-      <Header dossier={dossier} onRun={openRun} />
-      <KeyFacts dossier={dossier} />
+      <Header dossier={dossier} inView={inView} onPick={pick} onRun={openRun} />
+      <KeyFacts dossier={dossier} thesis={inView?.live} />
       <nav className="flex shrink-0 gap-4 border-b border-line px-6" aria-label="Dossier">
-        <Tab active={tab === "thesis"} onClick={() => navigate(dossierPath(dossier.id, "thesis"))}>
+        <Tab active={tab === "thesis"} onClick={() => navigate(notePath(dossier.id, inView?.file ?? THESIS_PATH))}>
           Thesis
         </Tab>
         <Tab active={tab === "evidence"} onClick={() => navigate(dossierPath(dossier.id, "evidence"))}>
@@ -57,7 +76,7 @@ export function Dossier({ dossierId, tab: chosen, proposal }: { dossierId: strin
       </nav>
       {tab === "thesis" ? (
         <div className="min-h-0 flex-1">
-          <ThesisTab dossier={dossier} proposal={proposal} onRun={openRun} />
+          <ThesisTab dossier={dossier} of={inView} proposal={path === undefined || isThesisPath(path) ? undefined : path} onRun={openRun} />
         </div>
       ) : (
         <div className="flex-1 overflow-auto px-6 py-6">
@@ -196,7 +215,7 @@ function DossierSessions({ dossierId, name }: { dossierId: string; name: string 
   return <SessionList sessions={sessions} showCompany={false} />;
 }
 
-function Header({ dossier, onRun }: { dossier: DossierView; onRun: () => void }) {
+function Header({ dossier, inView, onPick, onRun }: { dossier: DossierView; inView: MandateThesis | undefined; onPick: (file: string) => void; onRun: () => void }) {
   const connection = useConnection();
   const togglePin = useCallback(() => {
     void connection.setPinned(dossier.id, !dossier.pinned);
@@ -206,9 +225,9 @@ function Header({ dossier, onRun }: { dossier: DossierView; onRun: () => void })
   return (
     <header className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-3">
       <div className="min-w-0">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <h1 className="truncate text-[20px] font-semibold tracking-tight">{dossier.name}</h1>
-          {dossier.thesis && <VerdictBadge dossierId={dossier.id} thesis={dossier.thesis} />}
+          <Mandates dossier={dossier} inView={inView} onPick={onPick} />
         </div>
         <p className="mt-0.5 text-muted">
           {listing && <span className="font-mono text-fg">{listing.ticker}</span>}
@@ -238,8 +257,9 @@ function Header({ dossier, onRun }: { dossier: DossierView; onRun: () => void })
   );
 }
 
-function KeyFacts({ dossier }: { dossier: DossierView }) {
-  const { price, citations, thesis } = dossier;
+/** `thesis`: the live one for the Mandate in view. */
+function KeyFacts({ dossier, thesis }: { dossier: DossierView; thesis: LiveThesisSummary | undefined }) {
+  const { price, citations } = dossier;
   return (
     <div className="mx-6 mb-3 flex shrink-0 flex-wrap gap-x-8 gap-y-2 rounded border border-line bg-panel px-4 py-2.5">
       <Fact label="Price">
@@ -285,22 +305,54 @@ function FairValueFact({ value }: { value: FairValue }) {
   );
 }
 
-/** The signed Thesis's verdict under its Mandate; it opens the Thesis. */
-function VerdictBadge({ dossierId, thesis }: { dossierId: string; thesis: LiveThesisSummary }) {
-  const to = dossierPath(dossierId, "thesis");
-  const next = thesis.waiting === undefined ? undefined : thesis.waiting === "draft" ? "your draft of the next version isn’t signed yet" : "the agent proposes a next version";
+/** A badge for each of the Dossier's Mandates, and the way to add one. The one in view is marked; a click picks another, and `M` the next. */
+function Mandates({ dossier, inView, onPick }: { dossier: DossierView; inView: MandateThesis | undefined; onPick: (file: string) => void }) {
+  const sessions = useWatch((c) => c.watchSessions(), "sessions").state.value?.sessions ?? [];
+  const drafting = draftState(sessions, dossier.id).filter((d) => d.state === "drafting").map((d) => d.session.kind.mandate.path);
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState<string | undefined>();
+  const { theses } = dossier;
+  // The one just added is picked once the Host's list has it, which says what it's signed as.
+  const arrived = added === undefined ? undefined : theses.find((t) => t.mandate?.path === added);
+  useEffect(() => {
+    if (arrived === undefined) return;
+    setAdded(undefined);
+    pickThesis(dossier.id, arrived.file);
+    navigate(notePath(dossier.id, arrived.file));
+  }, [arrived, dossier.id]);
+  const several = theses.length > 1;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Mandates">
+      {theses.map((thesis) => (
+        <MandateBadge key={thesis.file} dossierId={dossier.id} thesis={thesis} drafting={thesis.mandate !== undefined && drafting.includes(thesis.mandate.path)} inView={thesis === inView} several={several} onPick={onPick} />
+      ))}
+      {several && <Kbd>M</Kbd>}
+      <button type="button" onClick={() => setAdding(true)} title="Follow this company under another Mandate" aria-label="Add a Mandate" className="flex h-6 items-center rounded-full px-2 text-[12.5px] text-muted hover:bg-selected hover:text-fg">
+        {theses.length === 0 ? "+ Mandate" : "+"}
+      </button>
+      {adding && <AddMandate dossier={dossier} listed={theses.flatMap((t) => t.mandate?.path ?? [])} onAdded={setAdded} onClose={() => setAdding(false)} />}
+    </div>
+  );
+}
+
+/** The signed verdict under a Mandate, or that there's none yet. It picks the Mandate; the one in view already opens its Thesis. */
+function MandateBadge({ dossierId, thesis, drafting, inView, several, onPick }: { dossierId: string; thesis: MandateThesis; drafting: boolean; inView: boolean; several: boolean; onPick: (file: string) => void }) {
+  const to = notePath(dossierId, thesis.file);
+  const { verdict, mandate, next, title } = thesisBadge(thesis, drafting);
+  const current = several && inView;
   return (
     <a
       href={to}
-      onClick={(event) => followLink(event, to)}
-      title={["Signed Thesis", thesis.version !== undefined ? `v${thesis.version}` : undefined, thesis.mandate?.path, next].filter(Boolean).join(" · ")}
-      className="flex min-w-0 items-center gap-2 rounded-full border border-line bg-panel px-2.5 py-0.5 text-[12.5px] hover:bg-selected"
+      onClick={(event) => followLink(event, to, inView ? navigate : () => onPick(thesis.file))}
+      title={title}
+      aria-current={current || undefined}
+      className={`flex min-w-0 items-center gap-2 rounded-full border px-2.5 py-0.5 text-[12.5px] hover:bg-selected ${current ? "border-accent bg-accent-bg" : "border-line bg-panel"}`}
     >
       <span className="min-w-0 truncate">
-        <span className="font-semibold">{thesis.verdict ? verdictWord(thesis.verdict) : "No verdict"}</span>
-        {thesis.mandate && <span className="text-muted"> · {thesis.mandate.name}</span>}
+        <span className={verdict === undefined ? "text-muted" : "font-semibold"}>{verdict ?? "Not signed"}</span>
+        {mandate && <span className="text-muted"> · {mandate}</span>}
       </span>
-      {next && <span role="img" aria-label={next} className={`size-1.5 shrink-0 rounded-full ${thesis.waiting === "draft" ? "bg-analyst" : "bg-accent"}`} />}
+      {next && <span role="img" aria-label={next.says} className={`size-1.5 shrink-0 rounded-full ${next.whose === "analyst" ? "bg-analyst" : "bg-accent"}`} />}
     </a>
   );
 }

@@ -28,7 +28,7 @@ const citation = (id: string, number: number, ...at: ReadonlyArray<number>): Cit
 });
 const order = thesisMarks({ text, citations: [citation("c9", 1, text.indexOf("[^c9]")), citation("c3", 2, inField, text.indexOf("[^c3]"))], thesis });
 const problem = (citationId: string, at: number, state: SignProblem["state"]): SignProblem => ({ citationId, at, state });
-const check = (input: Partial<SignCheck> = {}): SignCheck => ({ version: 1, missing: [], problems: [], checking: false, cannotCheck: 0, warnings: [], signer: { name: "Niki", set: true }, seen: "s", ...input });
+const check = (input: Partial<SignCheck> = {}): SignCheck => ({ file: "thesis.md", version: 1, missing: [], problems: [], checking: false, cannotCheck: 0, warnings: [], signer: { name: "Niki", set: true }, seen: "s", ...input });
 
 test("problem citations are listed with what they're cited for, the broken ones first and then in the page's order", () => {
   const problems = [problem("c3", text.indexOf("[^c3]"), "toCheck"), problem("c9", text.indexOf("[^c9]"), "broken"), problem("c3", inField, "toCheck"), problem("gone", 3, "unreachable")];
@@ -65,9 +65,10 @@ test("signing also accepts what can't be checked, the agent's thresholds and the
 
 test("warnings and refusals say what happened", () => {
   const warnings: ReadonlyArray<SignWarning> = [
-    { _tag: "NoObjection" }, { _tag: "SignedSince", version: 2, against: 1 }, { _tag: "SignedSince", version: 2 }, { _tag: "ProseVerdict", says: "buy", field: "hold" }, { _tag: "ProseConviction", says: "high" },
+    { _tag: "SignedFileChanged", version: 1 }, { _tag: "NoObjection" }, { _tag: "SignedSince", version: 2, against: 1 }, { _tag: "SignedSince", version: 2 }, { _tag: "ProseVerdict", says: "buy", field: "hold" }, { _tag: "ProseConviction", says: "high" },
   ];
-  assert.deepEqual(warnings.map(signWarning), [
+  assert.deepEqual(warnings.map((w) => signWarning(w, "thesis.md")), [
+    "thesis.md was changed after v1 was signed. This replaces it, without that change.",
     "The strongest objection is empty.",
     "v2 was signed since this was started, which was written against v1.",
     "v2 is signed already, and this wasn’t written against it.",

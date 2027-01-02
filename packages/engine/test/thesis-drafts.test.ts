@@ -135,7 +135,9 @@ test("there's one draft for each Mandate, and one from blank needs a Mandate tha
   assert.deepEqual(document!.desk!.items.map((i) => [i.key, i.empty]), ["verdict", "valuation", "objection", "section:", "section:the case", "section:main risks", "section:what would change the verdict"].map((k) => [k, true]));
   assert.deepEqual(await states(DRAFT), {});
   await run(blank("mandates/growth.md"));
-  assert.deepEqual((await view()).drafts.map((d) => d.mandate?.name).sort(), ["banks-quality", "growth"]);
+  // Each Mandate's Thesis has its own.
+  const drafts = async (path?: string) => (await view(path)).drafts.map((d) => d.mandate?.name);
+  assert.deepEqual([await drafts(), await drafts("thesis-growth.md")], [["banks-quality"], ["growth"]]);
 });
 
 test("a dismissed proposal says so in its file, and isn't offered any more", async (t) => {
@@ -233,7 +235,7 @@ test("before there's a draft, a new proposal takes the older one's place; one th
   // For another Mandate it's another question.
   const growth = "proposals/2027-01-01-thesis-proposal-growth.md";
   assert.equal(arrives(growth, redrafted(proposalText("mandates/growth.md"))), growth);
-  assert.deepEqual((await view()).proposals.length, 2);
+  assert.deepEqual([(await view()).proposals.map((p) => p.path), (await view("thesis-growth.md")).proposals.map((p) => p.path)], [[third], [growth]]);
 });
 
 test("an answer the agent left out of its redraft is put back, and the desk knows which ones it has", async (t) => {

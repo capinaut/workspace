@@ -85,6 +85,7 @@ const keepKeys = (event: React.MouseEvent) => event.preventDefault();
 export function Desk({
   document,
   address,
+  file: signedFile,
   dossier,
   session,
   signedVersion,
@@ -95,6 +96,8 @@ export function Desk({
 }: {
   document: ThesisDocument;
   address: string;
+  /** What the Mandate's Thesis is signed as. */
+  file: string;
   dossier: { readonly id: string; readonly name: string };
   /** The session that drafted the proposal, for one of here. */
   session: SessionSummary | undefined;
@@ -448,6 +451,7 @@ export function Desk({
                 {lines}
                 <Status
                   document={document}
+                  signedFile={signedFile}
                   dossier={dossier}
                   session={session}
                   signedVersion={signedVersion}
@@ -767,6 +771,7 @@ function RestsOn({ marks, reading }: { marks: ReadonlyArray<MarkInText>; reading
 /** Whose it is and that it isn't signed, whether it's saved, and what can be done with all of it. */
 function Status({
   document,
+  signedFile,
   dossier,
   session,
   signedVersion,
@@ -782,6 +787,7 @@ function Status({
   sign,
 }: {
   document: ThesisDocument;
+  signedFile: string;
   dossier: { readonly id: string; readonly name: string };
   session: SessionSummary | undefined;
   signedVersion: number | undefined;
@@ -818,7 +824,7 @@ function Status({
     if (!done.ok) return setProblem(draftProblem(done.error));
     setAsking(false);
     // At the proposal's address, a discarded draft gives way to the proposal; anywhere else there's nothing left to show.
-    if (window.location.pathname === notePath(dossierId, path)) navigate(thesis.fromProposal ? notePath(dossierId, thesis.fromProposal) : dossierPath(dossierId, "thesis"), { replace: true });
+    if (window.location.pathname === notePath(dossierId, path)) navigate(thesis.fromProposal ? notePath(dossierId, thesis.fromProposal) : notePath(dossierId, signedFile), { replace: true });
   };
   const actions = (
     <span className="mb-4 ml-auto flex flex-wrap justify-end gap-2 text-[12.5px]">
@@ -833,7 +839,7 @@ function Status({
           History <Kbd>H</Kbd>
         </button>
       ) : (
-        otherDraft === undefined && <WriteFromBlankButton dossier={dossier} quiet />
+        otherDraft === undefined && <WriteFromBlankButton dossier={dossier} mandatePath={thesis.mandate?.path} quiet />
       )}
       {otherDraft === undefined && (
         <button type="button" onClick={() => setAsking(true)} disabled={!connected || asking} className={BUTTON}>
@@ -859,7 +865,7 @@ function Status({
             <span className={saving === "refused" ? "text-broken" : saving === "saving" && !connected ? "text-to-check" : "text-muted"} role="status">
               {saving === "refused" ? "Something wasn’t saved" : saving === undefined ? `Saved · ${formatTime(document.updatedAt)}` : connected ? "Saving…" : "Kept here until the Host is back"}
             </span>
-            {document.desk?.revises !== undefined && <Link to={notePath(dossierId, document.desk.revises.version === signedVersion ? THESIS_PATH : signedVersionPath(document.desk.revises.version))}>Started from v{document.desk.revises.version}</Link>}
+            {document.desk?.revises !== undefined && <Link to={notePath(dossierId, document.desk.revises.version === signedVersion ? signedFile : signedVersionPath(signedFile, document.desk.revises.version))}>Started from v{document.desk.revises.version}</Link>}
             {session?.redraftedAt !== undefined && session.kind._tag === "ThesisDraft" && session.kind.proposalPath === thesis.fromProposal && (
               <Link to={sessionPath(session.id, "transcript")}>Redrafted · {formatTime(session.redraftedAt)}</Link>
             )}
@@ -879,7 +885,7 @@ function Status({
           You have a draft for this Mandate that wasn’t made from this proposal, so this one is only to read. <Link to={notePath(dossierId, otherDraft)}>Open your draft</Link>
         </BesideDraft>
       )}
-      {asking && !draft && <DismissAsk dossierId={dossierId} path={path} onDone={() => navigate(dossierPath(dossierId, "thesis"), { replace: true })} onClose={cancel} />}
+      {asking && !draft && <DismissAsk dossierId={dossierId} path={path} onDone={() => navigate(notePath(dossierId, signedFile), { replace: true })} onClose={cancel} />}
       {asking && draft && (
         <Ask label="Discard draft" yes={busy ? "Discarding…" : "Discard draft"} busy={busy} problem={problem} onYes={() => void discard()} onNo={cancel}>
           {document.desk?.revises !== undefined ? `Discard your draft? v${document.desk.revises.version} stays signed, as it is. The draft stays in its History.` : thesis.fromProposal ? "Discard your draft? The agent’s proposal stays open, as it was written." : "Discard your draft? You wrote it from blank: nothing else has its text."}

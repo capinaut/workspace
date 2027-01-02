@@ -1117,7 +1117,7 @@ test("a folder with no Mandate gets the examples or a new one, and a draft's pro
   const proposal = keep(connection.watchThesis(dossierId, at));
   const library = keep(connection.watchAnalystNotes());
   await until(() => signed().state.value !== undefined && proposal().state.value !== undefined && library().state.value !== undefined, "the Thesis tab");
-  assert.deepEqual(signed().state.value, { dossierId, proposals: [], drafts: [], versions: [] });
+  assert.deepEqual(signed().state.value, { dossierId, file: "thesis.md", proposals: [], drafts: [], versions: [] });
 
   const options = async () => {
     const read = await connection.sessionOptions(dossierId);
@@ -1290,7 +1290,7 @@ test("the next version is drafted and signed over the connection, and v1 is read
   };
   assert.ok((await sign(proposal)).ok);
   const text = readFileSync(join(folder, "thesis.md"), "utf8");
-  const draft = await connection.startThesisDraft(dossierId, { _tag: "Signed" });
+  const draft = await connection.startThesisDraft(dossierId, { _tag: "Signed", path: "thesis.md" });
   assert.ok(draft.ok);
   await until(() => signed().state.value?.drafts.length === 1, "the draft of v2");
   writeFileSync(join(folder, "calcs/thesis.md"), thesisCalcs.replaceAll("13.8", "11.1"));

@@ -160,7 +160,7 @@ Chosen while building [#137](https://github.com/capinaut/workspace/issues/137):
 - **What the format asks for beyond that is a warning,** listed with the others under "Look at this first".
 - **The prose's own verdict is read only where it's stated as one:** in bold at the start of a paragraph, or after "Verdict:". Anything less certain gives no warning.
 - **Who signs is asked once** and kept as `analyst:` in `capinaut.yaml`. The Host suggests a name when it has a person's.
-- **Until there are several Mandates** ([#139](https://github.com/capinaut/workspace/issues/139)), the signed file is always `thesis.md`. A Thesis for another Mandate than the signed one's is refused.
+- **Sign refuses a file name that's taken:** when the Mandate's own file name already holds a signed Thesis for another Mandate, which only a file put there by hand can cause.
 - **A `thesis.md` the Host didn't sign:** one that says it's signed counts as the version before, and goes to `history/`. One that doesn't is replaced, after a warning.
 - **The signed text and the versions of the cited files** are kept in the Host's data folder. That's how a change from outside is noticed, and what Restore puts back.
 - **After a change from outside,** the header keeps the signed verdict and fair value, and the page below says "not signed". Restoring puts back the exact file.
@@ -196,6 +196,19 @@ Decided in [Thesis files on disk](https://github.com/capinaut/workspace/issues/1
 2. **The header has a badge per Mandate.** `M` goes to the next one, and clicking a badge picks it. The Thesis tab, the key facts and Log a Decision follow.
 3. **A Mandate is added** from the badges or the Draft a Thesis dialog, which writes it to the Dossier's `mandates`.
 4. **Two Mandates can be drafted at once,** within the Host's cap.
+
+Chosen while building [#139](https://github.com/capinaut/workspace/issues/139):
+
+- **The badges follow the order of `mandates`** in `dossier.md`, whose first one is the primary. A Mandate that has a Thesis, a draft or a waiting proposal gets a badge even when it isn't listed.
+- **A signed Thesis keeps its file** when `mandates` is reordered or the primary changes. A new primary gets `thesis.md` only if that's free.
+- **The badges are the switcher.** The one in view is outlined. Clicking it opens its Thesis, and clicking another picks that one without leaving the tab. `M` shows only with two or more.
+- **Each badge has its own dot** for what's waiting: purple for the analyst's draft, blue for the agent's proposal or a draft under way. A Mandate with nothing signed says "Not signed".
+- **The last one picked for a company stays picked** while the analyst goes elsewhere in the app, until the page is reloaded. The Evidence and Sessions tabs list everything, whichever is picked.
+- **The Thesis tab shows one Mandate's work only:** its proposals, its draft and its versions. The others are at their badges.
+- **Each Mandate's Thesis has an address of its own,** so a link opens the right one.
+- **Add a Mandate** (the `+` after the badges) picks one of the research folder's or makes a new one. It only lists the Mandate and opens its empty Thesis tab, where a draft can be started. Starting a draft for a Mandate that isn't listed adds it at the end.
+- **Earlier versions** of the others are in `history/thesis-<mandate-slug>-v<N>.md`.
+- **A Side question** starts with the Thesis in view, whichever Mandate it's for.
 
 ### 8. Log a Decision
 

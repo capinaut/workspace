@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { answersFrom, chooseOption, emptyDraft, sendsOnClick, sideQuestionWords, writeReply, type AnswerDraft } from "@capinaut/client-runtime";
+import { answersFrom, chooseOption, emptyDraft, sendsOnClick, sideQuestionWords, thesisInView, writeReply, type AnswerDraft } from "@capinaut/client-runtime";
 import { sessionName, type NeedsYou, type PlaybookProgress, type Question, type SessionKind, type SessionView, type TranscriptEntry } from "@capinaut/contracts";
 import { useConnection, useWatch } from "./connection.tsx";
+import { pickedThesis } from "./picked-thesis.ts";
 import { DraftThesisButton } from "./DraftThesis.tsx";
 import { describeError, formatTime, harnessName, statusLabel } from "./format.ts";
 import { askedAtPath, dossierPath, followLink, navigate, notePath, sessionPath } from "./router.ts";
@@ -273,7 +274,7 @@ function DraftFromResults({ session: { dossierId, dossierName } }: { session: Se
   if (dossier === undefined) return null;
   return (
     <div className="mt-4">
-      <DraftThesisButton dossier={{ id: dossierId, name: dossierName }} hasEvidence={dossier.evidence.length > 0} />
+      <DraftThesisButton dossier={{ id: dossierId, name: dossierName }} mandatePath={thesisInView(dossier.theses, undefined, pickedThesis(dossierId))?.mandate?.path} hasEvidence={dossier.evidence.length > 0} />
     </div>
   );
 }

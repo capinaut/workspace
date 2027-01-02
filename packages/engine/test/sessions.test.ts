@@ -47,7 +47,7 @@ interface Fixture {
 }
 
 const setUp = async (
-  options: { script?: unknown[]; nextScript?: unknown[]; evidence?: ReadonlyArray<DraftEvidence>; resumeScript?: unknown[]; onProposal?: Parameters<typeof makeSessions>[0]["onProposal"]; cap?: number; signedOut?: boolean; gatewayConfig?: object; relativePaths?: boolean } = {},
+  options: { script?: unknown[]; nextScript?: unknown[]; evidence?: ReadonlyArray<DraftEvidence>; resumeScript?: unknown[]; onProposal?: Parameters<typeof makeSessions>[0]["onProposal"]; onMandateDrafted?: Parameters<typeof makeSessions>[0]["onMandateDrafted"]; cap?: number; signedOut?: boolean; gatewayConfig?: object; relativePaths?: boolean } = {},
 ): Promise<Fixture> => {
   const dataDir = temp("host");
   const researchFolder = temp("research");
@@ -109,6 +109,7 @@ const setUp = async (
       idleEndMs: 50,
       onFilesWritten: (dossierId) => [dossierId, ANALYST_NOTES].forEach((id) => files.sync(id)),
       beforeTool: (dossierId) => files.flush(dossierId),
+      ...(options.onMandateDrafted ? { onMandateDrafted: options.onMandateDrafted } : {}),
       ...(options.onProposal ? { onProposal: options.onProposal } : {}),
       ...(options.evidence ? { evidence: () => options.evidence! } : {}),
       ...(options.cap !== undefined ? { cap: options.cap } : {}),
@@ -988,8 +989,8 @@ test("a Side question starts with the company's Issuer details, its live Thesis 
     join(fixture.researchFolder, "mandates", "quality-value.md"),
     '---\nkind: mandate\nname: "Banks: Long-Term Quality Value"\n---\n\n# Banks: Long-Term Quality Value\n\nAvoid any bank with CET1 below 8.5%.\n',
   );
-  const promptOf = async () => {
-    const id = await ask(fixture.sessions);
+  const promptOf = async (thesis?: string) => {
+    const { sessionId: id } = await Effect.runPromise(fixture.sessions.askSideQuestion({ dossierId: "MICB", question: "What supports this?", context: sideContext, ...(thesis ? { thesis } : {}) }, analyst));
     const done = await statusIs(fixture.sessions, id, "finished");
     const echoed = done.transcript.find((e) => e._tag === "Text");
     return echoed?._tag === "Text" ? echoed.text : "";
@@ -1011,6 +1012,12 @@ test("a Side question starts with the company's Issuer details, its live Thesis 
   // A Mandate named, not given as its file: found by its name.
   writeFileSync(join(dossier, "thesis.md"), '---\nkind: thesis\nstatus: signed\nmandate: "Banks: Long-Term Quality Value"\nverdict: buy\n---\n');
   assert.equal((await promptOf()).includes("Avoid any bank with CET1 below 8.5%."), true, "the Mandate by its name");
+
+  // The Thesis of the Mandate the analyst has picked, when it isn't the first.
+  writeFileSync(join(dossier, "thesis-growth.md"), "---\nkind: thesis\nstatus: signed\nmandate: mandates/growth.md\nverdict: avoid\n---\n");
+  const picked = await promptOf("thesis-growth.md");
+  assert.deepEqual([picked.includes("thesis-growth.md, signed"), picked.includes("verdict: avoid"), picked.includes("verdict: buy")], [true, true, false]);
+  assert.ok((await promptOf("../../secret.md")).includes("verdict: buy"));
 });
 
 test("a Side question keeps its context across a Host restart, and a message continues it read-only", async (t) => {
@@ -1345,4 +1352,20 @@ test("a draft for a Mandate with a signed Thesis says which version it's against
   const done = await statusIs(sessions, await draft(sessions), "finished");
   assert.equal(done.kind._tag === "ThesisDraft" && done.kind.against, 3);
   assert.ok(done.transcript.some((e) => e._tag === "Text" && e.text.includes("against_version: 3") && e.text.includes("thesis.md (v3)")));
+});
+
+test("two Mandates are drafted for at once, each against its own signed Thesis, and the Dossier is told of both", async (t) => {
+  const listed: Array<string> = [];
+  const { sessions, store, researchFolder } = await draftSetUp({ script: [{ echoPrompt: true }, { wait: "interrupt" }], onMandateDrafted: (dossierId, mandatePath) => void listed.push(`${dossierId} ${mandatePath}`) });
+  t.after(() => sessions.close());
+  writeFileSync(join(researchFolder, "mandates/growth.md"), "---\nkind: mandate\nname: Growth\n---\n");
+  const signed = (mandate: string, version: number) => proposalText(mandate).replace("kind: thesis-proposal", "kind: thesis").replace(/status: proposed\nagainst_version: 1/, `status: signed\nversion: ${version}`);
+  store.writeFile("MICB", "thesis.md", signed("mandates/value.md", 3), { _tag: "Disk" });
+  store.writeFile("MICB", "thesis-growth.md", signed("mandates/growth.md", 1), { _tag: "Disk" });
+  const value = await statusIs(sessions, await draft(sessions), "running");
+  const { sessionId } = await Effect.runPromise(sessions.draftThesis({ dossierId: "MICB", mandatePath: "mandates/growth.md" }, analyst));
+  const growth = await statusIs(sessions, sessionId, "running");
+  const kinds = [value, growth].map(({ kind }) => kind._tag === "ThesisDraft" && [kind.mandate.name, kind.against, kind.proposalPath]);
+  assert.deepEqual(kinds, [["Quality value", 3, PROPOSAL], ["Growth", 1, PROPOSAL.replace("value", "growth")]]);
+  assert.deepEqual(listed, ["MICB mandates/value.md", "MICB mandates/growth.md"]);
 });

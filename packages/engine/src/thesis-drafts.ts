@@ -1,6 +1,6 @@
 import {
-  type Desk, type DismissProposalPayload, DossierNotFound, type EditThesisDraftPayload, type EditThesisDraftResult, isDraftPath, isMandatePath, isProposalPath, MandateNotFound,
-  type MarkDeskItemPayload, type NoteAuthor, type ReplaceThesisDraftPayload, type StartThesisDraftPayload, type TextChange, THESIS_PATH, ThesisDraftEditRefused,
+  type Desk, type DismissProposalPayload, DossierNotFound, type EditThesisDraftPayload, type EditThesisDraftResult, isDraftPath, isMandatePath, isProposalPath, isThesisPath, MandateNotFound,
+  type MarkDeskItemPayload, type NoteAuthor, type ReplaceThesisDraftPayload, type StartThesisDraftPayload, type TextChange, ThesisDraftEditRefused,
 } from "@capinaut/contracts";
 import * as Effect from "effect/Effect";
 import type { CitationHealthService } from "./citation-health.ts";
@@ -12,6 +12,7 @@ import { answersIn, answersMissing, blankDraft, changedFrom, deskItems, deskPart
 import { type Answered, confirmItems, editThesis, highestIds, nextItemId, setKeys, withAnswers } from "./thesis-edit.ts";
 import { readThesis } from "./thesis-file.ts";
 import { isOpenProposal } from "./thesis-proposal.ts";
+import type { MandateTheses } from "./mandate-theses.ts";
 import type { ThesisVersions } from "./thesis-versions.ts";
 
 // The analyst's draft of a Thesis (docs/ui/slice-3.md#3-the-review-desk, FORMAT.md §3.7): made from a proposal or from
@@ -42,6 +43,7 @@ export interface ThesisDraftsOptions {
   readonly marks: DeskMarks;
   readonly health: CitationHealthService | undefined;
   readonly versions: ThesisVersions;
+  readonly theses: MandateTheses;
   readonly researchFolder: string;
   /** Makes a file, or a deleted one again; false when there's one by that name. `by`: whose words are in it, when they aren't the analyst's. */
   readonly create: (dossierId: string, path: string, text: string, stamp: Stamp, by?: NoteAuthor) => boolean;
@@ -117,7 +119,7 @@ export const makeThesisDrafts = (options: ThesisDraftsOptions): ThesisDrafts => 
       if (isDraftPath(path)) {
         const from = fields?.fromProposal;
         // From no proposal, it revises the signed version it says it's against, or starts from blank.
-        const revises = from === undefined ? options.versions.of(dossierId).find((v) => v.version === fields?.againstVersion && v.mandatePath === fields?.mandatePath) : undefined;
+        const revises = from === undefined ? options.versions.of(dossierId, options.theses.fileFor(dossierId, fields?.mandatePath)).find((v) => v.version === fields?.againstVersion && v.mandatePath === fields?.mandatePath) : undefined;
         const items = deskItems(text, from === undefined ? (revises?.text ?? null) : (proposalText(dossierId, from) ?? null), right, revises !== undefined);
         const session = from === undefined ? undefined : options.draftedBy(dossierId, from);
         if (revises !== undefined && items.some((i) => i.state === "signed")) return { items, revises: { version: revises.version, changed: changedFrom(text, revises.text) } };
@@ -132,7 +134,7 @@ export const makeThesisDrafts = (options: ThesisDraftsOptions): ThesisDrafts => 
       Effect.gen(function* () {
         const { name } = yield* dossierOf(dossierId);
         const proposal = from._tag === "Proposal" ? yield* openAt(dossierId, from.path, ["proposal"]) : undefined;
-        const live = from._tag === "Signed" ? options.versions.live(dossierId) : undefined;
+        const live = from._tag === "Signed" ? options.versions.live(dossierId, from.path) : undefined;
         if (from._tag === "Signed" && live === undefined) return yield* refuse("notOpen");
         const mandatePath = from._tag === "Blank" ? from.mandatePath : live !== undefined ? live.mandatePath : readThesis(proposal!)?.mandatePath;
         // The file's name comes from it: nothing but a file directly in `mandates/`.
@@ -151,10 +153,12 @@ export const makeThesisDrafts = (options: ThesisDraftsOptions): ThesisDrafts => 
             ? draftOfProposal(proposal!, from.path, Object.keys(right))
             : live !== undefined
               ? draftOfSigned(live.text, live.version)
-              : blankDraft({ dossierId, name, mandatePath, againstVersion: signed.find((s) => s.path === THESIS_PATH)?.version });
+              : blankDraft({ dossierId, name, mandatePath, againstVersion: signed.find((s) => isThesisPath(s.path))?.version });
         if (readThesis(text)?.kind !== "thesis-draft") return yield* refuse("unreadable");
         // Before the file is there, so it never shows without them.
-        if (from._tag !== "Blank") options.health?.startFrom(dossierId, path, from._tag === "Proposal" ? from.path : THESIS_PATH);
+        if (from._tag !== "Blank") options.health?.startFrom(dossierId, path, from.path);
+        // Starting one under a Mandate the Dossier doesn't list adds it there; a draft is made all the same when it can't be.
+        options.theses.add(dossierId, mandatePath);
         marks.set(dossierId, path, { right, highest: highestIds([text, ...signed.map((s) => s.text)]) });
         return options.create(dossierId, path, text, stamp, from._tag === "Proposal" ? writerOf(dossierId, from.path) : undefined) ? { path } : yield* refuse("draftExists", path);
       }),

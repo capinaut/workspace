@@ -36,6 +36,7 @@ import {
   SideQuestionRefused,
   type SubscriptionEvent,
   THESIS_PATH,
+  isThesisPath,
   ThesisDraftRefused,
   type TranscriptEntry,
 } from "@capinaut/contracts";
@@ -97,6 +98,8 @@ export interface SessionsOptions {
   readonly onProposal?: (input: { readonly dossierId: string; readonly path: string; readonly previous?: string | undefined; readonly answers?: ReadonlyArray<Answered>; readonly by: NoteAuthor }) => string;
   /** Called when a Thesis draft's proposal may be offered now, or no longer. */
   readonly onDraftChanged?: (dossierId: string) => void;
+  /** Called when a Thesis is to be drafted for a Mandate, which the Dossier may not list yet. */
+  readonly onMandateDrafted?: (dossierId: string, mandatePath: string) => void;
   readonly now?: () => Date;
 }
 
@@ -158,7 +161,7 @@ export interface Sessions {
   readonly stop: (sessionId: string, stamp: Stamp) => Effect.Effect<void, SessionNotFound>;
   /** Starts a Side question on the Host's harness: no Method, and every write refused. */
   readonly askSideQuestion: (
-    input: SideQuestion & { readonly dossierId: string },
+    input: SideQuestion & { readonly dossierId: string; readonly thesis?: string | undefined },
     stamp: Stamp,
   ) => Effect.Effect<{ readonly sessionId: string }, DossierNotFound | NoteNotFound | SideQuestionRefused | HarnessNotReady>;
   /** Starts a session that drafts a Thesis against a Mandate and ends in a proposal. */
@@ -985,7 +988,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
 
   /** A Dossier's signed Thesis: `thesis.md`, or with a Mandate, the one for that Mandate. */
   const signedThesis = (dossierId: string, mandate?: MandateRef) => {
-    for (const path of mandate === undefined ? [THESIS_PATH] : [THESIS_PATH, `thesis-${mandateSlug(mandate.path)}.md`]) {
+    for (const path of mandate === undefined ? [THESIS_PATH] : [THESIS_PATH, ...store.files(dossierId).filter(isThesisPath)]) {
       const thesis = readThesis(store.fileText(dossierId, path) ?? "");
       if (thesis?.signed !== true) continue;
       if (mandate === undefined || thesis.mandatePath === mandate.path || thesis.mandatePath === mandate.name) return { path, version: thesis.version, mandate: thesis.mandatePath };
@@ -1062,7 +1065,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         return { sessionId: record.id };
       }),
 
-    askSideQuestion: ({ dossierId, question, context }, stamp) =>
+    askSideQuestion: ({ dossierId, question, context, thesis }, stamp) =>
       Effect.gen(function* () {
         const dossier = store.dossier(dossierId);
         if (dossier === undefined) return yield* Effect.fail(new DossierNotFound({ dossierId }));
@@ -1094,7 +1097,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
           record,
           sideQuestionPrompt({
             ask: sideQuestion,
-            company: { dossier, thesis: liveThesis(researchFolder, dossier.id) },
+            company: { dossier, thesis: liveThesis(researchFolder, dossier.id, [thesis, note.path].find((path) => path !== undefined && isThesisPath(path))) },
             cited: citedIn({ dossierId: note.dossierId, text: stripMarkers(noteText) }, context.cites, (id, path) => store.fileText(id, path)),
             dataProviderServer: mcpConfigPath === undefined ? undefined : DATA_PROVIDER_SERVER,
           }),
@@ -1118,6 +1121,7 @@ export const makeSessions = async (options: SessionsOptions): Promise<Sessions> 
         const signed = signedThesis(dossierId, mandate);
         const proposalPath = newProposalPath(dossierId, mandate);
         const asked = instructions?.trim() || undefined;
+        options.onMandateDrafted?.(dossierId, mandatePath);
         const draft = buildOnDraft ? store.files(dossierId).find((path) => isDraftPath(path) && readThesis(store.fileText(dossierId, path) ?? "")?.mandatePath === mandatePath) : undefined;
         const record: SessionRecord = {
           id: newSessionId(),

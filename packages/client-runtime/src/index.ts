@@ -102,6 +102,7 @@ export {
   type AskedNote,
   type SideQuestionTarget,
 } from "./side-question.ts";
+export { nextThesis, thesisBadge, thesisInView, type ThesisBadge } from "./mandate-theses.ts";
 export { parseRange, rangeParam, type TextRange } from "./text-range.ts";
 export { replacesPanel, sidePanelOf, type SidePanel } from "./side-panel.ts";
 export { allowed, refused, type Allowed } from "./allowed.ts";
