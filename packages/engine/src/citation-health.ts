@@ -279,8 +279,10 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     },
     startFrom: (dossierId, path, from) => {
       const entry = saved.get(`${dossierId}/${from}`);
-      // Of no version: the new file is checked all the same.
-      if (entry !== undefined) saved.set(`${dossierId}/${path}`, { ...entry, version: "" });
+      if (entry === undefined) return;
+      // Of no version: the new file is checked all the same. An earlier signed version never is, so it can't wait for the next check to be saved.
+      saved.set(`${dossierId}/${path}`, { ...entry, version: "" });
+      save();
     },
     subscribe: (listener) => {
       listeners.add(listener);

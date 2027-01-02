@@ -156,14 +156,17 @@ test("an edit reads only the sources it changed, in the note or its calcs, also 
   await again.close();
 });
 
-test("a copy starts with the sources its original had checked", async () => {
+test("a copy starts with the sources its original had checked, also when the Host stops before its own check", async () => {
   const { store } = await setUp();
   const { reader, reads } = counting();
-  const health = makeCitationHealth({ store, reader, dataDir: temp() });
+  const dataDir = temp();
+  const before = makeCitationHealth({ store, reader, dataDir });
   store.writeFile("MICB", "notes/debt.md", note("33,784"), agent);
-  await health.idle();
+  await before.idle();
   reads.length = 0;
-  health.startFrom("MICB", "notes/copy.md", "notes/debt.md");
+  before.startFrom("MICB", "notes/copy.md", "notes/debt.md");
+  before.close();
+  const health = makeCitationHealth({ store, reader, dataDir });
   store.writeFile("MICB", "notes/copy.md", note("33,784"), agent);
   await health.idle();
   assert.equal(states(health, "notes/copy.md").s1, "verified");
