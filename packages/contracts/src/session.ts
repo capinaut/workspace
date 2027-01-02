@@ -258,6 +258,15 @@ export const SessionSummary = Schema.Struct({
   kind: SessionKind,
   /** What the Host found in a finished Thesis draft's proposal. `problems`: why it can't be used, in plain words. */
   proposal: Schema.optional(Schema.Struct({ state: Schema.Literals(["ready", "unusable"]), problems: Schema.Array(Schema.String) })),
+  /**
+   * A session with a proposal was asked something more, from which a new one may come (`asked`: for the analyst's
+   * answers, or in a message), at `at`. It's here until that arrives. With `problems` it came to nothing, at `at`.
+   */
+  redraft: Schema.optional(
+    Schema.Struct({ asked: Schema.Literals(["answers", "message"]), at: Schema.String, problems: Schema.optional(Schema.Array(Schema.String)) }),
+  ),
+  /** When its last redraft arrived. */
+  redraftedAt: Schema.optional(Schema.String),
   harness: HarnessId,
   hostName: Schema.String,
   status: SessionStatus,
@@ -324,9 +333,15 @@ export class SideQuestionRefused extends Schema.TaggedError<SideQuestionRefused>
   message: Schema.String,
 }) {}
 
-/** A Thesis can't be drafted now: there are no evidence notes to draft from, or a session is drafting one for the same Mandate (`sessionId`). */
+/**
+ * A Thesis can't be drafted now:
+ * - `noEvidence`: there are no evidence notes to draft from.
+ * - `running`: a session (`sessionId`) is drafting one for the same Mandate.
+ * - `noSession`: the draft isn't from a session on this Host, which could draft it again.
+ * - `noAnswers`: the analyst has answered nothing its last proposal doesn't have.
+ */
 export class ThesisDraftRefused extends Schema.TaggedError<ThesisDraftRefused>()("ThesisDraftRefused", {
-  reason: Schema.Literals(["noEvidence", "running"]),
+  reason: Schema.Literals(["noEvidence", "running", "noSession", "noAnswers"]),
   sessionId: Schema.optional(Schema.String),
 }) {}
 
@@ -355,7 +370,12 @@ export const DraftThesisPayload = commandPayload({
   mandatePath: Schema.String,
   /** What the analyst asks of this draft. */
   instructions: Schema.optional(Schema.String),
+  /** The agent reads the analyst's draft for the Mandate and builds on it. Without, it's told not to look at it. */
+  buildOnDraft: Schema.optional(Schema.Boolean),
 });
+
+/** Has the session that wrote the proposal a draft (`path`) was made from draft again, with the analyst's answers in the draft. */
+export const RedraftThesisPayload = commandPayload({ dossierId: DossierId, path: Schema.String });
 
 export const Answer = Schema.Union([
   Schema.TaggedStruct("Allow", {}),

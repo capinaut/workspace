@@ -3,7 +3,7 @@ import { addCitationProblem, citeOpenerBefore, type DraftEdits, type DraftEditsS
 import { type Citation, type CitePick, Conviction, type DeskItem, type FieldCite, KillStatus, type Thesis, type ThesisEdit, type ThesisItems, Verdict } from "@capinaut/contracts";
 import { CiteOver } from "./CitePicker.tsx";
 import { Kbd } from "./components/Kbd.tsx";
-import { KILL_STATUS, SMALL } from "./ThesisParts.tsx";
+import { KILL_STATUS, Question, SMALL } from "./ThesisParts.tsx";
 
 // The fields of an item at the review desk, to edit (docs/ui/slice-3.md#3-go-through-the-draft-at-the-desk). Each
 // reaches the draft file about a second after typing stops; ⏎ or Esc is done with the item.
@@ -21,17 +21,19 @@ export interface FieldDesk {
   /** Writes the picked source's footnote in the draft. */
   readonly cite: (pick: CitePick) => Promise<{ readonly ok: true; readonly label: string } | { readonly ok: false; readonly error: Parameters<typeof addCitationProblem>[0] }>;
   readonly onDone: () => void;
+  /** ⏎ when it does more than that: an answer goes on to the next item. */
+  readonly onEnter?: () => void;
 }
 
 const INPUT = "w-full rounded border border-line bg-bg px-2.5 py-1.5 outline-none focus:border-analyst read-only:opacity-60";
 const sameWords = (typed: string, value: string) => typed.replace(/\s+/g, " ").trim() === value;
 
 /** ⏎ and Esc are done with the item; not while an input method is composing. */
-const doneOn = (onDone: () => void) => (event: KeyboardEvent) => {
+const doneOn = (onDone: () => void, onEnter = onDone) => (event: KeyboardEvent) => {
   if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape") || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
   event.preventDefault();
   event.stopPropagation();
-  onDone();
+  (event.key === "Enter" ? onEnter : onDone)();
 };
 
 function Labelled({ label, children, className = "" }: { label: string; children: ReactNode; className?: string }) {
@@ -66,7 +68,7 @@ function TextField({
   placeholder?: string;
 }) {
   const entry = desk.waiting.get(editKey(edit("")));
-  const [typed, setTyped] = useState(() => (entry !== undefined && "value" in entry.edit ? entry.edit.value : undefined));
+  const [typed, setTyped] = useState(() => (entry === undefined ? undefined : "value" in entry.edit ? entry.edit.value : "answer" in entry.edit ? entry.edit.answer : undefined));
   // What's typed stays as typed until the file says something else than it did, and than this.
   const [was, setWas] = useState(value);
   if (entry === undefined && value !== was) {
@@ -86,7 +88,7 @@ function TextField({
     autoFocus: first,
     placeholder,
     "aria-invalid": entry?.problem !== undefined,
-    onKeyDown: doneOn(desk.onDone),
+    onKeyDown: doneOn(desk.onDone, desk.onEnter),
   };
   return (
     <Labelled label={label}>
@@ -255,6 +257,26 @@ export function ItemFields({ item, thesis, now, desk }: { item: DeskItem; thesis
   const opens = (of: string) => (before: string) => setPicking({ of, before });
   const field = (name: Extract<ThesisEdit, { _tag: "SetField" }>["field"]) => (value: string): ThesisEdit => ({ _tag: "SetField", field: name, value });
   switch (item.kind) {
+    case "question": {
+      const question = thesis.questions.find((q) => q.id === item.id);
+      if (question === undefined) return null;
+      return (
+        <div className="font-ui text-[15px] leading-normal">
+          <Question question={question} answering text="" reading={undefined} />
+          <div className="mt-2">
+            <TextField
+              desk={desk}
+              label="Your answer"
+              value={question.answer?.text ?? ""}
+              edit={(answer) => ({ _tag: "SetAnswer", id: question.id, answer })}
+              long
+              first
+              placeholder="What you know or decide. It’s kept with the Thesis."
+            />
+          </div>
+        </div>
+      );
+    }
     case "verdict":
       return (
         <div data-desk-form className="grid max-w-md grid-cols-2 gap-3">

@@ -100,8 +100,7 @@ Chosen while building [#135](https://github.com/capinaut/workspace/issues/135):
 - **The proposal's address shows the draft once there is one,** so the page doesn't change under the analyst. The draft has an address of its own too (`/dossiers/<id>/drafts/<file>`).
 - **Opening a prose section to edit, and Fix it in your draft, make the draft.** Marking an item right doesn't. Marks made on the proposal carry into the draft.
 - **Only what the analyst changes is recorded as theirs.** The words taken from the proposal stay the agent's in the draft's history.
-- **A proposal for a Mandate that already has another draft can only be read or dismissed.** It links to that draft.
-- **A question can be marked right, not edited,** until [#136](https://github.com/capinaut/workspace/issues/136) lets the analyst answer it.
+- **A proposal for a Mandate that already has another draft can only be read,** compared, dismissed, or put in the draft's place (step 4). It links to that draft.
 - **A blank draft** starts with three empty sections: the case, main risks, and what would change the verdict.
 - **A discarded draft's versions stay in History.** Making one again for the same Mandate carries on from them. Restoring an older version brings back its fields too, not only its prose.
 - **Ids of earlier signed versions aren't used again either.**
@@ -117,6 +116,20 @@ Decided in [Sessions that aren't a Method](https://github.com/capinaut/workspace
 3. **Before the analyst has edited,** the new proposal replaces the old one, which stays in version history. Answers alone don't count as edits.
 4. **Once they have,** it arrives beside the draft, which doesn't change. The desk offers **Compare**, **Replace my draft** and **Dismiss**. The answers are kept whichever is picked.
 5. **Compare** lists only what differs, field by field and section by section: the draft on one side, the proposal on the other.
+
+Chosen while building [#136](https://github.com/capinaut/workspace/issues/136):
+
+- **Keys on a question:** `↵` opens its answer, `↵` again saves it and goes to the next open item, `S` skips it. An emptied answer makes the question open again, and a skip can be undone. In the list, an answered one has a purple ✓ and a skipped one a –. Both count as reviewed.
+- **Redraft with my answers shows once there's an answer the agent's last proposal doesn't have.** It asks first, and says whether the new one will take the draft's place or come beside it.
+- **A proposal the analyst has is never changed by the agent.** A new version is written to a file of its own, and the Host decides where it goes once it passes the check. So the analyst can go on with the draft meanwhile. A redraft that fails or is stopped changes nothing, and the tab says so.
+- **When it replaces the old proposal,** it's put in the old one's file, whose History has the version before. The draft is made from it again, with the answers. An item marked right stays so if it still says the same.
+- **A new draft from another session does the same:** it replaces the Mandate's waiting proposal until the analyst has edited.
+- **A second redraft beside an edited draft replaces the first one,** if the analyst hasn't taken that one up.
+- **Replace my draft** dismisses the proposal the draft was made from. The draft as it was stays in its History.
+- **The Host puts the answers in the new proposal** if the agent left one out. An answered question it no longer asks is added back.
+- **A message to a session whose proposal is ready** can lead to a new version too. It arrives by the same rules; if the agent only answers in its reply, nothing changes.
+- **Without Build on my draft, the session is refused the Dossier's `drafts/`.** It's also refused the proposals the analyst has, to write.
+- **Compare has an address of its own,** the proposal's with `?compare`. It matches Pillars, Kill criteria and Catalysts by id, compares sources by what they name rather than by label, lists those only one side cites and counts the rest, and marks the words that changed. Of the questions, it lists only new ones.
 
 ### 5. Sign
 

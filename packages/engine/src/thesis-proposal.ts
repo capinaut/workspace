@@ -23,6 +23,3 @@ export const proposalProblems = (text: string | undefined, mandatePath: string):
     ...fields.problems.map((p) => p.message),
   ];
 };
-
-/** Whether a proposal says the analyst accepted or dismissed it. */
-export const isSettledProposal = (text: string): boolean => ["accepted", "dismissed"].includes(stringField(readFrontMatter(text), "status") ?? "");

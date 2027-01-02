@@ -232,6 +232,20 @@ const withEdit = (thesis: Thesis, edit: ThesisEdit): Thesis => {
       return inList(edit.list, edit.id, () => undefined);
     case "AddItem":
       return thesis;
+    case "SetAnswer":
+    case "SkipQuestion": {
+      const said = edit._tag === "SetAnswer" && edit.answer.trim() !== "" ? edit.answer : undefined;
+      return {
+        ...thesis,
+        questions: thesis.questions.map(({ answer: was, answeredAt, ...q }) =>
+          q.id !== edit.id
+            ? { ...q, ...(was === undefined ? {} : { answer: was }), ...(answeredAt === undefined ? {} : { answeredAt }) }
+            : said !== undefined
+              ? { ...q, status: "answered", answer: typedText(said, was), ...(answeredAt === undefined ? {} : { answeredAt }) }
+              : { ...q, status: edit._tag === "SkipQuestion" && edit.skip ? "skipped" : "open" },
+        ),
+      };
+    }
   }
 };
 

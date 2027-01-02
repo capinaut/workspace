@@ -1,4 +1,5 @@
 import type { DraftEvidence, MandateRef, SessionKind } from "@capinaut/contracts";
+import type { Answered } from "../thesis-edit.ts";
 
 // What a session that ends in a proposal is sent. It carries the steps of the
 // Harness Pack's `thesis` skill and the file's format (FORMAT.md §3.1, §3.2),
@@ -12,13 +13,15 @@ export const thesisDraftPrompt = (options: {
   readonly evidence: ReadonlyArray<DraftEvidence>;
   /** The signed Thesis for this Mandate, when there is one: the proposal would replace it. */
   readonly signed?: { readonly path: string; readonly version: number | undefined } | undefined;
+  /** The analyst's draft, when they asked for one that builds on it. */
+  readonly draft?: string | undefined;
   readonly instructions?: string | undefined;
   readonly proposalPath: string;
   readonly cutoff: string;
   /** The MCP server name the Data Provider tools come under, or undefined when none is set up. */
   readonly dataProviderServer: string | undefined;
 }): string => {
-  const { company, mandate, evidence, signed, instructions, proposalPath, cutoff, dataProviderServer: server } = options;
+  const { company, mandate, evidence, signed, draft, instructions, proposalPath, cutoff, dataProviderServer: server } = options;
   const dossier = `dossiers/${company.dossierId}`;
   const calcs = proposalPath.replace(/^proposals\//, "calcs/");
   const listing = [company.ticker, company.mic].filter(Boolean).join(" · ");
@@ -35,7 +38,12 @@ export const thesisDraftPrompt = (options: {
     `1. Read ${mandate.path} closely. It is the lens: what kind of investor, the horizon, hurdles and veto rules. Apply its veto rules first.`,
     `2. Read ${dossier}/dossier.md, then the evidence, with each note's calc file in ${dossier}/calcs/:`,
     ...evidence.map((note) => `   - ${dossier}/${note.path} ("${note.playbook ?? note.title}", research up to ${note.date})`),
-    `   Read also what there is on the company in ${dossier}/field-notes/ (never field-notes/private/), in the top-level notes/, and any Update Proposals in ${dossier}/proposals/. Form your own view: don't read ${dossier}/drafts/ or earlier Thesis proposals.`,
+    `   Read also what there is on the company in ${dossier}/field-notes/ (never field-notes/private/), in the top-level notes/, and any Update Proposals in ${dossier}/proposals/.${draft === undefined ? ` Form your own view: don't read ${dossier}/drafts/ or earlier Thesis proposals.` : ""}`,
+    ...(draft === undefined
+      ? []
+      : [
+          `   Build on the analyst's own draft: read ${dossier}/${draft} closely. Where they wrote or changed something, keep what they say unless the evidence contradicts it, and then say so in the prose. Improve the rest: what's missing, weak or uncited. Keep the ids of its Pillars, Catalysts and Kill criteria that stay; give new ones the next free id. Copy its questions with their answer, status and answered_at, use the answers, and don't ask the same thing again. Your proposal goes in a file of its own; never change the draft.`,
+        ]),
     ...(signed === undefined
       ? []
       : [
@@ -100,9 +108,39 @@ export const fixProposalPrompt = (path: string, problems: ReadonlyArray<string>)
     "Keep the format you were given: valid YAML front matter with every required field, then the prose and the footnotes.",
   ].join("\n");
 
+/** Files as a session names them, from the research folder: the proposal the analyst has, and where a new one goes. */
+interface RedraftPaths {
+  readonly from: string;
+  readonly to: string;
+}
+
+/** Asks the session that wrote a proposal for a new version, now that the analyst has answered its questions. */
+export const redraftPrompt = ({ from, to, calcs, answers, today }: RedraftPaths & { readonly calcs: string; readonly answers: ReadonlyArray<Answered>; readonly today: string }): string =>
+  [
+    `The analyst has answered questions of your proposal (${from}). Write a new version of it with these answers. Today is ${today}.`,
+    "",
+    ...answers.flatMap((a) => [
+      `- ${a.question}`,
+      ...(a.assumed === undefined ? [] : [`  You assumed: ${a.assumed}`]),
+      a.status === "answered" ? `  The analyst's answer${a.answeredAt === undefined ? "" : ` (${a.answeredAt})`}: ${a.answer ?? ""}` : "  Skipped: go on with what you assumed.",
+    ]),
+    "",
+    `1. Start from a copy of ${from}, written to ${to}. Leave ${from} as it is: the analyst has it, and writing there is refused.`,
+    "2. Work out what each answer changes: the verdict, the conviction, the valuation, Pillars, Catalysts, Kill criteria, the objection, the prose. Change that, everywhere it's said, and leave the rest word for word as it was. An answer is the analyst's: take it as given, and where it goes against the evidence, say so in the prose. The new version's status is proposed, with no dismiss_reason.",
+    "3. Keep the ids of what stays; a new Pillar, Catalyst, Kill criterion or question takes the next free id, and none that was dropped is used again.",
+    "4. Under questions, keep every question. Give each one above its status (answered or skipped), and an answered one its answer, in the analyst's words, and answered_at. Don't ask the same thing again. Add only what the answers themselves raise, with status: open.",
+    `5. Put any new calculation in ${calcs}, and cite its rows. Never change a row of a calc file that's there.`,
+    "6. Read the new file again before finishing: the same format as before, every label with exactly one footnote, and the prose giving the same verdict and conviction as the front matter. Then reply with what the answers changed, in a few lines, or that they changed nothing.",
+  ].join("\n");
+
+/** What goes with a message to a session whose proposal the analyst has: where a new version goes, if the message asks for one. */
+export const redraftNote = ({ from, to }: RedraftPaths): string =>
+  `(From the Host: the analyst has your proposal, ${from}, and it stays as it is. If this message asks for changes to it, write the whole new version to ${to}, starting from a copy of ${from}, with status: proposed and no dismiss_reason: keep the ids and the questions with their answers, and put any new calculation in a calc file of its own. If it only asks something, answer in your reply and write no file.)`;
+
 /** What a session that ends in a proposal is sent when it starts again with nothing from the analyst. */
-export const proposalResumePrompt = (kind: Proposal, dossierId: string) => {
+export const proposalResumePrompt = (kind: Proposal, dossierId: string, redraftPath?: string) => {
   const dossier = `dossiers/${dossierId}`;
   const work = kind._tag === "ThesisDraft" ? `drafting the Thesis for the Mandate “${kind.mandate.name}” (${kind.mandate.path})` : `drafting the Decision proposal (${kind.action}) on ${dossier}/${kind.thesis.path}`;
-  return `Continue ${work} where you stopped. The proposal goes in ${dossier}/${kind.proposalPath}. Write only in ${dossier}/proposals/, ${dossier}/calcs/ and ${dossier}/.scratch/. Don't stop to ask the analyst anything: finish on your own assumptions and say them in the proposal.`;
+  const redraft = redraftPath === undefined ? "" : ` This is a new version of ${dossier}/${kind.proposalPath}, which the analyst has and which stays as it is.`;
+  return `Continue ${work} where you stopped. The proposal goes in ${dossier}/${redraftPath ?? kind.proposalPath}.${redraft} Write only in ${dossier}/proposals/, ${dossier}/calcs/ and ${dossier}/.scratch/. Don't stop to ask the analyst anything: finish on your own assumptions and say them in the proposal.`;
 };

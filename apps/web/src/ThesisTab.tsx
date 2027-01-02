@@ -29,6 +29,7 @@ import {
   type ThesisView,
 } from "@capinaut/contracts";
 import { HealthStrip, useProse } from "./CitationMarks.tsx";
+import { Compare } from "./Compare.tsx";
 import { useWatch, useWatchIf } from "./connection.tsx";
 import { Desk } from "./Desk.tsx";
 import { DraftThesisButton, WriteFromBlankButton } from "./DraftThesis.tsx";
@@ -36,7 +37,8 @@ import { formatTime } from "./format.ts";
 import { KeptNotice, Link, RemovedBanner } from "./NoteBanners.tsx";
 import { useReading } from "./reading.ts";
 import { ReadingPanel } from "./ReadingPanel.tsx";
-import { dossierPath, notePath, sessionPath } from "./router.ts";
+import { comparesAt } from "./Redraft.tsx";
+import { dossierPath, notePath, sessionPath, useSearch } from "./router.ts";
 import { sectionLinks, sourceOffsets } from "./rehype.ts";
 import { SelectionMenu } from "./SelectionMenu.tsx";
 import { SplitView } from "./SplitView.tsx";
@@ -54,19 +56,25 @@ export function ThesisTab({ dossier, proposal, onRun }: { dossier: DossierView; 
   const shown = proposal ?? (signed !== undefined && signed.document === undefined ? firstOpen(signed) : undefined);
   const opened = useWatchIf(shown !== undefined, (c) => c.watchThesis(dossier.id, shown), `thesis/${dossier.id}/${shown}`).state.value;
   const sessions = useWatch((c) => c.watchSessions(), "sessions").state.value?.sessions ?? [];
+  const comparing = comparesAt(useSearch());
   const view = shown === undefined ? signed : opened;
   if (signed === undefined || view === undefined) return <div className="px-6 py-5 text-muted">Opening the Thesis…</div>;
   const { document } = view;
   const proposedAs = document?.thesis.fromProposal ?? shown;
-  const session = sessions.find((s) => s.dossierId === dossier.id && s.kind._tag === "ThesisDraft" && s.kind.proposalPath === proposedAs);
+  const redrafts = document?.desk?.redraft?.sessionId;
+  const session = sessions.find((s) => (redrafts === undefined ? s.dossierId === dossier.id && s.kind._tag === "ThesisDraft" && s.kind.proposalPath === proposedAs : s.id === redrafts));
   const drafts = draftState(sessions, dossier.id, document?.updatedAt);
+  const mandate = document?.thesis.mandate?.path;
+  // For the draft on the page: what the agent proposes instead of it.
+  const arrived = document !== undefined && isDraftPath(document.path) ? signed.proposals.filter((p) => p.mandate?.path === mandate && p.path !== document.thesis.fromProposal) : [];
   const lines = (
     <TabLines
       dossierId={dossier.id}
       drafts={drafts}
       // A proposal the analyst has a draft from is under that draft.
-      waiting={signed.proposals.filter((p) => p.path !== shown && !signed.drafts.some((d) => d.fromProposal === p.path))}
-      yours={signed.drafts.filter((d) => d.path !== document?.path)}
+      waiting={signed.proposals.filter((p) => p.path !== shown && !arrived.includes(p) && !signed.drafts.some((d) => d.fromProposal === p.path))}
+      // Nor is the draft a proposal is beside, which its own banner names.
+      yours={signed.drafts.filter((d) => d.path !== document?.path && d.path !== document?.desk?.otherDraft)}
       signed={shown !== undefined && signed.document !== undefined}
     />
   );
@@ -74,8 +82,18 @@ export function ThesisTab({ dossier, proposal, onRun }: { dossier: DossierView; 
   if (document !== undefined) {
     // At one address throughout: the draft the first change makes takes the proposal's place under the analyst's hands.
     const address = proposal === undefined ? dossierPath(dossier.id, "thesis") : notePath(dossier.id, proposal);
+    if (comparing && document.desk?.otherDraft !== undefined) return <Compare key={document.path} proposal={document} draftPath={document.desk.otherDraft} />;
     return document.desk !== undefined && document.desk.items.length > 0 ? (
-      <Desk key={shown} document={document} address={address} dossier={dossier} {...shared} />
+      <Desk
+        key={shown}
+        document={document}
+        address={address}
+        dossier={dossier}
+        arrived={arrived}
+        drafts={signed.drafts}
+        drafting={drafts.some((d) => d.state === "drafting" && d.session.kind.mandate.path === mandate)}
+        {...shared}
+      />
     ) : (
       <ThesisPage key={document.path} document={document} {...shared} />
     );
@@ -166,22 +184,36 @@ function TabLines({
   );
 }
 
-function DraftLine({ draft: { session, state } }: { draft: DraftState }) {
+const redraftWords = {
+  answers: (mandate: string) => `The agent is redrafting the Thesis for ${mandate} with your answers…`,
+  message: (mandate: string) => `The agent is working on your message about the Thesis for ${mandate}…`,
+};
+
+function DraftLine({ draft: { session, state, redraft, problems } }: { draft: DraftState }) {
   const mandate = session.kind.mandate.name;
   if (state === "drafting") {
     return (
       <p role="status" className="rounded border border-line bg-panel px-3 py-2">
-        {session.status === "queued" ? `A draft for ${mandate} waits for a free slot.` : `The agent is drafting a Thesis for ${mandate}…`} <Link to={sessionPath(session.id)}>Open the session</Link>
+        {session.status === "queued"
+          ? `A ${redraft ? "redraft" : "draft"} for ${mandate} waits for a free slot.`
+          : redraft
+            ? redraftWords[redraft](mandate)
+            : `The agent is drafting a Thesis for ${mandate}…`}{" "}
+        <Link to={sessionPath(session.id)}>Open the session</Link>
       </p>
     );
   }
-  const problems = session.proposal?.problems ?? [];
   return (
     <div role="status" className="viewer-banner rounded border px-3 py-2" data-tone="to-check">
       <p>
         <span className="font-semibold">
-          {state === "unusable" ? `The agent’s proposal for ${mandate} can’t be used.` : `The draft for ${mandate} ended before its proposal was ready.`}
+          {state === "unusable"
+            ? `The agent’s ${redraft ? "new " : ""}proposal for ${mandate} can’t be used.`
+            : redraft
+              ? `The redraft for ${mandate} stopped before it was ready.`
+              : `The draft for ${mandate} ended before its proposal was ready.`}
         </span>{" "}
+        {redraft && "What you have hasn’t changed. "}
         <Link to={sessionPath(session.id)}>Open the session</Link>
       </p>
       {problems.length > 0 && (

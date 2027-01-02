@@ -33,13 +33,13 @@ import {
   convictionWord,
   withEdits,
 } from "@capinaut/client-runtime";
-import { type CitedPassage, type DeskItem, footnoteDefinitions, isDraftPath, type SessionSummary, type Thesis, type ThesisDocument, type ThesisItems } from "@capinaut/contracts";
+import { type CitedPassage, type DeskItem, footnoteDefinitions, isDraftPath, type SessionSummary, type Thesis, type ThesisDocument, type ThesisDraftSummary, type ThesisItems, type ThesisProposalSummary } from "@capinaut/contracts";
 import { useProse } from "./CitationMarks.tsx";
 import { Ask } from "./components/Ask.tsx";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection, useWatchIf } from "./connection.tsx";
 import { type FieldDesk, ItemFields, listOf } from "./DeskFields.tsx";
-import { WriteFromBlankButton } from "./DraftThesis.tsx";
+import { NewDraftButton, WriteFromBlankButton } from "./DraftThesis.tsx";
 import { formatTime } from "./format.ts";
 import { HistoryPanel, historyQuery, parseHistoryQuery, SourcesChanged, VersionBar } from "./History.tsx";
 import { overlayOpen, typing, useKey } from "./keys.ts";
@@ -47,8 +47,9 @@ import { changeTints, pastComponents } from "./Note.tsx";
 import { KeptNotice, Link } from "./NoteBanners.tsx";
 import { type Reading, useReading } from "./reading.ts";
 import { ReadingPanel } from "./ReadingPanel.tsx";
+import { BesideDraft, DismissAsk, RedraftAsk } from "./Redraft.tsx";
 import { sectionLinks, sourceOffsets } from "./rehype.ts";
-import { dossierPath, navigate, notePath, useSearch } from "./router.ts";
+import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
 import { SelectionMenu } from "./SelectionMenu.tsx";
 import { SplitView } from "./SplitView.tsx";
 import { Field, KILL_STATUS, LABEL, Problems, ProposalLine, Question, SMALL, Suggested, ThesisBody, ValuationFields } from "./ThesisParts.tsx";
@@ -86,6 +87,9 @@ export function Desk({
   dossier,
   session,
   signedVersion,
+  arrived,
+  drafts,
+  drafting,
   lines,
 }: {
   document: ThesisDocument;
@@ -94,6 +98,12 @@ export function Desk({
   /** The session that drafted the proposal, for one of here. */
   session: SessionSummary | undefined;
   signedVersion: number | undefined;
+  /** On a draft: proposals of the agent's for its Mandate it wasn't made from. */
+  arrived: ReadonlyArray<ThesisProposalSummary>;
+  /** The analyst's drafts in this Dossier. */
+  drafts: ReadonlyArray<ThesisDraftSummary>;
+  /** The agent is drafting for this Mandate now. */
+  drafting: boolean;
   /** What's shown over it: other drafts and proposals. */
   lines: ReactNode;
 }) {
@@ -158,6 +168,7 @@ export function Desk({
   const [at, setAt] = useState<At>(() => lastAt.get(address) ?? startAt(items));
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [redrafting, setRedrafting] = useState(false);
   const found = deskItemAt(items, at);
   const item = found?.item;
   const index = found?.index ?? 0;
@@ -208,7 +219,7 @@ export function Desk({
 
   // ---- What the analyst does with it ---------------------------------------------------
   const edit = async () => {
-    if (!canEdit || item === undefined || item.kind === "question" || overlayOpen()) return;
+    if (!canEdit || item === undefined || overlayOpen()) return;
     setProblem(undefined);
     if (item.kind === "section") {
       const made = await draftPath();
@@ -227,14 +238,28 @@ export function Desk({
     const marked = await connection.markDeskItem({ dossierId, path: made?.ok ? made.value.path : latest.current.path, key, right });
     if (!marked.ok) setProblem(draftProblem(marked.error));
   };
+  /** On to the next item that isn't done: what was typed is sent. */
+  const goOn = () => {
+    const next = nextOpenItem(items, index);
+    if (next !== undefined) go(next.key);
+    else doneEditing();
+  };
+  const skip = (on: boolean) => {
+    if (!canEdit || item?.kind !== "question" || item.id === undefined) return;
+    const { id } = item;
+    if (on) goOn();
+    void edits.made({ _tag: "SkipQuestion", id, skip: on }).then((made) => !made.ok && setProblem(draftProblem(made.error)));
+  };
   const looksRight = () => {
     if (!canEdit || item === undefined) return;
+    if (item.kind === "question" && item.state === undefined) return void edit();
     const next = nextOpenItem(items, index);
     if (next !== undefined) go(next.key);
     else setEditing(false);
     if (item.state === undefined) void mark(item.key, true);
   };
   useKey("e", () => void edit(), past === undefined && !isEditing);
+  useKey("s", () => skip(true), past === undefined && !isEditing && item?.kind === "question" && item.state === undefined);
   useEffect(() => {
     if (past !== undefined) return;
     const onKey = (event: KeyboardEvent) => {
@@ -286,6 +311,7 @@ export function Desk({
       return added.ok ? { ok: true, label: added.value.label } : added;
     },
     onDone: doneEditing,
+    ...(item?.kind === "question" ? { onEnter: goOn } : {}),
   };
   const citeAtCursor = useRef<((passage: CitedPassage) => Promise<string | undefined>) | undefined>(undefined);
   const sectionOpen = isEditing && item?.kind === "section";
@@ -322,6 +348,8 @@ export function Desk({
   const says =
     currentMark === undefined ? undefined : currentMark.at >= bodyStart ? passageOf(text.slice(bodyStart), currentMark.citation.id, currentMark.ordinal) : fieldSaysAt(thesis, currentMark.at);
 
+  const closeRedraft = useCallback(() => setRedrafting(false), []);
+  const redraft = !drafting && document.desk?.redraft !== undefined && document.desk.redraft.answers > 0 ? document.desk.redraft : undefined;
   const progress = deskProgress({ items });
   const flagged = deskProblems(order);
   const checking = deskChecking(order);
@@ -417,12 +445,21 @@ export function Desk({
                   session={session}
                   signedVersion={signedVersion}
                   otherDraft={otherDraft}
+                  drafts={drafts}
+                  drafting={drafting}
+                  onRedraft={redraft === undefined || redrafting ? undefined : () => setRedrafting(true)}
                   saving={waiting.size === 0 ? undefined : [...waiting.values()].some((w) => w.problem === undefined) ? "saving" : "refused"}
                   connected={connected}
                   historyOpen={historyOpen}
                   onHistory={toggleHistory}
                   before={edits.flush}
                 />
+                {redrafting && redraft !== undefined && <RedraftAsk dossierId={dossierId} path={path} redraft={redraft} before={edits.flush} onClose={closeRedraft} />}
+                {arrived.map((p) => (
+                  <BesideDraft key={p.path} dossierId={dossierId} proposal={p.path} draft={path} before={edits.flush}>
+                    <Link to={notePath(dossierId, p.path)}>{p.verdict ? `The agent proposes ${verdictWord(p.verdict)}` : "A new proposal by the agent"}</Link> <span className="text-muted">· {formatTime(p.writtenAt)}</span>. Your draft hasn’t changed.
+                  </BesideDraft>
+                ))}
                 <Problems thesis={thesis} file={path} />
               </div>
               {item !== undefined && (
@@ -437,6 +474,17 @@ export function Desk({
                         ✓ Marked right
                         {canEdit && (
                           <button type="button" onMouseDown={keepKeys} onClick={() => void mark(item.key, false)} className="underline decoration-line underline-offset-2 hover:text-fg">
+                            Undo
+                          </button>
+                        )}
+                      </span>
+                    )}
+                    {item.state === "answered" && !isEditing && <span className={`${SMALL} text-analyst`}>✓ Answered by you</span>}
+                    {item.state === "skipped" && !isEditing && (
+                      <span className={`${SMALL} flex items-center gap-1.5 text-muted`}>
+                        – Skipped
+                        {canEdit && (
+                          <button type="button" onMouseDown={keepKeys} onClick={() => skip(false)} className="underline decoration-line underline-offset-2 hover:text-fg">
                             Undo
                           </button>
                         )}
@@ -462,17 +510,21 @@ export function Desk({
                   {!readOnly && (
                     <div className={`mt-4 flex flex-wrap items-center gap-2 ${SMALL}`}>
                       {isEditing ? (
-                        <button type="button" onMouseDown={keepKeys} onClick={doneEditing} className={PRIMARY}>
-                          Done <span className="opacity-60">⏎</span>
+                        <button type="button" onMouseDown={keepKeys} onClick={item.kind === "question" ? goOn : doneEditing} className={PRIMARY}>
+                          {item.kind === "question" ? "Save, and next" : "Done"} <span className="opacity-60">⏎</span>
                         </button>
                       ) : (
                         <>
                           <button type="button" onMouseDown={keepKeys} onClick={looksRight} disabled={!canEdit} className={PRIMARY}>
-                            {item.state === undefined ? "Looks right" : "Next to review"} <span className="opacity-60">⏎</span>
+                            {item.state !== undefined ? "Next to review" : item.kind === "question" ? "Answer" : "Looks right"} <span className="opacity-60">⏎</span>
                           </button>
-                          {item.kind !== "question" && (
+                          {item.kind === "question" && item.state === undefined ? (
+                            <button type="button" onMouseDown={keepKeys} onClick={() => skip(true)} disabled={!canEdit} className={`${BUTTON} h-7`}>
+                              Skip <Kbd>S</Kbd>
+                            </button>
+                          ) : (
                             <button type="button" onMouseDown={keepKeys} onClick={() => void edit()} disabled={!canEdit} className={`${BUTTON} h-7`}>
-                              Edit <Kbd>E</Kbd>
+                              {item.state === "skipped" ? "Answer" : item.kind === "question" ? "Edit my answer" : "Edit"} <Kbd>E</Kbd>
                             </button>
                           )}
                         </>
@@ -525,6 +577,14 @@ const opensWith = (item: DeskItem, items: ReadonlyArray<DeskItem>, here: (i: Des
   return item.kind === "verdict" && opening !== undefined && here(opening);
 };
 
+const STATES: Record<NonNullable<DeskItem["state"]> | "open", { readonly icon: string; readonly word: string }> = {
+  open: { icon: "○", word: "Not reviewed" },
+  right: { icon: "✓", word: "Right" },
+  edited: { icon: "✎", word: "Edited" },
+  answered: { icon: "✓", word: "Answered" },
+  skipped: { icon: "–", word: "Skipped" },
+};
+
 function Row({ item, name, current, marks, readOnly, onOpen }: { item: DeskItem; name: string; current: boolean; marks: ReadonlyArray<MarkInText>; readOnly: boolean; onOpen: () => void }) {
   const flagged = restsOn(marks).find(isProblem);
   const broken = flagged?.health?.state === "broken";
@@ -539,8 +599,8 @@ function Row({ item, name, current, marks, readOnly, onOpen }: { item: DeskItem;
       className={`flex w-full items-baseline gap-2 rounded px-2 py-1 text-left ${current ? "bg-selected font-medium" : "hover:bg-panel"}`}
     >
       {!readOnly && (
-        <span className={`w-3 shrink-0 text-center ${item.state === "edited" ? "text-analyst" : "text-muted"}`} role="img" aria-label={item.state === "edited" ? "Edited" : done ? "Right" : "Not reviewed"}>
-          {item.state === "edited" ? "✎" : done ? "✓" : "○"}
+        <span className={`w-3 shrink-0 text-center ${item.state === "edited" || item.state === "answered" ? "text-analyst" : "text-muted"}`} role="img" aria-label={STATES[item.state ?? "open"].word}>
+          {STATES[item.state ?? "open"].icon}
         </span>
       )}
       <span className={`truncate ${(done && !current && !readOnly) || item.empty ? "text-muted" : ""}`}>{name}</span>
@@ -690,6 +750,9 @@ function Status({
   session,
   signedVersion,
   otherDraft,
+  drafts,
+  drafting,
+  onRedraft,
   saving,
   connected,
   historyOpen,
@@ -701,6 +764,10 @@ function Status({
   session: SessionSummary | undefined;
   signedVersion: number | undefined;
   otherDraft: string | undefined;
+  drafts: ReadonlyArray<ThesisDraftSummary>;
+  drafting: boolean;
+  /** Asks for a redraft with the answers the agent doesn't have; undefined when there are none, or it's asked. */
+  onRedraft: (() => void) | undefined;
   saving: "saving" | "refused" | undefined;
   connected: boolean;
   historyOpen: boolean;
@@ -712,28 +779,31 @@ function Status({
   const { dossierId, path, thesis } = document;
   const draft = isDraftPath(path);
   const [asking, setAsking] = useState(false);
-  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
   const cancel = useCallback(() => {
     setAsking(false);
     setProblem(undefined);
   }, []);
-  const run = async () => {
+  const discard = async () => {
     setBusy(true);
     setProblem(undefined);
-    const why = reason.trim();
-    if (draft) await before();
-    const done = draft ? await connection.discardThesisDraft(dossierId, path) : await connection.dismissProposal({ dossierId, path, ...(why === "" ? {} : { reason: why }) });
+    await before();
+    const done = await connection.discardThesisDraft(dossierId, path);
     setBusy(false);
     if (!done.ok) return setProblem(draftProblem(done.error));
     setAsking(false);
     // At the proposal's address, a discarded draft gives way to the proposal; anywhere else there's nothing left to show.
-    if (!draft) navigate(dossierPath(dossierId, "thesis"), { replace: true });
-    else if (window.location.pathname === notePath(dossierId, path)) navigate(thesis.fromProposal ? notePath(dossierId, thesis.fromProposal) : dossierPath(dossierId, "thesis"), { replace: true });
+    if (window.location.pathname === notePath(dossierId, path)) navigate(thesis.fromProposal ? notePath(dossierId, thesis.fromProposal) : dossierPath(dossierId, "thesis"), { replace: true });
   };
   const actions = (
-    <span className="ml-auto flex gap-2 text-[12.5px]">
+    <span className="mb-4 ml-auto flex flex-wrap justify-end gap-2 text-[12.5px]">
+      {onRedraft && (
+        <button type="button" onMouseDown={keepKeys} onClick={onRedraft} disabled={!connected} className="flex h-6 items-center rounded border border-accent bg-accent-bg px-2 font-medium hover:bg-selected disabled:opacity-60">
+          Redraft with my answers
+        </button>
+      )}
+      {otherDraft === undefined && <NewDraftButton dossier={dossier} mandatePath={thesis.mandate?.path} drafts={drafts} drafting={drafting} />}
       {draft ? (
         <button type="button" onMouseDown={keepKeys} onClick={onHistory} aria-pressed={historyOpen} className={`${BUTTON} ${historyOpen ? "bg-selected" : ""}`}>
           History <Kbd>H</Kbd>
@@ -741,9 +811,11 @@ function Status({
       ) : (
         otherDraft === undefined && <WriteFromBlankButton dossier={dossier} quiet />
       )}
-      <button type="button" onClick={() => setAsking(true)} disabled={!connected || asking} className={BUTTON}>
-        {draft ? "Discard draft…" : "Dismiss…"}
-      </button>
+      {otherDraft === undefined && (
+        <button type="button" onClick={() => setAsking(true)} disabled={!connected || asking} className={BUTTON}>
+          {draft ? "Discard draft…" : "Dismiss…"}
+        </button>
+      )}
     </span>
   );
   return (
@@ -757,6 +829,9 @@ function Status({
             <span className={saving === "refused" ? "text-broken" : saving === "saving" && !connected ? "text-to-check" : "text-muted"} role="status">
               {saving === "refused" ? "Something wasn’t saved" : saving === undefined ? `Saved · ${formatTime(document.updatedAt)}` : connected ? "Saving…" : "Kept here until the Host is back"}
             </span>
+            {session?.redraftedAt !== undefined && session.kind._tag === "ThesisDraft" && session.kind.proposalPath === thesis.fromProposal && (
+              <Link to={sessionPath(session.id, "transcript")}>Redrafted · {formatTime(session.redraftedAt)}</Link>
+            )}
             {thesis.mandate && (
               <span className="text-muted" title={thesis.mandate.path}>
                 Judged against {thesis.mandate.name}
@@ -769,34 +844,14 @@ function Status({
         {actions}
       </div>
       {otherDraft !== undefined && (
-        <p className="mb-4 rounded border border-line bg-panel px-3 py-2">
+        <BesideDraft dossierId={dossierId} proposal={path} draft={otherDraft} dismissed={notePath(dossierId, otherDraft)}>
           You have a draft for this Mandate that wasn’t made from this proposal, so this one is only to read. <Link to={notePath(dossierId, otherDraft)}>Open your draft</Link>
-        </p>
+        </BesideDraft>
       )}
-      {asking && (
-        <Ask
-          label={draft ? "Discard draft" : "Dismiss the proposal"}
-          yes={busy ? (draft ? "Discarding…" : "Dismissing…") : draft ? "Discard draft" : "Dismiss"}
-          busy={busy}
-          problem={problem}
-          onYes={() => void run()}
-          onNo={cancel}
-        >
-          {draft ? (
-            thesis.fromProposal ? "Discard your draft? The agent’s proposal stays open, as it was written." : "Discard your draft? You wrote it from blank: nothing else has its text."
-          ) : (
-            <label className="block">
-              Close this proposal? It won’t be offered again; its file stays in the Dossier.
-              <input
-                value={reason}
-                maxLength={4000}
-                onChange={(e) => setReason(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && void run()}
-                placeholder="Why, if you want to say"
-                className="mt-2 h-8 w-full max-w-lg rounded border border-line bg-bg px-2.5 outline-none focus:border-accent"
-              />
-            </label>
-          )}
+      {asking && !draft && <DismissAsk dossierId={dossierId} path={path} onDone={() => navigate(dossierPath(dossierId, "thesis"), { replace: true })} onClose={cancel} />}
+      {asking && draft && (
+        <Ask label="Discard draft" yes={busy ? "Discarding…" : "Discard draft"} busy={busy} problem={problem} onYes={() => void discard()} onNo={cancel}>
+          {thesis.fromProposal ? "Discard your draft? The agent’s proposal stays open, as it was written." : "Discard your draft? You wrote it from blank: nothing else has its text."}
         </Ask>
       )}
     </>

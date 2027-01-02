@@ -72,6 +72,7 @@ export {
 } from "./desk-display.ts";
 export { editKey, makeDraftEdits, type DraftEditResult, type DraftEdits, type DraftEditsState } from "./draft-edits.ts";
 export { draftState, type DraftState } from "./thesis-drafts.ts";
+export { compareTheses, type CompareGroup, type CompareItem, type ComparePart, type CompareSpan } from "./thesis-compare.ts";
 export { headingText, NUMBERED, REFERENCE, sectionAnchor } from "./section-links.ts";
 export {
   CANDIDATE_SOURCE,

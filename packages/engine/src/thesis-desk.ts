@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { applyTextChanges, codeAt, type DeskItem, footnoteDefinitions, type Thesis, type ThesisItems } from "@capinaut/contracts";
 import { frontMatterEnd } from "./front-matter.ts";
-import { confirmItems, setKeys } from "./thesis-edit.ts";
+import { type Answered, confirmItems, setKeys } from "./thesis-edit.ts";
 import { readThesis } from "./thesis-file.ts";
 
 // What the analyst goes through at the review desk (docs/ui/slice-3.md#3-the-review-desk): a proposal or a draft as a
@@ -88,13 +88,42 @@ export const deskPrint = (part: DeskPart): string => createHash("sha256").update
  */
 export const deskItems = (text: string, before: string | null | undefined, right: Readonly<Record<string, string>>): ReadonlyArray<DeskItem> => {
   const was = typeof before === "string" ? new Map(deskParts(before).map((p) => [p.key, p.says])) : undefined;
+  const questions = new Map(readThesis(text)?.questions.map((q) => [`question:${q.id}`, q.status]));
   return deskParts(text).map((part) => {
     const { says, ...item } = part;
+    if (part.kind === "question") {
+      const status = questions.get(part.key);
+      return { ...item, ...(status === "answered" || status === "skipped" ? { state: status } : {}) };
+    }
     const edited = before === undefined ? false : was === undefined ? !part.empty : was.get(part.key) !== says;
     // One added and not written in yet isn't done.
     const state = edited && !part.empty ? "edited" : edited ? undefined : right[part.key] === deskPrint(part) ? "right" : undefined;
     return { ...item, ...(state ? { state } : {}) };
   });
+};
+
+/** Of a draft and the proposal it was made from: what the analyst's edits would change, as both have it. */
+const withoutAnswers = (text: string): string => {
+  const bare = setKeys(text, { kind: undefined, status: undefined, from_proposal: undefined, written_by: undefined, dismiss_reason: undefined, questions: undefined });
+  const every = listItemsOf(deskParts(text).map((p) => p.key));
+  return applyTextChanges(bare, confirmItems(bare, every)).replace(/\s+/g, " ").trim();
+};
+/**
+ * Whether the analyst has changed a draft from the proposal it was made from, its footnotes too. Their answers to the
+ * agent's questions, and what they said is right, aren't changes.
+ */
+export const isEdited = (draft: string, proposal: string | undefined): boolean => proposal === undefined || withoutAnswers(draft) !== withoutAnswers(proposal);
+
+/** The questions of a draft the analyst answered or skipped. */
+export const answersIn = (text: string): ReadonlyArray<Answered> =>
+  (readThesis(text)?.questions ?? []).flatMap(({ id, question, assumed, changesVerdict, answer, status, answeredAt }) =>
+    status === "answered" || status === "skipped" ? [{ id, question: question.text, assumed: assumed?.text, changesVerdict, answer: answer?.text, status, answeredAt }] : [],
+  );
+
+/** The analyst's answers in a draft that another text doesn't have. */
+export const answersMissing = (draft: string, text: string): ReadonlyArray<Answered> => {
+  const has = new Set(answersIn(text).map((a) => JSON.stringify([a.question, a.answer])));
+  return answersIn(draft).filter((a) => a.status === "answered" && !has.has(JSON.stringify([a.question, a.answer])));
 };
 
 /** The Thesis as the page shows it: what the analyst said is right is no longer only the agent's suggestion. */

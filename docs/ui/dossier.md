@@ -35,9 +35,9 @@
 - **A draft opens at the review desk:** one item at a time, above the sources it rests on, with the list of items on the left. `↵` marks it as right and goes to the next open one, `E` edits, `J`/`K` move. Reviewing every item isn't required to sign.
 - **A signed Thesis opens as one page:** the verdict and fair value range, Pillars, Kill criteria, strongest objection, Catalysts, the prose, then the agent's questions with the analyst's answers. A citation opens beside it, and `Esc` closes it. **Edit as v2** opens the desk.
 - **Everything is a draft of the next version until Sign.** Signed versions are listed and never undone in place. Revising makes a new version.
-- **The draft is the analyst's own file,** made from the agent's proposal or from blank. The agent can read it but not write it.
+- **The draft is the analyst's own file,** made from the agent's proposal or from blank. The agent reads it only when asked to build on it, and never writes it.
   - The proposal stays as the agent wrote it. Signing marks it accepted, discarding the draft leaves it open, and **Dismiss** closes it.
-  - A new proposal never changes an existing draft. The tab offers **Compare**, **Replace my draft** or **Dismiss**.
+  - A new proposal never changes a draft the analyst has edited: answers alone don't count. The tab offers **Compare**, **Replace my draft** or **Dismiss**.
 - **Agent-suggested thresholds are tagged** "suggested by the agent" on their Pillar or Kill criterion until the analyst edits or confirms them. Signing accepts any that are left.
 - **The agent's questions stay in the Thesis.** They come first at the desk, to answer or skip, each with what the agent assumed and whether another answer could change the verdict. **Redraft with my answers** has the agent use them ([Harness sessions](sessions.md#draft-a-thesis-and-propose-a-decision)). Questions and answers are kept in the signed version, skipped and unanswered ones included, and carry over to the next one, so the analyst can look back on their choices.
 - **Sign refuses only an incomplete Thesis:** no Mandate, verdict, Pillar, Kill criterion or valuation (a stated reason for having none is enough).

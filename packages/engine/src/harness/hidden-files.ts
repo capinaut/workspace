@@ -161,6 +161,13 @@ export const privateFieldNotes = (researchFolder: string): HiddenFiles => {
   );
 };
 
+/** A Dossier's drafts: the analyst's, which a session reads only when they asked it to build on one. */
+export const draftFiles = (researchFolder: string, dossierId: string): HiddenFiles => {
+  const roots = [...new Set([researchFolder, real(researchFolder)])];
+  const folders = roots.map((root) => join(root, "dossiers", dossierId, "drafts"));
+  return hiddenFiles(roots, () => false, folders, folders.flatMap((folder) => listed(folder).map(({ name }) => join(folder, name))));
+};
+
 /** The Host's own files: its store holds the text of every note, private or not. Not the research folder, wherever that is. */
 export const hostFiles = (dataDir: string, researchFolder: string): HiddenFiles => {
   const files = hiddenFiles([dataDir], () => false, [dataDir], [join(dataDir, "workspace.json")]);

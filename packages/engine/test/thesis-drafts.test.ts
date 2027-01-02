@@ -11,6 +11,9 @@ import { makeCitationHealth } from "../src/citation-health.ts";
 import { makeDeskMarks } from "../src/desk-marks.ts";
 import { makeResearchFiles } from "../src/research-files.ts";
 import { openStore } from "../src/store.ts";
+import { answersIn } from "../src/thesis-desk.ts";
+import { readThesis } from "../src/thesis-file.ts";
+import type { Answered } from "../src/thesis-edit.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 import { tempDir } from "../../gateway/test/temp-dir.ts";
 import { proposalText, thesisCalcs, thesisText } from "./thesis-fixture.ts";
@@ -28,7 +31,7 @@ const reader: DocumentReader = {
   },
 };
 
-const setUp = async (t: TestContext, files: Record<string, string> = { [PROPOSAL]: proposalText() }) => {
+const setUp = async (t: TestContext, files: Record<string, string> = { [PROPOSAL]: proposalText() }, options: Partial<Parameters<typeof makeWorkspace>[0]> = {}) => {
   const [dataDir, researchFolder] = [tempDir("capinaut-draft-"), tempDir("capinaut-draft-")];
   const at = (path: string) => join(researchFolder, "dossiers/EXB", path);
   for (const folder of ["proposals", "calcs", "drafts"]) mkdirSync(at(folder), { recursive: true });
@@ -45,7 +48,7 @@ const setUp = async (t: TestContext, files: Record<string, string> = { [PROPOSAL
     makeWorkspace({
       store, dataProviders: undefined, gatewayConfigPath: "/nowhere/gateway.json", researchFolder, health, marks: makeDeskMarks(marksFile),
       fixer: makeCitationFixer({ store, reader, health }),
-      onNoteEdited: research.edited, createFile: research.create, removeFile: research.remove, restoreFile: research.restore,
+      onNoteEdited: research.edited, createFile: research.create, removeFile: research.remove, restoreFile: research.restore, ...options,
     }),
   );
   t.after(async () => {
@@ -62,6 +65,12 @@ const setUp = async (t: TestContext, files: Record<string, string> = { [PROPOSAL
     return /"reason":"(\w+)"/.exec(text)?.[1] ?? /"_tag":"(\w+NotFound)"/.exec(text)?.[1] ?? text;
   };
   return {
+    /** What a session wrote, taken up once it's done. */
+    arrives: (path: string, text: string, input: { readonly previous?: string; readonly answers?: ReadonlyArray<Answered> } = {}) => {
+      writeFileSync(at(path), text);
+      research.sync();
+      return drafts.arrived({ dossierId: "EXB", path, ...input, by: { _tag: "Agent", harness: "claude-code", sessionId: "s_drafting0001" } });
+    },
     store, workspace, health, stamp, run, reason, marksFile,
     onDisk: (path: string) => {
       research.flush();
@@ -102,23 +111,24 @@ test("a draft is made from a proposal, which stays as it is and opens as the dra
 test("an edit changes its field in the file, and the desk shows what's edited and what's right", async (t) => {
   const { start, edit, mark, states, onDisk, view, store } = await setUp(t);
   await mark(PROPOSAL, "pillar:p1");
-  await mark(PROPOSAL, "question:q1");
-  assert.deepEqual(await states(PROPOSAL), { "question:q1": "right", "pillar:p1": "right" });
+  await mark(PROPOSAL, "catalyst:k1");
+  assert.match(String(await mark(PROPOSAL, "question:q1").catch((e: unknown) => JSON.stringify(e) + String(e))), /notFound|ThesisDraftEditRefused/);
+  assert.deepEqual(await states(PROPOSAL), { "catalyst:k1": "right", "pillar:p1": "right" });
   const suggested = async () => (await view(PROPOSAL)).document!.thesis.pillars.map((p) => p.suggested === true);
   assert.deepEqual(await suggested(), [false, false]);
   assert.match(onDisk(PROPOSAL), /suggested: true/);
   await start();
   assert.doesNotMatch(onDisk(DRAFT), /suggested/);
-  assert.deepEqual(await states(DRAFT), { "question:q1": "right", "pillar:p1": "right" });
+  assert.deepEqual(await states(DRAFT), { "catalyst:k1": "right", "pillar:p1": "right" });
 
   const before = onDisk(DRAFT);
   await edit({ _tag: "SetField", field: "verdict", value: "hold" });
   await edit({ _tag: "SetItem", list: "pillars", id: "p1", field: "text", value: "ROTCE stays above 14%" });
   assert.equal(onDisk(DRAFT), before.replace("verdict: buy", "verdict: hold").replace("ROTCE without gains stays above 13% (13.8%)", "ROTCE stays above 14%"));
-  assert.deepEqual(await states(DRAFT), { "question:q1": "right", verdict: "edited", "pillar:p1": "edited" });
+  assert.deepEqual(await states(DRAFT), { "catalyst:k1": "right", verdict: "edited", "pillar:p1": "edited" });
   await edit({ _tag: "SetField", field: "verdict", value: "buy" });
   await mark(DRAFT, "verdict");
-  await mark(DRAFT, "question:q1", false);
+  await mark(DRAFT, "catalyst:k1", false);
   assert.deepEqual(await states(DRAFT), { verdict: "right", "pillar:p1": "edited" });
   // One sitting of the analyst's, after the draft was made of the agent's words; which are theirs is known.
   const analyst = { _tag: "Analyst", device: "dev-1" };
@@ -234,4 +244,93 @@ test("a citation of a field is fixed in the draft, where it's only a label", asy
   assert.equal(onDisk(PROPOSAL), proposal);
   await health.idle();
   assert.deepEqual((await view(DRAFT)).document!.citations.find((c) => c.id === "s4")?.markers?.map((m) => m.health?.state), ["verified"]);
+});
+
+const NEXT = PROPOSAL.replace("-quality", "-quality-2");
+const answer: ThesisEdit = { _tag: "SetAnswer", id: "q1", answer: "No: I want 15%" };
+/** The agent's new version: its verdict changed, a pillar reworded, the question as it was. */
+const redrafted = (text = proposalText()) => text.replace("verdict: buy", "verdict: hold").replace("The deposit franchise holds", "Deposits stay above 55%");
+
+test("a redraft of a draft with only answers takes the proposal's place, and the draft is made from it with the answers", async (t) => {
+  const { start, edit, mark, arrives, states, view, onDisk, store, workspace, run } = await setUp(t);
+  await mark(PROPOSAL, "pillar:p1");
+  await start();
+  await mark(DRAFT, "pillar:p2");
+  await mark(DRAFT, "objection");
+  await edit(answer);
+  assert.match(onDisk(DRAFT), /status: answered\n {4}answer: "No: I want 15%"\n {4}answered_at: "?\d{4}-\d\d-\d\d/);
+  assert.equal((await states(DRAFT))["question:q1"], "answered");
+
+  assert.equal(arrives(NEXT, redrafted(), { previous: PROPOSAL }), PROPOSAL);
+  assert.throws(() => onDisk(NEXT), /ENOENT/);
+  assert.equal(onDisk(PROPOSAL), redrafted());
+  const { document, drafts, proposals } = await view(DRAFT);
+  assert.deepEqual([document?.thesis.verdict, document?.thesis.questions[0]?.answer?.text, drafts.length, proposals.map((p) => p.path)], ["hold", "No: I want 15%", 1, [PROPOSAL]]);
+  // What was right and says the same is still right; the reworded Pillar is looked at again.
+  assert.deepEqual(await states(DRAFT), { "question:q1": "answered", "pillar:p1": "right", objection: "right" });
+  // The one before is in the history of both.
+  assert.ok(store.fileVersions("EXB", PROPOSAL).length >= 2);
+  const history = await run(workspace.watchHistory("EXB", DRAFT).pipe(Stream.take(1), Stream.runCollect));
+  assert.ok(history[0]!.value.versions.length >= 3);
+});
+
+test("a redraft of an edited draft leaves it as it was, beside it, until the analyst replaces theirs", async (t) => {
+  const { start, edit, arrives, view, onDisk, workspace, run, stamp, states, reason } = await setUp(t);
+  await start();
+  await edit(answer);
+  await edit({ _tag: "SetField", field: "conviction", value: "high" });
+  const mine = onDisk(DRAFT);
+  assert.equal(arrives(NEXT, redrafted(), { previous: PROPOSAL }), NEXT);
+  assert.deepEqual([onDisk(DRAFT), onDisk(PROPOSAL)], [mine, proposalText()]);
+  assert.deepEqual((await view(NEXT)).document?.desk?.otherDraft, DRAFT);
+  // Another one takes that one's place: the analyst never took it up.
+  const third = NEXT.replace("-2", "-3");
+  assert.equal(arrives(third, redrafted().replace("conviction: low", "conviction: medium"), { previous: NEXT }), NEXT);
+  assert.equal(onDisk(DRAFT), mine);
+
+  await run(workspace.drafts.replace({ dossierId: "EXB", path: NEXT }, stamp()));
+  const { document, proposals } = await view(DRAFT);
+  assert.deepEqual([document?.thesis.verdict, document?.thesis.conviction, document?.thesis.fromProposal, document?.thesis.questions.map((q) => [q.status, q.answer?.text])], ["hold", "medium", NEXT, [["answered", "No: I want 15%"]]]);
+  assert.deepEqual(await states(DRAFT), { "question:q1": "answered" });
+  assert.match(onDisk(PROPOSAL), new RegExp(`status: dismissed[\\s\\S]*dismiss_reason: "?Replaced by ${NEXT}`));
+  assert.deepEqual(proposals.map((p) => p.path), [NEXT]);
+  assert.equal(await reason(workspace.drafts.replace({ dossierId: "EXB", path: PROPOSAL }, stamp())), "notOpen");
+});
+
+test("before there's a draft, a new proposal takes the older one's place; one the analyst dealt with stays so", async (t) => {
+  const { arrives, view, onDisk, run, workspace, stamp } = await setUp(t);
+  // Another session's.
+  assert.equal(arrives(NEXT, redrafted()), PROPOSAL);
+  assert.deepEqual([onDisk(PROPOSAL), (await view()).proposals.map((p) => p.path)], [redrafted(), [PROPOSAL]]);
+  await run(workspace.drafts.dismiss({ dossierId: "EXB", path: PROPOSAL }, stamp()));
+  const third = NEXT.replace("-2", "-3");
+  assert.equal(arrives(third, redrafted(), { previous: PROPOSAL }), third);
+  assert.match(onDisk(PROPOSAL), /status: dismissed/);
+  // For another Mandate it's another question.
+  const growth = "proposals/2027-01-01-thesis-proposal-growth.md";
+  assert.equal(arrives(growth, redrafted(proposalText("mandates/growth.md"))), growth);
+  assert.deepEqual((await view()).proposals.length, 2);
+});
+
+test("an answer the agent left out of its redraft is put back, and the desk knows which ones it has", async (t) => {
+  let latest = PROPOSAL;
+  const { start, edit, arrives, view, onDisk } = await setUp(t, undefined, { draftedBy: () => ({ sessionId: "s_drafting0001", proposalPath: latest }) });
+  await start();
+  const answers = async () => (await view(DRAFT)).document?.desk?.redraft?.answers;
+  assert.equal(await answers(), 0);
+  await edit({ _tag: "SkipQuestion", id: "q1", skip: true });
+  assert.equal(await answers(), 0);
+  await edit(answer);
+  assert.equal((await view(DRAFT)).document?.desk?.redraft?.edited, false);
+  await edit({ _tag: "SetField", field: "conviction", value: "high" });
+  assert.equal(await answers(), 1);
+  assert.equal((await view(DRAFT)).document?.desk?.redraft?.edited, true);
+  const given = answersIn(onDisk(DRAFT));
+  latest = arrives(NEXT, redrafted().replace("question: Is 13.8% enough?", "question: Is the ROTCE enough?"), { previous: PROPOSAL, answers: given });
+  assert.equal(latest, NEXT);
+  const text = onDisk(NEXT);
+  assert.deepEqual(readThesis(text)?.questions.map((q) => [q.id, q.question.text, q.status, q.answer?.text]), [["q1", "Is the ROTCE enough?", "open", undefined], ["q2", "Is 13.8% enough?", "answered", "No: I want 15%"]]);
+  assert.deepEqual(readThesis(text)?.problems, []);
+  await edit({ _tag: "SetAnswer", id: "q1", answer: "Yes" });
+  assert.equal(await answers(), 1);
 });

@@ -20,7 +20,7 @@ const line = (v: HistoryVersion, playbook?: string) => {
 test("a draft's first version is the analyst's doing, though the words are the agent's", () => {
   const made = version({ author: { _tag: "Agent", harness: "claude-code" }, kind: "created" });
   assert.deepEqual(versionLine(made, { file: "draft" }), { who: "You", what: "started this draft from the agent’s proposal", kind: "analyst" });
-  assert.equal(versionLine({ ...made, kind: "edited" }, { file: "draft" }).what, "started this draft from the agent’s proposal");
+  assert.equal(versionLine({ ...made, kind: "edited" }, { file: "draft" }).what, "was made again from the agent’s proposal");
   assert.equal(versionLine(version({ kind: "created" }), { file: "draft" }).what, "wrote this draft");
 });
 
