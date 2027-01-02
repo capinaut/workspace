@@ -37,6 +37,8 @@ import { makeDeskMarks } from "./desk-marks.ts";
 import { makeNoteNotices } from "./note-notices.ts";
 import type { Harness } from "./harness/harness.ts";
 import { makeResearchFiles } from "./research-files.ts";
+import { suggestedNameOf } from "./analyst-name.ts";
+import { makeSignatures } from "./signatures.ts";
 import { makeSessions, type Sessions } from "./sessions.ts";
 import { openStore } from "./store.ts";
 import { makeSubscriptionHub } from "./subscription-hub.ts";
@@ -196,6 +198,9 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
     beforeTool: (dossierId) => [dossierId, ANALYST_NOTES].every((id) => researchFiles.flush(id)),
   });
   sessionsRef = sessions;
+  // What the Host was signing when it stopped, before anything else is read from disk.
+  const signatures = makeSignatures({ dataDir: options.dataDir, files: researchFiles, store });
+  await signatures.ready().catch((error: unknown) => Effect.runFork(Effect.logWarning(`Couldn't finish or undo what was being signed when the Host stopped: ${String(error)}`)));
   researchFiles.sync();
   const stopWatching = researchFiles.watch();
   // Every evidence note's citations are checked through the gateway, again whenever it changes.
@@ -206,6 +211,9 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
   const candidates = makeCandidateSources({ store, providers: dataProviders, reader });
   const picker = makeCitePicker({ store, reader, health, researchFolder: options.researchFolder, analyst: options.analystName });
   const fixer = makeCitationFixer({ store, reader, health, picker });
+
+  let name: string | undefined;
+  const suggestedSigner = () => (name ??= suggestedNameOf(options.analystName));
 
   const program = Effect.gen(function* () {
     const status = yield* makeSubscriptionHub<HostStatus>({
@@ -235,6 +243,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
       },
       proposalOffered: sessions.offers,
       draftedBy: sessions.draftedBy,
+      signing: { files: researchFiles, signatures, suggestedSigner },
       notices,
       marks: makeDeskMarks(join(options.dataDir, "desk-marks.json")),
     });
@@ -365,6 +374,8 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
             "thesisDraft.edit": ({ requestId, ...input }) => once(requestId, workspace.drafts.edit(input, stamp(requestId))),
             "thesisDraft.mark": ({ requestId, ...input }) => once(requestId, workspace.drafts.mark(input, stamp(requestId))),
             "thesisDraft.discard": ({ requestId, ...input }) => once(requestId, workspace.drafts.discard(input, stamp(requestId))),
+            "thesis.sign": ({ requestId, ...input }) => once(requestId, workspace.signing.sign(input, stamp(requestId))),
+            "thesis.restoreSigned": ({ requestId, ...input }) => once(requestId, workspace.signing.restore(input, stamp(requestId))),
             "proposal.dismiss": ({ requestId, ...input }) => once(requestId, workspace.drafts.dismiss(input, stamp(requestId))),
             "session.answer": ({ requestId, sessionId, needId, answer }) =>
               once(requestId, sessions.answer(sessionId, needId, answer, stamp(requestId))),

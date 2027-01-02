@@ -41,7 +41,7 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
 // a restart checks nothing that hasn't changed. Document text is never kept.
 
 export interface NoteHealth {
-  /** A check is running; `byId` holds the previous results meanwhile, but not of a source that changed since. */
+  /** A check is running or waiting to; `byId` holds the previous results meanwhile, but not of a source that changed since. */
   readonly checking: boolean;
   readonly byId: ReadonlyMap<string, FootnoteResult>;
 }
@@ -133,6 +133,8 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
   const queue: Array<{ key: string; dossierId: string; path: string; version: string; due: number }> = [];
   const queued = new Map<string, string>();
   let running: Promise<void> | undefined;
+  /** The file being checked now, which isn't in the queue any more. */
+  let inHand: string | undefined;
   let closed = false;
   /** Ends the wait for a file to rest. */
   let stopWaiting = () => {};
@@ -198,10 +200,13 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       queued.delete(next.key);
       // Skip work a newer version has made stale.
       if (versionOf(next.dossierId, next.path) !== next.version) continue;
+      inHand = next.key;
       try {
         await check(next.dossierId, next.path, next.version);
       } catch {
         // A bug in one note's check mustn't stop the others; it's retried on its next change.
+      } finally {
+        inHand = undefined;
       }
       notify();
     }
@@ -249,7 +254,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     results: (dossierId, path) => {
       const key = `${dossierId}/${path}`;
       const entry = saved.get(key);
-      const checking = queued.has(key);
+      const checking = queued.has(key) || inHand === key;
       if (entry === undefined && !checking) return undefined;
       return { checking, byId: entry === undefined ? new Map() : ofSameSources(dossierId, path, entry) };
     },

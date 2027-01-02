@@ -11,12 +11,12 @@ export type EditProblem = "unreadable" | "notFound" | "badValue";
 export type Edited<A> = ({ readonly ok: true } & A) | { readonly ok: false; readonly reason: EditProblem };
 const refused = (reason: EditProblem) => ({ ok: false as const, reason });
 
-type Yaml = string | boolean | null | ReadonlyArray<Yaml> | { readonly [key: string]: Yaml };
+export type Yaml = string | number | boolean | null | ReadonlyArray<Yaml> | { readonly [key: string]: Yaml };
 
 /** The top level in the format's order (FORMAT.md §3.1): a key that isn't there yet goes after the ones before it. */
 const ORDER = [
   "kind", "company", "issuer", "mandate", "status", "version", "from_proposal", "against_version", "verdict", "conviction", "valuation", "pillars", "catalysts",
-  "kill_criteria", "objection", "questions", "based_on", "research_cutoff", "written_by",
+  "kill_criteria", "objection", "questions", "based_on", "research_cutoff", "signed_by", "signed_at", "citations_at_signing", "written_by",
 ];
 /** Each list: its key, the key of its items' text, and what its ids start with. */
 const LISTS: Record<ThesisItems, { readonly key: string; readonly text: string; readonly prefix: string }> = {
@@ -30,7 +30,7 @@ const NOT_TEXT = new Set(["null", "true", "false", "yes", "no", "on", "off", "y"
 /** A double-quoted YAML text is written as JSON writes it. */
 const scalar = (text: string) => (/^[A-Za-z][A-Za-z0-9_-]*$/.test(text) && !NOT_TEXT.has(text.toLowerCase()) ? text : JSON.stringify(text));
 const written = (value: Yaml): string => {
-  if (value === null || typeof value === "boolean") return String(value);
+  if (value === null || typeof value === "boolean" || typeof value === "number") return String(value);
   if (typeof value === "string") return scalar(value);
   if (Array.isArray(value)) return `[${value.map(written).join(", ")}]`;
   return `{ ${Object.entries(value).map(([key, v]) => `${key}: ${written(v as Yaml)}`).join(", ")} }`;
@@ -309,7 +309,7 @@ export const withAnswers = (text: string, answered: ReadonlyArray<Answered>): st
 };
 
 /** Sets top-level keys, or with undefined takes them out. */
-export const setKeys = (text: string, keys: Readonly<Record<string, string | undefined>>): string => {
+export const setKeys = (text: string, keys: Readonly<Record<string, Yaml | undefined>>): string => {
   let now = text;
   for (const [key, value] of Object.entries(keys)) {
     const file = open(now);
@@ -317,6 +317,29 @@ export const setKeys = (text: string, keys: Readonly<Record<string, string | und
     const pair = pairAt(file.map, key);
     if (value === undefined && pair === undefined) continue;
     now = applyTextChanges(now, [value === undefined ? removePair(file, file.map, pair!) : setIn(file, file.map, [key], value)]);
+  }
+  return now;
+};
+
+/** Sets a key inside top-level ones. */
+export const setAt = (text: string, path: ReadonlyArray<string>, value: Yaml): string => {
+  const file = open(text);
+  return file === undefined ? text : applyTextChanges(text, [setIn(file, file.map, path, value)]);
+};
+/** Whether a key is there, whatever it holds. */
+export const hasAt = (text: string, path: ReadonlyArray<string>): boolean => {
+  let map: unknown = open(text)?.map;
+  for (const key of path.slice(0, -1)) map = isMap(map) ? pairAt(map, key)?.value : undefined;
+  return isMap(map) && pairAt(map, path.at(-1)!) !== undefined;
+};
+/** Adds what a top-level list doesn't have yet at its end, making the list when there's none. */
+export const addTo = (text: string, key: string, values: ReadonlyArray<string>): string => {
+  let now = text;
+  for (const value of values) {
+    const file = open(now);
+    if (file === undefined) return now;
+    if (seqAt(file.map, key)?.items.some((item) => isScalar(item) && String(item.value) === value)) continue;
+    now = applyTextChanges(now, [append(file, key, value)]);
   }
   return now;
 };

@@ -385,7 +385,7 @@ const valuationField = ({ method, fairValue, price, cites }: Valuation): CitedFi
   };
 };
 
-const KEPT = 8;
+const KEPT = 24;
 const lately = new Map<string, ThesisFields | undefined>();
 
 /** The structured fields of a Thesis, a Thesis proposal or a draft; undefined for any other file. */

@@ -28,12 +28,12 @@ export const useSessionOptions = (dossierId: string) => {
   return { loaded, reload: () => setAsked((n) => n + 1) };
 };
 
-/** The frame of a dialog that starts a session. Esc and a click beside it close it. */
+/** The frame of a dialog that starts a session, or signs. Esc and a click beside it close it. */
 export function SessionDialog(props: {
   title: string;
   onClose: () => void;
   onKeyDown: (event: KeyboardEvent) => void;
-  /** What the session may do, beside the button. */
+  /** What the session may do, or what signing does, beside the button. */
   footnote: string;
   button: ReactNode;
   onStart: () => void;

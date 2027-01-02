@@ -10,7 +10,7 @@ import { type CheckResult, type DocumentReader, markersIn } from "../src/citatio
 import type { CitationHealthService, FootnoteResult } from "../src/citation-health.ts";
 import { makeCitationFixer } from "../src/citation-fix-service.ts";
 import { makeCitePicker } from "../src/cite-picker.ts";
-import { analystNameOf } from "../src/analyst-name.ts";
+import { analystNameOf, suggestedNameOf } from "../src/analyst-name.ts";
 import { openStore, type Store } from "../src/store.ts";
 import { makeWorkspace } from "../src/workspace.ts";
 
@@ -453,6 +453,8 @@ test("My own statement names the analyst by the Host's setting, else their git n
   // A system account's name names nobody, when there's a better one.
   assert.equal(analystNameOf(undefined, found("root", "niki")), "niki");
   assert.equal(analystNameOf(undefined, found("Administrator", "root")), "Administrator");
+  // Asked who signs, the analyst isn't offered a system account's name.
+  assert.deepEqual([suggestedNameOf(undefined, found("", "root")), suggestedNameOf(undefined, found("Niki", "root")), suggestedNameOf("N.V.", found("", "root"))], ["", "Niki", "N.V."]);
 });
 
 test("the signed Thesis's sources are offered; those of a draft, an earlier version, a Decision or another Mandate's Thesis aren't", async () => {

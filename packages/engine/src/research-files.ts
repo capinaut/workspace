@@ -87,6 +87,13 @@ export interface ResearchFiles {
   readonly move: (dossierId: string, path: string, isPrivate: boolean, author: NoteAuthor, requestId?: string) => boolean;
   /** Deletes a file, as `author`'s change; what's on disk comes in first, so its last text is kept. */
   readonly remove: (dossierId: string, path: string, author: NoteAuthor) => void;
+  /** What a file on disk says, without the Host's marks; undefined when there's none. Throws when it can't be read. */
+  readonly read: (dossierId: string, path: string) => string | undefined;
+  /**
+   * Makes a file say `text`, or with undefined deletes it, on disk and in the store before it returns, as `author`'s
+   * change; one that says so on disk already comes in as theirs. Throws when it couldn't be.
+   */
+  readonly set: (dossierId: string, path: string, text: string | undefined, author: NoteAuthor) => void;
   /** Stops pending writes and retries; call after the last flush, before the store closes. */
   readonly close: () => void;
 }
@@ -870,6 +877,28 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     return true;
   };
 
+  const read = (dossierId: string, path: string): string | undefined => {
+    const full = fullOf(dossierId, path);
+    if (statOf(full) === undefined) return undefined;
+    const raw = readFileSync(full, "utf8");
+    return ownedByAnalyst(dossierId, path) ? raw : stripMarkers(raw);
+  };
+
+  const set: ResearchFiles["set"] = (dossierId, path, text, author) => {
+    const now = read(dossierId, path);
+    if (now !== undefined) syncFile(dossierId, path, false, author);
+    if (text === undefined) {
+      // Gone from disk already, the store takes it as gone too.
+      if (now !== undefined || store.fileText(dossierId, path) !== undefined) remove(dossierId, path, author);
+    } else if (now === undefined) {
+      place(dossierId, path, text, author);
+    } else if (now !== text) {
+      if (store.fileText(dossierId, path) !== text) store.writeFileAt(dossierId, path, store.fileHeads(dossierId, path)!, text, author);
+      writeOut(dossierId, path);
+    }
+    if (read(dossierId, path) !== text || store.fileText(dossierId, path) !== text) throw new Error(`Couldn't write ${path}`);
+  };
+
   const close = () => {
     closed = true;
     for (const key of [...writes.keys()]) cancelWrite(key);
@@ -883,5 +912,5 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     schedule(at.dossierId, at.path);
   };
 
-  return { sync, watch, edited, flush: flushWrites, restore, create, move, remove, close };
+  return { sync, watch, edited, flush: flushWrites, restore, create, move, remove, read, set, close };
 };

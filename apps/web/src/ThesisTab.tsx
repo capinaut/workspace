@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -41,6 +41,7 @@ import { comparesAt } from "./Redraft.tsx";
 import { dossierPath, notePath, sessionPath, useSearch } from "./router.ts";
 import { sectionLinks, sourceOffsets } from "./rehype.ts";
 import { SelectionMenu } from "./SelectionMenu.tsx";
+import { ChangedBanner, SignDialog, useSignKey } from "./Sign.tsx";
 import { SplitView } from "./SplitView.tsx";
 import { OtherFields, Problems, ProposalLine, SMALL, ThesisBody } from "./ThesisParts.tsx";
 
@@ -103,7 +104,7 @@ export function ThesisTab({ dossier, proposal, onRun }: { dossier: DossierView; 
       <div className="max-w-xl px-6 py-6">
         <h2 className="text-[14px] font-semibold">{isDraftPath(proposal) ? "This draft isn’t here any more" : "This proposal isn’t waiting for you"}</h2>
         <p className="mt-1.5 mb-4 text-muted">
-          {isDraftPath(proposal) ? "It was discarded, or its file is gone." : "It was accepted or dismissed, its file is gone, or the agent hasn’t finished it."}{" "}
+          {isDraftPath(proposal) ? "You signed or discarded it, or its file is gone." : "It was signed or dismissed, its file is gone, or the agent hasn’t finished it."}{" "}
           {session && <Link to={sessionPath(session.id, "transcript")}>How it went</Link>}
         </p>
         {lines}
@@ -264,10 +265,26 @@ function ThesisPage({ document, session, signedVersion, lines }: {
         ? passageOf(prose, currentMark.citation.id, currentMark.ordinal)
         : fieldSaysAt(thesis, currentMark.at);
 
+  const [signing, setSigning] = useState(false);
+  const openSign = useCallback(() => setSigning(true), []);
+  const closeSign = useCallback(() => setSigning(false), []);
+  useSignKey(openSign, document.sign !== undefined);
+
   const line = healthLine(document.health);
   return (
     <>
       {reading.calcWatchers}
+      {signing && document.sign && (
+        <SignDialog
+          document={document}
+          order={order}
+          onFix={(mark) => {
+            closeSign();
+            reading.marks.openMarker(mark);
+          }}
+          onClose={closeSign}
+        />
+      )}
       <SplitView
         file="Thesis"
         panel={
@@ -282,13 +299,14 @@ function ThesisPage({ document, session, signedVersion, lines }: {
           <div className={SMALL}>
             <RemovedBanner note={document} />
             <KeptNotice note={document} />
+            <ChangedBanner document={document} onSign={openSign} />
             {lines}
             {proposal ? (
               <ProposalLine thesis={thesis} writtenAt={document.updatedAt} session={session} signedVersion={signedVersion} />
             ) : isDraftPath(document.path) ? (
               <p className="mb-4 text-analyst">Your draft · not signed</p>
             ) : (
-              <SignedLine thesis={thesis} />
+              <SignedLine thesis={thesis} changed={document.changedSinceSigning !== undefined} />
             )}
             {line.flagged ? <HealthStrip counts={document.health} text={line.text} onReview={reading.reviewNext} /> : <p className="mb-5 text-muted">{line.text}</p>}
             <Problems thesis={thesis} file={document.path} />
@@ -323,13 +341,14 @@ function ThesisPage({ document, session, signedVersion, lines }: {
 }
 
 /** Its version, the day it was signed, what it was signed with, and the Mandate it's judged against. */
-function SignedLine({ thesis }: { thesis: Thesis }) {
-  const broken = signedWith(thesis.citationsAtSigning);
+function SignedLine({ thesis, changed }: { thesis: Thesis; changed: boolean }) {
+  // A file changed after signing isn't what was signed, whatever it says about itself.
+  const broken = changed ? undefined : signedWith(thesis.citationsAtSigning);
   return (
     <p className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
       <span className="rounded-full border border-line px-2.5 py-0.5">
-        {thesis.version !== undefined && <b className="font-semibold">v{thesis.version} </b>}
-        {!thesis.signed ? "not signed" : thesis.signedAt ? `signed ${thesisDate(thesis.signedAt)}` : "signed"}
+        {thesis.version !== undefined && !changed && <b className="font-semibold">v{thesis.version} </b>}
+        {changed || !thesis.signed ? "not signed" : thesis.signedAt ? `signed ${thesisDate(thesis.signedAt)}` : "signed"}
       </span>
       {broken && <span className="text-broken">{broken}</span>}
       {thesis.mandate && (
