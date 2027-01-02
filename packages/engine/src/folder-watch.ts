@@ -18,6 +18,8 @@ export interface FolderWatchOptions {
  * can't watch, such as a link to itself, makes it throw from its own callback (Node 26) or report an
  * error for the whole tree (Node 22). So each folder is watched here on its own, and such an entry
  * is left out.
+ *
+ * A whole-tree watch doesn't follow links, so there too each link is watched on its own.
  */
 export const watchFolder = (root: string, onChange: (path: string) => void, options: FolderWatchOptions = {}): (() => void) => {
   const wholeTree = process.platform === "darwin" || process.platform === "win32";
@@ -67,7 +69,7 @@ export const watchFolder = (root: string, onChange: (path: string) => void, opti
   };
   const open = (path: string, listener: (event: string, filename: string | null) => void): boolean => {
     try {
-      const watcher = watch(path, { recursive: wholeTree }, listener);
+      const watcher = watch(path, { recursive: wholeTree && path === root }, listener);
       watcher.on("error", (error) => {
         if (watchers.get(path) === watcher) fail(path, error);
       });
@@ -81,25 +83,28 @@ export const watchFolder = (root: string, onChange: (path: string) => void, opti
   const report = (path: string) => onChange(relative(root, path));
 
   const watchDirectory = (dir: string, initial: boolean) => {
-    const opened = open(dir, (event, filename) => {
+    // The root's watcher covers the folders in a whole tree; they are only searched for links.
+    const covered = wholeTree && dir !== root;
+    const opened = covered || open(dir, (event, filename) => {
       if (filename === null) return;
       const path = join(dir, filename);
-      if (wholeTree) return report(path);
+      if (path === root) return report(path);
       // Made, moved or removed: what was watched under this name may be something else now.
       if (event === "rename") forget(path);
       report(path);
       watchEntry(path, false);
     });
-    if (!opened || wholeTree) return;
+    if (!opened) return;
     let names: Array<string>;
     try {
       names = readdirSync(dir);
     } catch (error) {
+      if (covered) return; // searched again when the root's watcher tells it changed
       return fail(dir, error);
     }
     for (const name of names) {
       const path = join(dir, name);
-      if (!initial) report(path); // it may have been there before the folder was watched
+      if (!initial && !covered) report(path); // it may have been there before the folder was watched
       watchEntry(path, initial);
     }
   };
