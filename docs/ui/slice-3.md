@@ -155,7 +155,7 @@ Chosen while building [#137](https://github.com/capinaut/workspace/issues/137):
 
 - **A proposal can be signed as it is,** without making a draft of it first.
 - **Incomplete also covers** a Pillar, Kill criterion or Catalyst with nothing written, and a fair value with only one end. The dialog lists what's missing, with a link to the item to fill in.
-- **Sign waits for the citation checks.** While any are running, the button says "Checking citations…". After a Host starts, the first check of a long Thesis can take a minute or two; after an edit, a second or two.
+- **Sign waits for the citation checks.** While any are running, the button says "Checking citations…". Every citation is checked again after an edit. That takes a second or two while the Host still has the sources in memory. After a Host starts, or some hours without a check, a long Thesis can take a minute or two.
 - **`⌘↵` in the dialog signs only when there are no problem citations.**
 - **What the format asks for beyond that is a warning,** listed with the others under "Look at this first".
 - **The prose's own verdict is read only where it's stated as one:** in bold at the start of a paragraph, or after "Verdict:". Anything less certain gives no warning.
@@ -175,6 +175,18 @@ Decided in [Thesis files on disk](https://github.com/capinaut/workspace/issues/1
 3. **Signed in the meantime:** a proposal drafted against v1 stays usable after v2 is signed. It's marked, and **Compare** shows it against v2.
 4. **Older versions** open from the version list as the same page, read-only. What they cite opens as it was when they were signed.
 5. **History** (`H`) is the note's History ([Slice 2, step 3](slice-2.md#3-go-back-through-a-notes-changes)), with each signed version as a milestone and the draft's sittings between them.
+
+Chosen while building [#138](https://github.com/capinaut/workspace/issues/138):
+
+- **`E` on the signed page is Edit as v2.** While there's a draft for the Mandate, the button is **Open your draft** instead. Neither shows while the file has changes made outside Sign: those are signed or put back first.
+- **On a draft made from v1, what v1 says counts as reviewed.** Each item says "As signed in v1" until it's changed, and the desk counts "3 changed from v1" in place of "12 of 32 reviewed". Questions left open when v1 was signed are still open.
+- **The dot on the badge** is purple for the analyst's draft and blue for the agent's proposal.
+- **Compare with v1** is on the desk for a draft and a proposal, and on an earlier version, which it compares with the live one. Between the analyst's own versions it shows changed answers too.
+- **An earlier version has its own address,** that of its file in `history/`. The page shows the text that was signed, even if that file has been changed since.
+- **What it cites is read from version history.** A calc or note changed since opens as it was, says so, and links to that version in its own History. Provider documents open as they are: the Host keeps no copies of them.
+- **Its citations say what was found when it was signed.** They aren't checked again.
+- **A version signed by hand, or on another Host,** has no such record. What it cites opens as it is now, and the page says so.
+- **History is the same list** at the desk, on the signed page and on earlier versions. It also has changes made to `thesis.md` outside Sign, and v1 being put back. Only the draft's own versions can be restored, while there is a draft.
 
 ### 7. Several Mandates
 

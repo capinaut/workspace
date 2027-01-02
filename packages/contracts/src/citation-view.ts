@@ -66,6 +66,8 @@ export const CalcView = Schema.Struct({
   result: Schema.String,
   unit: Schema.optional(Schema.String),
   inputs: Schema.Array(CalcInput),
+  /** Read as it was when a Thesis was signed, and changed since: the calc file's version then (`HistoryVersion.id`). */
+  version: Schema.optional(Schema.String),
 });
 export type CalcView = typeof CalcView.Type;
 
@@ -104,6 +106,8 @@ export const CitationView = Schema.Union([
     citation: Citation,
     /** For a `note=` citation, the note it points to, by its path from the research folder (a Field Note's is the same while it's private). None when it can't be told. */
     notePath: Schema.optional(Schema.String),
+    /** As `CalcView.version`, for the note. */
+    version: Schema.optional(Schema.String),
   }),
 ]);
 export type CitationView = typeof CitationView.Type;
@@ -130,4 +134,6 @@ export const ReadCitationPayload = Schema.Struct({
    * figures and found spot; without it, the footnote's as a whole.
    */
   marker: Schema.optional(Schema.String),
+  /** An earlier signed Thesis version, by its path (`isSignedVersionPath`): `path`, and what it cites, are read as they were when it was signed. */
+  asSigned: Schema.optional(Schema.String),
 });

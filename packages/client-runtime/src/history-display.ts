@@ -1,4 +1,4 @@
-import type { HistoryVersion, PassageCounts, VersionChange } from "@capinaut/contracts";
+import { type HistoryVersion, isDraftPath, isThesisPath, type PassageCounts, type VersionChange } from "@capinaut/contracts";
 import type { MarkKind } from "./note-display.ts";
 
 // How History words a note's versions (docs/ui/slice-2.md#3-go-back-through-a-notes-changes):
@@ -16,7 +16,9 @@ export interface VersionLine {
 }
 
 /** What the file is, in words. */
-export type HistoryFile = "note" | "calc file" | "draft";
+export type HistoryFile = "note" | "calc file" | "draft" | "Thesis";
+
+export const historyFile = (path: string): HistoryFile => (path.startsWith("calcs/") ? "calc file" : isDraftPath(path) ? "draft" : isThesisPath(path) ? "Thesis" : "note");
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const total = (p: PassageCounts) => p.changed + p.added + p.removed;
@@ -57,7 +59,7 @@ export const versionLine = (
     readonly playbook?: string | undefined;
     readonly devices?: Readonly<Record<string, string>>;
     readonly locale?: string;
-    /** What the file is, in words: a note (the default), a calc file or a Thesis draft. */
+    /** What the file is, in words: a note (the default), a calc file, a Thesis draft or the signed Thesis. */
     readonly file?: HistoryFile;
   } = {},
 ): VersionLine => {
@@ -67,7 +69,11 @@ export const versionLine = (
     case "Analyst": {
       const device = author.device === undefined ? undefined : (context.devices?.[author.device] ?? undefined);
       const what =
-        version.kind === "restored"
+        version.kind === "signed"
+          ? `signed v${version.signed?.version}`
+          : version.signed !== undefined
+          ? version.kind === "created" ? `started a draft from v${version.signed.version}` : `put v${version.signed.version} back as it was signed`
+          : version.kind === "restored"
           ? `restored the version of ${version.restoredFrom ? versionTime(version.restoredFrom.at, context.locale) : "an earlier time"}`
           : version.kind === "created"
             ? `wrote this ${file}`
@@ -91,7 +97,7 @@ export const versionLine = (
       // redraft they asked for, the proposal they put in its place, or a new start after a discard.
       if (file === "draft") {
         return version.kind === "created"
-          ? { who: "You", what: "started this draft from the agent’s proposal", kind: "analyst" }
+          ? { who: "You", what: "started a draft from the agent’s proposal", kind: "analyst" }
           : { who: "This draft", what: "was made again from the agent’s proposal", kind: "agent" };
       }
       const name = version.sessionName ?? harnessNames[author.harness] ?? author.harness;
@@ -110,7 +116,7 @@ export const versionLine = (
               ? ["Made private on disk", "outside Capinaut"]
               : version.kind === "noLongerPrivate"
               ? ["Made no longer private on disk", "outside Capinaut"]
-              : ["Changed on disk", `outside Capinaut, ${passagesOnDisk(passages)}`];
+              : [file === "Thesis" ? "The signed file changed on disk" : "Changed on disk", `outside Capinaut, ${passagesOnDisk(passages)}`];
       return { who, what, kind: "disk" };
     }
   }

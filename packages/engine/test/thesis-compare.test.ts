@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compareTheses, type ComparePart } from "@capinaut/client-runtime";
 import { describeNote } from "../src/notes.ts";
-import { deskItems, draftOfProposal } from "../src/thesis-desk.ts";
+import { deskItems, draftOfProposal, draftOfSigned } from "../src/thesis-desk.ts";
 import { readThesis } from "../src/thesis-file.ts";
-import { proposalText } from "./thesis-fixture.ts";
+import { proposalText, thesisText } from "./thesis-fixture.ts";
 
 // Compare (docs/ui/slice-3.md#4-answer-the-agent-and-redraft), on files as the Host reads them.
 
@@ -69,4 +69,16 @@ test("the prose is compared paragraph by paragraph, its lists and tables too, an
   assert.match(String(elsewhere[0]?.[1]?.[3]), /^Sources of “The bank earns 13\.8% on its tangible book.*…”: 1 \| 1, 0 same$/);
   // A paragraph with little in common isn't read as one changed.
   assert.ok(compared(mine, mine.replace("Second one.", "Something else entirely was put here instead."))[0]?.[1]?.includes("*Second one.* | *Something else entirely was put here instead.*"));
+});
+
+test("a signed version is compared with its next draft, the analyst's answers too", () => {
+  const { desk, ...of } = side(thesisText);
+  const signed = { ...of, parts: desk.items };
+  const next = side(draftOfSigned(thesisText, 2).replace("verdict: buy", "verdict: hold").replace("Yes at this price", "Not at this price"));
+  const groups = compareTheses(signed, next, { answers: true });
+  assert.deepEqual(groups.map((g) => [g.name, ...g.items.map((i) => i.parts.map(show))]), [
+    ["Your answers", ["Your answer: *Yes* at this price | *Not* at this price"]],
+    ["The call", ["Verdict: *Buy* | *Hold*"]],
+  ]);
+  assert.deepEqual(compareTheses(signed, side(draftOfSigned(thesisText, 2)), { answers: true }), []);
 });

@@ -53,6 +53,7 @@ export function ReadingPanel({
       calcFiles={reading.calcFiles}
       newNote={reading.newNote}
       ownKeys={reading.ownKeys}
+      asSigned={file.earlier === undefined ? undefined : file.path}
       {...viewer}
     />
   );

@@ -85,8 +85,9 @@ export const deskPrint = (part: DeskPart): string => createHash("sha256").update
 /**
  * The items with what the analyst did to each. `before`: the proposal the draft was made from, as it's written; null for a
  * draft from blank, where all that's written is theirs; undefined for a proposal. `right`: what was marked right.
+ * `signed`: the signed version it revises, in place of a proposal: what still says the same was signed.
  */
-export const deskItems = (text: string, before: string | null | undefined, right: Readonly<Record<string, string>>): ReadonlyArray<DeskItem> => {
+export const deskItems = (text: string, before: string | null | undefined, right: Readonly<Record<string, string>>, signed = false): ReadonlyArray<DeskItem> => {
   const was = typeof before === "string" ? new Map(deskParts(before).map((p) => [p.key, p.says])) : undefined;
   const questions = new Map(readThesis(text)?.questions.map((q) => [`question:${q.id}`, q.status]));
   return deskParts(text).map((part) => {
@@ -97,9 +98,16 @@ export const deskItems = (text: string, before: string | null | undefined, right
     }
     const edited = before === undefined ? false : was === undefined ? !part.empty : was.get(part.key) !== says;
     // One added and not written in yet isn't done.
-    const state = edited && !part.empty ? "edited" : edited ? undefined : right[part.key] === deskPrint(part) ? "right" : undefined;
+    const state = edited && !part.empty ? "edited" : edited ? undefined : right[part.key] === deskPrint(part) ? "right" : signed && !part.empty ? "signed" : undefined;
     return { ...item, ...(state ? { state } : {}) };
   });
+};
+
+/** How many items of a draft differ from the signed version it was made from: changed, written since, or taken out. */
+export const changedFrom = (text: string, signed: string): number => {
+  const [now, was] = [deskParts(text), new Map(deskParts(signed).map((p) => [p.key, p.says]))];
+  const keys = new Set(now.map((p) => p.key));
+  return now.filter((p) => was.get(p.key) !== p.says && (was.has(p.key) || !p.empty)).length + [...was.keys()].filter((key) => !keys.has(key)).length;
 };
 
 /** Of a draft and the proposal it was made from: what the analyst's edits would change, as both have it. */
@@ -151,6 +159,10 @@ export const draftOfProposal = (text: string, path: string, right: ReadonlyArray
   const draft = setKeys(text, { kind: "thesis-draft", status: "draft", from_proposal: path, written_by: undefined });
   return applyTextChanges(draft, confirmItems(draft, listItemsOf(right)));
 };
+
+/** The draft a signed version becomes, to revise it. */
+export const draftOfSigned = (text: string, version: number): string =>
+  setKeys(text, { kind: "thesis-draft", status: "draft", version: undefined, against_version: version, signed_by: undefined, signed_at: undefined, citations_at_signing: undefined });
 
 /** An empty draft for a Mandate. `againstVersion`: the signed version it would replace. */
 export const blankDraft = (input: { readonly dossierId: string; readonly name: string; readonly mandatePath: string; readonly againstVersion?: number | undefined }): string =>

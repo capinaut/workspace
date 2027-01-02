@@ -33,27 +33,26 @@ import {
   convictionWord,
   withEdits,
 } from "@capinaut/client-runtime";
-import { type CitedPassage, type DeskItem, footnoteDefinitions, isDraftPath, type SessionSummary, type Thesis, type ThesisDocument, type ThesisDraftSummary, type ThesisItems, type ThesisProposalSummary } from "@capinaut/contracts";
+import { type CitedPassage, type DeskItem, footnoteDefinitions, isDraftPath, type SessionSummary, signedVersionPath, THESIS_PATH, type Thesis, type ThesisDocument, type ThesisDraftSummary, type ThesisItems, type ThesisProposalSummary } from "@capinaut/contracts";
 import { useProse } from "./CitationMarks.tsx";
 import { Ask } from "./components/Ask.tsx";
 import { Kbd } from "./components/Kbd.tsx";
-import { useConnection, useWatchIf } from "./connection.tsx";
+import { useConnection } from "./connection.tsx";
 import { type FieldDesk, ItemFields, listOf } from "./DeskFields.tsx";
 import { NewDraftButton, WriteFromBlankButton } from "./DraftThesis.tsx";
 import { formatTime } from "./format.ts";
-import { HistoryPanel, historyQuery, parseHistoryQuery, SourcesChanged, VersionBar } from "./History.tsx";
 import { overlayOpen, typing, useKey } from "./keys.ts";
-import { changeTints, pastComponents } from "./Note.tsx";
 import { KeptNotice, Link } from "./NoteBanners.tsx";
 import { type Reading, useReading } from "./reading.ts";
 import { ReadingPanel } from "./ReadingPanel.tsx";
-import { BesideDraft, DismissAsk, RedraftAsk } from "./Redraft.tsx";
+import { BesideDraft, compareSignedPath, DismissAsk, RedraftAsk } from "./Redraft.tsx";
 import { sectionLinks, sourceOffsets } from "./rehype.ts";
-import { dossierPath, navigate, notePath, sessionPath, useSearch } from "./router.ts";
+import { dossierPath, navigate, notePath, sessionPath } from "./router.ts";
 import { SelectionMenu } from "./SelectionMenu.tsx";
 import { SignButton, SignDialog, useSignKey } from "./Sign.tsx";
 import { SplitView } from "./SplitView.tsx";
-import { Field, KILL_STATUS, LABEL, Problems, ProposalLine, Question, SMALL, Suggested, ThesisBody, ValuationFields } from "./ThesisParts.tsx";
+import { PastThesis, useThesisHistory } from "./ThesisHistory.tsx";
+import { Field, KILL_STATUS, LABEL, Problems, ProposalLine, Question, SMALL, Suggested, ValuationFields } from "./ThesisParts.tsx";
 
 const NoteEditor = lazy(() => import("./NoteEditor.tsx").then((m) => ({ default: m.NoteEditor })));
 
@@ -69,7 +68,8 @@ interface At {
 /** The desk opens on the verdict, or once that's reviewed, on the next item that isn't. */
 const startAt = (items: ReadonlyArray<DeskItem>): At => {
   const verdict = Math.max(0, items.findIndex((i) => i.kind === "verdict"));
-  const first = items[verdict]?.state === undefined ? items[verdict] : (nextOpenItem(items, verdict) ?? items[verdict]);
+  const state = items[verdict]?.state;
+  const first = state === undefined || state === "signed" ? items[verdict] : (nextOpenItem(items, verdict) ?? items[verdict]);
   return { key: first?.key, index: first === undefined ? 0 : items.indexOf(first) };
 };
 
@@ -160,8 +160,8 @@ export function Desk({
   const file = useMemo(() => ({ ...document, passages }), [document, passages]);
   const order = useMemo(() => thesisMarks(document), [document]);
   const page = useRef<HTMLDivElement>(null);
-  const historyRoute = parseHistoryQuery(useSearch());
-  const past = draft ? historyRoute.version : undefined;
+  const history = useThesisHistory({ dossierId, path, home: address, address, enabled: draft, onToggle: () => setEditing(false) });
+  const { past, open: historyOpen } = history;
   const reading = useReading(file, { order, text: page, stepping: past === undefined, ownKeys: true, address });
   const { currentMark, navigation, sideQuestion, panelOpen, close } = reading;
 
@@ -255,7 +255,8 @@ export function Desk({
   const looksRight = () => {
     if (!canEdit || item === undefined) return;
     if (item.kind === "question" && item.state === undefined) return void edit();
-    const next = nextOpenItem(items, index);
+    // One that still says what was signed needs no second look: on to the one after it.
+    const next = item.state === "signed" ? items[index + 1] : nextOpenItem(items, index);
     if (next !== undefined) go(next.key);
     else setEditing(false);
     if (item.state === undefined) void mark(item.key, true);
@@ -322,24 +323,6 @@ export function Desk({
     [sectionOpen],
   );
 
-  // ---- History ----------------------------------------------------------------------------
-  const historyOpen = draft && historyRoute.open;
-  const history = useWatchIf(historyOpen, (c) => c.watchNoteHistory(dossierId, path), `history/${dossierId}/${path}`).state.value;
-  const openVersion = useCallback((id: string | undefined) => navigate(address + historyQuery(id)), [address]);
-  const step = (delta: 1 | -1) => {
-    const versions = history?.versions ?? [];
-    const from = past === undefined ? 0 : versions.findIndex((v) => v.id === past);
-    const to = versions[from + delta];
-    if (from >= 0 && to !== undefined) openVersion(from + delta === 0 ? undefined : to.id);
-  };
-  const toggleHistory = () => {
-    if (overlayOpen()) return;
-    setEditing(false);
-    navigate(address + (historyOpen ? "" : historyQuery()));
-  };
-  useKey("h", toggleHistory, draft);
-  useKey("[", () => step(1), historyOpen);
-  useKey("]", () => step(-1), historyOpen);
   useKey("Escape", () => !overlayOpen() && close(), historyOpen && !panelOpen);
 
   const canAsk = (range: TextRange) => (sideQuestion.under.ok ? oneField(passages, bodyStart, range) : sideQuestion.under);
@@ -362,7 +345,8 @@ export function Desk({
 
   const closeRedraft = useCallback(() => setRedrafting(false), []);
   const redraft = !drafting && document.desk?.redraft !== undefined && document.desk.redraft.answers > 0 ? document.desk.redraft : undefined;
-  const progress = deskProgress({ items });
+  const { revises } = document.desk ?? {};
+  const progress = deskProgress({ items, ...(revises === undefined ? {} : { revises }) });
   const flagged = deskProblems(order);
   const checking = deskChecking(order);
   const group = DESK_GROUPS.find((g) => item !== undefined && g.kinds.includes(item.kind));
@@ -439,16 +423,10 @@ export function Desk({
           }
           onBack={reading.onBack}
           onClose={close}
-          aside={
-            historyOpen && (
-              <aside className={`w-80 shrink-0 overflow-auto border-l border-line bg-bg px-5 py-6 ${past === undefined ? "absolute inset-y-0 right-0 z-20 shadow-lg xl:static xl:shadow-none" : "hidden xl:block"}`} aria-label="History">
-                <HistoryPanel history={history} path={path} playbook={undefined} shown={past} onOpen={openVersion} />
-              </aside>
-            )
-          }
+          aside={history.aside}
         >
           {past !== undefined ? (
-            <PastDraft document={document} version={past} restorable={history?.restorable ?? false} onBack={close} onRestored={() => openVersion(undefined)} onHistory={() => openVersion(undefined)} />
+            <PastThesis document={document} version={past} history={history.history} onBack={close} onRestored={() => history.openVersion(undefined)} onHistory={() => history.openVersion(undefined)} />
           ) : sectionOpen ? (
             <Suspense fallback={<Opening />}>
               {draft && item.range ? (
@@ -480,7 +458,7 @@ export function Desk({
                   saving={saving}
                   connected={connected}
                   historyOpen={historyOpen}
-                  onHistory={toggleHistory}
+                  onHistory={history.toggle}
                   before={edits.flush}
                   sign={check && <SignButton version={check.version} disabled={!canEdit} onOpen={openSign} className="h-6 @3xl:hidden" />}
                 />
@@ -520,6 +498,7 @@ export function Desk({
                         )}
                       </span>
                     )}
+                    {item.state === "signed" && revises !== undefined && !isEditing && <span className={`${SMALL} text-muted`}>As signed in v{revises.version}</span>}
                     {item.state === "edited" && !isEditing && <span className={`${SMALL} text-analyst`}>✎ Edited by you</span>}
                     <span className={`${SMALL} ml-auto flex items-center gap-1 text-muted @3xl:hidden`}>
                       <button type="button" className="viewer-icon" onMouseDown={keepKeys} onClick={() => move(-1)} aria-label="Previous item">
@@ -543,6 +522,17 @@ export function Desk({
                         <button type="button" onMouseDown={keepKeys} onClick={item.kind === "question" ? goOn : doneEditing} className={PRIMARY}>
                           {item.kind === "question" ? "Save, and next" : "Done"} <span className="opacity-60">⏎</span>
                         </button>
+                      ) : item.state === "signed" ? (
+                        <>
+                          <button type="button" onMouseDown={keepKeys} onClick={() => void edit()} disabled={!canEdit} className={PRIMARY}>
+                            Edit <kbd className="rounded border border-bg/30 px-1 font-mono text-[10.5px]">E</kbd>
+                          </button>
+                          {index < items.length - 1 && (
+                            <button type="button" onMouseDown={keepKeys} onClick={looksRight} className={`${BUTTON} h-7`}>
+                              Next <span className="opacity-60">⏎</span>
+                            </button>
+                          )}
+                        </>
                       ) : (
                         <>
                           <button type="button" onMouseDown={keepKeys} onClick={looksRight} disabled={!canEdit} className={PRIMARY}>
@@ -613,6 +603,7 @@ const STATES: Record<NonNullable<DeskItem["state"]> | "open", { readonly icon: s
   edited: { icon: "✎", word: "Edited" },
   answered: { icon: "✓", word: "Answered" },
   skipped: { icon: "–", word: "Skipped" },
+  signed: { icon: "·", word: "As signed" },
 };
 
 function Row({ item, name, current, marks, readOnly, onOpen }: { item: DeskItem; name: string; current: boolean; marks: ReadonlyArray<MarkInText>; readOnly: boolean; onOpen: () => void }) {
@@ -849,6 +840,11 @@ function Status({
           {draft ? "Discard draft…" : "Dismiss…"}
         </button>
       )}
+      {signedVersion !== undefined && (
+        <button type="button" onMouseDown={keepKeys} onClick={() => void before().then(() => navigate(compareSignedPath(dossierId, path)))} className={BUTTON}>
+          Compare with v{signedVersion}
+        </button>
+      )}
       {sign}
     </span>
   );
@@ -863,6 +859,7 @@ function Status({
             <span className={saving === "refused" ? "text-broken" : saving === "saving" && !connected ? "text-to-check" : "text-muted"} role="status">
               {saving === "refused" ? "Something wasn’t saved" : saving === undefined ? `Saved · ${formatTime(document.updatedAt)}` : connected ? "Saving…" : "Kept here until the Host is back"}
             </span>
+            {document.desk?.revises !== undefined && <Link to={notePath(dossierId, document.desk.revises.version === signedVersion ? THESIS_PATH : signedVersionPath(document.desk.revises.version))}>Started from v{document.desk.revises.version}</Link>}
             {session?.redraftedAt !== undefined && session.kind._tag === "ThesisDraft" && session.kind.proposalPath === thesis.fromProposal && (
               <Link to={sessionPath(session.id, "transcript")}>Redrafted · {formatTime(session.redraftedAt)}</Link>
             )}
@@ -885,71 +882,9 @@ function Status({
       {asking && !draft && <DismissAsk dossierId={dossierId} path={path} onDone={() => navigate(dossierPath(dossierId, "thesis"), { replace: true })} onClose={cancel} />}
       {asking && draft && (
         <Ask label="Discard draft" yes={busy ? "Discarding…" : "Discard draft"} busy={busy} problem={problem} onYes={() => void discard()} onNo={cancel}>
-          {thesis.fromProposal ? "Discard your draft? The agent’s proposal stays open, as it was written." : "Discard your draft? You wrote it from blank: nothing else has its text."}
+          {document.desk?.revises !== undefined ? `Discard your draft? v${document.desk.revises.version} stays signed, as it is. The draft stays in its History.` : thesis.fromProposal ? "Discard your draft? The agent’s proposal stays open, as it was written." : "Discard your draft? You wrote it from blank: nothing else has its text."}
         </Ask>
       )}
     </>
-  );
-}
-
-/** The draft as it was at a version, as one page. */
-function PastDraft({
-  document,
-  version: id,
-  restorable,
-  onBack,
-  onRestored,
-  onHistory,
-}: {
-  document: ThesisDocument;
-  version: string;
-  restorable: boolean;
-  onBack: () => void;
-  onRestored: () => void;
-  onHistory: () => void;
-}) {
-  const { dossierId, path } = document;
-  const { state, error } = useWatchIf(true, (c) => c.watchNoteVersion(dossierId, path, id), `version/${dossierId}/${path}/${id}`);
-  const version = state.value?.version.id === id ? state.value : undefined;
-  const rehypePlugins = useMemo(() => (version === undefined ? [] : [changeTints(version.text, version.bodyStart, version.changes)]), [version]);
-  if (error !== undefined) return <p className="px-8 py-6 text-muted">This version isn’t in the draft’s history.</p>;
-  if (version === undefined) return <p className="px-8 py-6 text-muted">Opening the version…</p>;
-  return (
-    <article className="mx-auto max-w-[44rem] px-10 pt-7 pb-24 font-read text-[18px] leading-[1.55]">
-      <div className={SMALL}>
-        <VersionBar
-          key={id}
-          dossierId={dossierId}
-          path={path}
-          version={version.version}
-          playbook={undefined}
-          devices={version.devices}
-          latest={version.latest}
-          restorable={restorable}
-          onRestored={onRestored}
-          onBack={onBack}
-          onHistory={onHistory}
-        />
-        <SourcesChanged changes={version.sourcesChanged} />
-        <p className="mb-6 rounded border border-line bg-panel px-3 py-2 text-[12.5px] text-muted">Citations are checked on today’s version only</p>
-      </div>
-      {version.thesis === undefined ? (
-        <p className="text-muted">The fields at the top of this version can’t be read.</p>
-      ) : (
-        <ThesisBody
-          thesis={version.thesis}
-          text={version.text}
-          reading={undefined}
-          asked="What the agent asked"
-          prose={
-            <div className="note-body">
-              <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={pastComponents}>
-                {version.text.slice(version.bodyStart)}
-              </Markdown>
-            </div>
-          }
-        />
-      )}
-    </article>
   );
 }

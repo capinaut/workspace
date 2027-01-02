@@ -321,8 +321,7 @@ export const startHost = async (options: HostOptions): Promise<RunningHost> => {
               }),
             "host.status": ({ resume }) => status.subscribe(resume),
             "company.find": ({ query }) => workspace.findCompany(query),
-            "citation.read": ({ dossierId, path, citationId, figure, marker }) =>
-              workspace.readCitation({ dossierId, path, citationId, figure, marker }),
+            "citation.read": (payload) => workspace.readCitation(payload),
             "document.search": (payload) => workspace.searchDocuments(payload),
             "document.read": (payload) => workspace.readPassage(payload),
             "citation.previewFix": (payload) => workspace.previewFix(payload),

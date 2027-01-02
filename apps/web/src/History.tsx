@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { type HistoryFile, timeOfDay, versionLine, versionsByDay, versionTime } from "@capinaut/client-runtime";
-import { type HistoryVersion, isDraftPath, type NoteHistory, type SourceChange } from "@capinaut/contracts";
+import { historyFile, timeOfDay, versionLine, versionsByDay, versionTime } from "@capinaut/client-runtime";
+import { type HistoryVersion, isDraftPath, isThesisPath, type NoteHistory, type SourceChange } from "@capinaut/contracts";
 import { Kbd } from "./components/Kbd.tsx";
 import { useConnection } from "./connection.tsx";
 
@@ -17,8 +17,6 @@ export const parseHistoryQuery = (search: string): { readonly open: boolean; rea
   const version = params.get("v") || undefined;
   return { open: params.has("history") || version !== undefined, version };
 };
-
-const fileKind = (path: string): HistoryFile => (path.startsWith("calcs/") ? "calc file" : isDraftPath(path) ? "draft" : "note");
 
 /** The writer's line beside a version: dotted for the agent, solid purple for you, dashed on disk. */
 function Stroke({ kind }: { kind: string }) {
@@ -39,18 +37,20 @@ export function HistoryPanel({
   shown: string | undefined;
   onOpen: (version: string | undefined) => void;
 }) {
+  const thesis = isDraftPath(path) || isThesisPath(path);
   if (history === undefined) return <p className="text-[12.5px] text-muted">Reading the history…</p>;
-  const latest = history.versions[0]?.id;
+  const latest = history.now ?? history.versions[0]?.id;
   return (
     <div>
-      <h2 className="mb-3 text-[12.5px] font-semibold">History of this {fileKind(path)}</h2>
+      <h2 className="mb-3 text-[12.5px] font-semibold">History of this {thesis ? "Thesis" : historyFile(path)}</h2>
       {versionsByDay(history.versions).map(({ day, versions }, i) => (
         // A change on disk can carry an older time than the version before it: the same day can come twice.
         <section key={`${i}-${day}`} className="mb-4">
           <h3 className="mb-1 text-[11px] uppercase tracking-wide text-muted">{day}</h3>
           <ol className="space-y-0.5">
             {versions.map((version) => {
-              const line = versionLine(version, { playbook, devices: history.devices, file: fileKind(path) });
+              const line = versionLine(version, { playbook, devices: history.devices, file: historyFile(version.path ?? path) });
+              const signed = version.kind === "signed";
               const now = version.id === latest;
               const selected = now ? shown === undefined || shown === latest : shown === version.id;
               return (
@@ -59,11 +59,11 @@ export function HistoryPanel({
                     type="button"
                     onClick={() => onOpen(now ? undefined : version.id)}
                     aria-current={selected ? "true" : undefined}
-                    className={`flex w-full gap-2 rounded px-1.5 py-1 text-left text-[12.5px] leading-snug hover:bg-panel ${selected ? "bg-selected" : ""}`}
+                    className={`flex w-full gap-2 rounded px-1.5 py-1 text-left text-[12.5px] leading-snug hover:bg-panel ${selected ? "bg-selected" : ""} ${signed ? "my-1 border border-line py-1.5" : ""}`}
                   >
-                    <Stroke kind={line.kind} />
+                    {!signed && <Stroke kind={line.kind} />}
                     <span className="min-w-0 flex-1">
-                      <span className={`font-semibold ${line.kind === "analyst" ? "text-analyst" : ""}`}>{line.who}</span> {line.what}
+                      <span className={`font-semibold ${line.kind === "analyst" ? "text-analyst" : ""}`}>{line.who}</span> {signed ? <b className="font-semibold">{line.what}</b> : line.what}
                       <span className="block text-[11.5px] text-muted">
                         {timeOfDay(version.at)}
                         {line.device && <> · {line.device}</>}
@@ -78,7 +78,7 @@ export function HistoryPanel({
         </section>
       ))}
       <p className="mt-2 text-[11.5px] text-muted">
-        <Kbd>[</Kbd> <Kbd>]</Kbd> step older and newer.{!isDraftPath(path) && " Click a margin mark to open the version that wrote it."}
+        <Kbd>[</Kbd> <Kbd>]</Kbd> step older and newer.{!thesis && " Click a margin mark to open the version that wrote it."}
       </p>
     </div>
   );
@@ -122,7 +122,7 @@ export function VersionBar({
       mounted.current = false;
     };
   }, []);
-  const line = versionLine(version, { playbook, devices, file: fileKind(path) });
+  const line = versionLine(version, { playbook, devices, file: historyFile(version.path ?? path) });
   // Esc cancels the question before it leaves the version (the note's Esc listens after this one).
   useEffect(() => {
     if (!asking) return;
@@ -147,7 +147,7 @@ export function VersionBar({
           result.error._tag === "Disconnected"
             ? "The Host isn’t connected."
             : result.error._tag === "NoteEditRefused" && result.error.reason === "removed"
-              ? `The ${fileKind(path)} was deleted on disk. Restore the file first.`
+              ? `The ${historyFile(path)} was deleted on disk. Restore the file first.`
               : "The Host couldn’t restore it.",
         );
     } catch {
@@ -164,7 +164,7 @@ export function VersionBar({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Stroke kind={line.kind} />
         <p className="min-w-0 flex-1">
-          <span className="text-muted">{latest ? "Latest version" : `Version of ${versionTime(version.at)}`} · </span>
+          <span className="text-muted">{latest && version.path === undefined ? "Latest version" : `Version of ${versionTime(version.at)}`} · </span>
           <span className={`font-semibold ${line.kind === "analyst" ? "text-analyst" : ""}`}>{line.who}</span> {line.what}
           {line.device && <span className="text-muted"> · {line.device}</span>}
         </p>

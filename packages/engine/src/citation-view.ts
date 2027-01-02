@@ -55,7 +55,11 @@ export interface OpenedAt {
    * health, figures and found spot are shown.
    */
   readonly marker?: string | undefined;
+  /** The files as they were at another time; as they are now without. */
+  readonly filesAt?: FilesAt | undefined;
 }
+/** A file's text at a time, and the version History has it as, when it has changed since. */
+export type FilesAt = (dossierId: string, path: string) => { readonly text: string | undefined; readonly version?: string };
 
 export interface CitationViewer {
   /**
@@ -85,14 +89,15 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
 
   return {
     read: async (dossierId, path, citationId, opened = {}) => {
-      const text = store.fileText(dossierId, path);
+      const filesAt: FilesAt = opened.filesAt ?? ((dossierId, path) => ({ text: store.fileText(dossierId, path) }));
+      const { text } = filesAt(dossierId, path);
       if (text === undefined) return undefined;
-      const calcFile = (p: string) => store.fileText(dossierId, p);
+      const calcFile = (p: string) => filesAt(dossierId, p).text;
       const checker = makeChecker({ reader, calcFile, now });
 
       // A calc row has no footnote of its own: `#c3` in a calc file.
       if (citationId.startsWith("#")) {
-        const calc = calcView(store, dossierId, path, citationId.slice(1));
+        const calc = calcView(filesAt, dossierId, path, citationId.slice(1));
         if (calc === undefined) return undefined;
         const result = await checker.checkCalc(`${path}${citationId}`);
         const citation: Citation = {
@@ -123,7 +128,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
         ? { state: "checking" }
         : own !== undefined
           ? healthOf(own)
-          : marker !== undefined && noteHealth !== undefined
+          : marker !== undefined && noteHealth !== undefined && opened.filesAt === undefined
             ? { state: "checking" }
             : undefined;
       const withHealth = (health: CitationHealth): Citation => ({ ...described, health });
@@ -131,7 +136,9 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
       if (described.kind === "note" || described.kind === "analyst") {
         const note = fields.get("note");
         const notePath = note ? notePathOf(note) : undefined;
-        return { _tag: "Analyst", citation: described, ...(notePath ? { notePath } : {}) };
+        const place = notePath === undefined ? undefined : placeOf(notePath);
+        const version = place && filesAt(place.dossierId, place.path).version;
+        return { _tag: "Analyst", citation: described, ...(notePath ? { notePath } : {}), ...(version ? { version } : {}) };
       }
 
       const cited = calcRefOf((key) => fields.get(key));
@@ -139,7 +146,7 @@ export const makeCitationViewer = (options: CitationViewerOptions): CitationView
         // In a calc file opened from an Analyst note, a calc is in that file's Dossier, as when it's checked.
         const calcRef = researchPathOf(placeOf(path).dossierId, cited);
         const [calcPath = "", rowId = ""] = calcRef.split("#");
-        const calc = calcView(store, dossierId, calcPath, rowId);
+        const calc = calcView(filesAt, dossierId, calcPath, rowId);
         const live = async (): Promise<CheckResult | undefined> =>
           (marker && checker.compareWithCalc(calcRef, marker.values)) ?? (await checker.checkCalc(calcRef));
         const result = stored ?? (await live().then((r) => r && healthOf(r)));
@@ -307,8 +314,8 @@ export const pagesRead = (
 };
 
 /** A calc row and the rows it rests on, each input with the sources it cites. */
-const calcView = (store: Store, dossierId: string, path: string, rowId: string): CalcView | undefined => {
-  const file = store.fileText(dossierId, path);
+const calcView = (filesAt: FilesAt, dossierId: string, path: string, rowId: string): CalcView | undefined => {
+  const { text: file, version } = filesAt(dossierId, path);
   if (file === undefined) return undefined;
   const rows = calcRowsOf(file);
   const row = rows.get(rowId);
@@ -338,7 +345,7 @@ const calcView = (store: Store, dossierId: string, path: string, rowId: string):
 
   if (row.kind === "input") {
     const input = inputOf(rowId)!;
-    return { path, id: rowId, what: input.label, formula: rowId, result: input.value, ...optional("unit", input.unit), inputs: [input] };
+    return { path, id: rowId, what: input.label, formula: rowId, result: input.value, ...optional("unit", input.unit), inputs: [input], ...optional("version", version) };
   }
   const [, what = rowId, formula = "", result = "", unit] = row.cells;
   const ids = [...new Set([...formula.matchAll(/\b([ic]\d+[a-z]?)\b/g)].map((m) => m[1]!))];
@@ -350,5 +357,6 @@ const calcView = (store: Store, dossierId: string, path: string, rowId: string):
     result,
     ...optional("unit", unit),
     inputs: ids.map(inputOf).filter((i): i is CalcInput => i !== undefined),
+    ...optional("version", version),
   };
 };

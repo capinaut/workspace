@@ -23,6 +23,7 @@ import { Banner, useCitationFix, type CitationFix } from "./FixBanner.tsx";
 import { isOwn } from "./AnalystNotes.tsx";
 import { useConnection } from "./connection.tsx";
 import { formatDay, formatTime } from "./format.ts";
+import { historyQuery } from "./History.tsx";
 import { navigate, notePath } from "./router.ts";
 import { PanelBar, type PanelControls, SearchInstead } from "./SidePanel.tsx";
 
@@ -49,6 +50,8 @@ export interface ViewerProps {
   readonly searchInstead?: { readonly parts: ReadonlyArray<SearchPart>; readonly onSearch: (part: SearchPart) => void } | undefined;
   /** Opens the next flagged citation in the note: ⏎ after a fix is applied. Undefined when nothing is flagged. */
   readonly onNextFlagged: (() => void) | undefined;
+  /** For an earlier signed Thesis version, its path: what it cites is read as it was when that was signed. */
+  readonly asSigned?: string | undefined;
   /** What the note says where the mark is, for the document page's rail. */
   readonly passage: string | undefined;
   /** What the analyst fixed in the calc files the note cites, by path: a fixed input's source gets the purple dot. */
@@ -72,9 +75,9 @@ export interface ViewerProps {
 // Reads are kept for the page's life, so stepping back and forth is instant.
 const reads = new Map<string, CitationView>();
 
-const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string) => {
+const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string, asSigned: string | undefined) => {
   const connection = useConnection();
-  const key = [dossierId, target.path, target.citationId, target.figure ?? "", target.marker ?? "", stamp].join("\u0000");
+  const key = [dossierId, target.path, target.citationId, target.figure ?? "", target.marker ?? "", stamp, asSigned ?? ""].join("\u0000");
   const [state, setState] = useState<{ key: string; view?: CitationView; error?: string }>({ key });
   useEffect(() => {
     let current = true;
@@ -85,7 +88,7 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
     }
     setState({ key });
     void connection
-      .readCitation({ dossierId, path: target.path, citationId: target.citationId, figure: target.figure, marker: target.marker })
+      .readCitation({ dossierId, path: target.path, citationId: target.citationId, figure: target.figure, marker: target.marker, asSigned })
       .then((result) => {
         if (!current) return;
         if (result.ok) {
@@ -107,7 +110,7 @@ const useCitationView = (dossierId: string, target: ViewerTarget, stamp: string)
     return () => {
       current = false;
     };
-  }, [connection, key, dossierId, target.path, target.citationId, target.figure, target.marker]);
+  }, [connection, key, dossierId, target.path, target.citationId, target.figure, target.marker, asSigned]);
   return state.key === key ? state : { key };
 };
 
@@ -118,7 +121,7 @@ export function Viewer(props: ViewerProps) {
   // (`openedHealth`), so a mark whose passage was edited is read again as checking, not kept from before.
   // Not when it's only checked again (each autosave): reading again would reset the analyst's place.
   const stamp = viewStamp(noteCitation);
-  const { view, error } = useCitationView(props.dossierId, target, stamp);
+  const { view, error } = useCitationView(props.dossierId, target, stamp, props.asSigned);
   // The note's live health wins over the one read with the text.
   const citation = view === undefined ? noteCitation : { ...view.citation, ...(noteCitation?.health ? { health: noteCitation.health } : {}) };
 
@@ -380,15 +383,16 @@ function ViewBody({
           {view.notePath !== undefined && isNotePath(placeOf(view.notePath).path) && isOwn(placeOf(view.notePath)) && (
             <p className="mb-4">
               <a
-                href={notePath(ANALYST_NOTES, view.notePath)}
+                href={versionPath(ANALYST_NOTES, view.notePath, view.version)}
                 onClick={(event) => {
                   event.preventDefault();
-                  navigate(notePath(ANALYST_NOTES, view.notePath!));
+                  navigate(versionPath(ANALYST_NOTES, view.notePath!, view.version));
                 }}
                 className="text-fg underline decoration-line underline-offset-2"
               >
                 Open {view.notePath}
               </a>
+              {view.version !== undefined && <span className="text-muted">, as it was when this version was signed</span>}
             </p>
           )}
           <SourceBlock citation={view.citation} />
@@ -554,6 +558,9 @@ function Runs({ runs }: { runs: ReadonlyArray<{ text: string; hit: boolean }> })
   );
 }
 
+/** A file's address, at a version of its History when what's shown isn't from it as it is now. */
+const versionPath = (dossierId: string, path: string, version: string | undefined) => notePath(dossierId, path) + (version === undefined ? "" : historyQuery(version));
+
 function CalcBody({
   calc,
   fixes,
@@ -571,6 +578,7 @@ function CalcBody({
 }) {
   return (
     <div className="px-6 py-5 text-[13px]">
+      {calc.version !== undefined && <p className="mb-4 rounded border border-line bg-panel px-3 py-2 text-[12.5px] text-muted">As it was when this version was signed. Its calc file has changed since.</p>}
       <p className="font-read text-[16px] leading-snug">{calc.what}</p>
       <p className="mt-3 font-mono text-[13px]">
         {calc.id} = {calc.formula}
@@ -622,15 +630,15 @@ function CalcBody({
       </table>
       <p className="mt-6 text-[12px]">
         <a
-          href={notePath(dossierId, calc.path)}
+          href={versionPath(dossierId, calc.path, calc.version)}
           title={calc.path}
           onClick={(event) => {
             event.preventDefault();
-            navigate(notePath(dossierId, calc.path));
+            navigate(versionPath(dossierId, calc.path, calc.version));
           }}
           className="text-muted underline decoration-line underline-offset-2 hover:text-fg"
         >
-          Open calc file
+          Open calc file{calc.version !== undefined && " as it was"}
         </a>
       </p>
     </div>

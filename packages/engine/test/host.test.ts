@@ -10,7 +10,7 @@ import { makeClaudeCode } from "../src/harness/claude-code.ts";
 import { startHost, type HostOptions, type RunningHost } from "../src/host.ts";
 import { openStore } from "../src/store.ts";
 import { fakeGateway } from "./fake-providers.ts";
-import { proposalText } from "./thesis-fixture.ts";
+import { proposalText, thesisCalcs } from "./thesis-fixture.ts";
 import { tempDir } from "../../gateway/test/temp-dir.ts";
 
 const hosts: Array<RunningHost> = [];
@@ -1117,7 +1117,7 @@ test("a folder with no Mandate gets the examples or a new one, and a draft's pro
   const proposal = keep(connection.watchThesis(dossierId, at));
   const library = keep(connection.watchAnalystNotes());
   await until(() => signed().state.value !== undefined && proposal().state.value !== undefined && library().state.value !== undefined, "the Thesis tab");
-  assert.deepEqual(signed().state.value, { dossierId, proposals: [], drafts: [] });
+  assert.deepEqual(signed().state.value, { dossierId, proposals: [], drafts: [], versions: [] });
 
   const options = async () => {
     const read = await connection.sessionOptions(dossierId);
@@ -1267,6 +1267,48 @@ test("a Thesis is signed over the connection with the problems it was shown, and
   assert.ok((await connection.restoreSignedThesis(dossierId, "thesis.md")).ok);
   await until(() => signed().state.value!.document!.changedSinceSigning === undefined, "v1 again");
   assert.equal(readFileSync(join(folder, "thesis.md"), "utf8"), text);
+});
+
+test("the next version is drafted and signed over the connection, and v1 is read with the calc row it was signed on", async () => {
+  const researchFolder = temp("capinaut-research-");
+  const { connection } = await signedIn(await start({ researchFolder }));
+  const created = await connection.createDossier({ issuerId: "ceewire:iss-1" });
+  assert.ok(created.ok);
+  const { dossierId } = created.value;
+  assert.ok((await connection.addExampleMandates()).ok);
+  const folder = join(researchFolder, "dossiers", dossierId);
+  for (const name of ["proposals", "calcs"]) mkdirSync(join(folder, name), { recursive: true });
+  writeFileSync(join(folder, "calcs/thesis.md"), thesisCalcs);
+  const proposal = "proposals/2027-01-01-thesis-proposal-non-banks-growth-v1.md";
+  writeFileSync(join(folder, proposal), proposalText("mandates/non-banks-growth-v1.md").replace("against_version: 1\n", ""));
+  const signed = keep(connection.watchThesis(dossierId));
+  const sign = async (path: string) => {
+    const open = keep(connection.watchThesis(dossierId, path));
+    const check = () => open().state.value?.document?.sign;
+    await until(() => check()?.checking === false, `what signing ${path} would do`, 10_000);
+    return connection.signThesis({ dossierId, path, seen: check()!.seen, withProblems: check()!.problems.length, signer: "Niki" });
+  };
+  assert.ok((await sign(proposal)).ok);
+  const text = readFileSync(join(folder, "thesis.md"), "utf8");
+  const draft = await connection.startThesisDraft(dossierId, { _tag: "Signed" });
+  assert.ok(draft.ok);
+  await until(() => signed().state.value?.drafts.length === 1, "the draft of v2");
+  writeFileSync(join(folder, "calcs/thesis.md"), thesisCalcs.replaceAll("13.8", "11.1"));
+  const calcs = keep(connection.watchNote(dossierId, "calcs/thesis.md"));
+  await until(() => calcs().state.value?.text.includes("11.1") === true, "the calc file changed");
+  assert.deepEqual(await sign(draft.value.path), { ok: true, value: { path: "thesis.md", version: 2 } });
+  await until(() => signed().state.value?.versions.length === 2, "both versions");
+
+  const path = "history/thesis-v1.md";
+  assert.equal(readFileSync(join(folder, path), "utf8"), text);
+  const earlier = keep(connection.watchThesis(dossierId, path));
+  await until(() => earlier().state.value?.document !== undefined, "v1");
+  assert.deepEqual([earlier().state.value!.document!.text, earlier().state.value!.document!.earlier], [text, { version: 1, kept: true }]);
+  const then = await connection.readCitation({ dossierId, path, citationId: "c6", asSigned: path });
+  assert.equal(then.ok && then.value._tag === "Calc" && then.value.calc.result, "13.8");
+  const history = keep(connection.watchNoteHistory(dossierId, "thesis.md"));
+  await until(() => history().state.value !== undefined, "its History");
+  assert.deepEqual(history().state.value!.versions.filter((v) => v.kind === "signed").map((v) => v.signed), [{ version: 2, path: "thesis.md" }, { version: 1, path }]);
 });
 
 test("a Dossier made for a company whose folder already has notes opens with them", async () => {

@@ -132,6 +132,8 @@ export interface HostConnection {
     readonly figure?: string | undefined;
     /** The marker opened, by its key (`MarkerHealth.key`): the view carries its own health and found spot. */
     readonly marker?: string | undefined;
+    /** Read for an earlier signed Thesis version, by its path: as it was when that was signed. */
+    readonly asSigned?: string | undefined;
   }) => Promise<Result<CitationView, DossierNotFound | NoteNotFound | CitationNotFound | Disconnected>>;
   /** Navigate to source on uncited text: candidate sources in the Dossier Issuer's documents, those the note cites first. */
   readonly searchDocuments: (
@@ -210,7 +212,7 @@ export interface HostConnection {
   readonly redraftThesis: (dossierId: string, path: string) => Promise<Result<{ readonly sessionId: string }, DossierNotFound | ThesisDraftRefused | HarnessNotReady | Disconnected>>;
   /** Puts a proposal (`path`) in the place of the draft for its Mandate; the analyst's answers stay. */
   readonly replaceThesisDraft: (dossierId: string, path: string) => Promise<Result<{ readonly path: string }, DossierNotFound | ThesisDraftEditRefused | Disconnected>>;
-  /** Makes the analyst's draft of a Thesis from a proposal, or from blank; the one made from that proposal already is given back. */
+  /** Makes the analyst's draft of a Thesis from a proposal, from the signed version, or from blank; the one made from that already is given back. */
   readonly startThesisDraft: (
     dossierId: string,
     from: (typeof StartThesisDraftPayload.Type)["from"],
@@ -495,9 +497,9 @@ export const connectToHost = (options: ConnectOptions): HostConnection => {
       Effect.runFork(Fiber.interrupt(fiber));
     },
     findCompany: (query) => read((client) => client["company.find"]({ query })),
-    readCitation: ({ dossierId, path, citationId, figure, marker }) =>
+    readCitation: ({ dossierId, path, citationId, figure, marker, asSigned }) =>
       read((client) =>
-        client["citation.read"]({ dossierId, path, citationId, ...(figure !== undefined ? { figure } : {}), ...(marker !== undefined ? { marker } : {}) }),
+        client["citation.read"]({ dossierId, path, citationId, ...(figure !== undefined ? { figure } : {}), ...(marker !== undefined ? { marker } : {}), ...(asSigned !== undefined ? { asSigned } : {}) }),
       ),
     searchDocuments: ({ dossierId, path, query }) => read((client) => client["document.search"]({ dossierId, path, query })),
     readPassage: ({ documentId, locator, passage }) => read((client) => client["document.read"]({ documentId, locator, passage })),

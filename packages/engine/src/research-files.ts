@@ -893,7 +893,7 @@ export const makeResearchFiles = (options: ResearchFilesOptions): ResearchFiles 
     } else if (now === undefined) {
       place(dossierId, path, text, author);
     } else if (now !== text) {
-      if (store.fileText(dossierId, path) !== text) store.writeFileAt(dossierId, path, store.fileHeads(dossierId, path)!, text, author);
+      if (store.fileText(dossierId, path) !== text) store.writeFileAt(dossierId, path, store.fileHeads(dossierId, path)!, text, author, undefined, { own: true });
       writeOut(dossierId, path);
     }
     if (read(dossierId, path) !== text || store.fileText(dossierId, path) !== text) throw new Error(`Couldn't write ${path}`);

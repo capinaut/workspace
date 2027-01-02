@@ -19,9 +19,21 @@ const line = (v: HistoryVersion, playbook?: string) => {
 
 test("a draft's first version is the analyst's doing, though the words are the agent's", () => {
   const made = version({ author: { _tag: "Agent", harness: "claude-code" }, kind: "created" });
-  assert.deepEqual(versionLine(made, { file: "draft" }), { who: "You", what: "started this draft from the agent’s proposal", kind: "analyst" });
+  assert.deepEqual(versionLine(made, { file: "draft" }), { who: "You", what: "started a draft from the agent’s proposal", kind: "analyst" });
   assert.equal(versionLine({ ...made, kind: "edited" }, { file: "draft" }).what, "was made again from the agent’s proposal");
   assert.equal(versionLine(version({ kind: "created" }), { file: "draft" }).what, "wrote this draft");
+});
+
+test("a Thesis's History says which signed version each step is about", () => {
+  const signed = { version: 1, path: "thesis.md" };
+  const what = (over: Partial<HistoryVersion>, file: "draft" | "Thesis") => {
+    const { who, what } = versionLine(version(over), { file });
+    return `${who} ${what}`;
+  };
+  assert.equal(what({ kind: "signed", signed }, "Thesis"), "You signed v1");
+  assert.equal(what({ kind: "created", signed }, "draft"), "You started a draft from v1");
+  assert.equal(what({ kind: "restored", signed }, "Thesis"), "You put v1 back as it was signed");
+  assert.equal(what({ author: { _tag: "Disk" }, passages: { changed: 1, added: 0, removed: 0 } }, "Thesis"), "The signed file changed on disk outside Capinaut, 1 passage changed");
 });
 
 test("each version is one plain line: who, what, and the analyst's device", () => {

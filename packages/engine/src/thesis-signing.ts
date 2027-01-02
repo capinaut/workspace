@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type CitationsAtSigning, DossierNotFound, isDraftPath, isProposalPath, isThesisPath, type MandateRef, type NoteAuthor, placeOf, researchPathOf, type SignCheck, type SignProblem,
-  type SignThesisPayload, SignThesisRefused, type SignThesisResult, type SignWarning, THESIS_PATH,
+  type SignThesisPayload, signedVersionPath, SignThesisRefused, type SignThesisResult, type SignWarning, THESIS_PATH,
 } from "@capinaut/contracts";
 import * as Effect from "effect/Effect";
 import { footnotes } from "./citation-check.ts";
@@ -180,7 +180,7 @@ export const makeThesisSigning = (options: ThesisSigningOptions): ThesisSigning 
   const changesOf = (dossierId: string, path: string, { text, file, previous, fields }: NonNullable<ReturnType<typeof plan>>, signed: string): ReadonlyArray<FileChange> => {
     const changes: Array<FileChange> = [{ path: THESIS_PATH, before: file, after: signed }];
     if (previous !== undefined) {
-      const name = `history/thesis-v${previous.version}.md`;
+      const name = signedVersionPath(previous.version);
       for (let n = 1; ; n++) {
         const kept = numbered(name, n);
         const there = store.fileText(dossierId, kept);
@@ -243,10 +243,14 @@ export const makeThesisSigning = (options: ThesisSigningOptions): ThesisSigning 
         yield* Effect.try({
           try: () => {
             if (known === undefined) writeSigner(researchFolder, signer);
+            // What's said of its citations now stays with the version, which isn't checked again once it's an earlier one.
+            options.health?.startFrom(dossierId, signedVersionPath(found.version), path);
+            const before = found.previous && signedVersionPath(found.previous.version);
+            if (before !== undefined && options.health?.results(dossierId, before) === undefined) options.health?.startFrom(dossierId, before, THESIS_PATH);
             if (!isThesisPath(path)) options.health?.startFrom(dossierId, THESIS_PATH, path);
             signatures.write({
               dossierId, path: THESIS_PATH, changes, author,
-              signature: { version: found.version, signedAt, device: stamp.deviceId, text, restsOn: restsOn(dossierId, text), ...(stamp.requestId ? { request: stamp.requestId } : {}) },
+              signature: { version: found.version, signedAt, device: stamp.deviceId, text, restsOn: restsOn(dossierId, text), from: path, ...(stamp.requestId ? { request: stamp.requestId } : {}) },
             });
           },
           catch: (error) => error,

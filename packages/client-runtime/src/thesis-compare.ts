@@ -1,6 +1,6 @@
 /**
- * The analyst's draft beside the agent's new proposal (docs/ui/slice-3.md#4-answer-the-agent-and-redraft): only what
- * differs, field by field and section by section. Pure, so every Client shows the same.
+ * Two Theses side by side: the analyst's draft and the agent's new proposal (docs/ui/slice-3.md#4-answer-the-agent-and-redraft),
+ * or a signed version and another (#6-revise-it). Only what differs, field by field and section by section. Pure, so every Client shows the same.
  */
 import type { Citation, DeskItem, Thesis, ThesisDocument } from "@capinaut/contracts";
 import { DESK_GROUPS, deskSourceLabel } from "./desk-display.ts";
@@ -32,7 +32,8 @@ export interface CompareGroup {
   readonly items: ReadonlyArray<CompareItem>;
 }
 
-type Side = Pick<ThesisDocument, "text" | "thesis" | "citations" | "desk">;
+type Side = Pick<ThesisDocument, "text" | "thesis" | "citations" | "desk" | "parts">;
+const itemsOf = (side: Side): ReadonlyArray<DeskItem> => side.desk?.items ?? side.parts ?? [];
 
 // ---- Texts ---------------------------------------------------------------------
 
@@ -220,7 +221,7 @@ const partsOf = (item: DeskItem, mine: Side, theirs: Side): ReadonlyArray<Compar
       ];
     }
     case "section": {
-      const at = (side: Side) => side.desk?.items.find((i) => i.key === item.key);
+      const at = (side: Side) => itemsOf(side).find((i) => i.key === item.key);
       return sections(blocksOf(mine, at(mine)), blocksOf(theirs, at(theirs)));
     }
   }
@@ -229,11 +230,12 @@ const partsOf = (item: DeskItem, mine: Side, theirs: Side): ReadonlyArray<Compar
 const NAMES: Partial<Record<DeskItem["kind"], string>> = { verdict: "The verdict", valuation: "Valuation", objection: "Strongest objection" };
 
 /**
- * What differs between the analyst's draft and a proposal, in the desk's order. Of the agent's questions, only those
- * the draft doesn't have: the analyst's answers stay whichever is picked.
+ * What differs between two Theses, in the desk's order: the analyst's draft and a proposal, or a signed version and what
+ * would come after it. Of the agent's questions, only those the first doesn't have, as the analyst's answers stay
+ * whichever is picked; with `answers`, where both are the analyst's, what they answered too.
  */
-export const compareTheses = (mine: Side, theirs: Side): ReadonlyArray<CompareGroup> => {
-  const [ours, others] = [mine.desk?.items ?? [], theirs.desk?.items ?? []];
+export const compareTheses = (mine: Side, theirs: Side, { answers = false }: { readonly answers?: boolean } = {}): ReadonlyArray<CompareGroup> => {
+  const [ours, others] = [itemsOf(mine), itemsOf(theirs)];
   const asked = new Set(mine.thesis.questions.map((q) => q.question.text));
   return DESK_GROUPS.flatMap(({ name, kinds }): Array<CompareGroup> => {
     if (kinds.includes("question")) {
@@ -243,7 +245,12 @@ export const compareTheses = (mine: Side, theirs: Side): ReadonlyArray<CompareGr
           key: `question:${q.id}`, name: q.id, only: "theirs",
           parts: [...texts(undefined, undefined, q.question.text), ...texts("It assumed", undefined, q.assumed?.text)],
         }));
-      return items.length === 0 ? [] : [{ name: "New questions", items }];
+      const answered = !answers ? [] : mine.thesis.questions.flatMap((q): Array<CompareItem> => {
+        const now = theirs.thesis.questions.find((o) => o.question.text === q.question.text);
+        const parts = now === undefined ? [] : texts("Your answer", q.answer?.text, now.answer?.text);
+        return parts.length === 0 ? [] : [{ key: `question:${q.id}`, name: q.question.text, parts }];
+      });
+      return [...(answered.length === 0 ? [] : [{ name: "Your answers", items: answered }]), ...(items.length === 0 ? [] : [{ name: "New questions", items }])];
     }
     const here = ours.filter((i) => kinds.includes(i.kind));
     const only = others.filter((i) => kinds.includes(i.kind) && !here.some((h) => h.key === i.key));

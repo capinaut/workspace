@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream";
 import type { ThesisEdit } from "@capinaut/contracts";
 import type { DocumentReader } from "../src/citation-check.ts";
 import { makeCitationFixer } from "../src/citation-fix-service.ts";
+import { makeCitationViewer } from "../src/citation-view.ts";
 import { makeCitationHealth } from "../src/citation-health.ts";
 import { makeDeskMarks } from "../src/desk-marks.ts";
 import { makeResearchFiles } from "../src/research-files.ts";
@@ -46,7 +47,7 @@ export const setUp = async (t: TestContext, files: Record<string, string> = { [P
   const workspace = await Effect.runPromise(
     makeWorkspace({
       store, dataProviders: undefined, gatewayConfigPath: "/nowhere/gateway.json", researchFolder, health, marks: makeDeskMarks(marksFile),
-      fixer: makeCitationFixer({ store, reader: documents, health }),
+      fixer: makeCitationFixer({ store, reader: documents, health }), citations: makeCitationViewer({ store, reader: documents, health }),
       onNoteEdited: research.edited, createFile: research.create, removeFile: research.remove, restoreFile: research.restore,
       signing: { files: research, signatures, suggestedSigner: () => "Niki" }, ...options,
     }),
