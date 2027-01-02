@@ -42,7 +42,7 @@ export interface DocumentReader {
     provider: string,
     doc: string,
     locator?: Record<string, string | number>,
-    /** `urgent`: someone is waiting to see it (the viewer); it goes ahead of queued checks. */
+    /** `urgent`: someone is waiting for it (the viewer, or a Thesis to be signed); it goes ahead of the notes' checks. */
     options?: { readonly urgent?: boolean },
   ) => Promise<ReadResult>;
 }

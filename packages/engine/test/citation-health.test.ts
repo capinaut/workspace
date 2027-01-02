@@ -345,19 +345,45 @@ test("the signed Thesis is checked, its fields' citations with the prose's", asy
   await store.close();
 });
 
-test("a Thesis is checked before the notes", async () => {
+test("a Thesis's check doesn't wait for a note's under way, and its reads go first", async () => {
   const { store } = await setUp();
-  store.writeFile("MICB", "calcs/thesis.md", thesisCalcs, agent);
   store.writeFile("MICB", "notes/a.md", note("33,784"), agent);
-  store.writeFile("MICB", "notes/b.md", note("33,784"), agent);
-  store.writeFile("MICB", "thesis.md", thesisText, { _tag: "Disk" });
-  const health = makeCitationHealth({ store, reader: counting().reader, dataDir: temp() });
-  const done: Array<string> = [];
-  health.subscribe(() => {
-    for (const path of ["notes/a.md", "notes/b.md", "thesis.md"]) if (!done.includes(path) && (health.results("MICB", path)?.byId.size ?? 0) > 0) done.push(path);
+  const { reader } = counting();
+  const urgent: Array<boolean> = [];
+  let openNote = () => {};
+  const opened = new Promise<void>((resolve) => (openNote = resolve));
+  let noteAsked = () => {};
+  const asked = new Promise<void>((resolve) => (noteAsked = resolve));
+  const health = makeCitationHealth({
+    store,
+    reader: {
+      read: async (provider, doc, locator, options) => {
+        if (options?.urgent) urgent.push(true);
+        else {
+          noteAsked();
+          await opened;
+        }
+        return reader.read(provider, doc, locator);
+      },
+    },
+    dataDir: temp(),
   });
+  await asked;
+  store.writeFile("MICB", "calcs/thesis.md", thesisCalcs, agent);
+  store.writeFile("MICB", "thesis.md", thesisText, { _tag: "Disk" });
+  assert.equal(health.results("MICB", "thesis.md")?.checking, true);
+  await new Promise<void>((resolve) => {
+    const stop = health.subscribe(() => {
+      if (health.results("MICB", "thesis.md")?.checking !== false) return;
+      stop();
+      resolve();
+    });
+  });
+  assert.ok(urgent.length > 0);
+  assert.deepEqual([states(health, "notes/a.md"), health.results("MICB", "notes/a.md")?.checking], [{}, true]);
+  openNote();
   await health.idle();
-  assert.deepEqual(done, ["thesis.md", "notes/a.md", "notes/b.md"]);
+  assert.equal(states(health, "notes/a.md").s1, "verified");
   health.close();
   await store.close();
 });
