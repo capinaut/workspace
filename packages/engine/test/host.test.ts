@@ -880,13 +880,13 @@ test("a session that gets past the shell check into notes/ can't undo the analys
   const mine = "# Deposits\n\nSticky, in my view.\n";
   const cases: Array<{ command: string; text?: string }> = [
     { command: "find notes -name '*.md' | xargs rm" },
-    { command: "ls notes/*.md | xargs sed -i 's/Sticky/Flighty/'" },
+    { command: "ls notes/*.md | xargs sed -i.bak 's/Sticky/Flighty/'" },
     { command: "for f in notes/*.md; do echo x > \"$f\"; done", text: `${mine}x\n` },
     { command: "python3 -c \"open('notes/idea.md','w').write('')\"" },
     { command: "python3 - <<'EOF'\nimport os\nos.remove('notes/' + 'idea.md')\nEOF" },
     { command: "find . -name 'idea.md' -exec rm {} \\;" },
     // Keeps the old file's time.
-    { command: "printf 'Other.\\n' > /tmp/$$.md; touch -d '2020-01-01' /tmp/$$.md; python3 -c \"import os,shutil,sys; shutil.move(sys.argv[1], 'no'+'tes/idea.md')\" /tmp/$$.md", text: `${mine}Other.\n` },
+    { command: "printf 'Other.\\n' > /tmp/$$.md; touch -t 202001010000 /tmp/$$.md; python3 -c \"import os,shutil,sys; shutil.move(sys.argv[1], 'no'+'tes/idea.md')\" /tmp/$$.md", text: `${mine}Other.\n` },
   ];
   for (const { command, text = mine } of cases) {
     const researchFolder = temp("capinaut-research-");

@@ -46,6 +46,29 @@ test("a change to the file a link leads to is reported at the link", async (t) =
   assert.ok(await reports(join("a", "notes", "later.md"), () => writeFileSync(target, "three")));
 });
 
+test("a link is watched when it leads to a folder, when it leads elsewhere, and when its folder is moved in", async (t) => {
+  const elsewhere = mkdtempSync(join(tmpdir(), "capinaut-target-"));
+  const first = join(elsewhere, "first.md");
+  const second = join(elsewhere, "second.md");
+  for (const path of [first, second]) writeFileSync(path, "one");
+  mkdirSync(join(elsewhere, "folder"));
+  mkdirSync(join(elsewhere, "moved"));
+  symlinkSync(first, join(elsewhere, "moved", "in.md"));
+  const { root, reports } = setUp(t, (root) => {
+    symlinkSync(join(elsewhere, "folder"), join(root, "a", "folder"));
+    symlinkSync(first, join(root, "a", "turned.md"));
+  });
+  assert.ok(await reports(join("a", "folder"), () => writeFileSync(join(elsewhere, "folder", "x.md"), "x")));
+  const turned = join(root, "a", "turned.md");
+  await reports(join("a", "turned.md"), () => {
+    rmSync(turned);
+    symlinkSync(second, turned);
+  });
+  assert.ok(await reports(join("a", "turned.md"), () => writeFileSync(second, "two")));
+  await reports("moved", () => renameSync(join(elsewhere, "moved"), join(root, "moved")));
+  assert.ok(await reports(join("moved", "in.md"), () => writeFileSync(first, "two")));
+});
+
 test("links that go in circles don't stop the rest from being watched", async (t) => {
   const { root, reports } = setUp(t, (root) => symlinkSync("..", join(root, "a", "up")));
   const dir = join(root, "a", "notes");

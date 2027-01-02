@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -199,7 +199,7 @@ test("a deep dive runs the Method; its tool calls need no one; notes show under 
 
   // claude ran in the research folder with only the Host's Data Providers.
   const [run] = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.argv.includes("-p"));
-  assert.equal(run.cwd, researchFolder);
+  assert.equal(run.cwd, realpathSync(researchFolder)); // macOS's temporary folder is behind a link
   assert.equal(run.argv.includes("--strict-mcp-config"), true);
   assert.deepEqual(Object.keys(mcpConfigOf(run).mcpServers), ["capinaut"]);
 
