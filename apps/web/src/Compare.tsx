@@ -83,6 +83,20 @@ function Part({ part, only }: { part: ComparePart; only: boolean }) {
   if (part._tag === "Same") {
     return <p className={`${SMALL} my-2.5 text-center text-[12px] text-muted`}>{part.paragraphs === 1 ? "1 paragraph the same" : `${part.paragraphs} paragraphs the same`}</p>;
   }
+  if (part._tag === "Sources") {
+    return (
+      <div className={`${SMALL} mt-2`}>
+        <p className="text-[12px] text-muted">
+          {part.name}
+          {part.same > 0 && ` · ${part.same} the same`}
+        </p>
+        <div className="grid gap-x-8 gap-y-2 @3xl:grid-cols-2">
+          <Sources whose="Your draft" titles={part.mine} more={part.same > 0} mine />
+          <Sources whose="The agent’s proposal" titles={part.theirs} more={part.same > 0} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="mt-2">
       {part.name && <p className={`${SMALL} text-[12px] text-muted`}>{part.name}</p>}
@@ -90,6 +104,26 @@ function Part({ part, only }: { part: ComparePart; only: boolean }) {
         <Side whose="Your draft" spans={part.mine} tone="bg-analyst/15" mine only={only} />
         <Side whose="The agent’s proposal" spans={part.theirs} tone="bg-accent/15" only={only} />
       </div>
+    </div>
+  );
+}
+
+/** One side's own sources, one a line; those both cite are only counted. */
+function Sources({ whose, titles, more, mine = false }: { whose: string; titles: ReadonlyArray<string>; more: boolean; mine?: boolean }) {
+  return (
+    <div className="min-w-0 break-words">
+      <span className={`text-[12px] @3xl:sr-only ${mine ? "text-analyst" : "text-accent"}`}>{whose}</span>
+      {titles.length === 0 ? (
+        <p className="py-0.5 text-muted">{more ? "No others" : "–"}</p>
+      ) : (
+        <ul>
+          {titles.map((title, i) => (
+            <li key={i} className="py-0.5">
+              {title}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

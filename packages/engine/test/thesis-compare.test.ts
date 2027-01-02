@@ -11,6 +11,7 @@ import { proposalText } from "./thesis-fixture.ts";
 const side = (text: string) => ({ text, thesis: readThesis(text)!, citations: describeNote("drafts/thesis-x.md", text).citations, desk: { items: deskItems(text, undefined, {}) } });
 const show = (part: ComparePart) => {
   if (part._tag === "Same") return `${part.paragraphs} same`;
+  if (part._tag === "Sources") return `${part.name}: ${part.mine.length} | ${part.theirs.length}, ${part.same} same`;
   const said = (spans: typeof part.mine) => spans?.map((s) => (s.changed ? `*${s.text}*` : s.text)).join("") ?? "–";
   return `${part.name ? `${part.name}: ` : ""}${said(part.mine)} | ${said(part.theirs)}`;
 };
@@ -45,7 +46,15 @@ test("fields that differ are shown side by side with the words that changed, and
     ["p3", "theirs", "– | *Fees grow*"],
   ]);
   assert.match(String(criteria![0]![2]), /^Status: \*Watch\* \| \*Clear\*$/);
-  assert.match(String(criteria![0]![3]), /^Sources: \*.+\* \| \*.+\*$/);
+  assert.equal(criteria![0]![3], "Sources: 1 | 1, 0 same");
+});
+
+test("only the sources that differ are listed, and the ones both cite are counted", () => {
+  const cites = (text: string, labels: string) => text.replace("status: watch, cites: [c6]", `status: watch, cites: [${labels}]`);
+  const [group] = compareTheses(side(cites(draft, "c6")), side(cites(proposalText(), "c6, s2")));
+  const [part, ...rest] = group!.items[0]!.parts;
+  assert.ok(part?._tag === "Sources" && rest.length === 0);
+  assert.deepEqual([part.mine, part.theirs.length, part.same], [[], 1, 1]);
 });
 
 test("the prose is compared paragraph by paragraph, its lists and tables too, and the rest is counted", () => {
@@ -57,7 +66,7 @@ test("the prose is compared paragraph by paragraph, its lists and tables too, an
     ["The full case", ["The case", undefined, "2 same", "The bank earns *13.8%* on its tangible book, more than its peers do. | The bank earns *14.1%* on its tangible book, more than its peers do.", "2 same", "– | *a third point*", "1 same", "1 · *2* | 1 · *3*", "1 same"]],
   ]);
   const elsewhere = compared(mine, mine.replace("tangible book[^s2]", "tangible book[^c6]"));
-  assert.match(String(elsewhere[0]?.[1]?.[3]), /^Sources of “The bank earns 13\.8% on its tangible book.*…”: \*.+\* \| \*.+\*$/);
+  assert.match(String(elsewhere[0]?.[1]?.[3]), /^Sources of “The bank earns 13\.8% on its tangible book.*…”: 1 \| 1, 0 same$/);
   // A paragraph with little in common isn't read as one changed.
   assert.ok(compared(mine, mine.replace("Second one.", "Something else entirely was put here instead."))[0]?.[1]?.includes("*Second one.* | *Something else entirely was put here instead.*"));
 });

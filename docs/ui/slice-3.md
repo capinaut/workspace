@@ -129,7 +129,7 @@ Chosen while building [#136](https://github.com/capinaut/workspace/issues/136):
 - **The Host puts the answers in the new proposal** if the agent left one out. An answered question it no longer asks is added back.
 - **A message to a session whose proposal is ready** can lead to a new version too. It arrives by the same rules; if the agent only answers in its reply, nothing changes.
 - **Without Build on my draft, the session is refused the Dossier's `drafts/`.** It's also refused the proposals the analyst has, to write.
-- **Compare has an address of its own,** the proposal's with `?compare`. It matches Pillars, Kill criteria and Catalysts by id, compares sources by what they name rather than by label, and marks the words that changed. Of the questions, it lists only new ones.
+- **Compare has an address of its own,** the proposal's with `?compare`. It matches Pillars, Kill criteria and Catalysts by id, compares sources by what they name rather than by label, lists those only one side cites and counts the rest, and marks the words that changed. Of the questions, it lists only new ones.
 
 ### 5. Sign
 

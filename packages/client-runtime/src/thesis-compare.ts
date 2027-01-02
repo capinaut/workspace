@@ -15,6 +15,8 @@ export interface CompareSpan {
 export type ComparePart =
   /** `mine` or `theirs` is undefined where that side has nothing. */
   | { readonly _tag: "Differs"; readonly name?: string; readonly mine: ReadonlyArray<CompareSpan> | undefined; readonly theirs: ReadonlyArray<CompareSpan> | undefined }
+  /** The sources only one side cites, and how many both do. */
+  | { readonly _tag: "Sources"; readonly name: string; readonly mine: ReadonlyArray<string>; readonly theirs: ReadonlyArray<string>; readonly same: number }
   /** Paragraphs of a section both have. */
   | { readonly _tag: "Same"; readonly paragraphs: number };
 export interface CompareItem {
@@ -100,12 +102,10 @@ type Source = ReturnType<ReturnType<typeof sourceOf>>;
 
 /** The sources only one side cites; no part when both cite the same ones. */
 const sources = (name: string, mine: ReadonlyArray<Source>, theirs: ReadonlyArray<Source>): ReadonlyArray<ComparePart> => {
-  const list = (of: ReadonlyArray<Source>, other: ReadonlyArray<Source>): ReadonlyArray<CompareSpan> | undefined => {
-    const once = [...new Map(of.map((s) => [s.same, s])).values()];
-    return once.length === 0 ? undefined : once.flatMap((s, i) => [...(i > 0 ? [{ text: "; ", changed: false }] : []), { text: s.title, changed: !other.some((o) => o.same === s.same) }]);
-  };
-  const [a, b] = [list(mine, theirs), list(theirs, mine)];
-  return [...(a ?? []), ...(b ?? [])].some((s) => s.changed) ? [{ _tag: "Differs", name, mine: a, theirs: b }] : [];
+  const [a, b] = [new Map(mine.map((s) => [s.same, s.title])), new Map(theirs.map((s) => [s.same, s.title]))];
+  const only = (of: ReadonlyMap<string, string>, other: ReadonlyMap<string, string>) => [...of].flatMap(([same, title]) => (other.has(same) ? [] : [title]));
+  const [ours, others] = [only(a, b), only(b, a)];
+  return ours.length + others.length === 0 ? [] : [{ _tag: "Sources", name, mine: ours, theirs: others, same: a.size - ours.length }];
 };
 
 // ---- The prose --------------------------------------------------------------------
@@ -159,7 +159,7 @@ const sections = (mine: ReadonlyArray<Block>, theirs: ReadonlyArray<Block>): Rea
     i++;
     j++;
   }
-  return parts.some((p) => p._tag === "Differs") ? parts : [];
+  return parts.some((p) => p._tag !== "Same") ? parts : [];
 };
 
 // ---- The items --------------------------------------------------------------------
