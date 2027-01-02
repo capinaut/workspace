@@ -119,7 +119,7 @@ export function ProposalLine({ thesis, writtenAt, session, signedVersion }: { th
         </span>
       )}
       {against !== undefined && (
-        <span className="text-muted">
+        <span className={signedVersion !== undefined && signedVersion > against ? "text-to-check" : "text-muted"}>
           Drafted against v{against}
           {signedVersion !== undefined && signedVersion > against && `, you’ve since signed v${signedVersion}`}
         </span>

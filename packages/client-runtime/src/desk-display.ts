@@ -106,10 +106,15 @@ export const deskSourceLabel = (citation: Citation): SourceLabel => {
   return title ? { title, ...(label.detail ? { detail: `Calculation ${label.detail.replace(/^.*#/, "")}` } : {}) } : label;
 };
 
-/** "12 of 32 reviewed": one marked right, or edited, is. */
-export const deskProgress = ({ items }: Desk): { readonly reviewed: number; readonly total: number; readonly text: string } => {
+/** "12 of 32 reviewed": one marked right, or edited, is. Of a draft made from a signed version, "3 changed from v1", and what's still open: questions, and what's added and not written yet. */
+export const deskProgress = ({ items, revises }: Desk): { readonly reviewed: number; readonly total: number; readonly text: string } => {
   const reviewed = items.filter((i) => i.state !== undefined).length;
-  return { reviewed, total: items.length, text: `${reviewed} of ${items.length} reviewed` };
+  const left = items.length - reviewed;
+  const text =
+    revises === undefined
+      ? `${reviewed} of ${items.length} reviewed`
+      : `${revises.changed === 0 ? "Nothing" : revises.changed} changed from v${revises.version}${left > 0 ? ` · ${left} open` : ""}`;
+  return { reviewed, total: items.length, text };
 };
 
 /** "1 citation to check", "2 broken citations, 1 to check"; undefined when there are none. Each marker counts, as Review flagged opens them. */

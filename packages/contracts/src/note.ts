@@ -358,20 +358,27 @@ export const HistoryVersion = Schema.Struct({
    * - `deleted`: the file was deleted, on disk or by the analyst (an Analyst note, a Field Note); `putBack`: a deleted file came back;
    * - `restored`: the analyst put an earlier version's text back;
    * - `reviewed`, `markedDraft`: the analyst marked the note reviewed, or set it back to draft;
-   * - `madePrivate`, `noLongerPrivate`: a Field Note was made private, or isn't any more.
+   * - `madePrivate`, `noLongerPrivate`: a Field Note was made private, or isn't any more;
+   * - `signed`: a Thesis version was signed (`signed`).
    */
-  kind: Schema.Literals(["created", "edited", "deleted", "putBack", "restored", "reviewed", "markedDraft", "madePrivate", "noLongerPrivate"]),
+  kind: Schema.Literals(["created", "edited", "deleted", "putBack", "restored", "reviewed", "markedDraft", "madePrivate", "noLongerPrivate", "signed"]),
   passages: PassageCounts,
   /** For a restore: the version it put back, and when that version was. */
   restoredFrom: Schema.optional(Schema.Struct({ id: Schema.String, at: Schema.String })),
+  /** For a signed Thesis version: its number, and the path that opens it. */
+  signed: Schema.optional(Schema.Struct({ version: Schema.Number, path: Schema.String })),
+  /** In a Thesis's history, which has its draft's and its signed file's: the file, when it isn't the history's own. */
+  path: Schema.optional(Schema.String),
 });
 export type HistoryVersion = typeof HistoryVersion.Type;
 
 export const NoteHistory = Schema.Struct({
   dossierId: Schema.String,
   path: Schema.String,
-  /** Newest first: the first is the note as it is now. */
+  /** Newest first: the first is the note as it is now, unless `now` says which. */
   versions: Schema.Array(HistoryVersion),
+  /** A Thesis's or a draft's own newest version: the other's can be newer. */
+  now: Schema.optional(Schema.String),
   /** What the devices in `versions` are called, by id. */
   devices: Schema.Record(Schema.String, Schema.String),
   /** Restore is offered: on notes, not calc files, and not while the note is deleted on disk. */

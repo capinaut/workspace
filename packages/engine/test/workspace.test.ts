@@ -375,7 +375,7 @@ test("a Dossier's header has its live Thesis, and its Thesis tab the whole of it
   const [draft] = await first(workspace.watchDossier("EXB"));
   assert.equal(draft!.value.thesis, undefined);
   const [none, signed, unsigned] = await tab;
-  assert.deepEqual(none!.value, { dossierId: "EXB", proposals: [], drafts: [] });
+  assert.deepEqual(none!.value, { dossierId: "EXB", proposals: [], drafts: [], versions: [] });
   const document = signed!.value.document!;
   assert.deepEqual([document.path, document.title, document.thesis.mandate, document.thesis.problems], ["thesis.md", "Example Bank: Thesis", mandate, []]);
   assert.equal(document.citations.find((c) => c.id === "c6")?.markers?.length, 4);

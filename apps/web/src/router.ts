@@ -7,9 +7,11 @@ import { sideQuestionQuery } from "@capinaut/client-runtime";
  * another device. The routes:
  *   /                          Sessions
  *   /dossiers/<id>             a Dossier, on its Thesis when it has a signed one, else on Evidence
- *   /dossiers/<id>/thesis      a Dossier, on its Thesis, with the same queries as a note but `?history`
+ *   /dossiers/<id>/thesis      a Dossier, on its Thesis, with the same queries as a note
  *   /dossiers/<id>/proposals/<f>  a Dossier, on its Thesis tab, with a proposal waiting (or the draft made from it) at the review desk, and the same queries
+ *                              (`?compare`: beside the analyst's draft, `?compare=signed`: with the signed version)
  *   /dossiers/<id>/drafts/<f>  the same with the analyst's draft
+ *   /dossiers/<id>/history/<f> the same with an earlier signed version, to read
  *   /dossiers/<id>/evidence    a Dossier, on Evidence
  *   /dossiers/<id>/sessions    a Dossier, on Sessions
  *   /dossiers/<id>/notes/<f>   a note in the reading view; `?c=s3` opens a citation in the viewer (`&sel=120-348`
@@ -27,7 +29,7 @@ export type DossierTab = "thesis" | "evidence" | "sessions";
 export type Route =
   | { readonly name: "sessions" }
   /** `tab` is undefined at the Dossier's own address: it opens on its default one. */
-  | { readonly name: "dossier"; readonly dossierId: string; readonly tab: DossierTab | undefined; /** The proposal or draft its Thesis tab shows, by its path in the Dossier's folder. */ readonly proposal?: string }
+  | { readonly name: "dossier"; readonly dossierId: string; readonly tab: DossierTab | undefined; /** The proposal, draft or earlier signed version its Thesis tab shows, by its path in the Dossier's folder. */ readonly proposal?: string }
   /** `path` is the note's path in the Dossier's folder, e.g. `notes/2026-12-08-valuation.md`; an Analyst note's or a Mandate's `dossierId` is `ANALYST_NOTES`. */
   | { readonly name: "note"; readonly dossierId: string; readonly path: string }
   | { readonly name: "library" }
@@ -42,7 +44,7 @@ export const parseRoute = (pathname: string): Route => {
   if (note) {
     return { name: "note", dossierId: decodeURIComponent(note[1]!), path: `${note[2]}/${decodeURIComponent(note[3]!)}` };
   }
-  const proposal = /^\/dossiers\/([^/]+)\/(proposals|drafts)\/([^/]+)$/.exec(pathname);
+  const proposal = /^\/dossiers\/([^/]+)\/(proposals|drafts|history)\/([^/]+)$/.exec(pathname);
   if (proposal) return { name: "dossier", dossierId: decodeURIComponent(proposal[1]!), tab: "thesis", proposal: `${proposal[2]}/${decodeURIComponent(proposal[3]!)}` };
   const own = /^\/(notes|mandates)\/([^/]+)$/.exec(pathname);
   if (own) return { name: "note", dossierId: ANALYST_NOTES, path: `${own[1]}/${decodeURIComponent(own[2]!)}` };
@@ -56,7 +58,7 @@ export const dossierPath = (dossierId: string, tab?: DossierTab) => `/dossiers/$
 
 export const libraryPath = "/library";
 
-/** A note's, calc file's, proposal's or draft's address, or the Thesis's: its tab. An Analyst note's paths start at the research folder, and can name a Dossier's file. */
+/** A note's, calc file's, proposal's, draft's or earlier signed version's address, or the Thesis's: its tab. An Analyst note's paths start at the research folder, and can name a Dossier's file. */
 export const notePath = (dossierId: string, path: string): string => {
   if (dossierId === ANALYST_NOTES) {
     const place = placeOf(path);

@@ -148,7 +148,8 @@ export interface Store {
   /** `restored`: the version whose text this puts back. */
   readonly writeFileAt: (
     dossierId: string, path: string, base: ReadonlyArray<string>, text: string, author: NoteAuthor, at?: Date,
-    options?: { readonly restored?: string; readonly requestId?: string },
+    /** `own`: a version of its own in History, whatever the analyst did just before. */
+    options?: { readonly restored?: string; readonly requestId?: string; readonly own?: boolean },
   ) => ReadonlyArray<string>;
   /**
    * Applies `change` (the front matter's status line) to the file as it is now, as the analyst's
@@ -170,6 +171,8 @@ export interface Store {
   readonly fileHistory: (dossierId: string, path: string) => ReadonlyArray<FileChange>;
   /** The file's versions, oldest first (file-versions.ts). */
   readonly fileVersions: (dossierId: string, path: string) => ReadonlyArray<FileVersion>;
+  /** A version of the file ends at these heads from now on, so History has it exactly as it was then. Kept for the store's life. */
+  readonly endVersionAt: (dossierId: string, path: string, heads: ReadonlyArray<string>) => void;
   /** What a version changed; undefined when the file has no such version. */
   readonly versionDiff: (dossierId: string, path: string, versionId: string) => VersionDiff | undefined;
   /** Changes whenever the file does: a cache key. */
@@ -331,11 +334,19 @@ export const openStore = async (dataDir: string): Promise<Store> => {
   const diffCache = new Map<string, { heads: string; diff: VersionDiff }>();
   const DIFF_CACHE_SIZE = 32;
 
+  /** A version already replayed for authorship was split: that replay starts again. */
+  const replayAgain = (key: string) => {
+    const replayed = authorshipCache.get(key);
+    if (replayed === undefined) return;
+    Automerge.free(replayed.replay.replayed);
+    authorshipCache.delete(key);
+  };
+  const versionEnds = new Map<string, Set<string>>();
   const versionsOf = (key: string, doc: Automerge.Doc<FileDoc>) => {
     const heads = Automerge.getHeads(doc).join(",");
     const cached = versionsCache.get(key);
     if (cached?.heads === heads) return cached.grouped;
-    const grouped = groupVersions(Automerge.getChangesMetaSince(doc, []));
+    const grouped = groupVersions(Automerge.getChangesMetaSince(doc, []), versionEnds.get(key));
     versionsCache.set(key, { heads, grouped });
     return grouped;
   };
@@ -542,11 +553,11 @@ export const openStore = async (dataDir: string): Promise<Store> => {
         for (const [c] of desc) Automerge.splice(d, ["text"], c.from, c.to - c.from, c.insert);
       }, author, at, { requestId, sitting });
     },
-    writeFileAt: (dossierId, path, base, text, author, at, { restored, requestId } = {}) =>
+    writeFileAt: (dossierId, path, base, text, author, at, { restored, requestId, own } = {}) =>
       changeFileAt(dossierId, path, base, (d) => {
         d.removed = false;
         Automerge.updateText(d, ["text"], text);
-      }, author, at, { restored, requestId }),
+      }, author, at, { restored, requestId, ...(own ? ownVersion(author) : {}) }),
     markReview: (dossierId, path, seen, change, author, { review, flagged, byMarker, at, requestId }) => {
       const handle = fileHandles.get(fileKey(dossierId, path));
       if (!handle) throw new Error(`No file ${dossierId}/${path}`);
@@ -557,13 +568,8 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       }
       // Made on the file as it is, not at `seen`: a status line changed since then would merge
       // into a garble. What the analyst saw is in the message, and "changed since" starts there.
-      // A version ends where the analyst saw the file, which can split one already replayed for
-      // authorship: that replay starts again.
-      const replayed = authorshipCache.get(fileKey(dossierId, path));
-      if (replayed !== undefined) {
-        Automerge.free(replayed.replay.replayed);
-        authorshipCache.delete(fileKey(dossierId, path));
-      }
+      // A version ends where the analyst saw the file.
+      replayAgain(fileKey(dossierId, path));
       handle.change((d) => {
         Automerge.splice(d, ["text"], change.from, change.to - change.from, change.insert);
         d.reviewMarks = (d.reviewMarks ?? 0) + 1;
@@ -609,6 +615,14 @@ export const openStore = async (dataDir: string): Promise<Store> => {
       const key = fileKey(dossierId, path);
       const doc = fileHandles.get(key)?.doc();
       return doc === undefined ? [] : versionsOf(key, doc).versions;
+    },
+    endVersionAt: (dossierId, path, heads) => {
+      const key = fileKey(dossierId, path);
+      const ends = versionEnds.get(key) ?? new Set();
+      if (heads.every((head) => ends.has(head))) return;
+      versionEnds.set(key, new Set([...ends, ...heads]));
+      versionsCache.delete(key);
+      replayAgain(key);
     },
     versionDiff: (dossierId, path, versionId) => {
       const key = fileKey(dossierId, path);

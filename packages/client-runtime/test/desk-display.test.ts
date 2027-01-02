@@ -41,6 +41,10 @@ test("problem citations come first, the broken before those to check, each sourc
 
 test("the counts say what's reviewed and what's flagged", () => {
   assert.equal(deskProgress({ items: [item("verdict", { state: "right" }), item("pillar:p1", { state: "edited" }), item("pillar:p2")] }).text, "2 of 3 reviewed");
+  const revised = { items: [item("verdict", { state: "signed" }), item("pillar:p1", { state: "edited" })], revises: { version: 1, changed: 0 } };
+  assert.equal(deskProgress(revised).text, "Nothing changed from v1");
+  // One taken out counts, and one added and not written yet is left.
+  assert.equal(deskProgress({ items: [...revised.items, item("pillar:p3")], revises: { version: 1, changed: 2 } }).text, "2 changed from v1 · 1 open");
   assert.deepEqual(deskProblems(order), { text: "1 broken citation, 2 to check", broken: true });
   assert.deepEqual(deskProblems([mark("a", 1, "toCheck")]), { text: "1 citation to check", broken: false });
   assert.equal(deskProblems([mark("a", 1, "couldntCheck")]), undefined);

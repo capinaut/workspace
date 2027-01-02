@@ -12,7 +12,7 @@ import {
   viewerQuery,
   type ViewerTarget,
 } from "@capinaut/client-runtime";
-import { ANALYST_NOTES, type CitedPassage, type NoteView } from "@capinaut/contracts";
+import { ANALYST_NOTES, type CitedPassage, type NoteView, type ThesisDocument } from "@capinaut/contracts";
 import { useNewAnalystNote } from "./AnalystNotes.tsx";
 import { useCalcFixes } from "./CalcFixes.tsx";
 import { overlayOpen, useKey, useShiftKey } from "./keys.ts";
@@ -23,6 +23,8 @@ import { useCandidateSearch, useNavigateToSource, usePanelBack, useSearchFor, us
 export interface ReadFile extends Pick<NoteView, "dossierId" | "path" | "title" | "text" | "bodyStart" | "version" | "authorship" | "citations"> {
   readonly companies?: NoteView["companies"];
   readonly fieldNote?: NoteView["fieldNote"];
+  /** An earlier signed Thesis version: what it cites is read as it was then. */
+  readonly earlier?: ThesisDocument["earlier"];
   /** A Thesis's fields. */
   readonly passages?: ReadonlyArray<FieldPassage>;
 }
@@ -70,7 +72,7 @@ export const useReading = (
   const index = current === undefined ? -1 : openedIndex(order, current, currentKey);
   const currentMark = order[index];
   // The purple dot: marks whose source the analyst fixed, in the file or in a calc file it cites.
-  const calcPaths = useMemo(() => citedCalcFiles(file.citations), [file.citations]);
+  const calcPaths = useMemo(() => (file.earlier === undefined ? citedCalcFiles(file.citations) : []), [file.citations, file.earlier]);
   const { calcFiles, watchers: calcWatchers } = useCalcFixes(file.dossierId, calcPaths);
   const fixedMarks = useMemo(() => analystMarks(file.text, file.authorship, order, calcFiles), [file.text, file.authorship, order, calcFiles]);
 

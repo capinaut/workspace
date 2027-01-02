@@ -61,6 +61,7 @@ export {
 export {
   dayLabel, passageChange, plainWords, removalsBetween, timeOfDay, versionLine, versionsByDay, versionTime, visibleChanges,
   type HistoryFile, type PassageChange, type VersionLine,
+  historyFile,
 } from "./history-display.ts";
 export {
   convictionWord, expectedWords, fairValueUnit, fieldSaysAt, oneField, signedWith, thesisDate, thesisMarks, thesisPassages, valueBar, verdictWord,

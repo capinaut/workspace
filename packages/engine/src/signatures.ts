@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { NoteAuthor } from "@capinaut/contracts";
+import { type NoteAuthor, placeOf } from "@capinaut/contracts";
 import type { ResearchFiles } from "./research-files.ts";
 import type { Store } from "./store.ts";
 
@@ -16,6 +16,8 @@ export interface Signature {
   readonly text: string;
   /** What it rests on, by path from the research folder: the version of each (`Store.fileHeads`) when it was signed. */
   readonly restsOn: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** What was signed: the draft, the proposal, or the signed file changed since. */
+  readonly from?: string;
   /** The request that signed it: a retry finds what it did. */
   readonly request?: string;
 }
@@ -50,7 +52,7 @@ export interface Signatures {
   readonly ready: () => Promise<void>;
 }
 
-export const makeSignatures = ({ dataDir, files, store }: { readonly dataDir: string; readonly files: Pick<ResearchFiles, "read" | "set">; readonly store: Pick<Store, "flush"> }): Signatures => {
+export const makeSignatures = ({ dataDir, files, store }: { readonly dataDir: string; readonly files: Pick<ResearchFiles, "read" | "set">; readonly store: Pick<Store, "flush" | "endVersionAt"> }): Signatures => {
   const [file, journalFile] = [join(dataDir, "signatures.json"), join(dataDir, "signing.json")];
   const readJson = <A>(path: string): A | undefined => (existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as A) : undefined);
   const writeJson = (path: string, value: unknown) => {
@@ -58,6 +60,14 @@ export const makeSignatures = ({ dataDir, files, store }: { readonly dataDir: st
     renameSync(`${path}.tmp`, path);
   };
   const records = new Map(Object.entries(readJson<Record<string, ReadonlyArray<Signature>>>(file) ?? {}));
+  /** What a version rests on stays in those files' History as it was. */
+  const keep = ({ restsOn }: Signature) => {
+    for (const [named, heads] of Object.entries(restsOn)) {
+      const place = placeOf(named);
+      store.endVersionAt(place.dossierId, place.path, heads);
+    }
+  };
+  for (const signature of [...records.values()].flat()) keep(signature);
   const keyOf = ({ dossierId, path }: { readonly dossierId: string; readonly path: string }) => `${dossierId}/${path}`;
   /** Adds a version's record, or takes it out. */
   const record = (journal: Journal, signed: boolean) => {
@@ -73,6 +83,7 @@ export const makeSignatures = ({ dataDir, files, store }: { readonly dataDir: st
       else records.set(key, was);
       throw error;
     }
+    if (signed) keep(journal.signature);
   };
 
   const undo = (journal: Journal) => {

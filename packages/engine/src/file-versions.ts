@@ -133,13 +133,14 @@ const named = (m: ChangeMessage) => (m.author._tag === "Analyst" ? m.sitting !==
  * each change is in. A change without a message (the empty one that
  * creates a document) joins the version it falls in, or none. A version
  * also ends where the analyst saw the file when they marked it reviewed, so
- * History can show exactly what they reviewed.
+ * History can show exactly what they reviewed, and at `ends`, the changes a
+ * signed Thesis rests on.
  */
-export const groupVersions = (changes: ReadonlyArray<ChangeMeta>): { versions: Array<FileVersion>; versionOf: Map<string, string> } => {
+export const groupVersions = (changes: ReadonlyArray<ChangeMeta>, ends: ReadonlySet<string> = new Set()): { versions: Array<FileVersion>; versionOf: Map<string, string> } => {
   const versions: Array<FileVersion> = [];
   const versionOf = new Map<string, string>();
   const heads = new Set<string>();
-  const reviewedAt = new Set<string>();
+  const reviewedAt = new Set<string>(ends);
   for (const change of changes) {
     const message = change.message ? readChangeMessage(change.message) : undefined;
     if (message?.review === "reviewed") for (const hash of message.seen ?? []) reviewedAt.add(hash);

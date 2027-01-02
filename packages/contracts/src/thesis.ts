@@ -20,6 +20,9 @@ export const isProposalPath = (path: string): boolean => /^proposals\/[^/\\]+\.m
 
 /** The analyst's draft of a Thesis, one for each Mandate: theirs to change until it's signed. */
 export const isDraftPath = (path: string): boolean => /^drafts\/thesis-[^/\\]+\.md$/.test(path);
+/** An earlier signed version's file, unchanged since the next was signed. */
+export const signedVersionPath = (version: number): string => `history/thesis-v${version}.md`;
+export const isSignedVersionPath = (path: string): boolean => /^history\/thesis-v\d+\.md$/.test(path);
 /** A file whose text the analyst edits: a note, or a Thesis draft. */
 export const isEditablePath = (path: string): boolean => isNotePath(path) || isDraftPath(path);
 
@@ -168,9 +171,10 @@ export const DeskItem = Schema.Struct({
   empty: Schema.Boolean,
   /**
    * The analyst changed it from the proposal (in a draft from blank: wrote it), or said it's right as it is. A
-   * question is answered or skipped, before this draft too.
+   * question is answered or skipped, before this draft too. `signed`: a draft's says what the signed version it
+   * started from says.
    */
-  state: Schema.optional(Schema.Literals(["right", "edited", "answered", "skipped"])),
+  state: Schema.optional(Schema.Literals(["right", "edited", "answered", "skipped", "signed"])),
 });
 export type DeskItem = typeof DeskItem.Type;
 
@@ -184,6 +188,8 @@ export const Desk = Schema.Struct({
    * doesn't have. `edited`: the analyst changed more than answers, so a redraft comes beside the draft.
    */
   redraft: Schema.optional(Schema.Struct({ sessionId: Schema.String, answers: Schema.Number, edited: Schema.Boolean })),
+  /** On a draft made from a signed version: which one, and how many items the analyst has changed, added or taken out since. */
+  revises: Schema.optional(Schema.Struct({ version: Schema.Number, changed: Schema.Number })),
 });
 export type Desk = typeof Desk.Type;
 
@@ -248,6 +254,13 @@ export const ThesisDocument = Schema.Struct({
   sign: Schema.optional(SignCheck),
   /** On a signed Thesis: the version that was signed, when its file says something else now. */
   changedSinceSigning: Schema.optional(Schema.Struct({ version: Schema.Number })),
+  /**
+   * An earlier signed version, to read as it was signed. `kept`: what it cites is too (`ReadCitationPayload.asSigned`);
+   * not for one that wasn't signed on this Host.
+   */
+  earlier: Schema.optional(Schema.Struct({ version: Schema.Number, kept: Schema.Boolean })),
+  /** On a signed version: what it's made of, to compare it with a draft, a proposal or another version. */
+  parts: Schema.optional(Schema.Array(DeskItem)),
 });
 export type ThesisDocument = typeof ThesisDocument.Type;
 
@@ -270,11 +283,22 @@ export const ThesisDraftSummary = Schema.Struct({
 });
 export type ThesisDraftSummary = typeof ThesisDraftSummary.Type;
 
+/** A signed version, as the Thesis tab lists it. */
+export const SignedThesisSummary = Schema.Struct({
+  version: Schema.Number,
+  /** What opens it: `thesis.md` for the live one. */
+  path: Schema.String,
+  signedAt: Schema.optional(Schema.String),
+  verdict: Schema.optional(Verdict),
+  conviction: Schema.optional(Conviction),
+});
+export type SignedThesisSummary = typeof SignedThesisSummary.Type;
+
 /** A Dossier's Thesis tab. */
 export const ThesisView = Schema.Struct({
   dossierId: Schema.String,
   /**
-   * The signed Thesis, or the draft or proposal asked for; for a proposal the analyst has a draft from, that
+   * The signed Thesis, or the draft, proposal or earlier version asked for; for a proposal the analyst has a draft from, that
    * draft. None while there isn't one, or the proposal isn't waiting (any more).
    */
   document: Schema.optional(ThesisDocument),
@@ -282,11 +306,13 @@ export const ThesisView = Schema.Struct({
   proposals: Schema.Array(ThesisProposalSummary),
   /** The analyst's drafts, the last changed first. */
   drafts: Schema.Array(ThesisDraftSummary),
+  /** Every signed version, newest first. */
+  versions: Schema.Array(SignedThesisSummary),
 });
 export type ThesisView = typeof ThesisView.Type;
 
 export const ThesisEvent = subscriptionEvent(ThesisView);
-/** `path`: a proposal or a draft to show in place of the signed Thesis. */
+/** `path`: a proposal, a draft or an earlier signed version to show in place of the signed Thesis. */
 export const WatchThesisPayload = Schema.Struct({ dossierId: Schema.String, path: Schema.optional(Schema.String), resume: Schema.optional(Resume) });
 
 /** The live Thesis as the Dossier's header and key facts show it. */
@@ -298,10 +324,12 @@ export const LiveThesisSummary = Schema.Struct({
   fairValue: Schema.optional(Schema.NullOr(FairValue)),
   version: Schema.optional(Schema.Number),
   signedAt: Schema.optional(Schema.String),
+  /** What's waiting to become the next version. */
+  waiting: Schema.optional(Schema.Literals(["draft", "proposal"])),
 });
 export type LiveThesisSummary = typeof LiveThesisSummary.Type;
 
-/** `NoteAtVersion`, with the fields of a Thesis draft, as they were then. */
+/** `NoteAtVersion`, with the fields of a Thesis or a draft of one, as they were then. */
 export const FileAtVersion = Schema.Struct({ ...NoteAtVersion.fields, thesis: Schema.optional(Thesis) });
 export type FileAtVersion = typeof FileAtVersion.Type;
 export const FileAtVersionEvent = subscriptionEvent(FileAtVersion);
@@ -343,10 +371,10 @@ export const ThesisEdit = Schema.Union([
 ]);
 export type ThesisEdit = typeof ThesisEdit.Type;
 
-/** Makes the analyst's draft: from a proposal, as it's written, or from blank for a Mandate. The one made from that proposal already is opened. */
+/** Makes the analyst's draft: from a proposal, as it's written, from the signed Thesis, to revise it, or from blank for a Mandate. The one made from the same already is opened. */
 export const StartThesisDraftPayload = commandPayload({
   dossierId: Schema.String,
-  from: Schema.Union([Schema.TaggedStruct("Proposal", { path: Schema.String }), Schema.TaggedStruct("Blank", { mandatePath: Schema.String })]),
+  from: Schema.Union([Schema.TaggedStruct("Proposal", { path: Schema.String }), Schema.TaggedStruct("Signed", {}), Schema.TaggedStruct("Blank", { mandatePath: Schema.String })]),
 });
 export const StartThesisDraftResult = Schema.Struct({ path: Schema.String });
 
@@ -369,7 +397,7 @@ export const DismissProposalPayload = commandPayload({ dossierId: Schema.String,
 
 /**
  * - `draftExists`: the Mandate has a draft (`draftPath`) that wasn't made from this.
- * - `notOpen`: the proposal was accepted, dismissed or deleted, or the draft discarded.
+ * - `notOpen`: the proposal was accepted, dismissed or deleted, the draft discarded, or nothing is signed.
  * - `unreadable`: the front matter isn't YAML the Host can change; it's fixed in a text editor first.
  * - `notFound`: there's no such item (any more).
  * - `badValue`: the field doesn't take this value.

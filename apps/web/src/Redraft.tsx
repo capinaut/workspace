@@ -14,7 +14,12 @@ const count = (n: number) => (n === 1 ? "your answer" : `your ${n} answers`);
 
 /** Compare's address: the proposal's, beside the draft for its Mandate. */
 export const comparePath = (dossierId: string, proposal: string) => `${notePath(dossierId, proposal)}?compare`;
-export const comparesAt = (search: string) => new URLSearchParams(search).has("compare");
+/** The same of a proposal, a draft or an earlier version, beside the signed version. */
+export const compareSignedPath = (dossierId: string, path: string) => `${notePath(dossierId, path)}?compare=signed`;
+export const comparesAt = (search: string): "draft" | "signed" | undefined => {
+  const compare = new URLSearchParams(search).get("compare");
+  return compare === null ? undefined : compare === "signed" ? "signed" : "draft";
+};
 
 /** Before the agent drafts again with the analyst's answers: what will happen with the draft. */
 export function RedraftAsk({ dossierId, path, redraft, before, onClose }: { dossierId: string; path: string; redraft: NonNullable<Desk["redraft"]>; before: () => Promise<void>; onClose: () => void }) {

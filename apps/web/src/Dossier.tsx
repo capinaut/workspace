@@ -288,15 +288,19 @@ function FairValueFact({ value }: { value: FairValue }) {
 /** The signed Thesis's verdict under its Mandate; it opens the Thesis. */
 function VerdictBadge({ dossierId, thesis }: { dossierId: string; thesis: LiveThesisSummary }) {
   const to = dossierPath(dossierId, "thesis");
+  const next = thesis.waiting === undefined ? undefined : thesis.waiting === "draft" ? "your draft of the next version isn’t signed yet" : "the agent proposes a next version";
   return (
     <a
       href={to}
       onClick={(event) => followLink(event, to)}
-      title={["Signed Thesis", thesis.version !== undefined ? `v${thesis.version}` : undefined, thesis.mandate?.path].filter(Boolean).join(" · ")}
-      className="min-w-0 truncate rounded-full border border-line bg-panel px-2.5 py-0.5 text-[12.5px] hover:bg-selected"
+      title={["Signed Thesis", thesis.version !== undefined ? `v${thesis.version}` : undefined, thesis.mandate?.path, next].filter(Boolean).join(" · ")}
+      className="flex min-w-0 items-center gap-2 rounded-full border border-line bg-panel px-2.5 py-0.5 text-[12.5px] hover:bg-selected"
     >
-      <span className="font-semibold">{thesis.verdict ? verdictWord(thesis.verdict) : "No verdict"}</span>
-      {thesis.mandate && <span className="text-muted"> · {thesis.mandate.name}</span>}
+      <span className="min-w-0 truncate">
+        <span className="font-semibold">{thesis.verdict ? verdictWord(thesis.verdict) : "No verdict"}</span>
+        {thesis.mandate && <span className="text-muted"> · {thesis.mandate.name}</span>}
+      </span>
+      {next && <span role="img" aria-label={next} className={`size-1.5 shrink-0 rounded-full ${thesis.waiting === "draft" ? "bg-analyst" : "bg-accent"}`} />}
     </a>
   );
 }

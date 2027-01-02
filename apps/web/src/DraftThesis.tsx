@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { thesisDate } from "@capinaut/client-runtime";
 import { ANALYST_NOTES, type SessionOptions, type ThesisDraftSummary } from "@capinaut/contracts";
 import { CompanyField, Field, type Loaded, RunsOnFields, SessionDialog, useSessionOptions } from "./components/SessionDialog.tsx";
@@ -28,13 +28,14 @@ export function DraftThesisButton({ dossier, hasEvidence }: { dossier: { readonl
   );
 }
 
-/** At the desk: asks for another proposal, from the evidence or building on the analyst's draft. */
-export function NewDraftButton({ dossier, mandatePath, drafts, drafting }: {
+/** At the desk, or on the signed Thesis: asks for another proposal, from the evidence or building on the analyst's draft. */
+export function NewDraftButton({ dossier, mandatePath, drafts, drafting, children = "Ask the agent for a new draft" }: {
   dossier: { readonly id: string; readonly name: string };
   mandatePath: string | undefined;
   drafts: ReadonlyArray<ThesisDraftSummary>;
   /** The agent is at it already. */
   drafting: boolean;
+  children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -46,7 +47,7 @@ export function NewDraftButton({ dossier, mandatePath, drafts, drafting }: {
         title={drafting ? "The agent is already drafting a Thesis for this Mandate." : undefined}
         className="flex h-6 items-center rounded border border-line bg-bg px-2 hover:bg-selected disabled:opacity-60"
       >
-        Ask the agent for a new draft
+        {children}
       </button>
       {open && <DraftThesis dossier={dossier} mandatePath={mandatePath} drafts={drafts} onClose={() => setOpen(false)} />}
     </>
