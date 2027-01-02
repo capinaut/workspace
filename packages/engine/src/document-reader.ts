@@ -26,6 +26,11 @@ export interface ReaderOptions {
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
+/** One read, of a document or a part of it. An urgent one goes ahead of the others waiting for the provider. */
+interface Reading {
+  urgent: boolean;
+}
+
 export const providerReader = (providers: DataProviders, options: ReaderOptions = {}): DocumentReader => {
   const ttlMs = options.ttlMs ?? 60 * 60 * 1000;
   const maxEntries = options.maxEntries ?? 300;
@@ -34,16 +39,17 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
   const now = options.now ?? Date.now;
   const maxRetries = options.maxRetries ?? 8;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const cache = new Map<string, { at: number; result: Promise<ReadResult> }>();
+  const cache = new Map<string, { at: number; result: Promise<ReadResult>; reading: Reading }>();
 
   let running = 0;
-  const waiting: Array<() => void> = [];
+  const waiting: Array<{ readonly reading: Reading; readonly start: () => void }> = [];
+  /** The newest urgent read, such as what the viewer just opened; else the oldest. */
+  const startNext = () => waiting.splice(Math.max(0, waiting.findLastIndex((w) => w.reading.urgent)), 1)[0]?.start();
   // A provider's per-minute limit pauses every read until it has passed.
   let pausedUntil = 0;
-  const limited = async <A>(task: () => Promise<A>, urgent = false): Promise<A> => {
+  const limited = async <A>(task: () => Promise<A>, reading: Reading): Promise<A> => {
     for (let attempt = 0; ; attempt++) {
-      // The viewer's reads go ahead of the checks queued for the provider.
-      if (running >= concurrency) await new Promise<void>((resolve) => (urgent ? waiting.unshift(resolve) : waiting.push(resolve)));
+      if (running >= concurrency) await new Promise<void>((resolve) => void waiting.push({ reading, start: resolve }));
       running++;
       try {
         const wait = pausedUntil - now();
@@ -55,7 +61,7 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
         pausedUntil = Math.max(pausedUntil, now() + (error.retryAfterSeconds ?? 20) * 1000);
       } finally {
         running--;
-        waiting.shift()?.();
+        startNext();
       }
     }
   };
@@ -68,7 +74,7 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
     return { ok: false, reason: code !== undefined && REFUSALS.has(code) ? "refused" : "unreachable", message };
   };
 
-  const fetch = async (documentId: string, locator: Record<string, string | number> | undefined, urgent: boolean): Promise<ReadResult> => {
+  const fetch = async (documentId: string, locator: Record<string, string | number> | undefined, reading: Reading): Promise<ReadResult> => {
     try {
       let text = "";
       let translation: DocumentText["translation"];
@@ -77,7 +83,7 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
       for (let call = 0; call < maxCalls; call++) {
         const page = await limited(
           () => providers.readDocument(documentId, { ...(locator ? { locator } : {}), maxChars: READ_CHARS, ...(cursor ? { cursor } : {}) }),
-          urgent,
+          reading,
         );
         if (call === 0) first = { ...(page.document ? { document: page.document } : {}), ...(page.origin ? { origin: page.origin } : {}), ...(page.asOf ? { asOf: page.asOf } : {}) };
         // Parts join as they are: offsets in the text are the document's (a found spot's char_start).
@@ -98,9 +104,18 @@ export const providerReader = (providers: DataProviders, options: ReaderOptions 
       const documentId = `${provider}:${doc}`;
       const key = `${documentId}\u0000${JSON.stringify(locator ?? null)}`;
       const hit = cache.get(key);
-      if (hit !== undefined && now() - hit.at < ttlMs) return hit.result;
-      const result = fetch(documentId, locator, options?.urgent ?? false);
-      cache.set(key, { at: now(), result });
+      if (hit !== undefined && now() - hit.at < ttlMs) {
+        if (options?.urgent) {
+          // Waiting behind others that aren't, it goes ahead of them now.
+          hit.reading.urgent = true;
+          const at = waiting.findIndex((w) => w.reading === hit.reading);
+          if (at >= 0) waiting.push(...waiting.splice(at, 1));
+        }
+        return hit.result;
+      }
+      const reading = { urgent: options?.urgent ?? false };
+      const result = fetch(documentId, locator, reading);
+      cache.set(key, { at: now(), result, reading });
       // Failures aren't reused: the next check asks again. A refusal is an answer.
       void result.then((r) => {
         if (!r.ok && r.reason !== "refused") cache.delete(key);

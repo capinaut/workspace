@@ -37,7 +37,7 @@ The headline of v1 is **checked citations you can click through**.
 - **What counts:** provider citations and calcs, judged per marker. A calc counts as verified when every one of its inputs is and the note's figure matches its result. Citations of the analyst's own notes aren't counted, because they cite judgement, not a document. They keep the purple mark. The same rule applies to a calc's inputs and to the Thesis.
 - **When nothing is flagged,** a quiet line in the meta row: "7 of 7 citations verified".
 - **When something is flagged,** a strip with a segment bar and **Review flagged** (`⇧C`), which steps through only the flagged markers.
-- **The Host computes health** and rechecks a note's citations every time the note changes ([Client–Host contract](client-host.md)). It waits until the note has gone unchanged for a second. Until the recheck is done, a citation keeps its last result, or shows as being checked when its source or its passage changed.
+- **The Host computes health** and rechecks a note's citations every time the note changes ([Client–Host contract](client-host.md)). It waits until the note has gone unchanged for a second. It reads a source again only when its source block or the figures it's cited for changed, or when its document couldn't be opened last time; the others keep their result and the time they were checked. Calcs are worked out again each time from their sources' results. Until the recheck is done, a citation keeps its last result, or shows as being checked when its source or its passage changed.
 
 ### States
 

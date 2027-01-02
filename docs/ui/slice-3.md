@@ -155,7 +155,7 @@ Chosen while building [#137](https://github.com/capinaut/workspace/issues/137):
 
 - **A proposal can be signed as it is,** without making a draft of it first.
 - **Incomplete also covers** a Pillar, Kill criterion or Catalyst with nothing written, and a fair value with only one end. The dialog lists what's missing, with a link to the item to fill in.
-- **Sign waits for the citation checks.** While any are running, the button says "Checking citations…". Every citation is checked again after an edit. That takes a second or two while the Host still has the sources in memory. After a Host starts, or some hours without a check, a long Thesis can take a minute or two.
+- **Sign waits for the citation checks.** While any are running, the button says "Checking citations…". After an edit, only the sources that changed are read again, so it takes a second or two, also after a Host starts. A long Thesis's first check can take a few minutes. It doesn't wait for the notes' checks, which run beside it.
 - **`⌘↵` in the dialog signs only when there are no problem citations.**
 - **What the format asks for beyond that is a warning,** listed with the others under "Look at this first".
 - **The prose's own verdict is read only where it's stated as one:** in bold at the start of a paragraph, or after "Verdict:". Anything less certain gives no warning.

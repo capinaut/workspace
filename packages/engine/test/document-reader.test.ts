@@ -77,6 +77,27 @@ test("an urgent read (the viewer's) goes ahead of reads already waiting for the 
   assert.deepEqual(order, ["ceewire:check-1", "ceewire:viewer", "ceewire:check-2"]);
 });
 
+test("a read that's already waiting goes ahead once someone asks for it urgently", async () => {
+  const order: Array<string> = [];
+  let open = () => {};
+  const first = new Promise<void>((resolve) => (open = resolve));
+  const reader = providerReader(
+    {
+      readDocument: async (documentId: string) => {
+        order.push(documentId);
+        if (order.length === 1) await first;
+        return { text: documentId };
+      },
+    } as never,
+    { concurrency: 1 },
+  );
+  const notes = ["a", "b", "c"].map((doc) => reader.read("ceewire", doc));
+  const urgent = reader.read("ceewire", "c", undefined, { urgent: true });
+  open();
+  await Promise.all([...notes, urgent]);
+  assert.deepEqual(order, ["ceewire:a", "ceewire:c", "ceewire:b"]);
+});
+
 test("a whole document read in parts is the document's text as it is, so character offsets count from its start", async () => {
   const text = "Note 2. Revenues\nGoogle Cloud 58,705.\n".repeat(10);
   const reader = providerReader({

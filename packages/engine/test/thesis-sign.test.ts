@@ -146,13 +146,14 @@ test("a draft waits for its citations to be checked", async (t) => {
     await answers;
     return reader.read(...args);
   } };
-  const { start, edit, view, refused, sign, health } = await signing(t, undefined, {}, slow);
+  const { start, writes, onDisk, view, refused, sign, health } = await signing(t, undefined, {}, slow);
   await start();
   await health.idle();
   const held = Promise.withResolvers<void>();
   answers = held.promise;
   asked = Promise.withResolvers<void>();
-  await edit({ _tag: "SetField", field: "conviction", value: "high" });
+  // Another source: a citation whose source is as it was isn't read again.
+  writes(DRAFT, onDisk(DRAFT).replace("[^s2]: provider=ceewire; doc=d1; page=4", "[^s2]: provider=ceewire; doc=d1; page=5"));
   const check = async () => (await view(DRAFT)).document?.sign;
   assert.equal((await check())?.checking, true);
   assert.equal(await refused(DRAFT), "checking");

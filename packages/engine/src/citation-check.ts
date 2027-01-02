@@ -42,7 +42,7 @@ export interface DocumentReader {
     provider: string,
     doc: string,
     locator?: Record<string, string | number>,
-    /** `urgent`: someone is waiting to see it (the viewer); it goes ahead of queued checks. */
+    /** `urgent`: someone is waiting for it (the viewer, or a Thesis to be signed); it goes ahead of the notes' checks. */
     options?: { readonly urgent?: boolean },
   ) => Promise<ReadResult>;
 }
@@ -76,6 +76,15 @@ export interface CheckOptions {
   /** A calc file's text, by its path in the Dossier's folder (`calcs/x.md`), or from the research folder for an Analyst note (`dossiers/<id>/calcs/x.md`). */
   readonly calcFile: (path: string) => string | undefined;
   readonly now: () => Date;
+  /** Earlier results to answer from instead of reading a document again. None: every source is read. */
+  readonly kept?: KeptChecks;
+}
+
+/** Results of sources whose document was opened, by what was checked: the source block and the figures it vouches for. */
+export interface KeptChecks {
+  readonly get: (key: string) => CheckResult | undefined;
+  /** Called with every such result a check uses, a kept one too. */
+  readonly set: (key: string, result: CheckResult) => void;
 }
 
 // ---- Footnotes ---------------------------------------------------------------
@@ -779,18 +788,32 @@ export const makeChecker = (options: CheckOptions): Checker => {
     return tokens;
   };
 
-  const failed = (provider: string, read: Extract<ReadResult, { ok: false }>) =>
-    read.reason === "not-found"
-      ? result("broken", `${provider} doesn’t know this document.`)
-      : read.reason === "refused"
-        ? result("couldntCheck", wontOpen(provider, read.message))
-        : { ...result("couldntCheck", `Couldn’t reach ${provider}: ${read.message}`), unreachable: true as const };
+  /** Results of a document that wasn't opened: it may open next time, so they're never kept. */
+  const unopened = new WeakSet<CheckResult>();
+  const failed = (provider: string, read: Extract<ReadResult, { ok: false }>): CheckResult => {
+    const failure: CheckResult =
+      read.reason === "not-found"
+        ? result("broken", `${provider} doesn’t know this document.`)
+        : read.reason === "refused"
+          ? result("couldntCheck", wontOpen(provider, read.message))
+          : { ...result("couldntCheck", `Couldn’t reach ${provider}: ${read.message}`), unreachable: true };
+    unopened.add(failure);
+    return failure;
+  };
 
   const checkSource = async (fields: ReadonlyMap<string, string>, figures: ReadonlyArray<string>): Promise<CheckResult> => {
     const provider = fields.get("provider")!;
     const doc = fields.get("doc");
     if (provider === "web") return result("couldntCheck", "A web page: the Host doesn’t fetch the web to check it.");
     if (doc === undefined || isDataset(fields)) return result("couldntCheck", "No document to read: the source is a dataset.");
+    if (options.kept === undefined) return checkInDocument(provider, doc, fields, figures);
+    const key = createHash("sha256").update(JSON.stringify([[...fields], figures])).digest("base64url");
+    const checked = options.kept.get(key) ?? (await checkInDocument(provider, doc, fields, figures));
+    if (!unopened.has(checked)) options.kept.set(key, checked);
+    return checked;
+  };
+
+  const checkInDocument = async (provider: string, doc: string, fields: ReadonlyMap<string, string>, figures: ReadonlyArray<string>): Promise<CheckResult> => {
     const locator = locatorOf(fields);
     const where = describeLocator(locator);
     const { text: atLocator, place, refusal } = await readSource(read, provider, doc, locator);
@@ -949,7 +972,15 @@ export const makeChecker = (options: CheckOptions): Checker => {
     };
   };
 
-  return { checkSource, checkCalc: (ref) => checkCalc(ref, new Set()), compareWithCalc };
+  return {
+    checkSource,
+    // Worked out from the calc file each time, also when its sources' results are kept ones: Clients read a calc again on its time.
+    checkCalc: async (ref) => {
+      const checked = await checkCalc(ref, new Set());
+      return checked === undefined ? undefined : { ...checked, checkedAt: at() };
+    },
+    compareWithCalc,
+  };
 };
 
 /** A marker's check, with the marker it's for (`Marker.key`). */

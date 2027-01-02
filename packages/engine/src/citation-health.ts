@@ -38,7 +38,8 @@ export const healthOf = (result: CheckResult): CitationHealth => ({
 // Citation health on the Host (docs/ui/notes-and-citations.md#citation-health):
 // every evidence note, Analyst note, signed Thesis, open proposal and draft is checked when it arrives and again whenever it, or a
 // calc file in its Dossier (or one an Analyst note cites), changes. Results are kept on disk by version, so
-// a restart checks nothing that hasn't changed. Document text is never kept.
+// a restart checks nothing that hasn't changed, and by source, so an edit reads only the documents of the
+// citations it changed. Document text is never kept.
 
 export interface NoteHealth {
   /** A check is running or waiting to; `byId` holds the previous results meanwhile, but not of a source that changed since. */
@@ -75,6 +76,8 @@ const CHECKS_VERSION = "9";
 interface Saved {
   readonly version: string;
   readonly byId: Record<string, FootnoteResult>;
+  /** What each source the check used was found to be, its calcs' sources too (`KeptChecks`); none from before they were kept. */
+  readonly sources?: Record<string, CheckResult>;
 }
 
 const formatTime = (iso: string) => iso.slice(0, 16).replace("T", " ");
@@ -130,25 +133,41 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     return [`checks@${CHECKS_VERSION}`, noteVersion, ...calcs].join("|");
   };
 
-  const queue: Array<{ key: string; dossierId: string; path: string; version: string; due: number }> = [];
+  interface Lane {
+    readonly reader: DocumentReader;
+    readonly queue: Array<{ key: string; dossierId: string; path: string; version: string; due: number }>;
+    running?: Promise<void> | undefined;
+    /** The file being checked now, which isn't in the queue any more. */
+    inHand?: string | undefined;
+    /** Ends the wait for a file to rest. */
+    stopWaiting: () => void;
+  }
+  const makeLane = (reader: DocumentReader): Lane => ({ reader, queue: [], stopWaiting: () => {} });
+  // Theses, drafts and proposals are checked beside the notes, and what they cite is read first: Sign waits for them,
+  // and the first check of one long note can take minutes.
+  const theses = makeLane({ read: (provider, doc, locator) => reader.read(provider, doc, locator, { urgent: true }) });
+  const notes = makeLane(reader);
+  const lanes = [theses, notes];
+  const laneOf = (path: string) => (isThesisPath(path) || isProposalPath(path) || isDraftPath(path) ? theses : notes);
   const queued = new Map<string, string>();
-  let running: Promise<void> | undefined;
-  /** The file being checked now, which isn't in the queue any more. */
-  let inHand: string | undefined;
   let closed = false;
-  /** Ends the wait for a file to rest. */
-  let stopWaiting = () => {};
 
-  const check = async (dossierId: string, path: string, version: string) => {
+  const check = async (reader: DocumentReader, dossierId: string, path: string, version: string) => {
     const key = `${dossierId}/${path}`;
     const text = store.fileText(dossierId, path);
     if (text === undefined) return;
+    const earlier = saved.get(key)?.sources;
+    const sources: Record<string, CheckResult> = {};
     const results = await checkNote(text, {
       reader,
       calcFile: (calcPath) => store.fileText(dossierId, calcPath),
       now,
+      kept: {
+        get: (source) => earlier?.[`${CHECKS_VERSION}:${source}`],
+        set: (source, result) => void (sources[`${CHECKS_VERSION}:${source}`] = result),
+      },
     });
-    // A provider that can't be reached says what the last check found.
+    // A provider that can't be reached says what the last check of the same source found.
     const previous = saved.get(key)?.byId ?? {};
     const withLast = (result: CheckResult, before: CheckResult | undefined): CheckResult =>
       result.state === "couldntCheck" && before !== undefined && before.state !== "couldntCheck" && result.unreachable === true
@@ -157,14 +176,15 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     const byId: Record<string, FootnoteResult> = {};
     const blocks = footnoteBodies(text);
     for (const [id, result] of results) {
-      const before = previous[id];
+      const last = previous[id];
+      const before = last?.block === undefined || last.block === blocks.get(id) ? last : undefined;
       byId[id] = {
         ...withLast(result, before),
         block: blocks.get(id),
         markers: result.markers.map((marker) => ({ ...withLast(marker, markerResult(before, marker.key)), key: marker.key })),
       };
     }
-    saved.set(key, { version, byId });
+    saved.set(key, { version, byId, sources });
     save();
   };
 
@@ -180,7 +200,8 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     return byId;
   };
 
-  const drain = async () => {
+  const drain = async (lane: Lane) => {
+    const { queue } = lane;
     // Not in the change that asked for it: that one is answered first.
     await new Promise((resolve) => setImmediate(resolve));
     while (queue.length > 0 && !closed) {
@@ -189,7 +210,7 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
         const wait = Math.min(...queue.map((q) => q.due)) - Date.now();
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, Math.max(1, wait));
-          stopWaiting = () => {
+          lane.stopWaiting = () => {
             clearTimeout(timer);
             resolve();
           };
@@ -200,17 +221,17 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
       queued.delete(next.key);
       // Skip work a newer version has made stale.
       if (versionOf(next.dossierId, next.path) !== next.version) continue;
-      inHand = next.key;
+      lane.inHand = next.key;
       try {
-        await check(next.dossierId, next.path, next.version);
+        await check(lane.reader, next.dossierId, next.path, next.version);
       } catch {
         // A bug in one note's check mustn't stop the others; it's retried on its next change.
       } finally {
-        inHand = undefined;
+        lane.inHand = undefined;
       }
       notify();
     }
-    running = undefined;
+    lane.running = undefined;
   };
 
   const scan = () => {
@@ -226,19 +247,17 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
         // One the analyst has dealt with, or an Update Proposal, isn't shown.
         if (isProposalPath(path) && !isOpenProposal(store.fileText(dossierId, path) ?? "")) continue;
         retry.delete(key);
+        const { queue } = laneOf(path);
         const stale = queue.findIndex((q) => q.key === key);
         if (stale >= 0) queue.splice(stale, 1);
-        // The Theses, drafts and proposals go first: a Dossier opens on its own, and the notes of every Dossier can take minutes.
-        const isFirst = (p: string) => isThesisPath(p) || isProposalPath(p) || isDraftPath(p);
-        const before = isFirst(path) ? queue.findIndex((q) => !isFirst(q.path)) : -1;
-        queue.splice(before < 0 ? queue.length : before, 0, { key, dossierId, path, version, due: saved.has(key) ? Date.now() + settleMs : 0 });
+        queue.push({ key, dossierId, path, version, due: saved.has(key) ? Date.now() + settleMs : 0 });
         queued.set(key, version);
         added = true;
       }
     }
     if (added) {
       notify();
-      running ??= drain();
+      for (const lane of lanes) if (lane.queue.length > 0) lane.running ??= drain(lane);
     }
   };
 
@@ -254,25 +273,27 @@ export const makeCitationHealth = (options: CitationHealthOptions): CitationHeal
     results: (dossierId, path) => {
       const key = `${dossierId}/${path}`;
       const entry = saved.get(key);
-      const checking = queued.has(key) || inHand === key;
+      const checking = queued.has(key) || laneOf(path).inHand === key;
       if (entry === undefined && !checking) return undefined;
       return { checking, byId: entry === undefined ? new Map() : ofSameSources(dossierId, path, entry) };
     },
     startFrom: (dossierId, path, from) => {
       const entry = saved.get(`${dossierId}/${from}`);
-      // Of no version: the new file is checked all the same.
-      if (entry !== undefined) saved.set(`${dossierId}/${path}`, { version: "", byId: entry.byId });
+      if (entry === undefined) return;
+      // Of no version: the new file is checked all the same. An earlier signed version never is, so it can't wait for the next check to be saved.
+      saved.set(`${dossierId}/${path}`, { ...entry, version: "" });
+      save();
     },
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     idle: async () => {
-      while (running !== undefined) await running;
+      while (lanes.some((lane) => lane.running !== undefined)) await Promise.all(lanes.map((lane) => lane.running));
     },
     close: () => {
       closed = true;
-      stopWaiting();
+      for (const lane of lanes) lane.stopWaiting();
       clearInterval(retryTimer);
       unsubscribe();
     },
